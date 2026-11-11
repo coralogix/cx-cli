@@ -8,6 +8,7 @@ pub mod completions;
 pub mod configuration_groups;
 pub mod configuration_overlays;
 pub mod connectors;
+pub mod context;
 pub mod contextual_data;
 pub mod custom_enrichments;
 pub mod dashboards;

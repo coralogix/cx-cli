@@ -274,3 +274,17 @@ fn dashboard_file_help_preserves_input_contract_and_opt_in_guidance() {
     assert!(help.contains("SERIES_COLOR_RED_600"));
     assert!(help.contains("cx-dashboards skill"));
 }
+
+#[test]
+fn root_help_lists_fleet_management_commands() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_cx"))
+        .arg("--help")
+        .output()
+        .expect("failed to run cx --help");
+
+    assert!(output.status.success(), "cx --help failed");
+    let help = String::from_utf8_lossy(&output.stdout);
+    assert!(help.contains("Fleet Management:"), "help: {help}");
+    assert!(help.contains("configuration-groups"), "help: {help}");
+    assert!(help.contains("configuration-overlays"), "help: {help}");
+}

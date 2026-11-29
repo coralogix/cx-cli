@@ -8,7 +8,10 @@ use toon_format::encode_default as toon_encode;
 
 pub mod api;
 mod artifact;
+mod chats;
 mod rules;
+
+pub use chats::{run_chats_get, run_chats_list, run_models};
 
 pub use rules::{
     read_rule_text, run_rules_create, run_rules_delete, run_rules_get, run_rules_list,

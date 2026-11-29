@@ -261,11 +261,12 @@ fn olly_chats_list_and_get() {
 
     let text = harness::run_ok_nonempty(&["olly", "chats", "list", "--limit", "2"]);
     let text = String::from_utf8_lossy(&text);
-    if chats.is_empty() {
-        assert!(text.contains("No chats found"), "{text}");
-    } else {
-        assert!(text.contains("TITLE"), "{text}");
-    }
+    // Other tests create chats in parallel, so this call may see a chat the
+    // JSON call did not.
+    assert!(
+        text.contains("TITLE") || text.contains("No chats found"),
+        "{text}"
+    );
     harness::run_ok(&["olly", "chats", "list", "--limit", "2", "-o", "toon"]);
 
     let typed = harness::run_ok_json(&[

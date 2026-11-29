@@ -1396,6 +1396,7 @@ Examples:
   cx olly chats get <chat-id> -o json")]
     Get {
         /// Chat ID (from `cx olly chats list` or the output of `cx olly ask`).
+        #[arg(value_parser = parse_chat_id)]
         chat_id: String,
     },
 
@@ -1458,6 +1459,15 @@ Examples:
         /// The interaction (one question and its answer) to stop.
         interaction_id: String,
     },
+}
+
+/// Chat IDs go into the URL path, so reject anything but a UUID before the
+/// request: an empty ID would hit the chat list, `models` the model list.
+fn parse_chat_id(raw: &str) -> Result<String, String> {
+    match uuid::Uuid::parse_str(raw) {
+        Ok(id) => Ok(id.hyphenated().to_string()),
+        Err(_) => Err("not a chat ID. Chat IDs are UUIDs; see `cx olly chats list`".to_string()),
+    }
 }
 
 /// Accept a flag value only when it is a JSON object, so a typo fails before

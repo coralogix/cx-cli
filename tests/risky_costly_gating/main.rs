@@ -205,7 +205,12 @@ fn olly_disabled_blocks_olly_chats_and_models() {
     let tmp = temp_home();
     for args in [
         &["olly", "chats", "list"][..],
-        &["olly", "chats", "get", "chat-1"],
+        &[
+            "olly",
+            "chats",
+            "get",
+            "3f2b8c1e-7a4d-4e9b-9c2a-1d5e6f7a8b9c",
+        ],
         &["olly", "models"],
     ] {
         let output = cx_with_config(&tmp, "olly_enabled = false\n")

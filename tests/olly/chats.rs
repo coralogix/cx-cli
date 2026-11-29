@@ -87,22 +87,32 @@ async fn chats_list_sends_filters_and_paging_and_prints_a_table() {
     let home = cli_temp_home();
     cli_write_profile(&home, &server.uri());
 
-    let stdout = stdout_of(cx_olly(&home).args([
-        "olly",
-        "chats",
-        "list",
-        "--type",
-        "scheduled",
-        "--metadata",
-        r#"{"scheduled_task_id":"task-1"}"#,
-        "--limit",
-        "10",
-        "--offset",
-        "20",
-    ]));
+    let output = cx_olly(&home)
+        .args([
+            "olly",
+            "chats",
+            "list",
+            "--type",
+            "scheduled",
+            "--metadata",
+            r#"{"scheduled_task_id":"task-1"}"#,
+            "--limit",
+            "10",
+            "--offset",
+            "20",
+        ])
+        .output()
+        .expect("cx must run");
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
     for expected in ["ID", "TITLE", "chat-1", "Daily report", "ai_connector"] {
         assert!(stdout.contains(expected), "missing {expected}: {stdout}");
     }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Sorted by last activity, newest first."),
+        "{stderr}"
+    );
 }
 
 #[tokio::test]

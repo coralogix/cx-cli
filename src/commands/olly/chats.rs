@@ -54,6 +54,8 @@ pub async fn run_chats_list(
                 })
                 .collect();
             render::render_table(&["ID", "TITLE", "TYPE", "CREATED"], rows, false);
+            // The API sorts by last activity but returns only `created_at`.
+            eprintln!("{}", "Sorted by last activity, newest first.".dimmed());
         }
     }
     Ok(())

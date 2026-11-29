@@ -91,7 +91,7 @@ cx cases create \
   --title "Payments API p99 latency degraded" \
   --priority P2 \
   --description "p99 latency on payments-api rose from ~250ms to ~900ms starting 2026-10-27 10:00 UTC; error rate unchanged. Started with deploy v4.12. Evidence: <query/dashboard links>. Impact: checkout slow for EU users." \
-  --case-label service=payments-api --case-label routing.team=payments \
+  --case-label routing.service=payments-api --case-label routing.team=payments \
   --assignee you@example.com
 ```
 
@@ -109,7 +109,9 @@ A manual case is **fully managed by the user**:
   and what has been ruled out. Keep it current with `cx cases update --description`
   (see "Updating the description"); short follow-ups go in `cx cases comment`.
 - **Labels** (`--case-label key=value`, repeatable; the global `--label` selects profiles, not case labels) drive filtering, category
-  derivation, and notification routing — `routing.*` labels pick the router.
+  derivation, and notification routing. Routers match only `routing.service`,
+  `routing.environment`, `routing.team` and `routing.group`; a bare `service=`
+  label does not route.
   Unlike the description, they are fixed at creation.
 - **Initial status** is `ACTIVE` unless `--status ACKNOWLEDGED`. Only start it
   acknowledged when a person is actually on it.
@@ -193,8 +195,10 @@ A child is usually **muted**, so the parent becomes the single notifying case.
 Expect a child to be quiet; that is the design, not a delivery failure.
 
 `cx cases get <id>` returns the case's `relationship`: absent for a standalone case,
-`{"type": "PARENT"}` for a parent, `{"type": "CHILD", "parentCaseId": "<uuid>"}` for
-a child. A parent does not inline its children — to list them, see
+`{"parent": {}}` for a parent, `{"child": {"parent": {"caseId": "<uuid>"}}}` for a
+child (`child.parent` is omitted if you can't see the parent). This is not the
+dataset's `type` / `parentCaseId` shape. A parent does not inline its children — to
+list them, use `cx cases linked <id>` or see
 [Case relationships](references/case-analytics.md#case-relationships-parent--child)
 in the analytics reference.
 

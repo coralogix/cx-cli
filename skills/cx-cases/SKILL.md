@@ -159,8 +159,11 @@ on: new findings, the confirmed root cause, the mitigation.
 4. **Record findings** — `cx cases comment <id> --text "<note>"` to leave
    investigation notes on the timeline (root cause, links, next steps) as you go.
    Comments appear as `comment` events in `cx cases events list`.
-5. **Resolve or close** — see below.
-6. **Re-prioritize** if impact differs from the computed value —
+5. **Check for related cases** — look for other open cases from the same incident
+   (see [`references/case-linking.md`](references/case-linking.md)). If there are any, say so in one line — "5 open
+   cases look related, want the list?" — and stop there until the user asks.
+6. **Resolve or close** — see below.
+7. **Re-prioritize** if impact differs from the computed value —
    `cx cases set-priority <id> --priority P1` / `clear-priority`. Only possible
    while the case is still open; priority cannot be overridden once a case is
    `RESOLVED` or `CLOSED`.
@@ -203,74 +206,22 @@ in the analytics reference.
 When triaging a child, read the parent first — the investigation usually lives
 there. When resolving a parent, check its children: they do not resolve with it.
 
-### Suggesting what to link
+### Suggesting links, the parent and the mute choice
 
-Nothing suggests links for you — there is no "related cases" endpoint. When the user
-asks which cases belong together, build the suggestion yourself and let them confirm
-it.
+Nothing suggests links for you — there is no "related cases" endpoint. Build the
+proposal yourself, by the rules in
+[`references/case-linking.md`](references/case-linking.md), and never link without
+the user's yes. In short:
 
-1. **Find candidates.** Open cases that are not linked yet, from the dataset (see the
-   [analytics reference](references/case-analytics.md)):
-
-   ```
-   source system/labs.cases.state_updates
-     | dedupeby caseId orderby $m.timestamp desc
-     | filter $d.status != 'CLOSED' && $d.relationship == null
-   ```
-
-2. **Group by shared evidence, not by title.** Cases belong together when they point
-   at the same failure: the same service and environment (labels, `groupings`,
-   `impactedEntities`), the same error or alert query, start times close together,
-   or one case describing the cause of another. Read each candidate with
-   `cx cases get` before proposing it; a matching title alone is a guess, and say so.
-3. **Pick the parent.** Prefer the case that states the customer-visible impact,
-   then the highest priority, then the earliest. A case that is already a child
-   cannot be a parent, and a case that is already a parent stays the parent.
-4. **Present it for confirmation.** One table: the parent, each proposed child, why it
-   fits, and how sure you are. Say what you verified and what you inferred. Leave
-   out cases that already have another parent, and name them.
-
-### Suggesting mute or no mute
-
-The CLI forces the choice; recommend one per child and give the reason. The question
-is whether muting the child would cut off anyone the parent does not already reach.
-
-Compare the child with the parent on:
-
-- **Routing labels** — `routing.team`, `routing.service`, `routing.environment` (or
-  `routing.env`) from `cx cases get`.
-- **Router and destinations** — `cx cases notifications <parent-id> <child-id>`:
-  `attempted.router.routerName` and, for each attempt, `connector.connectorName` and
-  `connectorType`. Count only attempts with a `success` outcome as delivered.
-
-| What you find | Suggest |
-|---|---|
-| Same team, service and environment, and the same router | `--mute-child` — the parent already notifies the same people |
-| A different team, service, environment or router | `--no-mute-child` — muting would silence people the parent never reaches |
-| The child already delivered to a destination the parent has not (another channel, another PagerDuty service, another team's webhook) | `--no-mute-child` — someone is already working from that notification. Name the destination in the confirmation |
-| The child's deliveries all went where the parent's did | `--mute-child` |
-| Neither case has deliveries and the routing labels are missing | No recommendation — say there is nothing to compare, and ask |
-
-When the signals disagree — same router, but the child already notified a different
-destination — the notifications already sent win: suggest `--no-mute-child` and say
-why.
-
-**The recommendation is a default, not a gate.** Show it per child, then let the user
-overrule it for the whole group in one answer: *as recommended*, *mute all* or *mute
-none*. Apply that answer to every child without asking again case by case. If they
-pick *mute all* over a `--no-mute-child` recommendation, name once who stops being
-notified, then do it.
-
-The same goes after linking — to mute or unmute every child of a parent in one go:
-
-```
-cx cases linked <parent-id> -o json \
-  | jq -r '.linkedCases.children.cases[].readableId' \
-  | xargs -I {} cx cases mute {}      # or: cx cases unmute {}
-```
-
-A child already in that state answers 400 (`Cannot mute an already-muted case`);
-that is not a failure, carry on with the rest.
+- **Children** — open, unlinked cases sharing at least two of: same service and
+  environment, same error or alert query, started within 1 hour of the parent.
+- **Parent** — an existing parent; else the acknowledged, then the assigned case;
+  else the one stating customer impact. It must have a successful notification
+  delivery.
+- **Mute** — recommend `--mute-child` when team, service, environment and router
+  match the parent's, `--no-mute-child` otherwise. The user can answer *mute all*
+  or *mute none* for the whole group.
+- **Afterwards** — one comment on the parent saying what was linked and why.
 
 ### Linking and unlinking
 
@@ -285,7 +236,7 @@ Before linking:
 - Restate the result as a sentence — "CASE-390 becomes the child of CASE-383" — and
   have the user confirm that sentence.
 - **Choose the mute explicitly**: `--mute-child` or `--no-mute-child` is required.
-  Recommend one first — see "Suggesting mute or no mute".
+  Recommend one first — see [`references/case-linking.md`](references/case-linking.md).
   `--mute-child` stops the child notifying so the parent is the incident of record;
   `--no-mute-child` leaves both notifying. If the child is notifying today, say so in
   the confirmation — "CASE-390 is notifying <team>'s on-call; linking it with
@@ -385,6 +336,7 @@ There are no bulk endpoints. To act on many cases, pipe IDs through a loop, e.g.
 
 - Case analytics: [`references/case-analytics.md`](references/case-analytics.md)
 - Single case investigation: [`references/single-case.md`](references/single-case.md)
+- Suggesting links, parent and mute: [`references/case-linking.md`](references/case-linking.md)
 
 ## Related Skills
 

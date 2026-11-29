@@ -208,7 +208,7 @@ async fn chats_get_spills_a_large_chat_to_a_file() {
 }
 
 #[tokio::test]
-async fn chats_get_rejects_a_non_uuid_id_before_any_request() {
+async fn chats_commands_reject_a_non_uuid_id_before_any_request() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
@@ -219,13 +219,22 @@ async fn chats_get_rejects_a_non_uuid_id_before_any_request() {
     cli_write_profile(&home, &server.uri());
 
     for id in ["", "models", "chat-1", "../x"] {
-        let output = cx_olly(&home)
-            .args(["olly", "chats", "get", id])
-            .output()
-            .expect("cx must run");
-        assert!(!output.status.success(), "{id:?} must fail");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("not a chat ID"), "{id:?}: {stderr}");
+        for args in [
+            vec!["get", id],
+            vec!["rename", id, "New title", "--yes"],
+            vec!["delete", id, "--yes"],
+            vec!["share", id, "--with", "org", "--yes"],
+            vec!["stop", id, "i1"],
+        ] {
+            let output = cx_olly(&home)
+                .args(["olly", "chats"])
+                .args(&args)
+                .output()
+                .expect("cx must run");
+            assert!(!output.status.success(), "{args:?} must fail");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains("not a chat ID"), "{args:?}: {stderr}");
+        }
     }
 }
 
@@ -285,7 +294,7 @@ fn stderr_of_failure(cmd: &mut assert_cmd::Command) -> String {
 async fn chats_rename_sends_the_title_and_accepts_an_empty_response() {
     let server = MockServer::start().await;
     Mock::given(method("PATCH"))
-        .and(path("/api/v2/olly/v2/chats/chat-1/title"))
+        .and(path(format!("{CHATS}{CHAT_ID}/title")))
         .and(body_json(json!({"title": "Checkout latency"})))
         .respond_with(ResponseTemplate::new(200))
         .expect(1)
@@ -299,7 +308,7 @@ async fn chats_rename_sends_the_title_and_accepts_an_empty_response() {
             "olly",
             "chats",
             "rename",
-            "chat-1",
+            CHAT_ID,
             "Checkout latency",
             "--yes",
         ])
@@ -307,14 +316,17 @@ async fn chats_rename_sends_the_title_and_accepts_an_empty_response() {
         .expect("cx must run");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
-    assert!(stderr.contains("Renamed chat chat-1"), "{stderr}");
+    assert!(
+        stderr.contains(&format!("Renamed chat {CHAT_ID}")),
+        "{stderr}"
+    );
 }
 
 #[tokio::test]
 async fn chats_delete_needs_confirmation_and_names_what_else_is_deleted() {
     let server = MockServer::start().await;
     Mock::given(method("DELETE"))
-        .and(path("/api/v2/olly/v2/chats/chat-1"))
+        .and(path(format!("{CHATS}{CHAT_ID}")))
         .respond_with(ResponseTemplate::new(204))
         .expect(1)
         .mount(&server)
@@ -325,7 +337,7 @@ async fn chats_delete_needs_confirmation_and_names_what_else_is_deleted() {
     let stderr = stderr_of_failure(
         cx_olly(&home)
             .env("CX_AGENT_MODE", "1")
-            .args(["olly", "chats", "delete", "chat-1"]),
+            .args(["olly", "chats", "delete", CHAT_ID]),
     );
     assert!(stderr.contains("requires user confirmation"), "{stderr}");
     assert!(
@@ -334,7 +346,7 @@ async fn chats_delete_needs_confirmation_and_names_what_else_is_deleted() {
     );
 
     cx_olly(&home)
-        .args(["olly", "chats", "delete", "chat-1", "--yes"])
+        .args(["olly", "chats", "delete", CHAT_ID, "--yes"])
         .assert()
         .success();
 }
@@ -348,7 +360,7 @@ async fn chats_share_maps_with_to_the_api_shared_type() {
         json!({"shared_type": "specific_entities", "shared_entity_ids": ["team-a", "user-b"]}),
     ] {
         Mock::given(method("PATCH"))
-            .and(path("/api/v2/olly/v2/chats/chat-1/shared"))
+            .and(path(format!("{CHATS}{CHAT_ID}/shared")))
             .and(body_json(body))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
             .expect(1)
@@ -371,7 +383,7 @@ async fn chats_share_maps_with_to_the_api_shared_type() {
         ],
     ] {
         cx_olly(&home)
-            .args(["olly", "chats", "share", "chat-1", "--yes"])
+            .args(["olly", "chats", "share", CHAT_ID, "--yes"])
             .args(extra)
             .assert()
             .success();
@@ -390,7 +402,7 @@ async fn chats_share_checks_entity_ids_before_any_request() {
     cli_write_profile(&home, &server.uri());
 
     let missing = stderr_of_failure(cx_olly(&home).args([
-        "olly", "chats", "share", "chat-1", "--with", "entities", "--yes",
+        "olly", "chats", "share", CHAT_ID, "--with", "entities", "--yes",
     ]));
     assert!(missing.contains("--entity-id"), "{missing}");
 
@@ -399,7 +411,7 @@ async fn chats_share_checks_entity_ids_before_any_request() {
             "olly",
             "chats",
             "share",
-            "chat-1",
+            CHAT_ID,
             "--with",
             with,
             "--entity-id",
@@ -417,14 +429,14 @@ async fn chats_share_checks_entity_ids_before_any_request() {
 async fn chats_stop_runs_without_confirmation_and_shows_the_api_400() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/api/v2/olly/v2/chats/chat-1/stop"))
+        .and(path(format!("{CHATS}{CHAT_ID}/stop")))
         .and(body_json(json!({"interaction_id": "running"})))
         .respond_with(ResponseTemplate::new(200))
         .expect(1)
         .mount(&server)
         .await;
     Mock::given(method("POST"))
-        .and(path("/api/v2/olly/v2/chats/chat-1/stop"))
+        .and(path(format!("{CHATS}{CHAT_ID}/stop")))
         .and(body_json(json!({"interaction_id": "finished"})))
         .respond_with(
             ResponseTemplate::new(400)
@@ -439,12 +451,12 @@ async fn chats_stop_runs_without_confirmation_and_shows_the_api_400() {
     // No --yes, and agent mode on: `stop` must still go through.
     cx_olly(&home)
         .env("CX_AGENT_MODE", "1")
-        .args(["olly", "chats", "stop", "chat-1", "running"])
+        .args(["olly", "chats", "stop", CHAT_ID, "running"])
         .assert()
         .success();
 
     let stderr =
-        stderr_of_failure(cx_olly(&home).args(["olly", "chats", "stop", "chat-1", "finished"]));
+        stderr_of_failure(cx_olly(&home).args(["olly", "chats", "stop", CHAT_ID, "finished"]));
     assert!(stderr.contains("400"), "{stderr}");
     assert!(
         stderr.contains("Interaction is not in progress"),
@@ -464,10 +476,10 @@ async fn read_only_blocks_every_chat_write() {
     cli_write_profile(&home, &server.uri());
 
     for args in [
-        &["rename", "chat-1", "New title"][..],
-        &["delete", "chat-1"],
-        &["share", "chat-1", "--with", "org"],
-        &["stop", "chat-1", "interaction-1"],
+        &["rename", CHAT_ID, "New title"][..],
+        &["delete", CHAT_ID],
+        &["share", CHAT_ID, "--with", "org"],
+        &["stop", CHAT_ID, "interaction-1"],
     ] {
         let stderr = stderr_of_failure(
             cx_olly(&home)

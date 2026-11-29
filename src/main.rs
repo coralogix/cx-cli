@@ -1406,6 +1406,7 @@ Examples:
   cx olly chats rename <chat-id> \"Checkout latency investigation\" --yes")]
     Rename {
         /// Chat ID.
+        #[arg(value_parser = parse_chat_id)]
         chat_id: String,
 
         /// The new title.
@@ -1420,6 +1421,7 @@ Examples:
   cx olly chats delete <chat-id> --yes")]
     Delete {
         /// Chat ID.
+        #[arg(value_parser = parse_chat_id)]
         chat_id: String,
     },
 
@@ -1431,6 +1433,7 @@ Examples:
   cx olly chats share <chat-id> --with entities --entity-id <id> --entity-id <id> --yes")]
     Share {
         /// Chat ID.
+        #[arg(value_parser = parse_chat_id)]
         chat_id: String,
 
         /// Who can see the chat: only you, the whole organization, or the
@@ -1454,6 +1457,7 @@ Examples:
   cx olly chats stop <chat-id> <interaction-id>")]
     Stop {
         /// Chat ID.
+        #[arg(value_parser = parse_chat_id)]
         chat_id: String,
 
         /// The interaction (one question and its answer) to stop.

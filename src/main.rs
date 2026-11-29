@@ -1682,8 +1682,8 @@ Examples:
     /// Change when a task runs [requires --yes].
     #[command(after_help = "\
 This replaces the whole schedule. Without --every or --monthly the task
-becomes a one-off. A disabled task is turned on, as in the Olly UI; run
-`disable` afterwards to keep it paused.
+becomes a one-off. A disabled task is turned on, as the API does;
+run `disable` afterwards to keep it paused.
 
 Examples:
   cx olly scheduled-tasks set-schedule <task-id> --start-at now+1h --every 6h --yes

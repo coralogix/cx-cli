@@ -13,6 +13,8 @@ use coralogix_cli::config::OutputFormat;
 use super::{cli_temp_home, cli_write_profile, common, cx_olly};
 
 const CHATS: &str = "/api/v2/olly/v2/chats/";
+const CHAT_ID: &str = "3f2b8c1e-7a4d-4e9b-9c2a-1d5e6f7a8b9c";
+const MISSING_CHAT_ID: &str = "00000000-0000-0000-0000-000000000000";
 
 fn chat_row(id: &str, title: &str) -> Value {
     json!({
@@ -29,12 +31,12 @@ fn chat_row(id: &str, title: &str) -> Value {
 }
 
 fn chat_with_messages() -> Value {
-    let mut chat = chat_row("chat-1", "Checkout latency");
+    let mut chat = chat_row(CHAT_ID, "Checkout latency");
     chat["messages"] = json!([
         {"id": "m1", "role": "user", "content": [{"type": "text", "text": "Why is checkout slow?"}]},
         {"id": "m2", "role": "assistant", "content": [{"type": "text", "text": "A deploy at 10:02 added a slow query."}]}
     ]);
-    chat["interactions"] = json!([{"id": "i1", "chat_id": "chat-1", "status": "COMPLETED"}]);
+    chat["interactions"] = json!([{"id": "i1", "chat_id": CHAT_ID, "status": "COMPLETED"}]);
     chat
 }
 
@@ -146,7 +148,7 @@ async fn chats_list_rejects_multi_profile() {
 async fn chats_get_prints_the_conversation_in_text_and_the_full_response_in_json() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/api/v2/olly/v2/chats/chat-1"))
+        .and(path(format!("{CHATS}{CHAT_ID}")))
         .and(query_param("response_format", "content_blocks"))
         .respond_with(ResponseTemplate::new(200).set_body_json(chat_with_messages()))
         .expect(2)
@@ -155,15 +157,17 @@ async fn chats_get_prints_the_conversation_in_text_and_the_full_response_in_json
     let home = cli_temp_home();
     cli_write_profile(&home, &server.uri());
 
-    let text = stdout_of(cx_olly(&home).args(["olly", "chats", "get", "chat-1"]));
+    let text = stdout_of(cx_olly(&home).args(["olly", "chats", "get", CHAT_ID]));
     assert_eq!(
         text,
-        "Chat ID: chat-1\nTitle: Checkout latency\n\
-         \nuser\nWhy is checkout slow?\n\
-         \nassistant\nA deploy at 10:02 added a slow query.\n"
+        format!(
+            "Chat ID: {CHAT_ID}\nTitle: Checkout latency\n\
+             \nuser\nWhy is checkout slow?\n\
+             \nassistant\nA deploy at 10:02 added a slow query.\n"
+        )
     );
 
-    let json = stdout_of(cx_olly(&home).args(["olly", "chats", "get", "chat-1", "-o", "json"]));
+    let json = stdout_of(cx_olly(&home).args(["olly", "chats", "get", CHAT_ID, "-o", "json"]));
     assert_eq!(
         serde_json::from_str::<Value>(&json).unwrap(),
         chat_with_messages()
@@ -174,7 +178,7 @@ async fn chats_get_prints_the_conversation_in_text_and_the_full_response_in_json
 async fn chats_get_spills_a_large_chat_to_a_file() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/api/v2/olly/v2/chats/chat-1"))
+        .and(path(format!("{CHATS}{CHAT_ID}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(chat_with_messages()))
         .mount(&server)
         .await;
@@ -193,7 +197,7 @@ async fn chats_get_spills_a_large_chat_to_a_file() {
 
     for format in ["text", "toon"] {
         let stdout =
-            stdout_of(cx_olly(&home).args(["olly", "chats", "get", "chat-1", "-o", format]));
+            stdout_of(cx_olly(&home).args(["olly", "chats", "get", CHAT_ID, "-o", format]));
         assert!(stdout.contains("Written to:"), "{format}: {stdout}");
         assert!(!stdout.contains("slow query"), "{format}: {stdout}");
     }
@@ -204,10 +208,32 @@ async fn chats_get_spills_a_large_chat_to_a_file() {
 }
 
 #[tokio::test]
+async fn chats_get_rejects_a_non_uuid_id_before_any_request() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let home = cli_temp_home();
+    cli_write_profile(&home, &server.uri());
+
+    for id in ["", "models", "chat-1", "../x"] {
+        let output = cx_olly(&home)
+            .args(["olly", "chats", "get", id])
+            .output()
+            .expect("cx must run");
+        assert!(!output.status.success(), "{id:?} must fail");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("not a chat ID"), "{id:?}: {stderr}");
+    }
+}
+
+#[tokio::test]
 async fn chats_get_shows_the_api_error() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/api/v2/olly/v2/chats/missing"))
+        .and(path(format!("{CHATS}{MISSING_CHAT_ID}")))
         .respond_with(ResponseTemplate::new(404).set_body_json(json!({"detail": "Chat not found"})))
         .mount(&server)
         .await;
@@ -215,7 +241,7 @@ async fn chats_get_shows_the_api_error() {
     cli_write_profile(&home, &server.uri());
 
     let output = cx_olly(&home)
-        .args(["olly", "chats", "get", "missing"])
+        .args(["olly", "chats", "get", MISSING_CHAT_ID])
         .output()
         .expect("cx must run");
     assert!(!output.status.success());

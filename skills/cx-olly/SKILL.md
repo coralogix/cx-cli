@@ -205,8 +205,8 @@ cx olly scheduled-tasks delete <task-id> --yes
 ```
 
 - `update` changes only the fields you pass. The notification can only be changed from a file; `"notification": null` stops notifications. An update file may hold `title`, `prompt`, `model_choice`, `reasoning_effort` and `notification`; any other key fails the command.
-- `set-schedule` replaces the whole schedule: without `--every` or `--monthly` the task becomes a one-off. A disabled task stays disabled.
-- `enable` and `disable` keep the schedule. A one-off task whose start time has passed cannot be enabled or disabled; give it a new time with `set-schedule` first.
+- `set-schedule` replaces the whole schedule: without `--every` or `--monthly` the task becomes a one-off. It also turns a disabled task on; run `disable` afterwards to keep it paused.
+- `enable` and `disable` keep the schedule. A one-off task whose start time has passed cannot be enabled or disabled; give it a new time with `set-schedule`, which also enables it.
 - `share --with` takes `private`, `org` or `entities` (with `--entity-id`). Everyone the task is shared with can read the task, its run history and its run chats.
 - Only the owner can change, run, share or delete a task. For a task that is only shared with you, these commands fail (the API answers 404).
 - A title must be unique among your tasks, and one dashboard can have one watch task. A second one fails with "already exists".

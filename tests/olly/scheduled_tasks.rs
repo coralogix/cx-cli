@@ -705,7 +705,7 @@ async fn update_explains_a_taken_title() {
 // ── set-schedule, enable, disable ────────────────────────────────────────────
 
 #[tokio::test]
-async fn set_schedule_replaces_the_schedule_and_keeps_a_paused_task_paused() {
+async fn set_schedule_replaces_the_schedule_and_turns_a_paused_task_on() {
     let (server, home) = server_with_home().await;
     let paused = with(task("task-1", "Daily errors"), json!({"enabled": false}));
     Mock::given(method("GET"))
@@ -715,16 +715,16 @@ async fn set_schedule_replaces_the_schedule_and_keeps_a_paused_task_paused() {
         .mount(&server)
         .await;
     for body in [
-        json!({"start_at": "2026-12-01T09:00:00.000Z", "interval_seconds": 21600, "enabled": false}),
-        json!({"start_at": "2026-12-01T09:00:00.000Z", "interval_months": 1, "enabled": false}),
-        json!({"start_at": "2026-12-01T09:00:00.000Z", "enabled": false}),
+        json!({"start_at": "2026-12-01T09:00:00.000Z", "interval_seconds": 21600, "enabled": true}),
+        json!({"start_at": "2026-12-01T09:00:00.000Z", "interval_months": 1, "enabled": true}),
+        json!({"start_at": "2026-12-01T09:00:00.000Z", "enabled": true}),
     ] {
         Mock::given(method("PUT"))
             .and(path(SCHEDULE_1))
             .and(body_json(body))
             .respond_with(ResponseTemplate::new(200).set_body_json(with(
                 paused.clone(),
-                json!({"interval_seconds": 21600, "next_run_at": null}),
+                json!({"interval_seconds": 21600, "enabled": true}),
             )))
             .expect(1)
             .mount(&server)
@@ -749,7 +749,10 @@ async fn set_schedule_replaces_the_schedule_and_keeps_a_paused_task_paused() {
             stderr.contains("Scheduled task task-1 now runs every 6h."),
             "{stderr}"
         );
-        assert!(stderr.contains("The task is disabled"), "{stderr}");
+        assert!(
+            stderr.contains("The task was disabled and is now enabled."),
+            "{stderr}"
+        );
     }
 }
 

@@ -229,14 +229,51 @@ fn read_from_file(path: &str) -> Result<Value> {
 /// not what to use instead. [`tasks_api`] stops the keys it can recognise
 /// first; this covers the rest. Other 403s (AI consent is off, a missing
 /// permission) are left as the API wrote them.
+///
+/// A 422 for a broken schema rule arrives as the raw response body, which
+/// repeats the whole request; only its messages are shown.
 fn explain(error: CxError) -> anyhow::Error {
     match error {
         CxError::Permission(detail) if detail.contains("user identity") => anyhow!(
             "Permission denied: {detail}\n\
              Use a personal API key or a logged-in profile."
         ),
+        CxError::Api {
+            status: 422,
+            message,
+        } => CxError::Api {
+            status: 422,
+            message: validation_messages(&message).unwrap_or(message),
+        }
+        .into(),
         other => other.into(),
     }
+}
+
+/// The messages of the API's 422 body, where `detail` is a list with one
+/// entry per broken rule: `{"loc": ["body", "start_at"], "msg": "..."}`.
+/// Each message is prefixed with its field unless the rule is about the whole
+/// body. `None` when the body has any other shape.
+fn validation_messages(body: &str) -> Option<String> {
+    let body: Value = serde_json::from_str(body).ok()?;
+    let messages: Vec<String> = body["detail"]
+        .as_array()?
+        .iter()
+        .filter_map(|entry| {
+            let message = entry["msg"].as_str()?;
+            let message = message.strip_prefix("Value error, ").unwrap_or(message);
+            let field = entry["loc"]
+                .as_array()
+                .and_then(|loc| loc.last())
+                .and_then(Value::as_str)
+                .filter(|field| *field != "body");
+            Some(match field {
+                Some(field) => format!("{field}: {message}"),
+                None => message.to_string(),
+            })
+        })
+        .collect();
+    (!messages.is_empty()).then(|| messages.join("; "))
 }
 
 /// [`explain`], plus the two answers of the write endpoints that name no
@@ -606,8 +643,8 @@ pub async fn run_tasks_update(
     print_written_task(updated, output)
 }
 
-/// Change when a task runs. A paused task stays paused: the API would turn
-/// it back on unless `enabled` is sent, so the current value is read first.
+/// Change when a task runs. This also turns a disabled task on, as the API
+/// does; the task is read first for the owner check and to say so.
 pub async fn run_tasks_set_schedule(
     targets: &[Arc<ExecutionTarget>],
     task_id: &str,
@@ -616,17 +653,21 @@ pub async fn run_tasks_set_schedule(
 ) -> Result<()> {
     let api = tasks_api(targets)?;
     let (_, current) = owned_task(&api, task_id).await?;
-    let schedule = schedule.into_schedule(current.enabled)?;
+    let schedule = schedule.into_schedule(true)?;
     let updated = api
         .set_scheduled_task_schedule(task_id, &schedule)
         .await
         .map_err(explain_write)?;
     let task = parse_task(&updated)?;
-    let paused = if task.enabled { "" } else { DISABLED_NOTE };
+    let enabled = if current.enabled {
+        ""
+    } else {
+        " The task was disabled and is now enabled."
+    };
     eprintln!(
         "{}",
         format!(
-            "Scheduled task {task_id} now runs {}. Next run: {}.{paused}",
+            "Scheduled task {task_id} now runs {}. Next run: {}.{enabled}",
             schedule_label(task.interval_seconds, task.interval_months),
             or_dash(&task.next_run_at)
         )
@@ -661,9 +702,14 @@ pub async fn run_tasks_set_enabled(
         .parse::<DateTime<Utc>>()
         .is_ok_and(|start_at| start_at <= Utc::now());
     if one_off && started {
+        let next = if enabled {
+            "Give it a new time, which also enables it"
+        } else {
+            "It will not run again. To run it again, give it a new time"
+        };
         bail!(
             "Scheduled task {task_id} is a one-off and its start time ({}) has passed, \
-             so it cannot be {state}. Give it a new time first:\n  \
+             so it cannot be {state}. {next}:\n  \
              cx olly scheduled-tasks set-schedule {task_id} --start-at <time>",
             task.start_at
         );
@@ -886,6 +932,47 @@ mod tests {
             Value::Object(body),
             json!({"title": "Daily errors", "model_choice": "gpt-5.2"})
         );
+    }
+
+    #[test]
+    fn a_422_shows_the_messages_and_not_the_request() {
+        let body = json!({"detail": [
+            {
+                "type": "value_error",
+                "loc": ["body"],
+                "msg": "Value error, interval_seconds or interval_months is required when start_at is in the past",
+                "input": {"start_at": "2026-11-20T09:00:00Z", "enabled": true}
+            },
+            {
+                "type": "uuid_parsing",
+                "loc": ["path", "task_id"],
+                "msg": "Input should be a valid UUID",
+                "input": "task-1"
+            }
+        ]});
+        let unprocessable = |message: &str| {
+            explain_write(CxError::Api {
+                status: 422,
+                message: message.to_string(),
+            })
+            .to_string()
+        };
+        assert_eq!(
+            unprocessable(&body.to_string()),
+            "API request failed (422): interval_seconds or interval_months is required when \
+             start_at is in the past; task_id: Input should be a valid UUID"
+        );
+        // Any other shape is shown as the API sent it.
+        for other in [
+            "plain text",
+            r#"{"detail": []}"#,
+            r#"{"detail": [{"loc": ["body"]}]}"#,
+        ] {
+            assert_eq!(
+                unprocessable(other),
+                format!("API request failed (422): {other}")
+            );
+        }
     }
 
     #[test]

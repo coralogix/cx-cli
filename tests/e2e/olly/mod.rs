@@ -247,8 +247,7 @@ fn olly_models() {
     harness::run_ok(&["olly", "models", "-o", "toon"]);
 }
 
-/// `list` with paging and a type filter, then `get` on a listed chat when the
-/// team has one; a made-up id is a 404 either way.
+/// `list` with paging and a type filter; `get` on a made-up id is a 404.
 #[test]
 #[ignore]
 fn olly_chats_list_and_get() {
@@ -287,18 +286,8 @@ fn olly_chats_list_and_get() {
         assert_eq!(chat["type"], "ai_connector", "{chat}");
     }
 
-    match chats.first() {
-        Some(first) => {
-            let id = first["id"].as_str().expect("chat id").to_string();
-            let chat = harness::run_ok_json(&["olly", "chats", "get", &id, "-o", "json"]);
-            harness::assert_object_with_keys(&chat, &["id", "messages", "interactions"]);
-            assert_eq!(chat["id"], id);
-            let text = harness::run_ok_nonempty(&["olly", "chats", "get", &id]);
-            assert!(String::from_utf8_lossy(&text).contains(&id));
-        }
-        None => eprintln!("[e2e] olly chats get: no chats on test team, only the 404 path runs"),
-    }
-
+    // `get` on a real chat is in `olly_chats_write_lifecycle`: a chat listed
+    // here may be one that test is deleting.
     let stderr = harness::run_fail(&[
         "olly",
         "chats",
@@ -335,7 +324,10 @@ fn olly_chats_write_lifecycle() {
     let title = harness::unique_name("olly-chat");
     harness::run_write_ok(&["olly", "chats", "rename", &chat_id, &title]);
     let chat = harness::run_ok_json(&["olly", "chats", "get", &chat_id, "-o", "json"]);
+    harness::assert_object_with_keys(&chat, &["id", "messages", "interactions"]);
     assert_eq!(chat["title"], title, "{chat}");
+    let text = harness::run_ok_nonempty(&["olly", "chats", "get", &chat_id]);
+    assert!(String::from_utf8_lossy(&text).contains(&chat_id));
 
     harness::run_write_ok(&["olly", "chats", "share", &chat_id, "--with", "org"]);
     let chat = harness::run_ok_json(&["olly", "chats", "get", &chat_id, "-o", "json"]);

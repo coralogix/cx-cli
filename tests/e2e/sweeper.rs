@@ -68,6 +68,21 @@ const SWEEPABLES: &[Sweepable] = &[
         delete: &["slos", "delete"],
     },
     Sweepable {
+        label: "product analytics funnels",
+        list: &["product-analytics", "funnels", "list"],
+        delete: &["product-analytics", "funnels", "delete"],
+    },
+    Sweepable {
+        label: "product analytics pathways",
+        list: &["product-analytics", "pathways", "list"],
+        delete: &["product-analytics", "pathways", "delete"],
+    },
+    Sweepable {
+        label: "product analytics heatmaps",
+        list: &["product-analytics", "heatmaps", "list"],
+        delete: &["product-analytics", "heatmaps", "delete"],
+    },
+    Sweepable {
         label: "webhooks",
         list: &["webhooks", "list"],
         delete: &["webhooks", "delete"],
@@ -138,6 +153,18 @@ const SWEEPABLES: &[Sweepable] = &[
         label: "groups",
         list: &["iam", "groups", "list"],
         delete: &["iam", "groups", "delete"],
+    },
+    // Olly rules have no name; the unique name is the rule text. A personal
+    // rules list is a 403 for a team API key, which skips that entry.
+    Sweepable {
+        label: "olly team rules",
+        list: &["olly", "rules", "list", "--team"],
+        delete: &["olly", "rules", "delete", "--team"],
+    },
+    Sweepable {
+        label: "olly personal rules",
+        list: &["olly", "rules", "list"],
+        delete: &["olly", "rules", "delete"],
     },
 ];
 // Not sweepable: AI Center evaluations carry no name (only application,
@@ -213,8 +240,10 @@ fn sweep_stale_e2e_resources() {
             continue;
         };
         for item in items(&v) {
-            let Some(name) = str_field(&item, &["name", "display_name", "displayName", "title"])
-            else {
+            let Some(name) = str_field(
+                &item,
+                &["name", "display_name", "displayName", "title", "rule"],
+            ) else {
                 continue;
             };
             if !sweeps(name) {

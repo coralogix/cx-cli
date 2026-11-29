@@ -8,6 +8,7 @@ const WRITE_VERBS: &[&str] = &[
     "acknowledge",
     "activate",
     "add",
+    "archive",
     "assign",
     "batch",
     "bulk-delete",
@@ -34,6 +35,7 @@ const WRITE_VERBS: &[&str] = &[
     "share",
     "stop",
     "unacknowledge",
+    "unarchive",
     "unassign",
     "undeploy",
     "update",
@@ -244,6 +246,8 @@ mod tests {
             "rename",
             "share",
             "stop",
+            "archive",
+            "unarchive",
         ];
         for verb in verbs {
             assert!(

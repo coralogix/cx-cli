@@ -1,6 +1,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+mod chats;
 mod rules;
 
 use std::fs;

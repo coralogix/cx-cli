@@ -43,7 +43,8 @@ An **AI span** is a GenAI span or a guardrail span (one Guardrails SDK invocatio
 ### Which filter for which metric
 
 - **GenAI plus guardrails filter:** the AI span count, errors and the error rate, time to response, guardrail actions, issues and the issue rate, security issues per user. Numerator and denominator always cover the same AI spans.
-- **GenAI filter:** cost, tokens, models, tool calls, users and sessions, and reading conversations. Guardrail spans carry no model, token, cost or tool fields, so these numbers do not change; the smaller filter scans less.
+- **GenAI filter:** cost, tokens, models, tool calls, sessions and reading conversations. Guardrail spans carry no model, token, cost or tool fields, so these numbers do not change; the smaller filter scans less.
+- **Unique users:** either filter. Guardrail spans may carry the user, but their trace also holds the GenAI spans with it.
 
 ## Metric definitions
 

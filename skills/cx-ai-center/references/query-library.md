@@ -237,7 +237,7 @@ source spans
 
 `is_tool` flags a turn that **used** a tool: an `execute_tool` span, or a response that finished with a tool call. The name comes from `gen_ai.tool.name` (on `execute_tool` spans); for response spans that only end with a `tool_call`, it is pulled from the `tool_call` part of `gen_ai.output.messages`, or from `gen_ai.completion.0.tool_calls.0.function.name` in the indexed convention. Only truly nameless ones fall back to `'unknown'`; if `unknown` still dominates, scope to `tags['gen_ai.operation.name']:string == 'execute_tool'`, whose spans always carry the name.
 
-**Tool usage share and calls per interaction** (trace-level, over all interactions, so no `is_tool` filter). Per trace, tool calls = the `execute_tool` spans, or the responses that ended in a tool call when the app records no `execute_tool` spans:
+**Tool usage share and calls per interaction** (trace-level, over all interactions, so no `is_tool` filter). Per trace, tool calls = the larger of the `execute_tool` span count and the count of responses that ended in a tool call (an app may record either or both):
 
 ```dataprime
 source spans

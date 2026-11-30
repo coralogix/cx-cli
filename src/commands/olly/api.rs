@@ -272,7 +272,7 @@ impl OllyApi {
 
     /// Change who can see a chat. `shared_type` is `private`,
     /// `specific_entities` or `entire_organization`; the API requires
-    /// `entity_ids` for `specific_entities` and rejects them otherwise.
+    /// `shared_entity_ids` for `specific_entities` and rejects them otherwise.
     pub async fn share_chat(
         &self,
         chat_id: &str,

@@ -45,7 +45,7 @@ Observe:
   product-analytics  Query RUM product analytics: funnels, pathways, heatmaps, views, actions
 
 AI:
-  ai-center (risky)  Manage AI Center applications, evaluations, policies, and pricing
+  ai-center (risky)  Manage AI Center applications, evaluations, policies, pricing, and insights
 
 Detect & Respond:
   alerts             Manage alert definitions and suppression rules
@@ -131,7 +131,7 @@ This per-command layout drives `CODEOWNERS`: each domain in the file maps direct
 ### Key Modules
 
 - **`src/safety.rs`** - `confirm_destructive()`: interactive confirmation for risky write operations; `is_write_verb()`: centralized write command detection; `get_leaf_subcommand_name()` / `get_top_level_subcommand_name()`: ArgMatches tree walking
-- **`src/api_client.rs`** - `CxClient`: HTTP wrapper with Bearer auth, methods for REST (post/get) and NDJSON streaming
+- **`src/api_client.rs`** - `CxClient`: HTTP wrapper with Bearer auth, methods for REST (post/get), NDJSON streaming and unary gRPC-web
 - **`src/commands/dataprime/api.rs`** - DataPrime query API (logs & traces via NDJSON)
 - **`src/commands/dataprime/semantic_search.rs`** - Semantic Search HTTP API (fields + metrics)
 - **`src/commands/metrics/api.rs`** - PromQL queries (instant, range, search, labels)

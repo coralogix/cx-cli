@@ -236,7 +236,7 @@ Commands are grouped by domain. Run `cx --help` for the full organized listing, 
 
 | Command | Purpose |
 |---|---|
-| `cx ai-center` (risky) | Manage AI Center applications, evaluations, policies, and pricing: `applications`, `evaluations`, `custom-evaluations`, `coverage`, `model-pricing` |
+| `cx ai-center` (risky) | Manage AI Center applications, evaluations, policies, pricing, and insights: `applications`, `evaluations`, `custom-evaluations`, `coverage`, `model-pricing`, `insights` |
 
 **Detect & Respond**
 

@@ -42,7 +42,7 @@ Two sources, matched to the question:
 | Evaluations, guardrails, policies, issues, issue rate | [references/evaluations-and-guardrails.md](references/evaluations-and-guardrails.md) |
 | A ready query: a metric, reading conversations, listing traces (Q1 to Q15) | [references/query-library.md](references/query-library.md) |
 | Sentiment, frustration, topics, hallucination, root cause, agent drift, walkthroughs, comparisons, model switch | [references/playbooks.md](references/playbooks.md) |
-| Zero results, missing tags, data that cannot be fetched | [references/troubleshooting.md](references/troubleshooting.md) |
+| Zero results, missing tags, configuration-only data, data that is not available | [references/troubleshooting.md](references/troubleshooting.md) |
 | General DataPrime syntax and span fields | [references/dataprime-reference.md](references/dataprime-reference.md), [references/spans-querying.md](references/spans-querying.md) |
 
 ---
@@ -67,10 +67,14 @@ cat > /tmp/q.dp <<'EOF'
 source spans
 | filter $l.applicationName == 'my-app' && $l.subsystemName == 'my-sub'
 | filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null || tags['gen_ai.operation.name']:string != null) && !(['cursor-agent','codex_cli_rs','codex-app-server','github-copilot','gemini-cli'].arrayContains($l.serviceName))
-| aggregate count() as ai_spans, avg(duration) as ttr_avg
+| aggregate distinct_count($d.traceID) as interactions
 EOF
 cx spans "$(cat /tmp/q.dp)" --start now-1d --end now -o json
 ```
+
+## Insights
+
+For insights or "anything I should look at?", run the insights command, `cx ai-center insights --area <area>` (area `ai_apps`, `ai_app_drilldown` or `ai_spm`); it returns the product's daily-computed insights for the team.
 
 ---
 

@@ -76,7 +76,7 @@ When a question names an app or agent, resolve the exact (`applicationName`, `su
 | Which region or agent is the most active? | GenAI filter, no app filter, `groupby $l.applicationName, $l.subsystemName aggregate count() as spans`, order by spans |
 | Average time to response for one app in the last 24 hours | Q1 with only `avg(duration)`, scoped to the pair, 24-hour window (Q2 for the trend; `percentile(0.95, duration)` for p95) |
 | Token spend by model this week | Q6 over this week |
-| Which apps have the highest error rate? | Q8, top errored apps variant, no app filter |
+| Which apps have the highest error rate? | Q8, error rate by app, no app filter, ordered by `error_rate` |
 | How many interactions or conversations? | The app's own ID first (data-model.md), plus the trace count, labelled |
 | Are users frustrated in app X? | The sentiment method above, Q11 to read the conversations |
 | Which agent deviates from its intended task? | Agent drift, above |

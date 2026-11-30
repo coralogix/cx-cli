@@ -5,9 +5,9 @@ Where AI Center data lives in span telemetry, how it is counted, and what each f
 ## Spans, interactions and how counts are made
 
 - An **AI span** is one AI operation: an LLM call, embeddings, a retrieval, agent, tool or workflow step, or a guardrails SDK invocation.
-- An **interaction** is the set of spans under one `traceID`: one exchange (user input, then tool calls, guardrails and evaluations, then the response) plus the surrounding spans. "Interactions" are trace-level, "AI spans" are span-level. This is how AI Center counts, not necessarily how the app defines an interaction.
-- **Counts are span-level.** The AI span, error and guardrail-action counts and the tool counts use `count()` / `count_if()` over spans, the way AI Center counts them, so a trace with several GenAI spans contributes several, by design. The only trace-level rate is the **issue rate** (Q9 in query-library.md).
-- `distinct_count($d.traceID)` is the trace-level number (AI Center's interaction count). Report it labelled as such. For very high-cardinality counts, `approx_count_distinct($d.traceID)` avoids memory blowups when an exact number is not needed.
+- An **interaction** is the set of spans under one `traceID`: one exchange (user input, then tool calls, guardrails and evaluations, then the response) plus the surrounding spans. "Interactions" are trace-level, "AI spans" are span-level. This is the trace-level definition; an app may also record its own interaction ID (below).
+- **Counts are span-level.** The AI span, error and guardrail-action counts and the tool counts use `count()` / `count_if()` over spans, so a trace with several AI spans contributes several, by design. The trace-level rates are the **issue rate** (Q9 in query-library.md) and the **tool usage share** (Q10).
+- `distinct_count($d.traceID)` is the trace-level interaction count. Report it labelled as such. For very high-cardinality counts, `approx_count_distinct($d.traceID)` avoids memory blowups when an exact number is not needed.
 
 ### Count interactions, conversations or sessions by the app's own ID
 
@@ -17,29 +17,44 @@ Before any `distinct_count` or `groupby` of these entities, even when `distinct_
 
 1. Search the span fields once per entity name, as separate searches ("interaction id", then "conversation id"), not one combined search.
 2. If no returned field is named after the entity the user asked about, sample a few of that app's GenAI spans (`limit 20`) and read their tag keys. Vendor-prefixed IDs (for example `<vendor>.interaction_id`) often rank low in field search.
-3. When you find one, count by it **and** give the trace count, labelled as AI Center's interaction count, so the answer matches AI Center and says which number is which.
+3. When you find one, count by it **and** give the trace count, labelled as the trace-level interaction count, so the answer says which number is which.
 4. Count by `$d.traceID` alone only when nothing fits, and say so.
 
 **Multi-day usage or volume counts** ("how many ... in the last N days"): after the ID step, look once for a ready-made counter metric. Answer from it with PromQL only if it counts the exact unit the user asked about (for example the app's interaction ID), not spans, traces, requests or calls; otherwise count from spans.
 
 ## The GenAI filter (mandatory)
 
-Query `source spans` and apply the GenAI filter. It is the filter AI Center uses (OTel GenAI semantic conventions, excluding coding-agent services, which AI Center reports separately), so it matches AI Center's own counts:
+Query `source spans` and apply the GenAI filter. It selects spans that follow the OTel GenAI conventions and excludes coding-agent services, which are not AI applications:
 
 ```dataprime
 | filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null || tags['gen_ai.operation.name']:string != null) && !(['cursor-agent','codex_cli_rs','codex-app-server','github-copilot','gemini-cli'].arrayContains($l.serviceName))
 ```
 
-For metrics that also include guardrail spans (the AI span count, the issue rate, guardrail actions), use the GenAI **plus guardrails** filter:
+An **AI span** is a GenAI span or a guardrail span (one Guardrails SDK invocation). Metrics over AI spans use the GenAI **plus guardrails** filter:
 
 ```dataprime
 | filter ((tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null || tags['gen_ai.operation.name']:string != null) && !(['cursor-agent','codex_cli_rs','codex-app-server','github-copilot','gemini-cli'].arrayContains($l.serviceName))) || tags['otel.library.name']:string == 'cx_guardrails.client'
 ```
 
-**Why it is mandatory on every query.** AI Center is only about GenAI applications. `source spans` also holds ordinary APM spans (lambdas, databases, HTTP services). Without the GenAI filter you compute AI Center metrics over non-AI traffic and return wrong answers, for example a non-AI service topping "highest error rate", or inflated counts and cost. This includes org-wide "which app ...?" questions. The one exception is **root cause** analysis, which pulls the whole trace including sibling non-GenAI spans (see playbooks.md).
+**Why it is mandatory on every query.** AI Center is only about GenAI applications. `source spans` also holds ordinary APM spans (lambdas, databases, HTTP services). Without the GenAI filter you compute GenAI metrics over non-AI traffic and return wrong answers, for example a non-AI service topping "highest error rate", or inflated counts and cost. This includes org-wide "which app ...?" questions. The one exception is **root cause** analysis, which pulls the whole trace including sibling non-GenAI spans (see playbooks.md).
 
 - An **AI application** is a GenAI (`$l.applicationName`, `$l.subsystemName`) **pair**: the apps in the AI Center application list and the GenAI filter, not every `applicationName` in spans. When unsure which apps are AI apps, take them from the application list and restrict to those.
-- **AI error rate** = `otel.status_code == 'ERROR'` on **GenAI** spans, not generic `error=true` or HTTP 5xx across all spans.
+
+### Which filter for which metric
+
+- **GenAI plus guardrails filter:** the AI span count, errors and the error rate, time to response, guardrail actions, issues and the issue rate, security issues per user. Numerator and denominator always cover the same AI spans.
+- **GenAI filter:** cost, tokens, models, tool calls, users and sessions, and reading conversations. Guardrail spans carry no model, token, cost or tool fields, so these numbers do not change; the smaller filter scans less.
+
+## Metric definitions
+
+- **Error rate** = errored AI spans / all AI spans, span-level, over the same filter and window. Errored means `otel.status_code == 'ERROR'`, not generic `error=true` or HTTP 5xx across all spans. A guardrail span errors only when the guardrail call itself fails; a triggered guardrail is not an error.
+- **Time to response** = AI span duration (`$m.duration`, microseconds), as an average or a percentile, span-level over AI spans. `gen_ai.response.time_to_first_chunk` (seconds, streaming only) is the time to the first streamed chunk, a part of that duration.
+- **Tokens** = input tokens + output tokens (`gen_ai.usage.input_tokens` + `gen_ai.usage.output_tokens`). Cache and reasoning tokens are not added; report them separately when asked. Cache reads are `firstNonNull` of `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_read_input_tokens`, `gen_ai.usage.cached_tokens`; cache writes are `firstNonNull` of `gen_ai.usage.cache_creation.input_tokens`, `gen_ai.usage.cache_creation_input_tokens`.
+- **Cache hit rate** depends on the provider's accounting. OpenAI-style (cache reads are part of input): cache reads / input tokens. Anthropic-style (input, cache reads and cache writes are disjoint): cache reads / (input tokens + cache reads + cache writes). When cache reads exceed input tokens, the accounting is disjoint.
+- **Unique users** = distinct values of the end-user expression (below); spans with no user are not counted.
+- **Session** = one `gen_ai.conversation.id`, or one value of the app's own conversation or session ID (above). An app with neither has no sessions; count traces instead and say so.
+- **Tool usage share** = interactions (traces) with at least one tool call / all interactions (Q10).
+- Guardrail actions, issues, the issue rate, guarded apps and risky users are defined in evaluations-and-guardrails.md.
 
 ## Scoping
 
@@ -60,8 +75,10 @@ For metrics that also include guardrail spans (the AI span count, the issue rate
 For "who is using" and per-user questions:
 
 ```dataprime
-| create user from firstNonNull(tags['gen_ai.request.user'], tags['enduser.id'], tags['user.id'], tags['traceloop.association.properties.user_id'], tags['langsmith.metadata.user_id'])
+| create user from firstNonNull(tags['gen_ai.request.user'], tags['gen_ai.openai.request.user'], tags['enduser.id'], tags['user.id'], tags['traceloop.association.properties.user_id'], tags['langsmith.metadata.user_id'])
 ```
+
+Use this one expression wherever a user is needed.
 
 ## Where the conversation lives: two conventions
 
@@ -99,7 +116,7 @@ Span kind is `gen_ai.operation.name`: `chat` (LLM inference; also `generate_cont
 | `gen_ai.agent.{id,name,description,version}` / `gen_ai.workflow.name` | Agent / workflow identity |
 | `gen_ai.request.model` / `gen_ai.response.model` / `gen_ai.response.id` | Requested / actual model; completion id |
 | `gen_ai.conversation.id` | Conversation, session or thread id |
-| `enduser.id` / `user.id` (plus fallbacks `gen_ai.request.user` [non-standard, not in OTel], `traceloop.association.properties.user_id`, `langsmith.metadata.user_id`) | End user |
+| `enduser.id` / `user.id` (plus fallbacks `gen_ai.request.user` [non-standard, not in OTel], `gen_ai.openai.request.user`, `traceloop.association.properties.user_id`, `langsmith.metadata.user_id`) | End user |
 | `gen_ai.data_source.id` | Grounding source (RAG or vector store) |
 | `gen_ai.output.type` | `text` / `json` / `image` / `speech` |
 | `gen_ai.request.{choice.count,seed,stream,max_tokens,temperature,top_p,top_k,frequency_penalty,presence_penalty,stop_sequences,encoding_formats}` | Request parameters |
@@ -118,5 +135,5 @@ Span kind is `gen_ai.operation.name`: `chat` (LLM inference; also `generate_cont
 ## Cost
 
 - **Total cost (USD)** = `firstNonNull(gen_ai.prompt_price,0) + firstNonNull(gen_ai.response_price,0) + firstNonNull(gen_ai.read_cache_price,0) + firstNonNull(gen_ai.write_cache_price,0)`: prompt + response + cache read + cache write.
-- **Cache token accounting differs by provider.** OpenAI-style: `cache_read` is part of `input_tokens` (hit rate = cache_read / input). Anthropic-style: input, cache_read and cache_creation are disjoint.
+- **Cache token accounting differs by provider.** OpenAI-style: `cache_read` is part of `input_tokens`. Anthropic-style: input, cache_read and cache_creation are disjoint. The cache hit rate for each is in Metric definitions.
 - **Custom model pricing** is set per model in the AI Center configuration. It is **team-wide and applies to new data only**. The price tags on spans already reflect it; read the configured price list from the configuration, not from spans.

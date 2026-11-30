@@ -484,7 +484,7 @@ fn chats_stop_rejects_an_interaction_id_that_is_not_a_uuid() {
     cli_write_profile(&home, "http://127.0.0.1:9");
     let stderr =
         stderr_of_failure(cx_olly(&home).args(["olly", "chats", "stop", CHAT_ID, "running"]));
-    assert!(stderr.contains("not an interaction ID"), "{stderr}");
+    assert!(stderr.contains("not a valid ID"), "{stderr}");
 }
 
 #[tokio::test]

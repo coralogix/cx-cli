@@ -967,6 +967,8 @@ Examples:
   cx olly ask \"What alerts fired today?\"
   cx olly ask \"Show me error logs\" --chat-id <id>
   cx olly ask \"Analyze this metric\" --model claude-sonnet-4-5
+  cx olly ask \"Investigate the checkout latency\" --no-wait
+  cx olly interactions get <chat-id> <interaction-id>
   cx olly chats list
   cx olly chats get <chat-id>
   cx olly models
@@ -1297,13 +1299,14 @@ Examples:
   cx olly ask \"What alerts fired today?\"
   cx olly ask \"Show me error logs\" --chat-id <uuid>
   cx olly ask \"Analyze this\" --model claude-sonnet-4-5
-  cx olly ask \"Find error logs that start with 'Cart Not Found' in the last 6 hours\" --agent-to-agent-mode")]
+  cx olly ask \"Find error logs that start with 'Cart Not Found' in the last 6 hours\" --agent-to-agent-mode
+  cx olly ask \"Investigate the checkout latency\" --no-wait")]
     Ask {
         /// The message to send to the assistant.
         message: String,
 
         /// Continue an existing chat (omit to create a new chat).
-        #[arg(long)]
+        #[arg(long, value_parser = parse_chat_id)]
         chat_id: Option<String>,
 
         /// Model choice. Run `cx olly models` to list the models available in your region.
@@ -1314,12 +1317,23 @@ Examples:
         #[arg(long, default_value_t = 900)]
         timeout: u32,
 
+        /// Return the chat and interaction IDs at once instead of waiting for
+        /// the answer. Check on it with `cx olly interactions get`.
+        #[arg(long, conflicts_with = "timeout")]
+        no_wait: bool,
+
         /// Ask Olly as a sub-agent (agent-to-agent mode): shorter responses, no
         /// charts/tables, asks clarifying questions instead of guessing.
         /// Defaults to false (human-facing); pass this flag if you're an
         /// LLM/agent calling `cx` to opt into shorter, sub-agent-style responses.
         #[arg(long)]
         agent_to_agent_mode: bool,
+    },
+
+    /// Check on interactions (one question and its answer).
+    Interactions {
+        #[command(subcommand)]
+        cmd: OllyInteractionsCmd,
     },
 
     /// Manage artifacts from assistant responses.
@@ -1466,7 +1480,7 @@ Examples:
         chat_id: String,
 
         /// The interaction (one question and its answer) to stop.
-        #[arg(value_parser = parse_interaction_id)]
+        #[arg(value_parser = parse_olly_id)]
         interaction_id: String,
     },
 }
@@ -1480,16 +1494,12 @@ fn parse_chat_id(raw: &str) -> Result<String, String> {
     }
 }
 
-/// The API answers an interaction ID that is not a UUID with a raw validation
-/// error, so reject it before the request.
-fn parse_interaction_id(raw: &str) -> Result<String, String> {
+/// Interaction and artifact IDs go into the URL path too, so the same rule
+/// applies: `..` or a `/` in one would send the request to another endpoint.
+fn parse_olly_id(raw: &str) -> Result<String, String> {
     match uuid::Uuid::parse_str(raw) {
         Ok(id) => Ok(id.hyphenated().to_string()),
-        Err(_) => Err(
-            "not an interaction ID. Interaction IDs are UUIDs; see `interactions` \
-                       in `cx olly chats get <chat-id> -o json`"
-                .to_string(),
-        ),
+        Err(_) => Err("not a valid ID. Interaction and artifact IDs are UUIDs".to_string()),
     }
 }
 
@@ -1602,6 +1612,26 @@ fn parse_rule_id(raw: &str) -> Result<String, String> {
 }
 
 #[derive(Subcommand)]
+enum OllyInteractionsCmd {
+    /// Show an interaction's status and, once Olly has produced one, the answer.
+    #[command(after_help = "\
+Statuses: in_progress, completed, error, stopped, timed_out.
+
+Examples:
+  cx olly interactions get <chat-id> <interaction-id>
+  cx olly interactions get <chat-id> <interaction-id> -o json")]
+    Get {
+        /// Chat ID (printed by `cx olly ask`).
+        #[arg(value_parser = parse_chat_id)]
+        chat_id: String,
+
+        /// Interaction ID (printed by `cx olly ask --no-wait`).
+        #[arg(value_parser = parse_olly_id)]
+        interaction_id: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum OllyArtifactsCmd {
     /// List artifacts, newest first.
     #[command(after_help = "\
@@ -1650,6 +1680,7 @@ Examples:
   cx olly artifacts get <artifact-id> -o json")]
     Get {
         /// Artifact ID (UUID from the assistant's response).
+        #[arg(value_parser = parse_olly_id)]
         artifact_id: String,
     },
 }
@@ -7701,6 +7732,7 @@ async fn main() -> Result<()> {
                     chat_id,
                     model,
                     timeout,
+                    no_wait,
                     agent_to_agent_mode,
                 } => {
                     commands::olly::run_ask(
@@ -7708,12 +7740,27 @@ async fn main() -> Result<()> {
                         &message,
                         chat_id.as_deref(),
                         &model,
-                        timeout,
+                        (!no_wait).then_some(timeout),
                         agent_to_agent_mode,
+                        selected_profiles.first().map(String::as_str),
                         output,
                     )
                     .await?;
                 }
+                OllyCmd::Interactions { cmd } => match cmd {
+                    OllyInteractionsCmd::Get {
+                        chat_id,
+                        interaction_id,
+                    } => {
+                        commands::olly::run_interactions_get(
+                            &targets,
+                            &chat_id,
+                            &interaction_id,
+                            output,
+                        )
+                        .await?;
+                    }
+                },
                 OllyCmd::Artifacts { cmd } => match cmd {
                     OllyArtifactsCmd::List {
                         chat_id,

@@ -25,7 +25,7 @@ Evaluations run automatically on spans, with no added latency. The target is **p
 Guardrails act in real time through the `cx-guardrails` SDK: they check a prompt before the LLM or a response before the user, and **block** on violation. They are **optional** and live on **separate** guardrail spans, not on the GenAI span.
 
 - Each invocation is a span with `otel.library.name == 'cx_guardrails.client'`.
-- `tags['guardrails.triggered'] == 'true'` when it triggered (a policy detected a violation), `== 'false'` when it passed. Blocking is up to the app: the SDK raises an error on a trigger, which the app can catch or turn off, so a trigger is not proof that the request was blocked.
+- `tags['guardrails.triggered'] == 'true'` when it triggered (a policy detected a violation), `== 'false'` when it passed. Blocking is up to the app: the SDK raises an error on a trigger, which the app can catch or turn off, so a trigger is not proof that the request was blocked. When the error is raised, the guardrails session span (`cx.guardrails.session`) is marked `ERROR`, so blocks count in the error rate.
 - `$l.operationName` starts with `guardrails.prompt` or `guardrails.response`, which tells the target.
 - Per-policy results may also appear as `gen_ai.{prompt|response}.guardrails.{policy}.triggered` (`'true'` for triggered, `'false'` for passed), with `{policy}` such as `pii` or `prompt_injection`, and as `gen_ai.{prompt|response}.guardrails.custom.{n}.{triggered,category}` for custom guardrails. Filter on these for one specific guardrail. The generic `guardrails.triggered` carries no category.
 - **Security guardrails:** the `pii` and `prompt_injection` guardrails, and custom guardrails whose `category` is `security`.

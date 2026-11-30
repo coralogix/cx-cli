@@ -20,7 +20,7 @@ Supports Claude Code, Cursor, Codex, OpenCode, and [other supported agents](http
 | `cx-product-analytics` | Analyze user behavior from RUM - top pages, clicks and rage clicks, funnels and drop-off, page paths, heatmaps; manage saved funnels, pathways, heatmaps |
 | `cx-profiling` | Query continuous profiling - top CPU/memory services, profile types, filters, usage over time by pod/label, flame graphs and hot functions |
 | `cx-ai-center` | Investigate GenAI applications and agents - behavior, prompts/responses, quality, hallucinations, guardrails, token cost - and manage AI Center config |
-| `cx-coding-agents` | Analyze AI Center Coding Agents data for Claude Code, Codex, Cursor, Gemini CLI, and Copilot CLI - usage, cost, tokens, sessions, tools, code impact |
+| `cx-coding-agents` | Analyze AI Center Code Agents data for Claude Code and Claude products, Codex, Cursor, GitHub Copilot, Gemini CLI, and the OpenAI API Platform - usage, cost, tokens, sessions, tools, code impact, ROI |
 | `cx-search-dashboard` | Find existing dashboards and widgets by natural-language description or by the fields they query |
 | `cx-datasets` | Discover queryable datasets - fully qualified `<dataspace>/<dataset>` names for DataPrime sources, with DPXL filtering, plus each dataset's fields and sample values |
 

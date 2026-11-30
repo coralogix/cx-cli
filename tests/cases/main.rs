@@ -9,9 +9,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use coralogix_cli::commands::cases::{
     run_acknowledge, run_assign, run_clear_priority, run_close, run_comment, run_create,
-    run_event_get, run_events_list, run_get, run_linked, run_links, run_mute, run_notifications,
-    run_resolve, run_set_parent, run_set_priority, run_unassign, run_unlink, run_unmute,
-    run_update, CreateCaseArgs,
+    run_deep_links, run_event_get, run_events_list, run_get, run_linked, run_mute,
+    run_notifications, run_resolve, run_set_parent, run_set_priority, run_unassign, run_unlink,
+    run_unmute, run_update, CreateCaseArgs,
 };
 use coralogix_cli::config::OutputFormat;
 
@@ -30,9 +30,9 @@ async fn links_reads_the_case_deep_links() {
 
     let targets = vec![common::test_target("test-profile", &server.uri())];
 
-    run_links(&targets, "CASE-383", OutputFormat::Json)
+    run_deep_links(&targets, "CASE-383", OutputFormat::Json)
         .await
-        .expect("run_links should succeed");
+        .expect("run_deep_links should succeed");
 }
 
 #[tokio::test]
@@ -61,10 +61,10 @@ async fn links_renders_text_and_toon() {
 
     let targets = vec![common::test_target("test-profile", &server.uri())];
 
-    run_links(&targets, "CASE-383", OutputFormat::Text)
+    run_deep_links(&targets, "CASE-383", OutputFormat::Text)
         .await
         .expect("text output should succeed");
-    run_links(&targets, "CASE-383", OutputFormat::Toon)
+    run_deep_links(&targets, "CASE-383", OutputFormat::Toon)
         .await
         .expect("toon output should succeed");
 }

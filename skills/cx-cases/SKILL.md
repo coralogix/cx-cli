@@ -26,7 +26,7 @@ lifecycle (active → acknowledged → resolved → closed).
 |---|---|
 | `cx cases create --title <t> --priority <P1..P5> --description <text> [--case-label k=v ...] [--assignee <email>] [--status ACTIVE\|ACKNOWLEDGED]` | Create a case manually — see "Creating a case" |
 | `cx cases get <id>` | Get a single case by ID |
-| `cx cases links <id>` | Console deep links: the case page, and per alert indicator its alert definition and a logs / metric / RUM / SLO / tracing drilldown |
+| `cx cases deep-links <id>` | Console deep links: the case page, and per alert indicator its alert definition and a logs / metric / RUM / SLO / tracing drilldown |
 | `cx cases update <id> [--title] [--resolution-reason] [--description]` | Update mutable fields; `--description` replaces the whole description — see "Updating the description" |
 | `cx cases comment <id> --text <text>` | Add a comment to the case timeline |
 | `cx cases assign <id> --user <email>` | Assign a case (email, or raw user ID) |
@@ -311,7 +311,7 @@ There are no bulk endpoints. To act on many cases, pipe IDs through a loop, e.g.
 - **Manual cases are user-owned** — nothing closes them automatically, and their
   description is the only context; write it to stand on its own.
 - **Multi-profile fan-out** with `-p <profile>` (repeatable) for cross-environment triage.
-- **Link to a specific case** — use `deepLinks.detail` from `cx cases links <id>`,
+- **Link to a specific case** — use `deepLinks.detail` from `cx cases deep-links <id>`,
   or the `View in Coralogix:` line a `cx cases` command printed. Never build a
   console URL yourself.
 

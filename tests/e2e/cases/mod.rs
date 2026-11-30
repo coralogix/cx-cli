@@ -38,10 +38,10 @@ fn cases_links() {
         eprintln!("[e2e] skipping cases_links: set CX_TEST_CASE_ID to a known case");
         return;
     };
-    let v = harness::run_ok_json(&["cases", "links", &id, "-o", "json"]);
+    let v = harness::run_ok_json(&["cases", "deep-links", &id, "-o", "json"]);
     harness::assert_get_response(&v, &["deepLinks"]);
-    harness::run_ok_nonempty(&["cases", "links", &id]);
-    harness::run_ok_nonempty(&["cases", "links", &id, "-o", "toon"]);
+    harness::run_ok_nonempty(&["cases", "deep-links", &id]);
+    harness::run_ok_nonempty(&["cases", "deep-links", &id, "-o", "toon"]);
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn cases_commands_reject_unknown_case() {
         format!("API request failed (404): Not Found: Case {UNKNOWN_CASE} not found");
     let read_only: &[(&[&str], &str)] = &[
         (&["cases", "get", UNKNOWN_CASE], &case_not_found),
-        (&["cases", "links", UNKNOWN_CASE], &case_not_found),
+        (&["cases", "deep-links", UNKNOWN_CASE], &case_not_found),
         (&["cases", "events", "list", UNKNOWN_CASE], &case_not_found),
         (
             &[

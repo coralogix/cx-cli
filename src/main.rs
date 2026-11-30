@@ -1916,7 +1916,7 @@ Examples:
     /// Show a case's console deep links: the case page, and per alert indicator
     /// the alert definition and a drilldown into its logs, metric, RUM, SLO or
     /// tracing view.
-    Links {
+    DeepLinks {
         /// Case ID (UUID or readable ID, e.g. CASE-123).
         id: String,
     },
@@ -5970,8 +5970,8 @@ async fn main() -> Result<()> {
                 CasesCmd::Get { id } => {
                     commands::cases::run_get(&targets, &id, output).await?;
                 }
-                CasesCmd::Links { id } => {
-                    commands::cases::run_links(&targets, &id, output).await?;
+                CasesCmd::DeepLinks { id } => {
+                    commands::cases::run_deep_links(&targets, &id, output).await?;
                 }
                 CasesCmd::Update {
                     id,

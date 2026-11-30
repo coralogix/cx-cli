@@ -1292,7 +1292,7 @@ pub async fn run_event_get(
     Ok(())
 }
 
-pub async fn run_links(
+pub async fn run_deep_links(
     targets: &[Arc<ExecutionTarget>],
     case_id: &str,
     output: OutputFormat,

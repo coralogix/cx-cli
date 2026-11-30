@@ -27,12 +27,12 @@ Ask the user to choose, with `AskQuestion`, only when they said they want to pic
 Ask them for a folder name (and an optional parent folder id - omit for a top-level folder), then create it directly:
 
 ```bash
-cx dashboards folders create --name "<Folder Name>"
+cx dashboards folders create --name "<Folder Name>" --yes
 # or, as a sub-folder of an existing one:
-cx dashboards folders create --name "<Sub-folder>" --parent-id <parent-folder-id>
+cx dashboards folders create --name "<Sub-folder>" --parent-id <parent-folder-id> --yes
 ```
 
-The command prints the new folder id. Use that id as `--folder` in step 3.
+Without `--yes` the command asks for confirmation and fails in a non-interactive shell; the user naming the new folder is that confirmation. The command prints the new folder id. Use that id as `--folder` in step 3.
 
 If folder creation fails (most common cause: API key missing the `team-dashboards:Update` permission), fall back to the Coralogix UI - **Dashboards → Folders → + New folder** - then rerun `cx dashboards folders list -o json` and proceed with the chosen id.
 

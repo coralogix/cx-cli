@@ -1453,8 +1453,9 @@ Examples:
 
     /// Stop an answer that is still running. Runs without a confirmation prompt.
     #[command(after_help = "\
-The interaction ID is in the output of `cx olly ask -o json` and under
-`interactions` in `cx olly chats get <chat-id> -o json`. Stopping an answer that has already
+Find the chat with `cx olly chats list`, then the running interaction (status
+`in_progress`) under `interactions` in `cx olly chats get <chat-id> -o json`.
+Stopping an answer that has already
 finished fails with the API's message.
 
 Examples:

@@ -376,15 +376,15 @@ impl OllyApi {
 const USER_RULES_BASE: &str = "/api/v2/olly/user-rules";
 const TEAM_RULES_BASE: &str = "/api/v2/olly/team-rules";
 
-/// Whose rules a command acts on. Personal rules apply to the caller's own
-/// chats; team rules apply to everyone on the team.
+/// Whose rules or skills a command acts on. Personal ones apply to the
+/// caller's own chats; team ones apply to everyone on the team.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RuleScope {
+pub enum Scope {
     Personal,
     Team,
 }
 
-impl RuleScope {
+impl Scope {
     pub fn from_team_flag(team: bool) -> Self {
         if team {
             Self::Team
@@ -401,10 +401,17 @@ impl RuleScope {
         }
     }
 
-    fn base(self) -> &'static str {
+    fn rules_base(self) -> &'static str {
         match self {
             Self::Personal => USER_RULES_BASE,
             Self::Team => TEAM_RULES_BASE,
+        }
+    }
+
+    fn skills_base(self) -> &'static str {
+        match self {
+            Self::Personal => "/api/v2/olly/skills/personal",
+            Self::Team => "/api/v2/olly/skills/team",
         }
     }
 }
@@ -413,20 +420,25 @@ impl RuleScope {
 impl OllyApi {
     /// Team rules that are disabled are listed only for callers with
     /// `olly-team-rules:Manage`.
-    pub async fn list_rules(&self, scope: RuleScope) -> Result<Vec<Value>> {
-        self.client.get(&format!("{}/", scope.base()), &[]).await
+    pub async fn list_rules(&self, scope: Scope) -> Result<Vec<Value>> {
+        self.client
+            .get(&format!("{}/", scope.rules_base()), &[])
+            .await
     }
 
-    pub async fn get_rule(&self, scope: RuleScope, rule_id: &str) -> Result<Value> {
-        let path = format!("{}/{rule_id}", scope.base());
+    pub async fn get_rule(&self, scope: Scope, rule_id: &str) -> Result<Value> {
+        let path = format!("{}/{rule_id}", scope.rules_base());
         self.client.get(&path, &[]).await
     }
 
     /// The API checks the text for prompt injection and foul language and
     /// answers 422 with its reason when the check fails.
-    pub async fn create_rule(&self, scope: RuleScope, rule: &str) -> Result<Value> {
+    pub async fn create_rule(&self, scope: Scope, rule: &str) -> Result<Value> {
         self.client
-            .post(&format!("{}/", scope.base()), &json!({ "rule": rule }))
+            .post(
+                &format!("{}/", scope.rules_base()),
+                &json!({ "rule": rule }),
+            )
             .await
     }
 
@@ -434,19 +446,19 @@ impl OllyApi {
     /// with neither.
     pub async fn update_rule(
         &self,
-        scope: RuleScope,
+        scope: Scope,
         rule_id: &str,
         rule: Option<&str>,
         enabled: Option<bool>,
     ) -> Result<Value> {
-        let path = format!("{}/{rule_id}", scope.base());
+        let path = format!("{}/{rule_id}", scope.rules_base());
         self.client
             .put(&path, &rule_update_body(rule, enabled))
             .await
     }
 
-    pub async fn delete_rule(&self, scope: RuleScope, rule_id: &str) -> Result<()> {
-        let path = format!("{}/{rule_id}", scope.base());
+    pub async fn delete_rule(&self, scope: Scope, rule_id: &str) -> Result<()> {
+        let path = format!("{}/{rule_id}", scope.rules_base());
         let _: Value = self.client.delete(&path).await?;
         Ok(())
     }
@@ -465,16 +477,124 @@ fn rule_update_body(rule: Option<&str>, enabled: Option<bool>) -> Value {
     body
 }
 
+// ── Skills ─────────────────────────────────────────────────────────────────────
+
+/// The fields of a skill a write can set. `None` leaves a field out of the
+/// request body.
+#[derive(Debug, Default, Serialize)]
+pub struct SkillFields<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+/// Skills are returned as the API sends them: `{id, name, description,
+/// content, enabled, created_at, scope, manual}`. Team skills add
+/// `updated_at`, `updated_by_display_name` and `extension_id`.
+impl OllyApi {
+    /// There is no single-skill endpoint; the list carries every skill's
+    /// full content.
+    pub async fn list_skills(&self, scope: Scope) -> Result<Vec<Value>> {
+        self.client.get(scope.skills_base(), &[]).await
+    }
+
+    /// The API checks the content for prompt injection and foul language and
+    /// answers 422 with its reason when the check fails. 409 means the name
+    /// is taken or the quota of skills is reached.
+    pub async fn create_skill(&self, scope: Scope, fields: &SkillFields<'_>) -> Result<Value> {
+        self.client
+            .post(scope.skills_base(), &serde_json::to_value(fields)?)
+            .await
+    }
+
+    /// Change any of the fields. The API rejects a body with none.
+    pub async fn update_skill(
+        &self,
+        scope: Scope,
+        skill_id: &str,
+        fields: &SkillFields<'_>,
+    ) -> Result<Value> {
+        let path = format!("{}/{skill_id}", scope.skills_base());
+        self.client.put(&path, &serde_json::to_value(fields)?).await
+    }
+
+    pub async fn delete_skill(&self, scope: Scope, skill_id: &str) -> Result<()> {
+        let path = format!("{}/{skill_id}", scope.skills_base());
+        let _: Value = self.client.delete(&path).await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod skills_tests {
+    use super::*;
+
+    #[test]
+    fn skills_paths_follow_the_scope() {
+        assert_eq!(
+            Scope::Personal.skills_base(),
+            "/api/v2/olly/skills/personal"
+        );
+        assert_eq!(Scope::Team.skills_base(), "/api/v2/olly/skills/team");
+    }
+
+    #[test]
+    fn a_write_body_carries_only_the_given_fields() {
+        let enable = SkillFields {
+            enabled: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&enable).unwrap(),
+            json!({"enabled": true})
+        );
+        let create = SkillFields {
+            name: Some("Runbook"),
+            description: Some("d"),
+            content: Some("c"),
+            enabled: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&create).unwrap(),
+            json!({"name": "Runbook", "description": "d", "content": "c"})
+        );
+    }
+
+    #[test]
+    fn personal_and_team_skill_rows_deserialize() {
+        let rows: Vec<Value> = serde_json::from_str(
+            r#"[
+              {"id":"11111111-1111-4111-8111-111111111111","name":"Runbook",
+               "description":"d","content":"c","enabled":true,
+               "created_at":"2026-11-24T11:54:16.594717Z","scope":"personal","manual":false},
+              {"id":"22222222-2222-4222-8222-222222222222","name":"okta/reset",
+               "description":"d","content":"c","enabled":false,
+               "created_at":"2026-11-24T11:54:16.594717Z","scope":"team","manual":true,
+               "updated_at":"2026-11-25T08:00:00Z","updated_by_display_name":null,
+               "extension_id":"Okta"}
+            ]"#,
+        )
+        .unwrap();
+        assert_eq!(rows[0]["scope"], "personal");
+        assert_eq!(rows[1]["extension_id"], "Okta");
+    }
+}
+
 #[cfg(test)]
 mod rules_tests {
     use super::*;
 
     #[test]
     fn scope_follows_the_team_flag() {
-        assert_eq!(RuleScope::from_team_flag(false), RuleScope::Personal);
-        assert_eq!(RuleScope::from_team_flag(true), RuleScope::Team);
-        assert_eq!(RuleScope::Personal.base(), "/api/v2/olly/user-rules");
-        assert_eq!(RuleScope::Team.base(), "/api/v2/olly/team-rules");
+        assert_eq!(Scope::from_team_flag(false), Scope::Personal);
+        assert_eq!(Scope::from_team_flag(true), Scope::Team);
+        assert_eq!(Scope::Personal.rules_base(), "/api/v2/olly/user-rules");
+        assert_eq!(Scope::Team.rules_base(), "/api/v2/olly/team-rules");
     }
 
     #[test]

@@ -5,38 +5,16 @@ use anyhow::{bail, Result};
 use colored::Colorize;
 use serde_json::Value;
 
-use super::api::{OllyApi, RuleScope};
+use super::api::Scope;
+use super::{enabled, one_line_cut, single_api, str_field};
 use crate::config::OutputFormat;
 use crate::error::CxError;
 use crate::execution::ExecutionTarget;
 use crate::render;
 
-/// Longest rule text shown in the `list` table. JSON output is never cut.
-const TABLE_RULE_CHARS: usize = 80;
-
-/// Rules belong to one user or team, so `cx olly rules` takes one profile.
-fn single_api(targets: &[Arc<ExecutionTarget>]) -> Result<OllyApi> {
-    if targets.len() > 1 {
-        bail!("cx olly does not support multi-profile. Use a single profile with -p <profile>.");
-    }
-    Ok(OllyApi::from_client(targets[0].client.clone()))
-}
-
-/// Personal rules belong to a user, so the API refuses a team API key with
-/// "A user identity is required. Team API keys are not supported for this
-/// endpoint." Add the way out to that answer, and leave other 403s alone.
-fn explain(scope: RuleScope, err: CxError) -> CxError {
-    match (scope, err) {
-        (RuleScope::Personal, CxError::Permission(detail))
-            if detail.contains("user identity is required") || detail.contains("Team API keys") =>
-        {
-            CxError::Permission(format!(
-                "{detail}\nPersonal rules need a personal API key or a logged-in profile. \
-             A team API key cannot use them; pass --team to work with team rules."
-            ))
-        }
-        (_, err) => err,
-    }
+/// Personal rules need a user identity; see [`super::explain_personal_key`].
+fn explain(scope: Scope, err: CxError) -> CxError {
+    super::explain_personal_key(scope, "rules", err)
 }
 
 /// The text of `--rule`. `-` reads it from stdin.
@@ -53,24 +31,6 @@ pub fn read_rule_text(raw: &str) -> Result<String> {
         bail!("The rule text is empty. Pass it with --rule <text>, or --rule - to read stdin.");
     }
     Ok(text.to_string())
-}
-
-fn str_field<'a>(row: &'a Value, key: &str) -> &'a str {
-    row.get(key).and_then(Value::as_str).unwrap_or("-")
-}
-
-fn enabled(row: &Value) -> String {
-    render::bool_display(row.get("enabled").and_then(Value::as_bool))
-}
-
-/// One line, at most [`TABLE_RULE_CHARS`] characters.
-fn table_rule_text(rule: &str) -> String {
-    let line = rule.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.chars().count() <= TABLE_RULE_CHARS {
-        return line;
-    }
-    let cut: String = line.chars().take(TABLE_RULE_CHARS - 1).collect();
-    format!("{cut}…")
 }
 
 /// Print one rule: the whole object for JSON and TOON, labelled lines and the
@@ -100,7 +60,7 @@ fn render_written(rule: Value, output: OutputFormat) -> Result<()> {
 
 pub async fn run_rules_list(
     targets: &[Arc<ExecutionTarget>],
-    scope: RuleScope,
+    scope: Scope,
     output: OutputFormat,
 ) -> Result<()> {
     let api = single_api(targets)?;
@@ -128,7 +88,7 @@ pub async fn run_rules_list(
                         str_field(rule, "id").to_string(),
                         enabled(rule),
                         str_field(rule, "created_at").to_string(),
-                        table_rule_text(str_field(rule, "rule")),
+                        one_line_cut(str_field(rule, "rule")),
                     ]
                 })
                 .collect();
@@ -140,7 +100,7 @@ pub async fn run_rules_list(
 
 pub async fn run_rules_get(
     targets: &[Arc<ExecutionTarget>],
-    scope: RuleScope,
+    scope: Scope,
     rule_id: &str,
     output: OutputFormat,
 ) -> Result<()> {
@@ -154,7 +114,7 @@ pub async fn run_rules_get(
 
 pub async fn run_rules_create(
     targets: &[Arc<ExecutionTarget>],
-    scope: RuleScope,
+    scope: Scope,
     text: &str,
     output: OutputFormat,
 ) -> Result<()> {
@@ -173,7 +133,7 @@ pub async fn run_rules_create(
 /// `update` passes the new text; `enable` and `disable` pass `enabled`.
 pub async fn run_rules_update(
     targets: &[Arc<ExecutionTarget>],
-    scope: RuleScope,
+    scope: Scope,
     rule_id: &str,
     text: Option<&str>,
     enabled: Option<bool>,
@@ -198,7 +158,7 @@ pub async fn run_rules_update(
 
 pub async fn run_rules_delete(
     targets: &[Arc<ExecutionTarget>],
-    scope: RuleScope,
+    scope: Scope,
     rule_id: &str,
 ) -> Result<()> {
     single_api(targets)?
@@ -217,15 +177,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn table_text_is_one_line_and_cut_at_the_limit() {
-        assert_eq!(table_rule_text("Answer\nin  English"), "Answer in English");
-        let long = "é".repeat(200);
-        let cut = table_rule_text(&long);
-        assert_eq!(cut.chars().count(), TABLE_RULE_CHARS);
-        assert!(cut.ends_with('…'));
-    }
-
-    #[test]
     fn rule_text_is_trimmed_and_blank_is_rejected() {
         assert_eq!(read_rule_text("  be brief \n").unwrap(), "be brief");
         assert!(read_rule_text("   ").is_err());
@@ -235,11 +186,11 @@ mod tests {
     fn personal_permission_errors_name_the_key_type() {
         let team_key =
             "A user identity is required. Team API keys are not supported for this endpoint.";
-        let personal = explain(RuleScope::Personal, CxError::Permission(team_key.into()));
+        let personal = explain(Scope::Personal, CxError::Permission(team_key.into()));
         assert!(personal.to_string().contains("personal API key"));
-        let other = explain(RuleScope::Personal, CxError::Permission("Forbidden".into()));
+        let other = explain(Scope::Personal, CxError::Permission("Forbidden".into()));
         assert_eq!(other.to_string(), "Permission denied: Forbidden");
-        let team = explain(RuleScope::Team, CxError::Permission(team_key.into()));
+        let team = explain(Scope::Team, CxError::Permission(team_key.into()));
         assert_eq!(team.to_string(), format!("Permission denied: {team_key}"));
     }
 }

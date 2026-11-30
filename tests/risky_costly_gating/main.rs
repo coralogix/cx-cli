@@ -323,3 +323,27 @@ fn olly_disabled_blocks_olly_rules() {
         assert!(stderr.contains("disabled"), "{args:?} stderr: {stderr}");
     }
 }
+
+#[test]
+fn olly_disabled_blocks_olly_skills() {
+    let tmp = temp_home();
+    for args in [
+        &["olly", "skills", "list"][..],
+        &[
+            "olly",
+            "skills",
+            "delete",
+            "11111111-1111-4111-8111-111111111111",
+            "--yes",
+        ],
+    ] {
+        let output = cx_with_config(&tmp, "olly_enabled = false\n")
+            .args(args)
+            .args(["--api-key", "fake", "--region", "us1"])
+            .output()
+            .expect("failed to run cx");
+        assert!(!output.status.success(), "{args:?} should be blocked");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("disabled"), "{args:?} stderr: {stderr}");
+    }
+}

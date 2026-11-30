@@ -3,6 +3,7 @@ mod common;
 
 mod chats;
 mod rules;
+mod skills;
 
 use std::fs;
 use std::path::PathBuf;

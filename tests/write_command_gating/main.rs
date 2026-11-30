@@ -425,3 +425,27 @@ fn olly_rules_writes() {
         assert_gated(args, &args.join(" "));
     }
 }
+
+#[test]
+fn olly_skills_writes() {
+    const ID: &str = "11111111-1111-4111-8111-111111111111";
+    for args in [
+        &[
+            "olly",
+            "skills",
+            "create",
+            "--name",
+            "x",
+            "--description",
+            "d",
+            "--content-file",
+            "Cargo.toml",
+        ][..],
+        &["olly", "skills", "update", ID, "--name", "x"],
+        &["olly", "skills", "enable", ID],
+        &["olly", "skills", "disable", ID, "--team"],
+        &["olly", "skills", "delete", ID, "--team"],
+    ] {
+        assert_gated(args, &args.join(" "));
+    }
+}

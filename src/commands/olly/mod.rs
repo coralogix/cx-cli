@@ -10,6 +10,7 @@ pub mod api;
 mod artifact;
 mod chats;
 mod rules;
+mod skills;
 
 pub use chats::{
     run_chats_delete, run_chats_get, run_chats_list, run_chats_rename, run_chats_share,
@@ -21,13 +22,69 @@ pub use rules::{
     run_rules_update,
 };
 
-use api::{ArtifactListFilters, OllyApi};
+pub use skills::{
+    check_skill_fields, read_skill_content, run_skills_create, run_skills_delete, run_skills_list,
+    run_skills_update,
+};
+
+use api::{ArtifactListFilters, OllyApi, Scope};
 use artifact::{download_content, ArtifactContent};
 
 use crate::config::OutputFormat;
+use crate::error::CxError;
 use crate::execution::ExecutionTarget;
 use crate::render;
 use crate::spill::{self, maybe_spill, SpillOutcome};
+
+// ── Helpers shared by the subcommand modules ───────────────────────────────────
+
+/// Longest free text shown in a `list` table cell. JSON output is never cut.
+const TABLE_TEXT_CHARS: usize = 80;
+
+/// Chats, rules and skills belong to one user or team, so `cx olly` takes one
+/// profile.
+fn single_api(targets: &[Arc<ExecutionTarget>]) -> Result<OllyApi> {
+    if targets.len() > 1 {
+        bail!("cx olly does not support multi-profile. Use a single profile with -p <profile>.");
+    }
+    Ok(OllyApi::from_client(targets[0].client.clone()))
+}
+
+fn str_field<'a>(row: &'a Value, key: &str) -> &'a str {
+    row.get(key).and_then(Value::as_str).unwrap_or("-")
+}
+
+fn enabled(row: &Value) -> String {
+    render::bool_display(row.get("enabled").and_then(Value::as_bool))
+}
+
+/// One line, at most [`TABLE_TEXT_CHARS`] characters.
+fn one_line_cut(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= TABLE_TEXT_CHARS {
+        return line;
+    }
+    let cut: String = line.chars().take(TABLE_TEXT_CHARS - 1).collect();
+    format!("{cut}…")
+}
+
+/// Personal rules and skills belong to a user, so the API refuses a team API
+/// key with "A user identity is required. Team API keys are not supported for
+/// this endpoint." Add the way out to that answer, and leave other 403s alone.
+/// `noun` is the plural: `rules` or `skills`.
+fn explain_personal_key(scope: Scope, noun: &str, err: CxError) -> CxError {
+    match (scope, err) {
+        (Scope::Personal, CxError::Permission(detail))
+            if detail.contains("user identity is required") || detail.contains("Team API keys") =>
+        {
+            CxError::Permission(format!(
+                "{detail}\nPersonal {noun} need a personal API key or a logged-in profile. \
+                 A team API key cannot use them; pass --team to work with team {noun}."
+            ))
+        }
+        (_, err) => err,
+    }
+}
 
 // ── Subcommand runners ─────────────────────────────────────────────────────────
 

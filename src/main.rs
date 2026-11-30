@@ -973,7 +973,9 @@ Examples:
   cx olly artifacts list --chat-id <chat-id>
   cx olly artifacts get <artifact-id>
   cx olly rules list
-  cx olly rules create --rule \"Answer in English\" --team --yes")]
+  cx olly rules create --rule \"Answer in English\" --team --yes
+  cx olly skills list
+  cx olly skills create --name \"Checkout runbook\" --description \"Steps for checkout incidents\" --content-file SKILL.md --yes")]
     Olly {
         #[command(subcommand)]
         cmd: OllyCmd,
@@ -1362,6 +1364,33 @@ Examples:
         #[command(subcommand)]
         cmd: OllyRulesCmd,
     },
+
+    /// Manage Olly's own skills: instructions Olly loads in your chats, or in everyone's with --team.
+    #[command(after_help = "\
+These are the skills Olly uses, stored in Olly. They are not the cx agent
+skills for coding agents; for those see `cx skills install`.
+
+Without --team the commands act on your personal skills. Personal skills need
+a personal API key or a logged-in profile; a team API key gets a 403.
+With --team they act on team skills, which every chat on the team can use.
+Changing team skills needs the olly-team-skills:Manage permission.
+
+There is no `get`: `cx olly skills list -o json` returns every skill with its
+full content.
+
+Examples:
+  cx olly skills list
+  cx olly skills list --team -o json
+  cx olly skills create --name \"Checkout runbook\" --description \"Steps for checkout incidents\" --content-file SKILL.md --yes
+  cx olly skills disable <skill-id> --team --yes")]
+    Skills {
+        /// Act on team skills instead of your personal skills.
+        #[arg(long, global = true)]
+        team: bool,
+
+        #[command(subcommand)]
+        cmd: OllySkillsCmd,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1583,6 +1612,118 @@ fn parse_rule_id(raw: &str) -> Result<String, String> {
     match uuid::Uuid::parse_str(raw) {
         Ok(id) => Ok(id.hyphenated().to_string()),
         Err(_) => Err("not a rule ID. Rule IDs are UUIDs; see `cx olly rules list`".to_string()),
+    }
+}
+
+#[derive(Subcommand)]
+enum OllySkillsCmd {
+    /// List Olly skills.
+    #[command(after_help = "\
+The table cuts long descriptions and leaves out the content; -o json has
+every field, including the full content.
+
+Examples:
+  cx olly skills list
+  cx olly skills list --team
+  cx olly skills list -o json")]
+    List,
+
+    /// Create an Olly skill [requires --yes].
+    #[command(after_help = "\
+Limits: the name has 1-64 characters (letters, digits, hyphens and spaces; no
+hyphen at the start or end) and must not be the name of a built-in skill. The
+description has 1-1,200 characters and the content 1-40,960. A user, and a
+team, can have 30 skills.
+Olly checks the content and rejects prompt injection and foul language (422).
+
+Examples:
+  cx olly skills create --name \"Checkout runbook\" --description \"Steps for checkout incidents\" --content-file SKILL.md --yes
+  cx olly skills create --name deploy-checks --description \"What to verify after a deploy\" --content-file SKILL.md --team --yes
+  cat SKILL.md | cx olly skills create --name notes --description \"Team notes\" --content-file - --yes")]
+    Create {
+        /// Skill name: 1-64 letters, digits, hyphens and spaces.
+        #[arg(long)]
+        name: String,
+
+        /// What the skill is for, 1-1,200 characters. Olly reads it to decide when to load the skill.
+        #[arg(long, value_name = "TEXT")]
+        description: String,
+
+        /// File with the skill content, up to 40,960 characters. Pass `-` to read stdin.
+        #[arg(long, value_name = "PATH")]
+        content_file: String,
+    },
+
+    /// Change a skill's name, description or content [requires --yes].
+    #[command(
+        group(ArgGroup::new("field").required(true).multiple(true).args(["name", "description", "content_file"])),
+        after_help = "\
+Pass at least one of --name, --description and --content-file. The fields you
+leave out keep their value. A team skill managed by a Coralogix Extension can
+only be enabled, disabled or deleted.
+
+Examples:
+  cx olly skills update <skill-id> --description \"Steps for checkout and payment incidents\" --yes
+  cx olly skills update <skill-id> --content-file SKILL.md --team --yes
+  cat SKILL.md | cx olly skills update <skill-id> --content-file - --yes"
+    )]
+    Update {
+        /// Skill ID (from `cx olly skills list`).
+        #[arg(value_parser = parse_skill_id)]
+        skill_id: String,
+
+        /// New name: 1-64 letters, digits, hyphens and spaces.
+        #[arg(long)]
+        name: Option<String>,
+
+        /// New description, 1-1,200 characters.
+        #[arg(long, value_name = "TEXT")]
+        description: Option<String>,
+
+        /// File with the new content, up to 40,960 characters. Pass `-` to read stdin.
+        #[arg(long, value_name = "PATH")]
+        content_file: Option<String>,
+    },
+
+    /// Turn a skill on [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx olly skills enable <skill-id> --yes
+  cx olly skills enable <skill-id> --team --yes")]
+    Enable {
+        /// Skill ID.
+        #[arg(value_parser = parse_skill_id)]
+        skill_id: String,
+    },
+
+    /// Turn a skill off without deleting it [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx olly skills disable <skill-id> --yes
+  cx olly skills disable <skill-id> --team --yes")]
+    Disable {
+        /// Skill ID.
+        #[arg(value_parser = parse_skill_id)]
+        skill_id: String,
+    },
+
+    /// Delete a skill [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx olly skills delete <skill-id> --yes
+  cx olly skills delete <skill-id> --team --yes")]
+    Delete {
+        /// Skill ID.
+        #[arg(value_parser = parse_skill_id)]
+        skill_id: String,
+    },
+}
+
+/// Skill IDs are UUIDs; see [`parse_rule_id`].
+fn parse_skill_id(raw: &str) -> Result<String, String> {
+    match uuid::Uuid::parse_str(raw) {
+        Ok(id) => Ok(id.hyphenated().to_string()),
+        Err(_) => Err("not a skill ID. Skill IDs are UUIDs; see `cx olly skills list`".to_string()),
     }
 }
 
@@ -7795,8 +7936,8 @@ async fn main() -> Result<()> {
                     commands::olly::run_models(&targets, output).await?;
                 }
                 OllyCmd::Rules { team, cmd } => {
-                    use commands::olly::api::RuleScope;
-                    let scope = RuleScope::from_team_flag(team);
+                    use commands::olly::api::Scope;
+                    let scope = Scope::from_team_flag(team);
                     let kind = scope.label();
                     match cmd {
                         OllyRulesCmd::List => {
@@ -7872,6 +8013,110 @@ async fn main() -> Result<()> {
                                 agent_mode,
                             )?;
                             commands::olly::run_rules_delete(&targets, scope, &rule_id).await?;
+                        }
+                    }
+                }
+                OllyCmd::Skills { team, cmd } => {
+                    use commands::olly::api::{Scope, SkillFields};
+                    let scope = Scope::from_team_flag(team);
+                    let kind = scope.label();
+                    match cmd {
+                        OllySkillsCmd::List => {
+                            commands::olly::run_skills_list(&targets, scope, output).await?;
+                        }
+                        OllySkillsCmd::Create {
+                            name,
+                            description,
+                            content_file,
+                        } => {
+                            let content = commands::olly::read_skill_content(&content_file)?;
+                            commands::olly::check_skill_fields(
+                                Some(&name),
+                                Some(&description),
+                                Some(&content),
+                            )?;
+                            confirm_destructive(
+                                &format!("Create {kind} Olly skill '{name}'?"),
+                                yes,
+                                agent_mode,
+                            )?;
+                            let fields = SkillFields {
+                                name: Some(&name),
+                                description: Some(&description),
+                                content: Some(&content),
+                                enabled: None,
+                            };
+                            commands::olly::run_skills_create(&targets, scope, &fields, output)
+                                .await?;
+                        }
+                        OllySkillsCmd::Update {
+                            skill_id,
+                            name,
+                            description,
+                            content_file,
+                        } => {
+                            let content = content_file
+                                .as_deref()
+                                .map(commands::olly::read_skill_content)
+                                .transpose()?;
+                            commands::olly::check_skill_fields(
+                                name.as_deref(),
+                                description.as_deref(),
+                                content.as_deref(),
+                            )?;
+                            confirm_destructive(
+                                &format!("Update {kind} Olly skill '{skill_id}'?"),
+                                yes,
+                                agent_mode,
+                            )?;
+                            let fields = SkillFields {
+                                name: name.as_deref(),
+                                description: description.as_deref(),
+                                content: content.as_deref(),
+                                enabled: None,
+                            };
+                            commands::olly::run_skills_update(
+                                &targets, scope, &skill_id, &fields, output,
+                            )
+                            .await?;
+                        }
+                        OllySkillsCmd::Enable { skill_id } => {
+                            confirm_destructive(
+                                &format!("Enable {kind} Olly skill '{skill_id}'?"),
+                                yes,
+                                agent_mode,
+                            )?;
+                            let fields = SkillFields {
+                                enabled: Some(true),
+                                ..Default::default()
+                            };
+                            commands::olly::run_skills_update(
+                                &targets, scope, &skill_id, &fields, output,
+                            )
+                            .await?;
+                        }
+                        OllySkillsCmd::Disable { skill_id } => {
+                            confirm_destructive(
+                                &format!("Disable {kind} Olly skill '{skill_id}'?"),
+                                yes,
+                                agent_mode,
+                            )?;
+                            let fields = SkillFields {
+                                enabled: Some(false),
+                                ..Default::default()
+                            };
+                            commands::olly::run_skills_update(
+                                &targets, scope, &skill_id, &fields, output,
+                            )
+                            .await?;
+                        }
+                        OllySkillsCmd::Delete { skill_id } => {
+                            confirm_destructive(
+                                &format!("Delete {kind} Olly skill '{skill_id}'?"),
+                                yes,
+                                agent_mode,
+                            )?;
+                            commands::olly::run_skills_delete(&targets, scope, &skill_id).await?;
                         }
                     }
                 }

@@ -1,6 +1,6 @@
 ---
 name: cx-olly
-description: This skill should be used when the user asks to "chat with AI", "ask Olly", "ask the agent", "send message to AI", "continue a chat", "follow up on chat", "list chats", "find a chat ID", "show chat history", "rename a chat", "delete a chat", "share a chat", "stop Olly", "cancel a running answer", "which models does Olly support", "list Olly models", "get artifact", "download artifact", "list artifacts", "retrieve generated content", "AI-generated charts", "AI analysis", "conversational observability", "natural language query", "Olly rules", "list Olly rules", "add a rule for Olly", "team rules", "custom instructions for Olly", "Olly skills", "list Olly skills", "add a skill to Olly", "upload a SKILL.md to Olly", "team skills", "enable or disable an Olly skill", or wants to interact with the Coralogix Observability Agent (Olly) using the cx CLI.
+description: This skill should be used when the user asks to "chat with AI", "ask Olly", "ask the agent", "send message to AI", "continue a chat", "follow up on chat", "list chats", "find a chat ID", "show chat history", "rename a chat", "delete a chat", "share a chat", "stop Olly", "cancel a running answer", "which models does Olly support", "list Olly models", "get artifact", "download artifact", "list artifacts", "retrieve generated content", "AI-generated charts", "AI analysis", "conversational observability", "natural language query", "Olly rules", "list Olly rules", "add a rule for Olly", "team rules", "custom instructions for Olly", "Olly skills", "list Olly skills", "add a skill to Olly", "upload a SKILL.md to Olly", "Olly team skills", "enable or disable an Olly skill", or wants to interact with the Coralogix Observability Agent (Olly) using the cx CLI.
 metadata:
   version: "0.1.0"
 ---
@@ -206,6 +206,8 @@ A rule has `id`, `rule` (the text), `enabled` and `created_at`. The `list` table
 
 ### Create and change rules
 
+**Before any write, get the user's yes.** Show them the scope (personal or team) and the rule text (for `enable`, `disable` and `delete`, the rule's text and ID), then run the command with `--yes`. A team rule applies to every team member's Olly chats. The examples carry `--yes` because the command needs it to run in agent mode; it is not a reason to skip the confirmation.
+
 ```bash
 cx olly rules create --rule "Answer in English" --yes
 cx olly rules create --rule "Always link the runbook" --team --yes
@@ -217,7 +219,7 @@ cx olly rules delete <rule-id> --yes
 ```
 
 - `--rule -` reads the rule text from stdin.
-- `create`, `update`, `enable`, `disable` and `delete` ask for confirmation. In agent mode they fail without `--yes`: ask the user to confirm, then re-run with `--yes`. `--read-only` blocks all five.
+- `create`, `update`, `enable`, `disable` and `delete` fail in agent mode without `--yes`. `--read-only` blocks all five.
 - `create` and `update` print the rule with `-o json`, so the new rule's `id` can be read from the output.
 - **422** means Olly rejected the rule text (it looks like a prompt injection or contains foul language). The error shows Olly's reason.
 - **403 on personal rules** usually means the profile uses a team API key. Personal rules need a personal API key or a logged-in profile. Team rules work with any API key that has the permissions below.
@@ -226,22 +228,43 @@ cx olly rules delete <rule-id> --yes
 
 ## Olly Skills
 
-An Olly skill is a named set of instructions, with a description, that Olly loads in a chat when the description fits the question. These skills are stored in Olly and used by Olly. They are **not** the cx agent skills on disk (like this file); those are installed with `cx skills install`.
+An Olly skill is a named set of instructions with a description. Olly loads an enabled skill in a chat when its description fits the question. Two kinds never load that way:
+
+- A **disabled** skill (`enabled: false`) never loads.
+- A **manual** skill (`manual: true`) is left out of the list Olly chooses from. It loads only when a message names it with a mention: `/<name>`, `/personal/<name>` or `/team/<name>`. `cx olly skills list -o json` shows `manual`, but the CLI has no flag to set or change it.
+
+So when Olly does not use a skill, check `enabled` and `manual` before rewriting its description.
+
+These skills are stored in Olly and used by Olly. They are **not** the cx agent skills on disk (like this file); those are installed with `cx skills install`.
 
 Personal skills are available in your own chats. Team skills are available to everyone on the team. Without `--team` the commands act on personal skills; with `--team` they act on team skills.
 
 ### List and read skills
 
 ```bash
+# Find a skill: the table has the ID, name and enabled state, and no content
 cx olly skills list
 cx olly skills list --team
-cx olly skills list -o json
-cx olly skills list -o json | jq '.[] | select(.name == "Checkout runbook")'
+
+# Read fields without the content
+cx olly skills list --team -o json | jq '.[] | {id, name, enabled, manual, extension_id}'
+
+# Read the content of one skill
+cx olly skills list -o json | jq -r '.[] | select(.name == "Checkout runbook") | .content'
 ```
 
 There is no `skills get`. `list -o json` returns every skill with `id`, `name`, `description`, `content`, `enabled`, `created_at`, `scope` and `manual`. Team skills also have `updated_at`, `updated_by_display_name` and `extension_id`. The text table leaves the content out and cuts long descriptions.
 
+`list -o json` and `list -o toon` are not size-limited: they carry the full content of every skill (up to 40,960 characters each) in one response. Do not run them bare. To find a skill, use the text table. To read content, pipe `-o json` to `jq` with a `select` or a field list, as above.
+
 ### Create and change skills
+
+**Before any write, get the user's yes.** Show them what will be written, then run the command with `--yes`:
+
+- `create` and `update`: the scope (personal or team), the name, the description and the content.
+- `enable`, `disable` and `delete`: the scope, and the skill's name and ID.
+
+A team skill is an instruction set that every team member's Olly chats can load, so do not skip this step. The examples carry `--yes` because the command needs it to run in agent mode; it is not a reason to skip the confirmation.
 
 ```bash
 cx olly skills create --name "Checkout runbook" --description "Steps for checkout incidents" --content-file SKILL.md --yes
@@ -255,26 +278,39 @@ cx olly skills delete <skill-id> --yes
 ```
 
 - `--content-file <path>` uploads the file's content unchanged. `--content-file -` reads it from stdin.
+- **Uploading an agent `SKILL.md`:** the content is the body only. Olly writes its own frontmatter from `--name` and `--description` when it loads the skill, so a frontmatter block in the content becomes part of the instructions. Take `--name` and `--description` from the file's frontmatter, and upload the file without the frontmatter block:
+
+  ```bash
+  awk 'NR==1 && /^---$/ {fm=1; next} fm && /^---$/ {fm=0; next} !fm' SKILL.md \
+    | cx olly skills create --name "<name>" --description "<description>" --content-file - --yes
+  ```
+
+  If the frontmatter `name` does not pass the name rule below (for example it has an underscore or a slash), do not change it silently: propose a valid name to the user (underscores to hyphens) and use the one they approve. If the frontmatter `description` is over 1,200 characters, ask the user for a shorter one.
 - `update` needs at least one of `--name`, `--description` and `--content-file`. Fields that are left out keep their value.
-- `create`, `update`, `enable`, `disable` and `delete` ask for confirmation. In agent mode they fail without `--yes`: ask the user to confirm, then re-run with `--yes`. `--read-only` blocks all five.
+- `create`, `update`, `enable`, `disable` and `delete` fail in agent mode without `--yes`. `--read-only` blocks all five.
 - With `-o json` every write except `delete` prints the skill, so the new skill's `id` can be read from the output.
 
-**Limits**, checked by the CLI before the request:
+**Field limits**, checked by the CLI before the request:
 
 | Field | Limit |
 |---|---|
 | `--name` | 1-64 characters: letters (a-z, A-Z), digits, hyphens and spaces. No hyphen at the start or end |
 | `--description` | 1-1,200 characters |
 | content | 1-40,960 characters, not blank |
-| Number of skills | 30 per user (personal), 30 per team (team) |
+
+**Number of skills:** Olly, not the CLI, enforces this on `create`: 30 personal skills per user and 30 team skills per team. Team skills managed by a Coralogix Extension (`extension_id` is set) do not count, so `list --team` can show more than 30 rows, and a team with 30 rows may still have room.
 
 **Errors:**
 
-- **409** means the name is already taken or the limit of 30 skills is reached. Names are compared without case, and a space counts as a hyphen, so `My Runbook` and `my-runbook` are the same name. Run `cx olly skills list` to see which it is.
+- **409:** read the error text first. If it says the limit of skills is reached, the user has to delete a skill before creating one. If it says the name already exists, pick another name: names are compared without case, and a space counts as a hyphen, so `My Runbook` and `my-runbook` are the same name. Only when the text names both causes, list the **same scope as the failed command** (`cx olly skills list`, or `cx olly skills list --team` after a `--team` write) and look for the name.
+- **404** on `update`, `enable`, `disable` or `delete` means the ID is not in that scope. It does not mean the skill is gone: a team skill's ID without `--team`, or a personal skill's ID with `--team`, is "not found". Check both `cx olly skills list` and `cx olly skills list --team` before concluding anything.
 - **422** means Olly rejected the skill: the name is the name of a built-in skill, or the content looks like a prompt injection or contains foul language. The error shows Olly's reason.
 - **403 on personal skills** usually means the profile uses a team API key. Personal skills need a personal API key or a logged-in profile. Team skills work with any API key that has the permissions below.
 - **Team skill permissions:** reading needs `olly-team-skills:View` or `olly-team-skills:Manage`; writing needs `olly-team-skills:Manage`.
-- **Extension skills:** a team skill with an `extension_id` is managed by a Coralogix Extension. It can be enabled, disabled or deleted, but `update` returns 403. To change it, create a new skill with a copy of its content.
+- **Extension skills:** a team skill with an `extension_id` is managed by a Coralogix Extension. `update` returns 403.
+  - To turn it off for good, use `disable`. The extension keeps the enabled state the team set.
+  - `delete` works, but a redeploy of the extension may create the skill again. Tell the user that when they ask to delete one, and offer `disable` instead.
+  - To change it, create a new skill with a copy of its content under a new name. The original stays enabled next to the copy, so offer to `disable` the original; otherwise Olly has two near-identical skills to choose from.
 
 ## Workflow Examples
 

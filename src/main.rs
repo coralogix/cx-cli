@@ -617,11 +617,15 @@ Examples:
     #[command(after_help = "\
 Examples:
   cx cases get <case-id>
+  cx cases create --title \"Payments latency\" --priority P2 --description \"p99 up 3x since 10:00 UTC\"
   cx cases assign <case-id> --user alice@example.com
   cx cases acknowledge <case-id>
   cx cases resolve <case-id> --reason \"Mitigated by rollback\"
   cx cases close <case-id>
   cx cases comment <case-id> --text \"Investigating the root cause\"
+  cx cases mute <case-id>
+  cx cases set-parent <child-case-id> --parent <parent-case-id> --mute-child
+  cx cases linked <case-id>
   cx cases events list <case-id>
   cx cases notifications <case-id>")]
     Cases {
@@ -963,7 +967,13 @@ Examples:
   cx olly ask \"What alerts fired today?\"
   cx olly ask \"Show me error logs\" --chat-id <id>
   cx olly ask \"Analyze this metric\" --model claude-sonnet-4-5
-  cx olly artifacts get <artifact-id>")]
+  cx olly chats list
+  cx olly chats get <chat-id>
+  cx olly models
+  cx olly artifacts list --chat-id <chat-id>
+  cx olly artifacts get <artifact-id>
+  cx olly rules list
+  cx olly rules create --rule \"Answer in English\" --team --yes")]
     Olly {
         #[command(subcommand)]
         cmd: OllyCmd,
@@ -979,10 +989,7 @@ impl Commands {
     }
 
     fn is_olly(&self) -> bool {
-        match self {
-            Self::Olly { cmd } => matches!(cmd, OllyCmd::Ask { .. }),
-            _ => false,
-        }
+        matches!(self, Self::Olly { .. })
     }
 }
 
@@ -1051,7 +1058,7 @@ Examples:
         #[arg(long)]
         set_default: bool,
         /// When creating the first profile, disable the Olly AI assistant
-        /// (`cx olly ask`). Olly is enabled by default; this opts out. Only
+        /// (`cx olly`). Olly is enabled by default; this opts out. Only
         /// affects first-profile setup, where the global Olly setting is
         /// written. No prompt either way.
         #[arg(long)]
@@ -1299,7 +1306,7 @@ Examples:
         #[arg(long)]
         chat_id: Option<String>,
 
-        /// Model choice (e.g., gpt-5.2, claude-sonnet-4-5, gpt-5.4, claude-haiku-4-5).
+        /// Model choice. Run `cx olly models` to list the models available in your region.
         #[arg(long, default_value = "gpt-5.2")]
         model: String,
 
@@ -1320,16 +1327,242 @@ Examples:
         #[command(subcommand)]
         cmd: OllyArtifactsCmd,
     },
+
+    /// List and read chats.
+    Chats {
+        #[command(subcommand)]
+        cmd: OllyChatsCmd,
+    },
+
+    /// List the models available in this region (the values `ask --model` accepts).
+    #[command(after_help = "\
+Examples:
+  cx olly models
+  cx olly models -o json
+  cx olly ask \"What alerts fired today?\" --model <model-id>")]
+    Models,
+
+    /// Manage rules: instructions Olly follows in your chats, or in everyone's with --team.
+    #[command(after_help = "\
+Without --team the commands act on your personal rules. Personal rules need a
+personal API key or a logged-in profile; a team API key gets a 403.
+With --team they act on team rules, which apply to everyone on the team.
+Changing team rules needs the olly-team-rules:Manage permission.
+
+Examples:
+  cx olly rules list
+  cx olly rules list --team -o json
+  cx olly rules create --rule \"Answer in English\" --yes
+  cx olly rules disable <rule-id> --team --yes")]
+    Rules {
+        /// Act on team rules instead of your personal rules.
+        #[arg(long, global = true)]
+        team: bool,
+
+        #[command(subcommand)]
+        cmd: OllyRulesCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum OllyChatsCmd {
+    /// List chats, most recently active first.
+    #[command(after_help = "\
+Examples:
+  cx olly chats list
+  cx olly chats list --type ai_connector --limit 10
+  cx olly chats list --limit 50 --offset 50
+  cx olly chats list --metadata '{\"scheduled_task_id\":\"<id>\"}' -o json")]
+    List {
+        /// Only chats of this type. Chats created by `cx olly ask` are `ai_connector`.
+        #[arg(long = "type", value_parser = [
+            "web", "api", "slack", "teams", "query_assistant", "ai_connector", "cases", "scheduled",
+        ])]
+        chat_type: Option<String>,
+
+        /// Only chats whose metadata contains this JSON object.
+        #[arg(long, value_name = "JSON", value_parser = parse_json_object)]
+        metadata: Option<String>,
+
+        /// Maximum number of chats to return.
+        #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=10000))]
+        limit: u32,
+
+        /// Number of chats to skip, for paging.
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+    },
+
+    /// Show a chat with its messages.
+    #[command(after_help = "\
+Examples:
+  cx olly chats get <chat-id>
+  cx olly chats get <chat-id> -o json")]
+    Get {
+        /// Chat ID (from `cx olly chats list` or the output of `cx olly ask`).
+        #[arg(value_parser = parse_chat_id)]
+        chat_id: String,
+    },
+}
+
+/// Chat IDs go into the URL path, so reject anything but a UUID before the
+/// request: an empty ID would hit the chat list, `models` the model list.
+fn parse_chat_id(raw: &str) -> Result<String, String> {
+    match uuid::Uuid::parse_str(raw) {
+        Ok(id) => Ok(id.hyphenated().to_string()),
+        Err(_) => Err("not a chat ID. Chat IDs are UUIDs; see `cx olly chats list`".to_string()),
+    }
+}
+
+/// Accept a flag value only when it is a JSON object, so a typo fails before
+/// any request is sent.
+fn parse_json_object(raw: &str) -> Result<String, String> {
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(serde_json::Value::Object(_)) => Ok(raw.to_string()),
+        Ok(_) => Err("must be a JSON object, for example '{\"key\":\"value\"}'".to_string()),
+        Err(e) => Err(format!("invalid JSON: {e}")),
+    }
+}
+
+#[derive(Subcommand)]
+enum OllyRulesCmd {
+    /// List rules.
+    #[command(after_help = "\
+Disabled team rules are listed only for callers with olly-team-rules:Manage.
+The table cuts long rule text; -o json has the full text.
+
+Examples:
+  cx olly rules list
+  cx olly rules list --team
+  cx olly rules list -o json")]
+    List,
+
+    /// Show one rule with its full text.
+    #[command(after_help = "\
+Examples:
+  cx olly rules get <rule-id>
+  cx olly rules get <rule-id> --team -o json")]
+    Get {
+        /// Rule ID (from `cx olly rules list`).
+        #[arg(value_parser = parse_rule_id)]
+        rule_id: String,
+    },
+
+    /// Create a rule [requires --yes].
+    #[command(after_help = "\
+Olly checks the text and rejects prompt injection and foul language (422).
+
+Examples:
+  cx olly rules create --rule \"Answer in English\" --yes
+  cx olly rules create --rule \"Always link the runbook\" --team --yes
+  cat rule.txt | cx olly rules create --rule - --yes")]
+    Create {
+        /// The rule text. Pass `-` to read it from stdin.
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+        rule: String,
+    },
+
+    /// Replace a rule's text [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx olly rules update <rule-id> --rule \"Answer in English, briefly\" --yes
+  cat rule.txt | cx olly rules update <rule-id> --rule - --team --yes")]
+    Update {
+        /// Rule ID.
+        #[arg(value_parser = parse_rule_id)]
+        rule_id: String,
+
+        /// The new rule text. Pass `-` to read it from stdin.
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+        rule: String,
+    },
+
+    /// Turn a rule on [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx olly rules enable <rule-id> --yes
+  cx olly rules enable <rule-id> --team --yes")]
+    Enable {
+        /// Rule ID.
+        #[arg(value_parser = parse_rule_id)]
+        rule_id: String,
+    },
+
+    /// Turn a rule off without deleting it [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx olly rules disable <rule-id> --yes
+  cx olly rules disable <rule-id> --team --yes")]
+    Disable {
+        /// Rule ID.
+        #[arg(value_parser = parse_rule_id)]
+        rule_id: String,
+    },
+
+    /// Delete a rule [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx olly rules delete <rule-id> --yes
+  cx olly rules delete <rule-id> --team --yes")]
+    Delete {
+        /// Rule ID.
+        #[arg(value_parser = parse_rule_id)]
+        rule_id: String,
+    },
+}
+
+/// Rule IDs are UUIDs. Checking here keeps a typo, or an empty value, from
+/// reaching another endpoint as part of the URL path. The parser also accepts
+/// the braced, `urn:uuid:` and unhyphenated forms, so the ID is rewritten to
+/// the hyphenated form the API uses.
+fn parse_rule_id(raw: &str) -> Result<String, String> {
+    match uuid::Uuid::parse_str(raw) {
+        Ok(id) => Ok(id.hyphenated().to_string()),
+        Err(_) => Err("not a rule ID. Rule IDs are UUIDs; see `cx olly rules list`".to_string()),
+    }
 }
 
 #[derive(Subcommand)]
 enum OllyArtifactsCmd {
-    /// List all artifacts.
+    /// List artifacts, newest first.
     #[command(after_help = "\
 Examples:
   cx olly artifacts list
-  cx olly artifacts list -o json")]
-    List,
+  cx olly artifacts list -o json
+  cx olly artifacts list --chat-id <chat-id>
+  cx olly artifacts list --type coralogix_metrics --start now-1d
+  cx olly artifacts list --start 2026-01-01T00:00:00Z --end 2026-01-02T00:00:00Z
+  cx olly artifacts list --limit 5 --offset 5
+  cx olly artifacts list --chat-id <chat-id> --type sandbox_generated_file --limit 20 -o json")]
+    List {
+        /// Only artifacts from this chat.
+        #[arg(long)]
+        chat_id: Option<String>,
+
+        /// Only artifacts of this type.
+        #[arg(
+            long = "type",
+            value_name = "ARTIFACT_TYPE",
+            value_parser = clap::builder::PossibleValuesParser::new(commands::olly::api::ARTIFACT_TYPES)
+        )]
+        artifact_type: Option<String>,
+
+        /// Only artifacts created at or after this time (ISO 8601 or relative, e.g. now-1h).
+        #[arg(long)]
+        start: Option<String>,
+
+        /// Only artifacts created at or before this time (ISO 8601 or relative).
+        #[arg(long)]
+        end: Option<String>,
+
+        /// Maximum number of artifacts to return. The server returns 100 when unset.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        limit: Option<u32>,
+
+        /// Number of artifacts to skip, for paging.
+        #[arg(long)]
+        offset: Option<u32>,
+    },
 
     /// Get an artifact's download URL.
     #[command(after_help = "\
@@ -1637,6 +1870,44 @@ Request bodies:
 
 #[derive(Subcommand)]
 enum CasesCmd {
+    /// Create a case manually.
+    #[command(after_help = "\
+A manually created case is not linked to any alert or other indicator. The Cases
+service never updates, resolves, or reopens it on its own: you own its whole
+lifecycle (acknowledge, assign, resolve, close). The description is the only
+context the case carries, so put the evidence there - what is wrong, impact,
+time window, links to queries or dashboards.
+
+Labels feed filtering, category derivation, and notification routing
+(routing.* labels).
+
+Examples:
+  cx cases create --title \"Payments latency\" --priority P2 \\
+    --description \"p99 latency on payments-api up 3x since 10:00 UTC.\"
+  cx cases create --title \"Suspicious logins\" --priority P1 \\
+    --description \"...\" --case-label routing.team=security --assignee alice@example.com")]
+    Create {
+        /// Case title.
+        #[arg(long)]
+        title: String,
+        /// Case description - the only context a manual case carries.
+        #[arg(long)]
+        description: String,
+        /// Priority (P1, P2, P3, P4, P5).
+        #[arg(long)]
+        priority: String,
+        /// Case label as key=value (repeatable). Not `--label`, which selects
+        /// profiles for fan-out.
+        #[arg(long = "case-label", value_name = "KEY=VALUE")]
+        labels: Vec<String>,
+        /// Assignee - an email address (resolved via the team-members
+        /// directory) or a raw user ID.
+        #[arg(long)]
+        assignee: Option<String>,
+        /// Initial status: ACTIVE (default) or ACKNOWLEDGED.
+        #[arg(long)]
+        status: Option<String>,
+    },
     /// Get a single case by ID.
     Get {
         /// Case ID (UUID or readable ID, e.g. CASE-123).
@@ -1650,6 +1921,14 @@ enum CasesCmd {
         id: String,
     },
     /// Update mutable fields on a case.
+    #[command(after_help = "\
+--description replaces the whole description; nothing is appended. Pass the
+complete new text (at most 10,000 characters). Short follow-ups belong in
+`cx cases comment`.
+
+Examples:
+  cx cases update CASE-123 --title \"Payments latency (EU only)\"
+  cx cases update CASE-123 --description \"p99 up 3x since 10:00 UTC. Root cause: deploy v4.12, rolled back 11:05 UTC.\"")]
     Update {
         /// Case ID (UUID or readable ID, e.g. CASE-123).
         id: String,
@@ -1659,6 +1938,9 @@ enum CasesCmd {
         /// Resolution reason.
         #[arg(long)]
         resolution_reason: Option<String>,
+        /// New case description. Replaces the whole description.
+        #[arg(long)]
+        description: Option<String>,
     },
     /// Add a comment to a case.
     Comment {
@@ -1723,10 +2005,61 @@ enum CasesCmd {
         /// Case ID (UUID or readable ID, e.g. CASE-123).
         id: String,
     },
+    /// Mute a case so it stops sending notifications. Its status does not change.
+    Mute {
+        /// Case ID (UUID or readable ID, e.g. CASE-123).
+        id: String,
+    },
+    /// Restore notifications for a muted case.
+    Unmute {
+        /// Case ID (UUID or readable ID, e.g. CASE-123).
+        id: String,
+    },
+    /// Make a case the child of another case.
+    #[command(
+        group(clap::ArgGroup::new("mute").required(true).args(["mute_child", "no_mute_child"])),
+        after_help = "\
+Examples:
+  cx cases set-parent CASE-390 --parent CASE-383 --mute-child
+  cx cases set-parent CASE-390 --parent CASE-383 --no-mute-child
+
+The case given first becomes the CHILD; --parent is the parent. Links are one
+level deep: a case has at most one parent and cannot be both a parent and a child."
+    )]
+    SetParent {
+        /// Case that becomes the child (UUID or readable ID, e.g. CASE-390).
+        id: String,
+        /// Case that becomes the parent (UUID or readable ID, e.g. CASE-383).
+        #[arg(long)]
+        parent: String,
+        /// Mute the child, so the parent is the single notifying case.
+        #[arg(long)]
+        mute_child: bool,
+        /// Leave the child notifying alongside the parent.
+        #[arg(long)]
+        no_mute_child: bool,
+    },
+    /// Remove the parent-child link between two cases.
+    #[command(after_help = "\
+Examples:
+  cx cases unlink CASE-390 --linked CASE-383")]
+    Unlink {
+        /// Case ID (UUID or readable ID, e.g. CASE-390).
+        id: String,
+        /// The case it is linked to (UUID or readable ID).
+        #[arg(long)]
+        linked: String,
+    },
+    /// Show a case's parent or children.
+    Linked {
+        /// Case ID (UUID or readable ID, e.g. CASE-123).
+        id: String,
+    },
     /// Inspect the event timeline of a case.
     #[command(after_help = "\
 Examples:
   cx cases events list <case-id>
+  cx cases events list <parent-case-id> --include-children-events
   cx cases events get <event-id>")]
     Events {
         #[command(subcommand)]
@@ -1750,6 +2083,9 @@ enum CasesEventsCmd {
     List {
         /// Case ID (UUID or readable ID, e.g. CASE-123).
         case_id: String,
+        /// Also include events from the case's child cases (each event carries its caseId).
+        #[arg(long)]
+        include_children_events: bool,
     },
     /// Get a single case event by its event ID.
     Get {
@@ -4994,7 +5330,7 @@ async fn main() -> Result<()> {
         }
     }
 
-    // Olly gating (olly ask).
+    // Olly gating (every `cx olly` subcommand).
     if cli.command.is_olly() && !global_cfg_early.olly_enabled {
         bail!(
             "The Olly AI assistant is currently disabled in your global configuration.\n\
@@ -5613,6 +5949,24 @@ async fn main() -> Result<()> {
             },
 
             Commands::Cases { cmd } => match cmd {
+                CasesCmd::Create {
+                    title,
+                    description,
+                    priority,
+                    labels,
+                    assignee,
+                    status,
+                } => {
+                    let args = commands::cases::CreateCaseArgs {
+                        title: &title,
+                        description: &description,
+                        priority: &priority,
+                        labels: &labels,
+                        assignee: assignee.as_deref(),
+                        status: status.as_deref(),
+                    };
+                    commands::cases::run_create(&targets, &args, output).await?;
+                }
                 CasesCmd::Get { id } => {
                     commands::cases::run_get(&targets, &id, output).await?;
                 }
@@ -5623,12 +5977,14 @@ async fn main() -> Result<()> {
                     id,
                     title,
                     resolution_reason,
+                    description,
                 } => {
                     commands::cases::run_update(
                         &targets,
                         &id,
                         title.as_deref(),
                         resolution_reason.as_deref(),
+                        description.as_deref(),
                         output,
                     )
                     .await?;
@@ -5695,9 +6051,39 @@ async fn main() -> Result<()> {
                 CasesCmd::ClearPriority { id } => {
                     commands::cases::run_clear_priority(&targets, &id, output).await?;
                 }
+                CasesCmd::Mute { id } => {
+                    commands::cases::run_mute(&targets, &id, output).await?;
+                }
+                CasesCmd::Unmute { id } => {
+                    commands::cases::run_unmute(&targets, &id, output).await?;
+                }
+                CasesCmd::SetParent {
+                    id,
+                    parent,
+                    mute_child,
+                    no_mute_child: _,
+                } => {
+                    commands::cases::run_set_parent(&targets, &id, &parent, mute_child, output)
+                        .await?;
+                }
+                CasesCmd::Unlink { id, linked } => {
+                    commands::cases::run_unlink(&targets, &id, &linked, output).await?;
+                }
+                CasesCmd::Linked { id } => {
+                    commands::cases::run_linked(&targets, &id, output).await?;
+                }
                 CasesCmd::Events { cmd } => match cmd {
-                    CasesEventsCmd::List { case_id } => {
-                        commands::cases::run_events_list(&targets, &case_id, output).await?;
+                    CasesEventsCmd::List {
+                        case_id,
+                        include_children_events,
+                    } => {
+                        commands::cases::run_events_list(
+                            &targets,
+                            &case_id,
+                            include_children_events,
+                            output,
+                        )
+                        .await?;
                     }
                     CasesEventsCmd::Get { event_id } => {
                         commands::cases::run_event_get(&targets, &event_id, output).await?;
@@ -7250,8 +7636,23 @@ async fn main() -> Result<()> {
                     .await?;
                 }
                 OllyCmd::Artifacts { cmd } => match cmd {
-                    OllyArtifactsCmd::List => {
-                        commands::olly::run_artifacts_list(&targets, output).await?;
+                    OllyArtifactsCmd::List {
+                        chat_id,
+                        artifact_type,
+                        start,
+                        end,
+                        limit,
+                        offset,
+                    } => {
+                        let filters = commands::olly::api::ArtifactListFilters {
+                            chat_id,
+                            artifact_type,
+                            start,
+                            end,
+                            limit,
+                            offset,
+                        };
+                        commands::olly::run_artifacts_list(&targets, filters, output).await?;
                     }
                     OllyArtifactsCmd::Get { artifact_id } => {
                         commands::olly::run_artifacts_get(
@@ -7264,6 +7665,118 @@ async fn main() -> Result<()> {
                         .await?;
                     }
                 },
+                OllyCmd::Chats { cmd } => match cmd {
+                    OllyChatsCmd::List {
+                        chat_type,
+                        metadata,
+                        limit,
+                        offset,
+                    } => {
+                        commands::olly::run_chats_list(
+                            &targets,
+                            chat_type.as_deref(),
+                            metadata.as_deref(),
+                            limit,
+                            offset,
+                            output,
+                        )
+                        .await?;
+                    }
+                    OllyChatsCmd::Get { chat_id } => {
+                        commands::olly::run_chats_get(
+                            &targets,
+                            &chat_id,
+                            output,
+                            max_direct,
+                            &temp_dir,
+                        )
+                        .await?;
+                    }
+                },
+                OllyCmd::Models => {
+                    commands::olly::run_models(&targets, output).await?;
+                }
+                OllyCmd::Rules { team, cmd } => {
+                    use commands::olly::api::RuleScope;
+                    let scope = RuleScope::from_team_flag(team);
+                    let kind = scope.label();
+                    match cmd {
+                        OllyRulesCmd::List => {
+                            commands::olly::run_rules_list(&targets, scope, output).await?;
+                        }
+                        OllyRulesCmd::Get { rule_id } => {
+                            commands::olly::run_rules_get(&targets, scope, &rule_id, output)
+                                .await?;
+                        }
+                        OllyRulesCmd::Create { rule } => {
+                            let text = commands::olly::read_rule_text(&rule)?;
+                            confirm_destructive(
+                                &format!("Create a {kind} rule?"),
+                                yes,
+                                agent_mode,
+                            )?;
+                            commands::olly::run_rules_create(&targets, scope, &text, output)
+                                .await?;
+                        }
+                        OllyRulesCmd::Update { rule_id, rule } => {
+                            let text = commands::olly::read_rule_text(&rule)?;
+                            confirm_destructive(
+                                &format!("Replace the text of {kind} rule '{rule_id}'?"),
+                                yes,
+                                agent_mode,
+                            )?;
+                            commands::olly::run_rules_update(
+                                &targets,
+                                scope,
+                                &rule_id,
+                                Some(&text),
+                                None,
+                                output,
+                            )
+                            .await?;
+                        }
+                        OllyRulesCmd::Enable { rule_id } => {
+                            confirm_destructive(
+                                &format!("Enable {kind} rule '{rule_id}'?"),
+                                yes,
+                                agent_mode,
+                            )?;
+                            commands::olly::run_rules_update(
+                                &targets,
+                                scope,
+                                &rule_id,
+                                None,
+                                Some(true),
+                                output,
+                            )
+                            .await?;
+                        }
+                        OllyRulesCmd::Disable { rule_id } => {
+                            confirm_destructive(
+                                &format!("Disable {kind} rule '{rule_id}'?"),
+                                yes,
+                                agent_mode,
+                            )?;
+                            commands::olly::run_rules_update(
+                                &targets,
+                                scope,
+                                &rule_id,
+                                None,
+                                Some(false),
+                                output,
+                            )
+                            .await?;
+                        }
+                        OllyRulesCmd::Delete { rule_id } => {
+                            confirm_destructive(
+                                &format!("Delete {kind} rule '{rule_id}'?"),
+                                yes,
+                                agent_mode,
+                            )?;
+                            commands::olly::run_rules_delete(&targets, scope, &rule_id).await?;
+                        }
+                    }
+                }
             },
         } // end match cli.command
         Ok::<(), anyhow::Error>(())
@@ -7362,5 +7875,43 @@ mod tests {
         ] {
             assert!(datasets_command(args).is_ok(), "{args:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod cli_definition_tests {
+    use clap::{CommandFactory, Parser};
+
+    use super::{CasesCmd, Cli, Commands};
+
+    #[test]
+    fn cli_definition_is_valid() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn cases_create_case_label_does_not_select_profiles() {
+        let cli = Cli::try_parse_from([
+            "cx",
+            "cases",
+            "create",
+            "--title",
+            "t",
+            "--priority",
+            "P5",
+            "--description",
+            "d",
+            "--case-label",
+            "routing.team=payments",
+        ])
+        .expect("cases create parses");
+        assert!(cli.label.is_empty());
+        let Commands::Cases {
+            cmd: CasesCmd::Create { labels, .. },
+        } = cli.command
+        else {
+            panic!("expected cases create");
+        };
+        assert_eq!(labels, ["routing.team=payments"]);
     }
 }

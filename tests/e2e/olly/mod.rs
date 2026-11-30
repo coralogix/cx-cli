@@ -337,16 +337,28 @@ fn olly_chats_write_lifecycle() {
     );
     harness::run_write_ok(&["olly", "chats", "share", &chat_id, "--with", "private"]);
 
-    // Nothing is running in an empty chat, so `stop` has nothing to stop.
-    // Check the API's 400, so a wrong path or method (404, 405) fails here.
-    let stderr = harness::run_fail(&[
-        "olly",
-        "chats",
-        "stop",
-        &chat_id,
-        "00000000-0000-0000-0000-000000000000",
-    ]);
-    assert!(stderr.contains("400"), "{stderr}");
+    // `stop` on an answer that has already finished: the API answers 400.
+    // An unknown interaction ID is a 404, the same as a wrong path, so the
+    // test asks one short question to get a real, finished interaction.
+    if !skip_olly_ask("olly_chats_write_lifecycle stop step") {
+        let asked = harness::run_ok_json(&[
+            "olly",
+            "ask",
+            "Reply with the single word OK and nothing else.",
+            "--chat-id",
+            &chat_id,
+            "--timeout",
+            "600",
+            "-o",
+            "json",
+        ]);
+        let interaction_id = asked[0]["interaction_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("olly ask -o json names the interaction: {asked}"))
+            .to_string();
+        let stderr = harness::run_fail(&["olly", "chats", "stop", &chat_id, &interaction_id]);
+        assert!(stderr.contains("(400)"), "{stderr}");
+    }
 
     harness::run_write_ok(&["olly", "chats", "delete", &chat_id]);
     cleanup.disarm();

@@ -1440,13 +1440,14 @@ Examples:
         #[arg(value_parser = parse_chat_id)]
         chat_id: String,
 
-        /// Who can see the chat: only you, the whole organization, or the
-        /// entities named with --entity-id.
+        /// Who can see the chat: `private` (only you), `org` (the whole
+        /// organization) or `entities` (the IDs given with --entity-id).
         #[arg(long, value_parser = ["private", "org", "entities"])]
         with: String,
 
-        /// An entity to share with (repeatable). Required with `--with entities`,
-        /// not allowed otherwise.
+        /// An entity to share with (repeatable). Replaces the chat's current
+        /// list, so pass everyone who should keep access. Required with
+        /// `--with entities`, not allowed otherwise.
         #[arg(long, value_name = "ID", required_if_eq("with", "entities"))]
         entity_id: Vec<String>,
     },
@@ -1455,8 +1456,7 @@ Examples:
     #[command(after_help = "\
 Find the chat with `cx olly chats list`, then the running interaction (status
 `in_progress`) under `interactions` in `cx olly chats get <chat-id> -o json`.
-Stopping an answer that has already
-finished fails with the API's message.
+Stopping an answer that has already finished fails with the API's message.
 
 Examples:
   cx olly chats stop <chat-id> <interaction-id>")]
@@ -1466,6 +1466,7 @@ Examples:
         chat_id: String,
 
         /// The interaction (one question and its answer) to stop.
+        #[arg(value_parser = parse_interaction_id)]
         interaction_id: String,
     },
 }
@@ -1476,6 +1477,19 @@ fn parse_chat_id(raw: &str) -> Result<String, String> {
     match uuid::Uuid::parse_str(raw) {
         Ok(id) => Ok(id.hyphenated().to_string()),
         Err(_) => Err("not a chat ID. Chat IDs are UUIDs; see `cx olly chats list`".to_string()),
+    }
+}
+
+/// The API answers an interaction ID that is not a UUID with a raw validation
+/// error, so reject it before the request.
+fn parse_interaction_id(raw: &str) -> Result<String, String> {
+    match uuid::Uuid::parse_str(raw) {
+        Ok(id) => Ok(id.hyphenated().to_string()),
+        Err(_) => Err(
+            "not an interaction ID. Interaction IDs are UUIDs; see `interactions` \
+                       in `cx olly chats get <chat-id> -o json`"
+                .to_string(),
+        ),
     }
 }
 

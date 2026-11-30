@@ -335,7 +335,30 @@ fn olly_chats_write_lifecycle() {
         chat["shared_options"]["shared_type"], "entire_organization",
         "{chat}"
     );
+    let entity = harness::unique_name("olly-entity");
+    harness::run_write_ok(&[
+        "olly",
+        "chats",
+        "share",
+        &chat_id,
+        "--with",
+        "entities",
+        "--entity-id",
+        &entity,
+    ]);
+    let chat = harness::run_ok_json(&["olly", "chats", "get", &chat_id, "-o", "json"]);
+    assert_eq!(
+        chat["shared_options"]["shared_type"], "specific_entities",
+        "{chat}"
+    );
+    assert_eq!(
+        chat["shared_options"]["shared_entity_ids"][0], entity,
+        "{chat}"
+    );
+
     harness::run_write_ok(&["olly", "chats", "share", &chat_id, "--with", "private"]);
+    let chat = harness::run_ok_json(&["olly", "chats", "get", &chat_id, "-o", "json"]);
+    assert_eq!(chat["shared_options"]["shared_type"], "private", "{chat}");
 
     // `stop` on an answer that has already finished: the API answers 400.
     // An unknown interaction ID is a 404, the same as a wrong path, so the

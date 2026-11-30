@@ -34,7 +34,7 @@ impl InputContentBlock {
 #[derive(Debug, Deserialize)]
 pub struct SharedOptions {
     pub shared_type: Option<String>,
-    pub shared_user_ids: Option<Vec<String>>,
+    pub shared_entity_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -510,7 +510,7 @@ mod tests {
             "created_at": "2024-01-01T00:00:00Z",
             "shared_options": {
                 "shared_type": "private",
-                "shared_user_ids": null
+                "shared_entity_ids": null
             },
             "type": "cli",
             "metadata": null

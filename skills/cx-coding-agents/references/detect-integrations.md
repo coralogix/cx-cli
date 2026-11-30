@@ -7,11 +7,10 @@ Run them before any other query (rule 1 of the router), and only for the product
 ## How to run
 
 ```bash
-cx metrics query '<probe>' -o json
-cx spans '<probe>' --start now-10d --end now -o json
+cx metrics query '<metric probe>' -o json
 ```
 
-Add `-p <profile>` when the team is not the default profile. Run every probe at the current time; the lookback is inside the query (`[10d]` or `[7d]`).
+The span probes are full commands under Span probes. Add `-p <profile>` when the team is not the default profile. Run every probe at the current time; the lookback is inside the query (`[10d]` or `[7d]`). Run each probe as its own plain `cx` command, not through a shell function or script.
 
 ## How to read a result
 
@@ -56,12 +55,19 @@ Notes:
 
 These two integrations send spans only, so they have no metric probe.
 
-| Product | Integration type | Probe |
-|---|---|---|
-| Cursor | `CORALOGIX_HOOK` | `source spans \| filter $l.serviceName == 'cursor-agent' \| aggregate count() as spans` |
-| GitHub Copilot | `NATIVE_OTLP` | `source spans \| filter $l.serviceName == 'github-copilot' \|\| tags['otel.scope.name'] == 'github.copilot' \| aggregate count() as spans` |
+Cursor `CORALOGIX_HOOK`:
 
-Type each `\|` as `|`. Keep the probe in single quotes so the shell leaves `$l` alone. Spans exported under a renamed service are missed; see github-copilot.md.
+```bash
+cx spans "source spans | filter \$l.serviceName == 'cursor-agent' | aggregate count() as spans" --start now-10d --end now -o json
+```
+
+GitHub Copilot `NATIVE_OTLP`:
+
+```bash
+cx spans "source spans | filter \$l.serviceName == 'github-copilot' || tags['otel.scope.name'] == 'github.copilot' | aggregate count() as spans" --start now-10d --end now -o json
+```
+
+The queries hold `'...'` literals, so they go in double quotes with `$l` escaped. Spans exported under a renamed service are missed; see github-copilot.md.
 
 ## Gemini CLI (CLI only)
 

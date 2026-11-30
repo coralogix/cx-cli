@@ -129,7 +129,7 @@ The CLI has no command that lists the connected integrations. To follow rule 1, 
 - **Storage tier.** Queries read the profile's default tier (archive unless set). If a dataset returns nothing and the profile reads `frequent`, retry with `--tier archive`.
 - **Output.** `-o json` for exact values, `-o toon` for compact output to reason over.
 - **Team.** `-p <profile>` picks the Coralogix team; repeat it to fan out across teams.
-- **Shell quoting.** Wrap every PromQL and DataPrime query in single quotes so the shell leaves `$l`, `$d`, `$m` and `$p` alone. For a multi-line recipe that contains single quotes, pass it through a quoted heredoc:
+- **Shell quoting.** A PromQL query or a DataPrime query with no string literal goes in single quotes, so the shell leaves `$l`, `$d`, `$m` and `$p` alone. A DataPrime query with `'...'` literals goes in double quotes with each sigil escaped (`\$l`, `\$d`, `\$m`, `\$p`), for example `cx spans "source spans | filter \$l.serviceName == 'cursor-agent' | aggregate count() as spans" --start now-7d --end now`. For a multi-line recipe, pass it through a quoted heredoc:
 
 ```bash
 cx dataprime query "$(cat <<'EOF'

@@ -2,6 +2,7 @@
 mod common;
 mod scheduled_tasks;
 
+mod chats;
 mod rules;
 
 use std::fs;

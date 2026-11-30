@@ -338,13 +338,15 @@ fn olly_chats_write_lifecycle() {
     harness::run_write_ok(&["olly", "chats", "share", &chat_id, "--with", "private"]);
 
     // Nothing is running in an empty chat, so `stop` has nothing to stop.
-    harness::run_fail(&[
+    // Check the API's 400, so a wrong path or method (404, 405) fails here.
+    let stderr = harness::run_fail(&[
         "olly",
         "chats",
         "stop",
         &chat_id,
         "00000000-0000-0000-0000-000000000000",
     ]);
+    assert!(stderr.contains("400"), "{stderr}");
 
     harness::run_write_ok(&["olly", "chats", "delete", &chat_id]);
     cleanup.disarm();

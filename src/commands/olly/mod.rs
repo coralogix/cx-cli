@@ -13,7 +13,7 @@ mod rules;
 
 pub use chats::{
     run_chats_delete, run_chats_get, run_chats_list, run_chats_rename, run_chats_share,
-    run_chats_stop, run_models,
+    run_chats_stop, run_models, share_audience,
 };
 
 pub use rules::{

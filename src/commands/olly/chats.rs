@@ -128,6 +128,16 @@ pub async fn run_chats_delete(targets: &[Arc<ExecutionTarget>], chat_id: &str) -
     Ok(())
 }
 
+/// Who a chat is shared with, as shown to the user: `with`, plus the entity
+/// IDs when there are any, so a typo in an ID can be seen before sharing.
+pub fn share_audience(with: &str, entity_ids: &[String]) -> String {
+    if entity_ids.is_empty() {
+        with.to_string()
+    } else {
+        format!("{with} ({})", entity_ids.join(", "))
+    }
+}
+
 /// Change who can see a chat. `with` is the CLI value: `private`, `org` or
 /// `entities`.
 pub async fn run_chats_share(
@@ -147,7 +157,11 @@ pub async fn run_chats_share(
         .await?;
     eprintln!(
         "{}",
-        format!("Chat {chat_id} is now shared with: {with}.").green()
+        format!(
+            "Chat {chat_id} is now shared with: {}.",
+            share_audience(with, entity_ids)
+        )
+        .green()
     );
     Ok(())
 }

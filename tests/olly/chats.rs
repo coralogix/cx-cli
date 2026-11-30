@@ -392,11 +392,15 @@ async fn chats_share_maps_with_to_the_api_shared_type() {
             "user-b",
         ],
     ] {
-        cx_olly(&home)
+        let out = cx_olly(&home)
             .args(["olly", "chats", "share", CHAT_ID, "--yes"])
             .args(extra)
             .assert()
             .success();
+        if extra[1] == "entities" {
+            let stderr = String::from_utf8_lossy(&out.get_output().stderr).into_owned();
+            assert!(stderr.contains("entities (team-a, user-b)"), "{stderr}");
+        }
     }
 }
 

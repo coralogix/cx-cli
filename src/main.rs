@@ -1453,8 +1453,8 @@ Examples:
 
     /// Stop an answer that is still running. Runs without a confirmation prompt.
     #[command(after_help = "\
-The interaction ID is printed by `cx olly ask` and listed under `interactions`
-in `cx olly chats get <chat-id> -o json`. Stopping an answer that has already
+The interaction ID is in the output of `cx olly ask -o json` and under
+`interactions` in `cx olly chats get <chat-id> -o json`. Stopping an answer that has already
 finished fails with the API's message.
 
 Examples:
@@ -7774,7 +7774,10 @@ async fn main() -> Result<()> {
                             bail!("--entity-id is only allowed with `--with entities`.");
                         }
                         confirm_destructive(
-                            &format!("Share chat '{chat_id}' with: {with}?"),
+                            &format!(
+                                "Share chat '{chat_id}' with: {}?",
+                                commands::olly::share_audience(&with, &entity_id)
+                            ),
                             yes,
                             agent_mode,
                         )?;

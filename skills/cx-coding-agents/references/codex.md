@@ -14,7 +14,7 @@ Check which integrations are connected first. The integration types for the `COD
 | `CORALOGIX_HOOK` | Coralogix repo-tracker hook on the developer machine | Metrics `codex_session_repo_info`, `codex_session_commits` (hook ≥1.1), `codex_session_prs_opened` (≥1.1), `codex_session_lines_added` / `_removed` (≥1.2), per session × `repository_name` | None (no tokens). Repo $ = tokens joined from Compliance/OTel × Analytics rate, an estimate | No user label: join `session_id` = `conversation.id`. Covers the machines the hook was distributed to |
 | `CORALOGIX_TRANSCRIPT_COLLECTOR` | Coralogix collector shipping session transcripts as logs | Session transcripts as logs | None | Detection is currently disabled, so it is never listed as connected. Schema unconfirmed: do not rely on it |
 
-Related OpenAI products, **not Codex** and not in the Code Agents integrations list: `CHATGPT` / `CHATGPT_COMPLIANCE` (ChatGPT chat usage, `openai_compliance_events{event_type="CONVERSATION_MESSAGE"}`). Never mix their numbers into Codex answers. `CODEX_COMPLIANCE` is Codex's compliance view (identity, governance, audit records, prompts/responses via the Compliance Logs Platform): no usage or cost.
+Related OpenAI products, **not Codex** and not in the Code Agents integrations list: `CHATGPT` / `CHATGPT_COMPLIANCE` (ChatGPT chat usage, `openai_compliance_events_total{event_type="CONVERSATION_MESSAGE"}`). Never mix their numbers into Codex answers. `CODEX_COMPLIANCE` is Codex's compliance view (identity, governance, audit records, prompts/responses via the Compliance Logs Platform): no usage or cost.
 
 ### Answering by integration
 - An integration that could not be verified because its probe failed: say the data may be missing or incomplete rather than reporting zero.

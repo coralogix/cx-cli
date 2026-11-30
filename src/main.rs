@@ -1957,6 +1957,13 @@ Examples:
         /// Case ID (UUID or readable ID, e.g. CASE-123).
         id: String,
     },
+    /// Show a case's console deep links: the case page, and per alert indicator
+    /// the alert definition and a drilldown into its logs, metric, RUM, SLO or
+    /// tracing view.
+    DeepLinks {
+        /// Case ID (UUID or readable ID, e.g. CASE-123).
+        id: String,
+    },
     /// Update mutable fields on a case.
     #[command(after_help = "\
 --description replaces the whole description; nothing is appended. Pass the
@@ -6006,6 +6013,9 @@ async fn main() -> Result<()> {
                 }
                 CasesCmd::Get { id } => {
                     commands::cases::run_get(&targets, &id, output).await?;
+                }
+                CasesCmd::DeepLinks { id } => {
+                    commands::cases::run_deep_links(&targets, &id, output).await?;
                 }
                 CasesCmd::Update {
                     id,

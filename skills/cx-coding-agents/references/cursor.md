@@ -1,6 +1,6 @@
 # Cursor
 
-What data exists depends on **how the customer integrated Cursor** and on **their Cursor plan**. Check which integrations are connected first and read the `CURSOR` entry. The API-key integrations feed **PromQL metrics** (`cursor_*`), which the Coralogix collector writes from Cursor's Admin, Analytics, AI Code Tracking and organization APIs. The Coralogix hook feeds **spans**. AI Center reads Cursor cost and usage from the metrics, for Cursor alone and across agents.
+What data exists depends on **how the customer integrated Cursor** and on **their Cursor plan**. Check which integrations are connected first and read the `CURSOR` entry. The API-key integrations feed **PromQL metrics** (`cursor_*`), which the Coralogix collector writes from Cursor's Admin, Analytics, AI Code Tracking and organization APIs. The Coralogix hook feeds **spans**.
 
 ## Plans and keys
 
@@ -71,7 +71,7 @@ source spans | filter $l.serviceName == 'cursor-agent' | aggregate count() as sp
     `sum(last_over_time(M{date=~"2026-10-14|2026-10-15|…",<f>}[<lookback>]))`, run as an instant query at **now**. Set `<lookback>` from the first day to now plus about 26h; for a 7-day window, `9d` is safe. Summing over time double-counts.
     The conversation-insights metrics (`cursor_*conversation*`) carry `date` too, but each date is written once, so `sum_over_time` over the window also works for them. `cursor_bugbot_repos` has no `date` label.
 - Common labels: `team_id` and, with an org key, `team_name` and `organization`. `cx_application_name` and `cx_subsystem_name` exist only when the integration set them. Org-wide series (`cursor_org_pool_*`, `cursor_org_contract_*`, `cursor_org_members`, organization-scope directory groups) have no `team_id`. Per-team org series (`cursor_org_pooled_usage_usd`, `cursor_org_team_budget_limit_usd`, `cursor_org_member_contract_spend_usd`, `cursor_org_team_membership_info`) have `team_id`.
-- To scope to an application or subsystem, add the `cx_application_name` / `cx_subsystem_name` matchers and take the roster from `cursor_member_info` with the same matchers, as AI Center does.
+- To scope to an application or subsystem, add the `cx_application_name` / `cx_subsystem_name` matchers and take the roster from `cursor_member_info` with the same matchers.
 - User label: `email` (audit metrics use `user_email`). Model label: `model`. Don't add a matcher for a label the metric lacks, because the result goes empty.
 - **Freshness** (today is present but partial for most families; leave it out of closed-day comparisons):
   - Usage events: read in 15-minute windows after a 2-hour settle and re-read at +6h and +22h, so the last ~2 hours are missing and the last day can still grow.
@@ -140,7 +140,7 @@ Also available: team-level `cursor_agent_*` (no `email`), `cursor_bugbot_prs_rev
 sum(sum_over_time(cursor_event_cost_usd{service_account=~"|none",<f>}[7d]))
 ```
 
-Member spend in the window: AI Center's headline Cursor cost. Group by `email` for top spenders. On Enterprise, `sum(last_over_time(cursor_member_daily_spend_usd{<D>,<f>}[<L>]))` is the billed daily spend (group by `group_name` for billing groups); it runs a few percent above event cost.
+Member spend in the window, service accounts excluded: the default window cost. Group by `email` for top spenders. On Enterprise, `sum(last_over_time(cursor_member_daily_spend_usd{<D>,<f>}[<L>]))` is the billed daily spend (group by `group_name` for billing groups); it runs a few percent above event cost.
 
 ```promql
 sum by (model) (sum_over_time(cursor_event_cost_usd{<f>}[7d]))
@@ -161,7 +161,7 @@ Cycle-to-date gross spend, overage and limit. Add `by (email)` for per-member va
 
 **Org pooled budget (org key)**: `cursor_org_pool_enabled`; when it is 1, also `cursor_org_pool_limit_usd` and `cursor_org_pool_remaining_usd`. `cursor_org_pooled_usage_usd` (a running total for the contract period, by `team_id`), `cursor_org_team_budget_limit_usd` (only when a team budget is set), `cursor_org_contract_start_seconds` and `cursor_org_contract_end_seconds`. Per-member contract spend: `cursor_org_member_contract_spend_usd` by `email, team_id`. Read each with `sum(last_over_time(M[26h]))` at now; they ignore the time window.
 
-**Cost per repository** (Enterprise) is an *estimate* (label it "Estimated, not metered"): billing events carry no repo. For each member, take window `cursor_event_cost_usd` by `email` and split it across repos in proportion to that member's `cursor_ai_code_total_lines_added_total` by `email, repo_name`. Members with no committed lines are left out. A Team plan has no per-repository cost at all.
+**Cost per repository** (Enterprise) is an *estimate*, an allocation, not metered: billing events carry no repo. For each member, take window `cursor_event_cost_usd` by `email` and split it across repos in proportion to that member's `cursor_ai_code_total_lines_added_total` by `email, repo_name`. Members with no committed lines are left out. A Team plan has no per-repository cost at all.
 
 **Bugbot cost** (Enterprise): Bugbot events carry `service_account="bugbot"` and no `email`. Usage-based Bugbot is billed as token-based events (`billing_mode="true"`) with real cost in `cursor_event_cost_usd`; seat-based Bugbot events read $0 and the cost is in `cursor_bugbot_review_cost_usd`. Per UTC day, use the events if any `cursor_events_total{service_account="bugbot",billing_mode="true"}` exists that day, otherwise `cursor_bugbot_review_cost_usd`. Never add both.
 
@@ -173,14 +173,14 @@ sum by (model, token_type) (sum_over_time(cursor_event_tokens_total{<f>}[7d]))
 sum by (email) (sum_over_time(cursor_event_tokens_total{<f>}[7d]))
 ```
 
-Use `sum(sum_over_time(...[1h]))` as a range query (step `1h`) for trends.
+Use `sum(sum_over_time(...[1h]))` as a range query (step `1h`) for trends. Cache hit rate = `cache_read` / (`input` + `cache_read` + `cache_write`).
 
 ### Team plan recipes
 
 On a Team plan only usage events, spend, members, daily usage, audit and team directory groups exist. Use:
 
 - Cost, models, users per model, tokens, sessions: `cursor_event_*` and `cursor_events_total` by `model`, `email` or `conversation_id` (the cost, token, model row 2 and session recipes work as written).
-- Messages: `cursor_requests_total` by `surface`, labelled as requests.
+- Messages: `cursor_requests_total` by `surface`; call them requests.
 - Accepted agent lines: `cursor_accepted_lines_added_total` + `cursor_accepted_lines_deleted_total`.
 - Agent acceptance rate: `cursor_accepts_total / cursor_applies_total`. Tab acceptance rate: `cursor_tab_accepts_total / cursor_tab_suggestions_total`.
 - Client versions: `count by (client_version) (max by (email, client_version) (last_over_time(cursor_member_active{<D>}[<L>])) > 0)`.
@@ -192,7 +192,7 @@ On a Team plan only usage events, spend, members, daily usage, audit and team di
 sum by (value) (sum_over_time(cursor_user_conversation_total{dimension="workTypes",<f>}[7d]))
 ```
 
-Work Type Mix: bug, KTLO or new feature. Use `dimension="intents"`, `"categories"`, `"complexity"` or `"guidanceLevels"` for the other breakdowns. **Always pin `dimension`**: values such as `low` and `high` appear in several dimensions.
+Work-type split: bug, KTLO or new feature. Use `dimension="intents"`, `"categories"`, `"complexity"` or `"guidanceLevels"` for the other breakdowns. **Always pin `dimension`**: values such as `low` and `high` appear in several dimensions.
 
 ```promql
 sum(sum_over_time(cursor_user_conversation_total{dimension="intents"}[7d]))
@@ -213,18 +213,18 @@ Subcategories, Plan mode usage and Ask mode usage.
 ### Top users
 
 ```promql
-topk(10, sum by (email) (sum_over_time(cursor_event_cost_usd{service_account=~"|none"}[7d])))
-topk(10, sum by (email) (last_over_time(cursor_member_daily_spend_usd{<D>}[<L>])))
+topk(<N>, sum by (email) (sum_over_time(cursor_event_cost_usd{service_account=~"|none"}[7d])))
+topk(<N>, sum by (email) (last_over_time(cursor_member_daily_spend_usd{<D>}[<L>])))
 sum by (email) (last_over_time(cursor_commits_total{<D>}[<L>]))
 sum by (email) (last_over_time(cursor_user_lines_total{source="agent",outcome="accepted",<D>}[<L>]))
 ```
 
-The rows are member cost (AI Center's member cost, every plan), billed daily spend, commits and accepted agent lines (rows 2-4 Enterprise). A missing `email` bucket is Bugbot or service-account usage, not a person. Get names and roles from `last_over_time(cursor_member_info[26h])`.
+The rows are member cost (every plan), billed daily spend, commits and accepted agent lines (rows 2-4 Enterprise). A missing `email` bucket is Bugbot or service-account usage, not a person. Get names and roles from `last_over_time(cursor_member_info[26h])`.
 
 ### Top repositories (Enterprise)
 
 ```promql
-topk(10, sum by (repo_name) (last_over_time(cursor_ai_code_total_lines_added_total{<D>}[<L>])))
+topk(<N>, sum by (repo_name) (last_over_time(cursor_ai_code_total_lines_added_total{<D>}[<L>])))
 sum by (repo_name) (last_over_time(cursor_commits_total{<D>}[<L>]))
 sum by (repo_name) (last_over_time(cursor_ai_code_lines_total{direction="added",surface=~"tab|composer",<D>}[<L>]))
 ```
@@ -243,7 +243,7 @@ Messages per model (Enterprise), then distinct users per model (every plan). Mod
 ### Sessions (conversations, every plan)
 
 ```promql
-topk(20, sum by (conversation_id, email) (sum_over_time(cursor_event_cost_usd[7d])))
+topk(<N>, sum by (conversation_id, email) (sum_over_time(cursor_event_cost_usd[7d])))
 ```
 
 Most expensive conversations. Join the same shape on `cursor_event_tokens_total`, `cursor_event_request_units_total` and `cursor_events_total`, and use `count by (conversation_id, model)` to list the models in each conversation. Ignore `conversation_id="null"` (and an empty id): it is one bucket of events not tied to a chat, such as Bugbot reviews, not a conversation.
@@ -265,7 +265,7 @@ Hook usage has no metric; only audit config events exist.
 sum by (surface) (last_over_time(cursor_ai_code_lines_total{<D>}[<L>]))
 ```
 
-Enterprise. AI share of committed lines = (`tab` + `composer`) / all surfaces, with added and deleted lines both counted (as AI Center and Cursor do; add `direction="added"` for added lines only). Keep `unattributed` in the denominator; never count it as AI, and never compute AI as total minus `non_ai`.
+Enterprise. AI share of committed lines = (`tab` + `composer`) / all surfaces, with added and deleted lines both counted (Cursor's own definition; add `direction="added"` for added lines only). Keep `unattributed` in the denominator; never count it as AI, and never compute AI as total minus `non_ai`.
 
 ```promql
 sum(last_over_time(cursor_user_lines_total{source="agent",outcome="accepted",<D>}[<L>]))
@@ -294,57 +294,17 @@ Peak DAU in the window (Enterprise). Never sum days. Also available: `_cli`, `_b
 count((max by (email) (last_over_time(cursor_member_active{<D>}[<L>]))) > 0)
 ```
 
-Active members in the window, from Cursor's daily-usage flag (every plan). AI Center's Cursor active members and idle seats count this. For a cross-agent active-user count, count a member as active if the flag is set **or** they have any usage events **or** member cost above 0, as AI Center does. Idle seats = roster members (`cursor_member_info`, `is_removed!="true"`) with no `cursor_member_active > 0` over 30 days.
+Active members in the window, from Cursor's daily-usage flag (every plan). For a cross-agent active-user count, count a member as active if the flag is set **or** they have any usage events **or** member cost above 0. Idle seats = roster members (`cursor_member_info`, `is_removed!="true"`) with no `cursor_member_active > 0` over 30 days.
 
 ```promql
 count by (client_version) (max by (email, client_version) (last_over_time(cursor_member_active{<D>}[<L>])) > 0)
 ```
 
-Distinct members per client version in the window (every plan), as AI Center counts them. `cursor_client_version_users` is users per version per day (Enterprise): read one day at a time and never sum days.
+Distinct members per client version in the window (every plan). `cursor_client_version_users` is users per version per day (Enterprise): read one day at a time and never sum days.
 
 ### Bugbot (Enterprise)
 
-Reviews: `cursor_bugbot_reviews_total` (where `dry_run="true"` means unpublished). Issues: `cursor_bugbot_issues_total{state="found"|"resolved"}` by `severity` or `repo_name`. All are date-labeled. AI Center's Bugbot summary reads `cursor_bugbot_prs_reviewed`, `cursor_bugbot_pr_reviews_total` and `cursor_bugbot_issues_snapshot{state}`. For cost see "Bugbot cost" above.
-
-### Key insights (AI Center thresholds)
-
-Cost-per-request, concentration and model insights use the selected window. `membersLimited` and `overageRunning` read cycle-to-date snapshots. `dailySpendSpike` uses member event cost per UTC day over the 7 complete days ending yesterday; `agentRequestsSpike` uses 7 days ending at the window end. KTLO, bug, feature and emerging-topic checks compare two date-labeled weeks ending yesterday. Idle seats use 30 days. Both spikes are per member: the latest day against that member's mean over the other days.
-
-On a Team plan these 15 do not apply: autonomousComplexWork, ktloShareRising, unmanagedRepoSpend, bugbotReviewsUnpublished, bugWorkDominant, bugShareRising, featureWorkSqueezed, workMixSplitByGroup, simpleWorkDominant, heavilyGuidedWork, testingUnderRepresented, emergingTopic, infraToilHeavy, manualCodeReviewLoad, askModeOnPremium. There, rejectionChurn uses `cursor_accepts_total / cursor_applies_total`, and singleModelDependency and modelMixByGroup use `cursor_events_total`.
-
-| Insight | Rule (from code) |
-|---|---|
-| membersLimited | A member's gross spend has reached their effective limit |
-| overageRunning | Total overage is at least $10 |
-| dailySpendSpike | A member's latest day of event cost is at least 3× their mean over the earlier days and at least $10 (critical at 9×) |
-| agentRequestsSpike | `cursor_requests_total{surface="agent"}` is at least 5× and at least 50/day (critical at 15×) |
-| costPerRequestJump | Cost per request unit is at least 3× the previous window, with at least 20 units in both windows and at least $20 now (critical at 6×) |
-| costConcentration | A member's event cost is at least 10× the average spender's |
-| expensiveModelConcentration | Expensive models carry at least 50% of cost |
-| maxModePremium | The `max_mode="true"` share of cost is at least 2.5× its share of events |
-| cacheUnderUsed | `cache_read` / (`input` + `cache_read` + `cache_write`) is below 60% (needs an input side of at least 100k tokens) |
-| heavyConversations | A conversation costs at least 10× the average and at least $100 |
-| idleSeats | More than 30% of seats are idle over 30 days |
-| staleClients | At least 30% of active members are 2 or more releases behind |
-| rejectionChurn | Agent diffs accepted are below 50% of suggested (needs at least 200 suggested) |
-| autonomousComplexWork | `complexity=high` is at least 40%, and `guidanceLevels=low` is at least 50% (from `cursor_user_conversation_snapshot`) |
-| ktloShareRising | KTLO share is at least 40% and above the previous week |
-| bugbotReviewsUnpublished | Dry-run reviews are at least 30% of all reviews |
-| unmanagedRepoSpend | Estimated cost on unmanaged repos is at least 10% (needs repo prefixes configured) |
-| bugWorkDominant | Bug share is at least 60%, with at least 500 conversations and a window of at least 7 days |
-| bugShareRising | This week's bug share is at least 40% and up at least 15 points; each week needs at least 300 conversations |
-| featureWorkSqueezed | `new_feature` share is at most 15% and down at least 10 points |
-| workMixSplitByGroup | A group's KTLO share is at least 25 points above the rest; the group needs at least 8 active members and 200 conversations, the org at least 500 |
-| simpleWorkDominant | `trivial` + `low` complexity is at least 70% |
-| heavilyGuidedWork | `guidanceLevels=high` is at least 60% |
-| testingUnderRepresented | Bug Fixing is at least 25% while Testing is at most 5% |
-| emergingTopic | A category grows at least 4× week over week, with at least 100 now, 25 before, and a 10% share |
-| infraToilHeavy | Configuration + DevOps categories are at least 30% |
-| manualCodeReviewLoad | Code Review is at least 15% while Bugbot reviewed at most 10 PRs |
-| unwatchedAutomationSpend | Cloud-agent + headless + non-Bugbot service-account cost is at least 25%, with at least $1,000 total |
-| singleModelDependency | One chosen model is at least 90% of usage, with at least 5,000 uses (routers and bots excluded) |
-| modelMixByGroup | A group's premium-model share is at least 25 points above the rest; the group needs at least 8 members and $1,000 |
-| askModeOnPremium | At least 60% of Ask-mode uses are on premium models and at least 15 points above the org's premium share, with at least 1,000 uses |
+Reviews: `cursor_bugbot_reviews_total` (where `dry_run="true"` means unpublished). Issues: `cursor_bugbot_issues_total{state="found"|"resolved"}` by `severity` or `repo_name`. All are date-labeled. PR-level Bugbot totals: `cursor_bugbot_prs_reviewed`, `cursor_bugbot_pr_reviews_total` and `cursor_bugbot_issues_snapshot{state}`. For cost see "Bugbot cost" above.
 
 ## Hook recipes (spans, DataPrime; `CORALOGIX_HOOK`)
 
@@ -376,7 +336,7 @@ source spans | filter $l.serviceName == 'cursor-agent' | filter $l.operationName
 | create user from tags['cursor.user_email'] | create linesAdded from tags['cursor.lines_added']:number
 | create linesDeleted from tags['cursor.lines_deleted']:number
 | groupby user aggregate sum(linesAdded) as totalLinesAdded, sum(linesDeleted) as totalLinesRemoved
-| sort by totalLinesAdded desc | limit 10
+| sort by totalLinesAdded desc | limit <N>
 ```
 
 ```dataprime
@@ -387,7 +347,7 @@ source spans | filter $l.serviceName == 'cursor-agent' | filter tags['gen_ai.req
 
 ```dataprime
 source spans | filter $l.serviceName == 'cursor-agent' | filter tags['gen_ai.tool.name'] != null
-| groupby tags['gen_ai.tool.name'] as toolName aggregate count() as callCount | sort by callCount desc | limit 10
+| groupby tags['gen_ai.tool.name'] as toolName aggregate count() as callCount | sort by callCount desc | limit <N>
 ```
 
 Pre-tool, post-tool and the MCP before/after spans all carry `gen_ai.tool.name`, so `callCount` overcounts: about 2x, more with MCP, and `CURSOR_OMIT_PRE_TOOL_USE_SPANS=true` drops only the pre-tool spans. For real counts, filter to `$l.operationName` in `cursor.postToolUse` and `cursor.postToolUseFailure` before the `groupby`. One MCP call gives 4 named spans: `preToolUse` and `postToolUse` as `MCP:<tool>`, and `beforeMCPExecution` and `afterMCPExecution` as `<tool>`.

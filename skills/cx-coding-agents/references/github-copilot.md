@@ -9,7 +9,7 @@ A team can have one or both integration types below. Check which integrations ar
 | `NATIVE_OTLP` | Copilot CLI's own OTLP export to Coralogix | Spans (`invoke_agent`, `chat`, `execute_tool`): sessions, tokens, models, tools, repos/org, per-user email, transcripts | **Non-USD units only**: `github.copilot.nano_aiu` (AI Units) and `github.copilot.cost` (premium-request count, usually 0) | No USD, no seats/teams, no DAU/WAU/MAU, no IDE/feature/language, no LoC or PRs. CLI only, no IDE usage |
 | `VENDOR_GITHUB_APP` | GitHub App / collector polling GitHub's org, user and billing APIs | Daily `github_copilot_*` gauges: billing (net/gross/discount by SKU), seats/teams, active users, interactions by feature/IDE/language/model, LoC, PRs, CLI token/session counts | **Billed USD** from `github_copilot_billing_*` only (net = post-discount) | No repos, no per-session detail, no tool calls, no transcripts. Daily granularity with API lag. Tokens/sessions are CLI-only totals |
 
-When `VENDOR_GITHUB_APP` is connected, cost, usage and insights come from its metrics (net cost, in USD) and spans only supplement per-user, repo and session data. Without it, everything comes from spans and cost is premium requests or AI Units, not dollars.
+When `VENDOR_GITHUB_APP` is connected, cost and usage come from its metrics (net cost, in USD) and spans only supplement per-user, repo and session data. Without it, everything comes from spans and cost is premium requests or AI Units, not dollars.
 
 **Answering by integration:**
 - **Both**: take USD, seats, adoption, IDE/feature/language, LoC and PRs from the GitHub App metrics; take repos, sessions, tools, transcripts and per-user tokens from spans. Join users on email.
@@ -26,7 +26,7 @@ When `VENDOR_GITHUB_APP` is connected, cost, usage and insights come from its me
 | ↳ `chat` span | `tags['gen_ai.operation.name'] == 'chat'` | One per LLM API call. Holds duration, `gen_ai.response.model`, and message count per session |
 | ↳ `execute_tool` span | `tags['gen_ai.operation.name'] == 'execute_tool'` | One per tool call (`gen_ai.tool.name`) |
 | Metrics (`VENDOR_GITHUB_APP`) | `github_copilot_org_*`, `github_copilot_user_*`, `github_copilot_billing_*` | Daily gauges from the GitHub API: billing USD, seats/teams, DAU/WAU/MAU, interactions, LoC, PRs |
-| Metrics (`NATIVE_OTLP`, CLI metric export) | `gen_ai_client_token_usage__token__sum`, `gen_ai_client_operation_duration_s_{sum,count}`, `github_copilot_tool_call_count__call__total` (`service_name="github-copilot"`) | Defined in code but **not used by AI Center**. Each CLI process starts a new stream, so `increase()` can undercount. Use spans instead. |
+| Metrics (`NATIVE_OTLP`, CLI metric export) | `gen_ai_client_token_usage__token__sum`, `gen_ai_client_operation_duration_s_{sum,count}`, `github_copilot_tool_call_count__call__total` (`service_name="github-copilot"`) | Each CLI process starts a new stream, so `increase()` can undercount. Use spans instead. |
 
 No logs and no custom DataPrime datasets are used. The old `copilot_cli_session_repo_info` gauge and `copilot_cli.*` prompt logs have been replaced by native span attributes.
 
@@ -97,9 +97,9 @@ sum(sum_over_time(github_copilot_org_cli_output_tokens_sum[30d]))
 
 ### Work-type / activity distribution (needs `VENDOR_GITHUB_APP`)
 ```promql
-topk(8, sum by (feature) (sum_over_time(github_copilot_org_user_initiated_interaction_count_by_feature[30d])))
-topk(8, sum by (ide) (sum_over_time(github_copilot_org_user_initiated_interaction_count_by_ide[30d])))
-topk(8, sum by (language) (sum_over_time(github_copilot_org_loc_added_sum_by_language_feature[30d])))
+topk(<N>, sum by (feature) (sum_over_time(github_copilot_org_user_initiated_interaction_count_by_feature[30d])))
+topk(<N>, sum by (ide) (sum_over_time(github_copilot_org_user_initiated_interaction_count_by_ide[30d])))
+topk(<N>, sum by (language) (sum_over_time(github_copilot_org_loc_added_sum_by_language_feature[30d])))
 sum(sum_over_time(github_copilot_org_user_initiated_interaction_count[30d]))
 sum(sum_over_time(github_copilot_org_cli_request_count[30d]))
 ```
@@ -117,11 +117,11 @@ BASE
 | create conversation_id from tags['gen_ai.conversation.id']
 | groupby user aggregate sum(cost) as aiu, sum(input) as inputTokens, sum(output) as outputTokens, approx_count_distinct(conversation_id) as sessions
 | create totalTokens from inputTokens + outputTokens
-| sort by totalTokens desc | limit 10
+| sort by totalTokens desc | limit <N>
 ```
 From the GitHub App metrics (needs `VENDOR_GITHUB_APP`), keyed by `user_login`. Here are interactions per user:
 ```promql
-topk(10, sum by (user_login, user_email, user_name) (sum_over_time(github_copilot_user_user_initiated_interaction_count[30d])))
+topk(<N>, sum by (user_login, user_email, user_name) (sum_over_time(github_copilot_user_user_initiated_interaction_count[30d])))
 ```
 Other per-user metrics work the same way: `github_copilot_user_cli_session_count`, `github_copilot_user_cli_prompt_tokens_sum`, `github_copilot_user_cli_output_tokens_sum`, `github_copilot_user_loc_added_sum`, `github_copilot_user_code_acceptance_activity_count`, and `github_copilot_user_code_generation_activity_count`. Show each user as `user_email` when that label is set, otherwise as `<user_login> (<user_name>)`.
 
@@ -152,7 +152,7 @@ BASE
 ```
 `VENDOR_GITHUB_APP`, by interactions (the only GitHub App metric with a `model` label):
 ```promql
-topk(10, sum by (model) (sum_over_time(github_copilot_org_user_initiated_interaction_count_by_model_feature[30d])))
+topk(<N>, sum by (model) (sum_over_time(github_copilot_org_user_initiated_interaction_count_by_model_feature[30d])))
 ```
 
 ### Sessions (needs `NATIVE_OTLP`)
@@ -184,7 +184,7 @@ source spans
 | create tool_name from tags['gen_ai.tool.name']
 | filter tool_name != null
 | countby tool_name into tool_count desc
-| limit 10
+| limit <N>
 ```
 Do not filter `execute_tool` spans by `user.email` unless a sample shows the attribute is present.
 
@@ -199,10 +199,11 @@ sum(sum_over_time(github_copilot_org_pull_requests_created[30d]))          # als
 sum(sum_over_time(github_copilot_org_pull_requests_created_by_copilot[30d])) # _reviewed_by_copilot
 sum(sum_over_time(github_copilot_org_pull_requests_copilot_applied_suggestions[30d]))
   / sum(sum_over_time(github_copilot_org_pull_requests_copilot_suggestions[30d]))
-sum(max_over_time(github_copilot_org_pull_requests_median_minutes_to_merge[30d]))
+max by (organization) (max_over_time(github_copilot_org_pull_requests_median_minutes_to_merge[30d]))
 ```
+Acceptance rate = `code_acceptance_activity_count` ÷ `code_generation_activity_count`. Median minutes to merge is a daily median per organization: `max_over_time` gives each org's slowest day, and for the trend run `github_copilot_org_pull_requests_median_minutes_to_merge` as a range query per `organization`. Medians cannot be summed or averaged across orgs or days; report them per org.
 
-### Seats / adoption insights (needs `VENDOR_GITHUB_APP`)
+### Seats and adoption (needs `VENDOR_GITHUB_APP`)
 Active users are point-in-time gauges, so aggregate them with `max_over_time`. This gives each org's peak day in the window, summed across orgs. Call it peak daily (or weekly/monthly) active users, never distinct users in the window:
 ```promql
 sum(max_over_time(github_copilot_org_daily_active_users[30d]))   # also _weekly_, _monthly_active_users
@@ -220,19 +221,11 @@ max_over_time(github_copilot_user_team_membership[30d])                 # roster
 sum by (user_login) (sum_over_time(github_copilot_user_user_initiated_interaction_count[7d]))
 max by (user_login, user_email) (max_over_time(github_copilot_user_user_initiated_interaction_count{user_email!=""}[30d]))
 ```
-AI Center derives these insights with these thresholds.
-- **Unused seats**: more than 30% of roster logins have fewer than 10 interactions in 7d. A login missing from the activity data counts as 0. Savings = idle count × seat price, where seat price = `net_amount / net_quantity` over SKUs matching `seat|licen|business|enterprise`, falling back to $19 if the result is outside $1–200. Present it as an estimate ("could save approximately").
-- **Dormant teams**: more than 70% of a team's members have fewer than 10 interactions.
-- **Expensive model concentration**: premium models (`fable|opus|sonnet|codex|gpt-5|gemini.*pro`, excluding `nano|mini|haiku|flash|gpt-4.1|gpt-4o|auto`) make up more than 50% of interactions by model.
-- **Code reviewer ROI**: the applied/suggestions ratio is below 20%, with at least 20 suggestions.
-- **Low discount**: discount/gross is below 5% while gross is above $50.
-- **Token burn concentration**: users whose tokens are at least 10× the per-user average.
-- **Heavy session**: sessions whose tokens are more than 10× the per-session average (spans).
-- **Unmanaged repo spend** (`NATIVE_OTLP`): more than 10% of span AIU comes from repos outside the configured org repos.
+Idle seats: roster logins with no interactions in the window; a login missing from the activity data counts as 0. Seat price = `net_amount` ÷ `net_quantity` over the seat SKUs (`sku` matching `seat|licen|business|enterprise`). Idle seats × seat price is an estimate of unused spend.
 
 ## Caveats
 
-- **Do not mix currencies.** `github_copilot_billing_*` (GitHub App) values are billed USD. Span `nano_aiu` is AI Units and span `github.copilot.cost` is a premium-request count. Neither span value is USD, so never add them to billing amounts or present them as dollars. A dollar figure derived from spans alone (for example AIU × a list price) is an estimate at best; label it so, or decline. Call AIU "Copilot AIU (Premium Requests)"; keep the unit name, not a $ sign.
+- **Do not mix currencies.** `github_copilot_billing_*` (GitHub App) values are billed USD. Span `nano_aiu` is AI Units and span `github.copilot.cost` is a premium-request count. Neither span value is USD, so never add them to billing amounts or present them as dollars. A dollar figure derived from spans alone (for example AIU × a list price) is an estimate at best; label it so, or decline. Report AIU as AI Units, never $. Premium requests (`github.copilot.cost`) are a separate unit: never add them to AIU.
 - **User identity differs by source.** Spans use `user.email`. GitHub App metrics use `user_login` and sometimes `user_email`. Join the two on email when possible. Spans without `user.email` are unattributed, so do not fall back to `enduser.pseudo.id`. Teams with only `VENDOR_GITHUB_APP` plus partial spans may have no `user.email` on spans at all, which leaves per-user span queries empty while repo and session queries still work.
 - Sum tokens and cost from `invoke_agent` only. Summing `chat` spans double-counts retries.
 - GitHub App metrics are daily and lag GitHub's API. For windows under 1d, use spans or say the data is daily.

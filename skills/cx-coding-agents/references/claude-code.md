@@ -8,7 +8,7 @@ Check which integrations are connected first and read the `CLAUDE_CODE` entry. T
 
 | Integration type | Set up by | Data it provides | Cost fidelity | Notable gaps |
 |---|---|---|---|---|
-| `NATIVE_OTLP` | Claude Code's own OTel exporter (`CLAUDE_CODE_ENABLE_TELEMETRY=1` + OTLP env, usually distributed via Claude Code managed settings or MDM). Detected by `claude_code_cost_usage_USD_total` | All `claude_code_*` metrics below (cost, tokens, sessions, active time, lines/commits/PRs, edit-tool decisions, per `user_email`/`session_id`/`model`), plus OTel log events in `source ai.sessions.claude` (`cost_usd`, `effort`, events). Prompt and response text only if prompt capture was enabled (`OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_RAW_API_BODIES`) | **List-price estimate.** Claude Code computes it client-side as tokens × the model's public price. Call it "Estimated cost": actual cost is not provided via OTel, and the estimate excludes seat and plan-specific pricing. For subscription seats (Pro/Max/Team/Enterprise) it is not what the org pays | Covers the machines the configuration reached. No seats, adoption, claude.ai chats or billed cost. No repos (needs the hook) |
+| `NATIVE_OTLP` | Claude Code's own OTel exporter (`CLAUDE_CODE_ENABLE_TELEMETRY=1` + OTLP env, usually distributed via Claude Code managed settings or MDM). Detected by `claude_code_cost_usage_USD_total` | All `claude_code_*` metrics below (cost, tokens, sessions, active time, lines/commits/PRs, edit-tool decisions, per `user_email`/`session_id`/`model`), plus OTel log events in `source ai.sessions.claude` (`cost_usd`, `effort`, events). Prompt and response text only if prompt capture was enabled (`OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_RAW_API_BODIES`) | **List-price estimate.** Claude Code computes it client-side as tokens × the model's public price; report it as a list-price estimate: actual cost is not provided via OTel, and the estimate excludes seat and plan-specific pricing. For subscription seats (Pro/Max/Team/Enterprise) it is not what the org pays | Covers the machines the configuration reached. No seats, adoption, claude.ai chats or billed cost. No repos (needs the hook) |
 | `CORALOGIX_HOOK` | Coralogix repository-tracking `PostToolUse` hook (`claude.py`) on the developer machine. Detected by `claude_code_session_repo_info` | One metric, `claude_code_session_repo_info`: `session_id` → `repository_name` | None (no tokens or cost of its own) | No `user_email`. Useful only joined to `NATIVE_OTLP` metrics on `session_id`. Managed vs. unmanaged repo classification also needs the customer's GitHub App connection |
 
 ### Answering by integration
@@ -56,7 +56,7 @@ Dimensions (exact label names):
 
 ## Query recipes
 
-### Overview / headline KPIs
+### Totals
 
 ```promql
 sum(increase(claude_code_cost_usage_USD_total{<filters>}[<range>]))
@@ -107,7 +107,7 @@ sum(increase(claude_code_token_usage_tokens_total{<filters>}[<step>]))
 ```
 Tokens over time (range query).
 
-Cache hit rate (AI Center formula, %):
+Cache hit rate (%; cache creation counts in the denominator):
 ```promql
 sum(increase(claude_code_token_usage_tokens_total{type="cacheRead",<filters>}[<range>]))
 / sum(increase(claude_code_token_usage_tokens_total{type=~"input|cacheRead|cacheCreation",<filters>}[<range>])) * 100
@@ -125,7 +125,7 @@ Sessions over time (range query).
 ### Top users
 
 ```promql
-topk(10, sum by (user_email) (increase(claude_code_cost_usage_USD_total{<filters>}[<range>])))
+topk(<N>, sum by (user_email) (increase(claude_code_cost_usage_USD_total{<filters>}[<range>])))
 ```
 Top spenders. Same shape for tokens (`claude_code_token_usage_tokens_total`), active time, lines, commits, PRs.
 
@@ -153,7 +153,7 @@ Session → repo map. Then join with per-session values:
 ```promql
 sum by (session_id) (increase(claude_code_cost_usage_USD_total{<filters>}[<range>]))
 ```
-Join the two results yourself, as AI Center does: a session's cost/tokens/lines/commits/PRs are **split evenly across its repos**; sessions without a repo row go to `unknown`. `repository_name` is a raw git remote URL (https and ssh spellings of the same repo should be merged).
+Join the two results yourself: a session's cost/tokens/lines/commits/PRs are **split evenly across its repos**; sessions without a repo row go to `unknown`. `repository_name` is a raw git remote URL (https and ssh spellings of the same repo should be merged).
 
 Repos per user (server-side join):
 ```promql
@@ -174,7 +174,7 @@ Sessions per model. Cost per model: see Cost breakdown. Effective $/1M tokens = 
 ### Sessions
 
 ```promql
-topk(20, sum by (session_id) (increase(claude_code_cost_usage_USD_total{<filters>}[<range>])))
+topk(<N>, sum by (session_id) (increase(claude_code_cost_usage_USD_total{<filters>}[<range>])))
 ```
 Most expensive sessions. Enrich those ids with (add `session_id=~"…"`):
 ```promql
@@ -212,7 +212,7 @@ source ai.sessions.claude
 ### Tools and acceptance
 
 ```promql
-topk(5, sum by (tool_name) (increase(claude_code_code_edit_tool_decision_total{<filters>}[<range>])))
+topk(<N>, sum by (tool_name) (increase(claude_code_code_edit_tool_decision_total{<filters>}[<range>])))
 ```
 Most-used edit tools (only edit-type tools are reported, not every tool call).
 
@@ -229,22 +229,16 @@ sum(increase(claude_code_lines_of_code_count_total{type="added",<filters>}[<rang
 ```
 Lines added (`type="removed"` for removed). Commits / PRs: same shape with `claude_code_commit_count_total`, `claude_code_pull_request_count_total`; add `by (user_email)` or `by (session_id)` for rankings.
 
-### Insights (AI Center thresholds)
+### Cost by effort and per session (logs dataset)
 
-Metric-based:
-- **Cost concentration**: users whose cost ≥ 10× the per-user average (from cost by `user_email`); reports their count and share.
-- **Unmanaged repo spend** (needs `CORALOGIX_HOOK`): cost on repos not in the customer's managed-repo settings > 10% of total (needs the managed-repo list from AI Center settings, which is not in the telemetry; without it, report per-repo cost only).
-- **Default model FYI**: > 50% of cost on a `fable-5` model.
-- **Cache inefficiency**: cache hit rate (formula above) < 90% with ≥ 100k input+cache tokens; also compares first vs second half of the window (`[<half-range>]` evaluated at mid-point and end).
-
-Logs-dataset based (fields read via `firstNonNull(nested, flat)`; cast numbers with `:number`):
+Fields are read via `firstNonNull(nested, flat)`; cast numbers with `:number`.
 ```dataprime
 source ai.sessions.claude
 | create effort from firstNonNull($d.logRecord.attributes['effort'], $d.attributes['effort'])
 | create cost from firstNonNull($d.logRecord.attributes['cost_usd']:number, $d.attributes['cost_usd']:number)
 | groupby effort aggregate sum(cost) as cost
 ```
-- **Effort over-provisioned**: `high`+`xhigh`+`max` effort cost > 60% of total.
+Cost per reasoning effort level (`low`, `medium`, `high`, `xhigh`, `max`).
 
 ```dataprime
 source ai.sessions.claude
@@ -254,8 +248,7 @@ source ai.sessions.claude
 | groupby sid aggregate sum(cost) as cost, sum(up) as userPrompts
 | orderby cost desc
 ```
-- **Heavy sessions**: session cost ≥ 10× average session cost and ≥ $100.
-- **Re-prompt churn**: share of sessions with many user prompts (long back-and-forth conversations).
+Cost and user prompts per session.
 
 ## Caveats
 

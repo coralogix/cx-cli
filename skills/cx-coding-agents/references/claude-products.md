@@ -11,13 +11,13 @@ Check which integrations are connected first. Read both the `CLAUDE_CODE` and `C
 | Integration type | Set up by | Data it provides | Cost fidelity | Notable gaps |
 |---|---|---|---|---|
 | `VENDOR_ANALYTICS_API` | Anthropic Analytics API key (Claude Enterprise plan), pulled daily. Detected by `anthropic_analytics_tokens{product=~"claude_code\|cowork"}` for `CLAUDE_CODE`, `{product="chat"}` for `CLAUDE_AI` | Every `anthropic_analytics_*` and `anthropic_org_*` metric below: org and per-user cost, tokens, requests, sessions/chats per product, seats and active users, skills/connectors, tool decisions, commits/lines/PRs. Covers every seated user | **Billed.** `amount_type="actual"` is the post-discount amount Anthropic bills (actual cost). `list` = list price, used only for discount savings (`list − actual`) | Daily and restated (cost ~24h, sessions/chats/skills ~48h). No per-session detail, repos, prompts, `effort`, or `cx_application_name`/`cx_subsystem_name` |
-| `VENDOR_ADMIN_API` | Anthropic Admin API key | `anthropic_admin_api_key_usage`: org-wide API usage | None (AI Center reads no Admin data beyond this probe) | Proves an Anthropic integration exists, **not** that Claude Code is used. No users, products or cost breakdown |
+| `VENDOR_ADMIN_API` | Anthropic Admin API key | `anthropic_admin_api_key_usage`: org-wide API usage | None (no usage or cost is read from this key) | Proves an Anthropic integration exists, **not** that Claude Code is used. No users, products or cost breakdown |
 | `VENDOR_COMPLIANCE_API` | Anthropic Compliance API key | `anthropic_compliance_org_users_total`: org user count | None | Org-wide: can't separate claude.ai from Claude Code, so one probe marks both `CLAUDE_CODE` and `CLAUDE_AI` (`CLAUDE_COMPLIANCE` is its governance view). No usage or cost |
 
 ### Answering by integration
 - An integration that could not be verified: say the data may be missing, never report zero.
 - **`VENDOR_ANALYTICS_API` present**: answer "how much did we spend" from `amount_type="actual"` and call it billed cost. Quote `list` only as list price or to compute savings. Per-session and per-repo $ still come from OTel and stay estimates.
-- **Only `VENDOR_ADMIN_API` and/or `VENDOR_COMPLIANCE_API`**: an Anthropic org is connected but AI Center has no usage or cost data from it. Say cost and usage need the Analytics API key (or Claude Code OTel for estimates); don't report $0.
+- **Only `VENDOR_ADMIN_API` and/or `VENDOR_COMPLIANCE_API`**: an Anthropic org is connected but there is no usage or cost data from it. Say cost and usage need the Analytics API key (or Claude Code OTel for estimates); don't report $0.
 - **API types without `NATIVE_OTLP`**: no session list, transcripts, prompts, effort, repos, app/subsystem split or sub-day freshness.
 - **`NATIVE_OTLP` without `VENDOR_ANALYTICS_API`**: there is no billed cost; any $ is Claude Code's list-price estimate (claude-code.md). No chats, seats or adoption.
 - **claude.ai chat questions**: need `CLAUDE_AI` with `VENDOR_ANALYTICS_API`. OTel has no chat data.
@@ -74,15 +74,15 @@ sum by (<labels>) (max_over_time(<metric>{<matchers>}[W]))
 
 Every recipe needs `VENDOR_ANALYTICS_API` unless its heading says otherwise.
 
-### Headline cost, savings, top product/model
+### Total cost, savings, cost by product or model
 ```promql
 sum by (amount_type) (max_over_time(anthropic_analytics_cost[W]))
 ```
 Actual cost = the `actual` row. Discount savings = `list − actual`.
 ```promql
-topk(1, sum by (product) (max_over_time(anthropic_analytics_cost{amount_type="actual"}[W])))
+sort_desc(sum by (product) (max_over_time(anthropic_analytics_cost{amount_type="actual"}[W])))
 ```
-Swap `product` for `model` to get the top model. Keep the `amount_type="actual"` matcher: every cost row exists once as `actual` and once as `list`, so dropping it adds billed and list prices together. Tokens and requests come from `sum(max_over_time(anthropic_analytics_tokens[W]))` and `anthropic_org_requests_total`. For a trend arrow, compare against the same query evaluated at the end of the previous equal window.
+Swap `product` for `model` to rank models. Keep the `amount_type="actual"` matcher: every cost row exists once as `actual` and once as `list`, so dropping it adds billed and list prices together. Tokens and requests come from `sum(max_over_time(anthropic_analytics_tokens[W]))` and `anthropic_org_requests_total`. For period-over-period change, compare against the same query evaluated at the end of the previous equal window.
 
 ### Cost breakdown: by model / group
 ```promql
@@ -91,13 +91,13 @@ sum by (model, token_type) (max_over_time(anthropic_analytics_tokens[W]))
 sum by (model) (max_over_time(anthropic_org_cache_creation[W]))
 sum by (model) (max_over_time(anthropic_org_requests_total[W]))
 ```
-Swap `model` for `group` to break down by group. Input tokens = uncached + cache read + cache creation + the `anthropic_org_cache_creation` series, so input tokens line up with list cost. Share % = actual cost per row ÷ total actual cost. AI Center also adds Claude Code OTel cost for models the API doesn't know (`sum by (model) (increase(claude_code_cost_usage_USD_total[W]))`).
+Swap `model` for `group` to break down by group. Input tokens = uncached + cache read + cache creation + the `anthropic_org_cache_creation` series, so input tokens line up with list cost. Share % = actual cost per row ÷ total actual cost. Total cost is API actual cost only. Claude Code OTel cost for a model the API does not report (`sum by (model) (increase(claude_code_cost_usage_USD_total[W]))`) is a list-price estimate: report it on its own line, never add it to the actual total.
 
 ### Cost breakdown: by product (actual only)
 ```promql
 sum by (product) (max_over_time(anthropic_analytics_cost{amount_type="actual"}[1d]))
 ```
-Run it as a range query with step `1d`, or as an instant query over `[W]` for totals. There is no list-basis per-product view. The by-product view joins this with MAU per product (seats query below) and chat counts. For orgs with no API data, it falls back to OTel Claude Code totals (cost, unique users, sessions).
+Run it as a range query with step `1d`, or as an instant query over `[W]` for totals. There is no list-basis per-product view. To compare products, join with MAU per product (seats query below) and chats. Without API data, only Claude Code is visible, from OTel (list-price cost, users, sessions; see `claude-code.md`).
 
 ### Tokens breakdown
 ```promql
@@ -129,19 +129,10 @@ Use the same shape for `_lines_added`, `_lines_removed`, `_pull_requests`, `_ski
 Per-user product split: `sum by (product, amount_type) (max_over_time(anthropic_analytics_user_cost{user_email="<email>"}[W]))`. Use the same query for `_user_tokens`, `_user_requests`, `_user_sessions`, and `_user_chat_activity` (drop `model` from the sessions/chats matchers).
 
 ### Top repositories (needs `CORALOGIX_HOOK` + `NATIVE_OTLP`)
-The Anthropic API has no repository data. Repos come entirely from `claude_code_session_repo_info` joined to Claude Code OTel, and are ranked by **tokens** (not cost). Use the repo recipes in `claude-code.md`.
+The Anthropic API has no repository data. Repos come entirely from `claude_code_session_repo_info` joined to Claude Code OTel. Use the repo recipes in `claude-code.md`.
 
-### Sessions & most expensive sessions (list needs `NATIVE_OTLP`)
-The API gives only session **counts** (per user / product / day). It has no per-session data. Most-expensive sessions are built from OTel:
-1. Pick candidates with `topk(<5×limit, max 200>, sum by (session_id) (increase(claude_code_cost_usage_USD_total[W])))`.
-2. Get tokens per model for each candidate with `sum by (session_id, model) (increase(claude_code_token_usage_tokens_total{session_id=~"<ids>"}[W]))`.
-3. Price those tokens with the API's trailing-7-day **list** $/token per model, then re-rank:
-```promql
-sum by (model) (max_over_time(anthropic_analytics_cost{amount_type="list"}[7d]))
-sum by (model, token_type) (max_over_time(anthropic_analytics_tokens[7d]))
-sum by (model) (max_over_time(anthropic_org_cache_creation[7d]))
-```
-Rate = list cost ÷ (all tokens + cache creation). Normalize OTel model names first. Price unknown models at the org-wide blended rate. If the org has no API data, use OTel's own cost/token ratio instead. Sessions are listed with an estimated list price, never their billed cost.
+### Sessions (list needs `NATIVE_OTLP`)
+The API gives only session **counts** (per user / product / day). It has no per-session data. Per-session cost, including the most expensive sessions, comes from Claude Code OTel (Sessions in `claude-code.md`) and is a list-price estimate, never billed cost.
 
 ### Skills & connectors
 ```promql
@@ -160,24 +151,17 @@ sum(max by (organization) (max_over_time(anthropic_analytics_pending_invites[W])
 sum by (product, window) (max by (organization, product, window) (max_over_time(anthropic_analytics_active_users[W])))
 max(max_over_time(anthropic_analytics_adoption_rate[W]))
 ```
-Take the peak per org, then sum across orgs. Summing over `date` would multiply by the day count. Do not filter seats by `product`/`model`/`user_email`. Seats in use ≈ monthly active users with no `product` label (all products). Don't sum per-product active users, because the same users show up in several products.
+Take the peak per org, then sum across orgs. Summing over `date` would multiply by the day count. Do not filter seats by `product`/`model`/`user_email`. Seats in use ≈ monthly active users with no `product` label (all products). Don't sum per-product active users, because the same users show up in several products. Seat utilization = MAU (all products) ÷ seats assigned. Stickiness = WAU ÷ MAU (all products).
 
-### Insights (AI Center rules)
-- **Low adoption**: MAU(all) ÷ seats < 40%. **High pending invites**: pending ÷ seats > 15%.
-- **Opus concentration**: Opus-family share of `sum by (model) (max_over_time(anthropic_analytics_cost{amount_type="actual"}[W]))` ≥ 60%.
-- **Cost spike**: `sum(max_over_time(anthropic_analytics_cost{amount_type="actual"}[W]))` now vs. the previous equal window is more than +30%. Only applies when the previous window was ≥ $100.
-- **User cost concentration**: a few users hold most of `sum by (user_email) (max_over_time(anthropic_analytics_user_cost{amount_type="actual"}[W]))`.
-- **High tool rejection / rejected tools**: `sum by (tool, decision) (max_over_time(anthropic_analytics_user_tool_decisions[W]))`. Fires when rejected ÷ (accepted+rejected) > 30% with ≥ 200 decisions. The drill-down lists tools with rejected > 0, ranked by rejections.
-- **Low stickiness**: WAU ÷ MAU (all products) < 50%, when MAU ≥ 10.
-- **Inactive users**: run a range query with step `1d` on `sum by (user_email) (max_over_time(anthropic_analytics_user_requests[1d]))`. Last active = the latest day with a value > 0. "Lapsed" = active in the last 90d but not the last 30d. "Idle this week" = active in the last 30d but not the last 7d. Seat-holders with no activity at all don't show up here.
-- **Multi-account users** (needs `NATIVE_OTLP`): run a range query with step ≈ window/100 (min 5m) on `max by (user_email, organization_id) (max_over_time(claude_code_token_usage_tokens_total{type="input"}[<step>]))`. Flag a user when two `organization_id`s appear in the same bucket, or when they switch back and forth (≥ 2 switches). A single switch counts as a migration and is ignored.
-- OTel-derived insights (token concentration, dominant model, heavy sessions, high effort, re-prompt churn) reuse the Claude Code rules. See `claude-code.md`.
+Last active day per user: run a range query with step `1d` on `sum by (user_email) (max_over_time(anthropic_analytics_user_requests[1d]))`; the last active day is the latest day with a value above 0. Seat holders with no activity at all don't appear.
+
+Tool rejection rate = rejected ÷ (accepted + rejected), from `sum by (tool, decision) (max_over_time(anthropic_analytics_user_tool_decisions[W]))`.
 
 ## Caveats
 
 - **Freshness**: API data is pulled and restated **once a day** (UTC days). Today is partial, and recent days may still be restated. Sub-day questions need OTel. For live numbers, prefer `claude_code_*`.
 - **Units**: cost in USD. `actual` = billed after discount; `list` = list price. Mixing the two double-counts, so pin `amount_type` or group by it. Total cost is API actual cost only.
-- **Union, not sum**: When adding OTel to API numbers, exclude API users from the OTel side with `user_email!~"a|b|…"` (cap the list at 200 emails, as AI Center does; large orgs then get a small double-count). Tokens are choose-one, not a union. OTel has a single org-wide figure per user, so never stamp it on each of a multi-org user's API rows.
+- **Union, not sum**: When adding OTel to API numbers, exclude API users from the OTel side with `user_email!~"a|b|…"` (about 200 emails is the practical regex limit; users past it are double-counted). Tokens are choose-one, not a union. OTel has a single org-wide figure per user, so never stamp it on each of a multi-org user's API rows.
 - **Filter compatibility**: `organization`/`product`/`group`/`source`/`user_email` exist only on the API side. When a question is scoped by one of these, answer from the API only. `cx_application_name`/`cx_subsystem_name` exist only in OTel, so scope those answers to OTel only. `model` works on both sides once normalized.
 - **Empty results**: an empty `anthropic_analytics_cost` over 30d means no Analytics key (report it as not connected, not as $0; an Admin or Compliance key may still exist). An empty `group` breakdown usually means the label isn't populated. A missing label in a matcher also returns empty, so check which metric carries which label.
 - Per-product cost exists only on the actual basis. Sessions per user exist only for `claude_code`/`cowork`. Chats exist only for claude.ai products.

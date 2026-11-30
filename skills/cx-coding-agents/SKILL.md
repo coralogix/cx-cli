@@ -14,7 +14,7 @@ metadata:
 
 ## When to use
 
-How the organization uses AI coding assistants (Claude Code and Claude products, OpenAI Codex, Cursor, GitHub Copilot) and its OpenAI API Platform usage: cost, tokens, sessions, adoption, repositories, models, tools, work types, code impact and ROI. Not for the user's own GenAI applications (AI Center skill). Answer by querying the same telemetry AI Center reads.
+How the organization uses AI coding assistants (Claude Code and Claude products, OpenAI Codex, Cursor, GitHub Copilot) and its OpenAI API Platform usage: cost, tokens, sessions, adoption, repositories, models, tools, work types, code impact and ROI. Not for the user's own GenAI applications (AI Center skill). Answer by querying the agents' telemetry.
 
 Typical questions:
 - **Cost**: total spend, breakdown by model, user, team/group, product, repository; spend trend; cost concentration.
@@ -61,6 +61,7 @@ Only some integrations report what the organization is actually billed. Before g
 | Cursor | `VENDOR_TEAM_API` per-event cost (seat-based Bugbot events read $0), and billing-group spend from `cursor_member_daily_spend_usd` (Enterprise); `VENDOR_ORG_API` for pooled org budget | per-repository and directory-group splits (Enterprise only) | `CORALOGIX_HOOK` (no cost and no tokens) |
 | GitHub Copilot | `VENDOR_GITHUB_APP` billing (USD) | none | `NATIVE_OTLP` reports AI units / premium requests, not USD |
 | OpenAI API Platform | `API_PLATFORM` (`VENDOR_ADMIN_API`): charged spend by project and line item | per-API-key and per-user cost (tokens × list price; the Costs API can't group by key) | `API_PLATFORM_COMPLIANCE` (keys and governance only) |
+| Gemini CLI | none | tokens × a public list rate, computed by you | `NATIVE_OTLP` (`gemini_cli_*` metrics have no cost field) |
 
 For example, if Claude Code has only `NATIVE_OTLP`, report its cost as "estimated at list price" and suggest connecting the Anthropic Analytics API for billed cost.
 
@@ -83,7 +84,7 @@ The data is spread over metrics, logs, spans and a custom dataset. Which ones ex
 
 ### Cross-agent rules
 
-- **Units differ; never add them together.** Billed USD, list-price estimates, Codex credits and Copilot AI units are different things (see Cost fidelity). Codex may hide cost entirely: a missing cost series means not exposed, not $0. Show one column per agent and unit instead of a merged total, and label each column billed or estimated.
+- **Units differ; never add them together.** Billed USD, list-price estimates, Codex credits and Copilot AI units are different things (see Cost fidelity). Codex may hide cost entirely: a missing cost series means not exposed, not $0. Show one column per agent and unit, label each column billed or estimated, and add a total only of billed USD (see Definitions).
 - **Tokens are not comparable everywhere.** The Cursor hook reports prompt length and the context size at compaction, not usage tokens; never treat either as a token count.
 - **Populations can differ.** Vendor-API integrations cover every licensed seat. `NATIVE_OTLP` and `CORALOGIX_HOOK` cover the machines their configuration was distributed to, typically org-wide via MDM or the vendor's managed settings, so coverage is usually broad but can miss unmanaged machines. Don't assume a gap, but when both kinds exist and their user counts disagree, point out the difference as a possible rollout gap rather than adding or dividing across them.
 - **Work types exist only for Cursor**, and only on its Enterprise plan (`cursor_user_conversation_total` dimensions `workTypes`, `intents`, `categories`, `complexity`, `guidanceLevels`). For other agents, say there is no work-type classification and offer the nearest proxy the reference names (product split, effort, tools, session content).
@@ -91,14 +92,25 @@ The data is spread over metrics, logs, spans and a custom dataset. Which ones ex
 - **Vendor-API data lags.** It is polled daily, and the current day is often missing or partial. Mention this when a trend drops off at the end. Cursor's current day is present but partial for most families; its conversation insights have closed days only (see cursor.md).
 - **Users are keyed differently.** Most signals use email, while some `VENDOR_GITHUB_APP` metrics use the GitHub login. Match users across agents by email only when both sides carry it.
 
+### Definitions
+
+- **Active user (across agents)**: a person with any usage on any agent in the window: tokens, sessions, requests, usage events or cost above 0 (for Cursor, also its daily-usage active flag). Count each person once by matching lowercased emails across agents. Users with no email are counted once per agent; say so.
+- **Cost per user**: one agent's cost, in one unit, ÷ a user count from the same integration. Name the denominator: seats (licenses assigned), active users (any usage in the window; the default) or measured users (the users the cost source itself reports). Never divide one integration's cost by another integration's user count.
+- **Total in USD**: billed USD is one unit, so billed amounts from different products may be added for the same window: Claude actual cost (Anthropic Analytics API), Cursor event cost, GitHub Copilot billing net amount and OpenAI API Platform charged spend. Show the per-product columns next to the total and list what it leaves out. List-price estimates, Codex credits and Copilot AI units never go into it.
+- **Lines**: line counts come at three stages: suggested (offered by the agent), accepted (taken into the working copy) and committed (in git). Compare agents only at the same stage and say which stage each number is. Accepted: Claude Code lines (OTel and the Analytics API), Cursor accepted lines, GitHub Copilot lines added. Suggested: Cursor suggested lines, GitHub Copilot lines suggested to add. Committed: Cursor AI Code Tracking. Codex lines (Analytics API and hook) do not state their stage: report them on their own.
+- **Acceptance rate**: accepted ÷ offered, per agent. Each agent counts a different event, so never average or compare the rates as one measure: Claude Code edit-tool decisions (accept ÷ all decisions; Analytics API tool decisions: accepted ÷ (accepted + rejected)), Cursor agent diffs (accepted ÷ suggested) and tab completions (accepts ÷ suggestions), GitHub Copilot code acceptance activity ÷ code generation activity, Gemini CLI tool calls with decision `accept` or `auto_accept` ÷ all tool-call decisions.
+- **Session**: one agent conversation. The id is Claude Code `session_id`, Codex `conversation.id` (the same value as the Compliance `session_id`), Cursor `conversation_id` and GitHub Copilot `gen_ai.conversation.id`. Codex Analytics threads, Anthropic Analytics sessions and Gemini CLI session counts are counts with no id. A claude.ai chat is not a session. Compare session counts across agents only as conversations started; per-session cost and length depend on how each agent splits conversations.
+- **Cache hit rate**: each agent's formula has a different denominator (some include cache writes, some count cached tokens inside input), so cache hit rates are not comparable across agents. Report each one with its agent's formula.
+- **Gemini CLI cost**: Gemini CLI metrics (`gemini_cli_*`) carry no cost. Any $ is tokens × a public Gemini list rate that you compute: an estimate.
+
 ## Which file to read
 
-Each reference lists the exact metric, label and field names, recipes for the questions above, and AI Center's insight thresholds.
+Each reference lists the exact metric, label and field names and recipes for the questions above.
 
 | Agent or question | Read |
 |---|---|
 | Claude Code (`NATIVE_OTLP`, `CORALOGIX_HOOK`) | [claude-code.md](references/claude-code.md) |
-| Claude products through the Anthropic APIs: Claude Code, claude.ai, seats, skills, connectors (for Claude questions read claude-code.md too: AI Center combines Anthropic API data with Claude Code OTel data) | [claude-products.md](references/claude-products.md) |
+| Claude products through the Anthropic APIs: Claude Code, claude.ai, seats, skills, connectors (for Claude questions read claude-code.md too: the two overlap; apply the dedup rules in claude-products.md) | [claude-products.md](references/claude-products.md) |
 | OpenAI Codex | [codex.md](references/codex.md) |
 | OpenAI API Platform (`API_PLATFORM`, `API_PLATFORM_COMPLIANCE`): the org's api.openai.com usage, cost and keys, not Codex or ChatGPT seats | [openai-api-platform.md](references/openai-api-platform.md) |
 | Cursor | [cursor.md](references/cursor.md) |
@@ -141,7 +153,7 @@ EOF
 ```
 
 - **Compile warnings.** Many recipes read a field from two possible paths with `firstNonNull(...)`. A `keypath does not exist` warning on one of them is expected; an empty result with a warning on every field means the window has no data.
-- **Per-repository cost only.** The unmanaged-repo spend insights need the managed-repo list from AI Center settings, which the CLI cannot read. Report per-repo cost instead.
+- **Insights.** For insights ('anything I should look at?'), run the insights command, `cx ai-center insights --area code_agents`; it returns the product's daily-computed insights for the team.
 - **Query syntax.** This skill ships `references/promql-guidelines.md`, `references/metrics-querying.md`, `references/dataprime-reference.md`, `references/logs-querying.md` and `references/spans-querying.md` for PromQL and DataPrime syntax.
 
 ### Safety

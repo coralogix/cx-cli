@@ -34,22 +34,20 @@ All series are prefixed `openai_administration_`. The collector writes **one sam
 | RBAC (`*_info`) | `org_role_info`, `project_role_info`, `user_role_info`, `project_user_role_info`, `group_role_info`, `project_group_info` | `role_id`, `name`/`role_name`, `user_id`, `group_id`, `group_name`, `project_id`, `scope` |
 | Audit | `audit_events_type_total` (counts) | `event_type`, `date` |
 
-Audit and RBAC series are queryable, but AI Center does not show them today.
-
 ## Query recipes
 
 ### Cost breakdown (needs API_PLATFORM)
 ```promql
 sum by (line_item, project_id, project_name, date) (last_over_time(openai_administration_cost_usd[<N>d]))
 ```
-One cost read; fold it into total, per-day (`by (date)`), per-project (`by (project_id, project_name)`) and per-line-item. To get cost per model, strip the `, <kind>` suffix from `line_item` and sum (as AI Center does). Filter a model with `line_item=~"(<model>), .*"`.
+One cost read; fold it into total, per-day (`by (date)`), per-project (`by (project_id, project_name)`) and per-line-item. To get cost per model, strip the `, <kind>` suffix from `line_item` and sum. Filter a model with `line_item=~"(<model>), .*"`.
 
 ```promql
 sum by (line_item, project_id, project_name, date, unit) (last_over_time(openai_administration_cost_quantity[<N>d]))
 ```
 Billed quantity and `unit` per line item (keyed by line item, so no per-project quantity).
 
-There is **no cost by API key or user**: the Costs API has no `api_key_id` grain. AI Center's per-key "List cost" is the key's per-model tokens priced at published OpenAI list rates: an estimate that will not reconcile with Cost. If you compute one, label it the same way.
+There is **no cost by API key or user**: the Costs API has no `api_key_id` grain. A per-key $ = the key's per-model tokens × published OpenAI list rates: an estimate that will not reconcile with Cost. Label it an estimate.
 
 ### Tokens and requests (needs API_PLATFORM)
 ```promql
@@ -61,12 +59,12 @@ Run this once per usage metric (swap `_output_tokens`, `_input_cached_tokens`, `
 sum(last_over_time(openai_administration_usage_embeddings_tokens[<N>d]))
 count by (api_key_id) (last_over_time(openai_administration_usage_web_search_requests[<N>d]))
 ```
-Platform features: per-family totals (embeddings, speech, transcription, moderation, web/file search), and which keys drove a family.
+Non-completion usage families: per-family totals (embeddings, speech, transcription, moderation, web/file search), and which keys drove a family.
 
 ### Top projects / keys / users (needs API_PLATFORM; owners need API_PLATFORM_COMPLIANCE)
 ```promql
-topk(10, sum by (project_id, project_name) (last_over_time(openai_administration_cost_usd[<N>d])))
-topk(10, sum by (api_key_id) (last_over_time(openai_administration_usage_input_tokens[<N>d])))
+topk(<N>, sum by (project_id, project_name) (last_over_time(openai_administration_cost_usd[<N>d])))
+topk(<N>, sum by (api_key_id) (last_over_time(openai_administration_usage_input_tokens[<N>d])))
 ```
 Rank projects by dollars, keys and users (`by (user_id)`) by tokens or requests only. Resolve key names/owners with `project_api_key_info` and users with `org_user_info`.
 
@@ -83,7 +81,7 @@ Per-project limit flag, amount (USD) and enforcing flag (`project_spend_limit_en
 last_over_time(openai_administration_rate_limit_configured[<N>d])
 last_over_time(openai_administration_rate_limit_tokens_per_minute[<N>d])
 ```
-One row per `(project_id, model)`. `configured = 0` means the platform default (never set). A value of `2147483647` (int32 max) is OpenAI's "unlimited" sentinel: report it as unset, not as a cap. `model_permissions_configured = 0` means no allow-list ("Unrestricted": the project can call any model); the allowed models themselves are not published. `hosted_tool_enabled{tool=...}` per project.
+One row per `(project_id, model)`. `configured = 0` means the platform default (never set). A value of `2147483647` (int32 max) is OpenAI's "unlimited" sentinel: report it as unset, not as a cap. `model_permissions_configured = 0` means no allow-list: the project can call any model; the allowed models themselves are not published. `hosted_tool_enabled{tool=...}` per project.
 
 ### Keys and governance (needs API_PLATFORM_COMPLIANCE)
 ```promql
@@ -98,20 +96,6 @@ Key inventory per project with owner (`owner_type` user / service_account; owner
 sum by (event_type) (last_over_time(openai_administration_audit_events_type_total[<N>d]))
 ```
 Audit event counts by type only; who did what is not available.
-
-### Insights (AI Center rules)
-API Platform (from cost, usage and spend reads):
-- **Nearing the organization spend limit**: cost ≥ 80% of the org limit. In practice silent, because the org limit amount is not published.
-- **Spend is climbing week over week**: last 7 daily cost points ≥ 1.3× the previous 7, with previous week ≥ $100. The follow-up shows per-key usage (not dollars) for that week.
-- **Projects have no spend limit**: any project with `project_spend_limit_configured = 0` ("N of M projects").
-- **<model> drives most of the spend**: one model (line items summed per model alias, ≥ 2 models) ≥ 60% of cost, and only when that model is on AI Center's "expensive" tier list, which suggests a cheaper alternative.
-- **Context is re-sent, not cached**: cached / input < 70% with ≥ 100,000 input tokens.
-
-Compliance (from retention, rate-limit/permission and directory reads):
-- **Mutual TLS is not enforced**: no `org_mtls_enabled` sample > 0.
-- **Projects can call any model**: projects with `model_permissions_configured = 0` ("N of M measured projects" when the sample covers fewer projects than `project_info`).
-- **Rate limits were never configured**: `(project, model)` pairs with `rate_limit_configured = 0`, and how many projects they span.
-- Client-certificate expiry and idle API keys rules exist but never fire: certificates and key last-used are not published.
 
 ## Caveats
 - Dollars are charged spend at project / line-item grain only. Never present a per-key, per-user or per-model-from-tokens dollar figure as billed.

@@ -39,7 +39,7 @@ An integration type with no probe below is unknown too. Report it as not checked
 | Cursor | `VENDOR_ORG_API` | `count(max_over_time(cursor_org_members[10d]))` |
 | Codex | `NATIVE_OTLP` | `count(max_over_time(codex_turn_e2e_duration_ms_count[10d]) > 0)` |
 | Codex | `VENDOR_ANALYTICS_API` | `count(max_over_time(openai_analytics_codex_credits[10d]))` |
-| Codex | `VENDOR_COMPLIANCE_API` | `count(increase(openai_compliance_events{event_type=~"CODEX_LOG\|CODEX_SECURITY_LOG"}[10d]) > 0)` |
+| Codex | `VENDOR_COMPLIANCE_API` | `count(increase(openai_compliance_events_total{event_type=~"CODEX_LOG\|CODEX_SECURITY_LOG"}[10d]) > 0)` |
 | OpenAI API Platform (`API_PLATFORM`) | `VENDOR_ADMIN_API` | `sum(last_over_time(openai_administration_cost_usd[7d])) > 0` |
 | OpenAI API Platform compliance (`API_PLATFORM_COMPLIANCE`) | `VENDOR_ADMIN_API` | `(count(last_over_time(openai_administration_project_api_key_info[7d])) > 0) or (count(last_over_time(openai_administration_admin_key_info[7d])) > 0)` |
 

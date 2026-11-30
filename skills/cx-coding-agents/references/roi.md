@@ -57,7 +57,8 @@ All times are epoch **milliseconds**.
 5. **"Doesn't deliver" needs coverage.** Delivery is known only for hook-linked sessions. Compare linked spend with linked delivery. A user with no linked session, or with less than half of their cost in linked sessions, is **not measured** (the hook is missing on some or all of their machines). Report them as "not measured", apart from the ranking. The half is a rule of thumb.
 6. **Jira hierarchy.** `hierarchy` lists ancestor keys, nearest first. `hierarchy_level` is Jira's own: sub-task −1, standard issue 0, epic 1. Levels above 1 and all issue-type names are set by each customer, so never filter on a type name; read `issue_type` and `top_level_ticket_type` from the data. A ticket's epic is the ticket itself when `hierarchy_level == 1`, `hierarchy[0]` when it is 0, and `hierarchy[1]` when it is −1. **Linear** `hierarchy` holds project/initiative ids, not names. Only the top one has a name (`top_level_ticket_name`), so group Linear by top level.
 7. **Bots.** Bot PRs merge in seconds and flood author rankings. The PR-only recipes drop `author_login` ending in `[bot]`. If other automation accounts lead a ranking, ask the user before you drop them.
-8. Show repositories as `org/repo`, and when `source_control == 'github'`, link PRs as `https://github.com/<repo_name>/pull/<pr_key>`.
+8. **Row limits.** The `limit` in a recipe is a default; use the N the question asks for.
+9. Show repositories as `org/repo`, and when `source_control == 'github'`, link PRs as `https://github.com/<repo_name>/pull/<pr_key>`.
 
 ## Building blocks
 
@@ -411,7 +412,7 @@ A team is the Jira project or the Linear team: the key prefix of the branch's ti
 Efficiency = the cost of the merged PRs per merged PR. Work on PRs that are not merged yet is `unmerged_cost`; report it apart from the ratio. The query ranks only teams with at least 3 merged PRs, because one or two PRs give a noisy ratio. The 3 is a rule of thumb. For the teams it leaves out, run it again with `| filter merged_prs < 3` and `| orderby unmerged_cost desc`, and list them apart. Then run "Why did X cost so much" for the worst team.
 
 ### AI vs. no-AI delivery speed
-Median time from PR open to merge, AI PRs vs. PRs without AI, only in repositories where the agent merged at least one PR (AI Center's baseline):
+Median time from PR open to merge, AI PRs vs. PRs without AI, only in repositories where the agent merged at least one PR:
 ```dataprime
 source system/__internal__.ai.coding_agents_roi_lifecycle between now() - 60d and now()
 | filter entity == 'pr'
@@ -436,4 +437,4 @@ ATTRIBUTED_REQUESTS + JOIN_PRS, then `| groupby repo_name, pr.pr_key as pr_key, 
 
 ## Answer
 
-Lead with the ranking or number. Then give the period (UTC) and the limits that change how to read this answer, e.g. Claude Code only, hook-linked sessions only, users not measured. AI Center's own figures can differ a little from yours.
+Lead with the ranking or number. Then give the period (UTC) and the limits that change how to read this answer, e.g. Claude Code only, hook-linked sessions only, users not measured.

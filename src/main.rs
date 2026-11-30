@@ -1306,7 +1306,7 @@ Examples:
         message: String,
 
         /// Continue an existing chat (omit to create a new chat).
-        #[arg(long)]
+        #[arg(long, value_parser = parse_chat_id)]
         chat_id: Option<String>,
 
         /// Model choice. Run `cx olly models` to list the models available in your region.
@@ -1425,6 +1425,15 @@ fn parse_chat_id(raw: &str) -> Result<String, String> {
     match uuid::Uuid::parse_str(raw) {
         Ok(id) => Ok(id.hyphenated().to_string()),
         Err(_) => Err("not a chat ID. Chat IDs are UUIDs; see `cx olly chats list`".to_string()),
+    }
+}
+
+/// Interaction and artifact IDs go into the URL path too, so the same rule
+/// applies: `..` or a `/` in one would send the request to another endpoint.
+fn parse_olly_id(raw: &str) -> Result<String, String> {
+    match uuid::Uuid::parse_str(raw) {
+        Ok(id) => Ok(id.hyphenated().to_string()),
+        Err(_) => Err("not a valid ID. Interaction and artifact IDs are UUIDs".to_string()),
     }
 }
 
@@ -1547,9 +1556,11 @@ Examples:
   cx olly interactions get <chat-id> <interaction-id> -o json")]
     Get {
         /// Chat ID (printed by `cx olly ask`).
+        #[arg(value_parser = parse_chat_id)]
         chat_id: String,
 
         /// Interaction ID (printed by `cx olly ask --no-wait`).
+        #[arg(value_parser = parse_olly_id)]
         interaction_id: String,
     },
 }
@@ -1603,6 +1614,7 @@ Examples:
   cx olly artifacts get <artifact-id> -o json")]
     Get {
         /// Artifact ID (UUID from the assistant's response).
+        #[arg(value_parser = parse_olly_id)]
         artifact_id: String,
     },
 }

@@ -148,8 +148,8 @@ fn olly_disabled_blocks_olly_interactions() {
             "olly",
             "interactions",
             "get",
-            "chat-1",
-            "interaction-1",
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222",
             "--api-key",
             "fake",
             "--region",
@@ -164,7 +164,10 @@ fn olly_disabled_blocks_olly_interactions() {
 
 #[test]
 fn olly_disabled_blocks_olly_artifacts() {
-    for artifacts_args in [vec!["list"], vec!["get", "artifact-123"]] {
+    for artifacts_args in [
+        vec!["list"],
+        vec!["get", "33333333-3333-4333-8333-333333333333"],
+    ] {
         let tmp = temp_home();
         let output = cx_with_config(&tmp, "olly_enabled = false\n")
             .args(["olly", "artifacts"])

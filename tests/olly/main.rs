@@ -1226,16 +1226,16 @@ async fn path_ids_that_are_not_uuids_send_no_request() {
     let server = MockServer::start().await;
     let home = cli_temp_home();
     cli_write_profile(&home, &server.uri());
-    let uuid = "11111111-1111-4111-8111-111111111111";
+    let well_formed = "11111111-1111-4111-8111-111111111111";
 
     let cases: [&[&str]; 5] = [
         &["interactions", "get", "..", ".."],
-        &["interactions", "get", uuid, ".."],
+        &["interactions", "get", well_formed, ".."],
         &[
             "interactions",
             "get",
             "11111111-1111-4111-8111-111111111111/../../admin",
-            uuid,
+            well_formed,
         ],
         &["ask", "hi", "--no-wait", "--chat-id", "../admin"],
         &["artifacts", "get", ".."],

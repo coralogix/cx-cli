@@ -56,12 +56,12 @@ fn manual_install_cmd() -> String {
 /// The `cx skills install` command to repeat an install, carrying the scope
 /// the user already chose (`--global`/`--local`) so the retry works in a
 /// shell without a terminal, where the scope question cannot be asked. With
-/// no scope yet, the plain command, which asks interactively.
-pub fn install_command(scope: Option<SkillsScope>) -> String {
-    match scope {
-        Some(SkillsScope::Global) => "cx skills install --global".to_string(),
-        Some(SkillsScope::Local) => "cx skills install --local".to_string(),
-        None => "cx skills install".to_string(),
+/// no scope yet, the recommended `--global`: a plain `cx skills install`
+/// would fail in that same shell with the no-scope error.
+fn install_command(scope: Option<SkillsScope>) -> String {
+    match scope.unwrap_or(SkillsScope::Global) {
+        SkillsScope::Global => "cx skills install --global".to_string(),
+        SkillsScope::Local => "cx skills install --local".to_string(),
     }
 }
 
@@ -119,10 +119,17 @@ fn preflight(
     stdin_is_terminal: bool,
 ) -> Preflight {
     if !npx_available {
+        // With no scope chosen yet, name the `--local` alternative too, so the
+        // reader keeps the choice the scope question would have offered.
+        let alternative = if scope.is_none() {
+            " (or `--local` for this project only)"
+        } else {
+            ""
+        };
         return Preflight::Fail(format!(
             "Node.js/npx is required to install the cx agent skills.\n\
              Coding agents use cx much better with these skills.\n\
-             Install Node.js (https://nodejs.org), then run `{}`.",
+             Install Node.js (https://nodejs.org), then run `{}`{alternative}.",
             install_command(scope)
         ));
     }
@@ -897,7 +904,10 @@ mod tests {
             panic!("expected Fail");
         };
         assert!(message.contains("Node.js"));
-        assert!(message.contains("`cx skills install`"));
+        // No scope chosen: the hint must still carry one, so it works in a
+        // shell without a terminal, and must offer the other scope.
+        assert!(message.contains("`cx skills install --global`"));
+        assert!(message.contains("`--local`"));
         assert!(!message.contains("skip"));
     }
 
@@ -929,7 +939,9 @@ mod tests {
             install_command(Some(SkillsScope::Local)),
             "cx skills install --local"
         );
-        assert_eq!(install_command(None), "cx skills install");
+        // No scope: default to the recommended global scope, never the bare
+        // command, which fails without a terminal.
+        assert_eq!(install_command(None), "cx skills install --global");
     }
 
     #[test]

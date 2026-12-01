@@ -210,6 +210,11 @@ fn list_shows_seeded_profiles() {
     let tmp = temp_home();
     seed_profile(&tmp, "alpha");
     seed_profile(&tmp, "beta");
+    fs::write(
+        tmp.join(".cx").join("profiles").join("alpha.toml"),
+        format!("{}\nread_only = true\n", load_profile_toml(&tmp, "alpha")),
+    )
+    .unwrap();
     seed_config(&tmp, "default_profile = \"alpha\"\n");
 
     let output = cx(&tmp)
@@ -220,6 +225,22 @@ fn list_shows_seeded_profiles() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("alpha"), "should list alpha, got: {stdout}");
     assert!(stdout.contains("beta"), "should list beta, got: {stdout}");
+    assert!(
+        stdout.contains("READ ONLY"),
+        "should show the column, got: {stdout}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.contains("alpha") && line.contains("yes")),
+        "read-only profile should show yes, got: {stdout}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.contains("beta") && line.contains("no")),
+        "writable profile should show no, got: {stdout}"
+    );
 }
 
 #[test]
@@ -651,6 +672,44 @@ fn add_existing_profile_with_force_overwrites() {
     assert!(
         profile.contains("\"eu2\""),
         "profile should be overwritten with region eu2, got: {profile}"
+    );
+}
+
+#[test]
+fn add_existing_profile_with_force_preserves_read_only() {
+    let tmp = temp_home();
+    seed_profile(&tmp, "default");
+    seed_config(&tmp, "default_profile = \"default\"\n");
+    let profile_path = tmp.join(".cx").join("profiles").join("default.toml");
+    fs::write(
+        &profile_path,
+        format!(
+            "{}\nread_only = true\n",
+            fs::read_to_string(&profile_path).unwrap()
+        ),
+    )
+    .unwrap();
+
+    let output = cx(&tmp)
+        .args([
+            "profiles",
+            "add",
+            "--api-key",
+            "new-key",
+            "--region",
+            "eu2",
+            "--force",
+        ])
+        .output()
+        .expect("failed to run cx");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "should succeed, stderr: {stderr}");
+    let profile: coralogix_cli::config::Profile =
+        toml::from_str(&load_profile_toml(&tmp, "default")).unwrap();
+    assert!(
+        profile.read_only,
+        "reconfiguring must preserve the profile's read_only setting"
     );
 }
 

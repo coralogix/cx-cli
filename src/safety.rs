@@ -97,11 +97,18 @@ pub fn env_is_truthy(var: &str) -> bool {
 }
 
 pub fn enforce_read_only(verb: &str) -> Result<()> {
+    enforce_read_only_with_reason(
+        verb,
+        "--read-only flag, CX_READ_ONLY env var, global or per-profile \
+         read_only config, or an administrator policy",
+    )
+}
+
+/// Block a write command and explain the specific setting that enabled
+/// read-only mode.
+pub fn enforce_read_only_with_reason(verb: &str, reason: &str) -> Result<()> {
     if is_write_verb(verb) {
-        bail!(
-            "Write operation '{verb}' is blocked in read-only mode \
-             (--read-only flag, CX_READ_ONLY env var, or read_only = true in ~/.cx/config.toml)."
-        );
+        bail!("Write operation '{verb}' is blocked in read-only mode: {reason}.");
     }
     Ok(())
 }

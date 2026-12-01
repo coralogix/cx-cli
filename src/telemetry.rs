@@ -13,6 +13,7 @@ where
 {
     let config = Config::from_env("cx")
         .with_service_version(env!("CARGO_PKG_VERSION"))
+        .with_telemetry_enabled(true)
         .with_coralogix_application("cx-cli", "usage")
         .with_command_failure_logs(true);
     let session = CommandSession::start(config);

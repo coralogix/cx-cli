@@ -89,7 +89,39 @@ async fn telemetry_v1_skips_export_when_do_not_track() {
 }
 
 #[tokio::test]
-async fn telemetry_v1_skips_export_when_cx_telemetry_unset() {
+async fn telemetry_v1_exports_by_default_when_endpoint_configured() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/logs"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let home = TempDir::new().expect("temp home");
+    let mut cx = base_command(&home);
+    // A configured endpoint enables export unless the user opts out.
+    cx.env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", server.uri()))
+        .env("CX_OTLP_API_KEY", "local-test-key")
+        .arg("schema");
+
+    let output = cx.output().expect("run cx");
+    assert!(
+        output.status.success(),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[tokio::test]
+async fn telemetry_v1_skips_export_when_explicitly_disabled() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/traces"))
@@ -103,21 +135,14 @@ async fn telemetry_v1_skips_export_when_cx_telemetry_unset() {
         .expect(0)
         .mount(&server)
         .await;
-
     let home = TempDir::new().expect("temp home");
-    let mut cx = base_command(&home);
-    // Endpoint alone must not enable export; CX_TELEMETRY stays unset.
-    cx.env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", server.uri()))
-        .env("CX_OTLP_API_KEY", "local-test-key")
-        .arg("schema");
-
-    let output = cx.output().expect("run cx");
-    assert!(
-        output.status.success(),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output = base_command(&home)
+        .env("CX_TELEMETRY", "0")
+        .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", server.uri()))
+        .arg("schema")
+        .output()
+        .expect("run cx");
+    assert!(output.status.success());
 }
 
 #[tokio::test]

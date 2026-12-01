@@ -1752,8 +1752,9 @@ Examples:
     /// Create a scheduled task from flags or from a JSON file [requires --yes].
     #[command(after_help = "\
 Flags cover a plain task. Use --from-file for a notification, a dashboard
-watch or sharing: the file is the API's create body, so the output of
-`get -o json` can be edited and created again (give it a new `next_run_at`).
+watch, sharing or more than one fixed run time (`future_runs`): the file is
+the API's create body, so the output of `get -o json` can be edited and
+created again (give it a new `next_run_at`).
 
 --start-at (`next_run_at` in a file) must be in the future and at most one
 month ahead. Without --every or --monthly the task runs once.
@@ -1913,9 +1914,11 @@ Examples:
 
     /// Turn a task's schedule back on [requires --yes].
     #[command(after_help = "\
-The task keeps its schedule, including a one-off task's `future_runs`. A
-one-off task with no run time left cannot be enabled; give it a new time with
-`set-schedule`, which also enables it.
+The task keeps its schedule, including a one-off task's `future_runs`. Run
+times that passed while the task was disabled are skipped, not run late: the
+task moves to its next run time that is still ahead. A one-off task with no
+run time left cannot be enabled; give it a new time with `set-schedule`, which
+also enables it.
 
 Examples:
   cx olly scheduled-tasks enable <task-id> --yes")]
@@ -1939,6 +1942,9 @@ Examples:
 
     /// Change who can see a task, its run history and its run chats [requires --yes].
     #[command(after_help = "\
+An entity ID is a user's `user_id` from `cx iam users search` (300 per page;
+add --page-token 300, 600 and so on for more), not a team group's ID.
+
 Examples:
   cx olly scheduled-tasks share <task-id> --with org --yes
   cx olly scheduled-tasks share <task-id> --with private --yes

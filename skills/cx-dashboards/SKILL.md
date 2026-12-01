@@ -121,7 +121,7 @@ Produce a short internal summary before moving on. If critical telemetry is miss
 Ask the user a focused set (≤6). Prefer `AskQuestion`:
 
 1. **Audience & use** - on-call triage, product/business tracking, capacity planning, customer success?
-2. **Default time range** - typical viewing window (e.g. 24h, 7d). Queries still use `${__range}` so users can zoom.
+2. **Default time range** - typical viewing window (e.g. 24h, 7d). Queries follow the time picker, so users can still zoom.
 3. **Slicing dimensions** - top-level filters (`tenant_id`, `account_id`, `subsystem_name`, `region`, `env`, …). This one is never inferred: a filter exists only for a dimension the user names.
 4. **Environment scope** - which environments to include/exclude (common default: exclude `dev`, `staging`, `test`).
 5. **SLO-ish signals** - success-rate, latency, or throughput targets to highlight?
@@ -328,7 +328,7 @@ When `cx dashboards create` printed a `View in Coralogix:` link:
 
 ````
 ## Plan
-<the approved Phase 3 plan>
+<the Phase 3 plan>
 
 ## Verification
 - PromQL queries verified: <N>/<N>
@@ -342,14 +342,14 @@ When `cx dashboards create` printed a `View in Coralogix:` link:
 
 Open it: [<Name>](<url from the View in Coralogix line>)
 
-Adjust filter values (e.g. `account_id`) after opening it.
+<only when the dashboard has top-level filters:> Adjust filter values (e.g. `account_id`) after opening it.
 ````
 
 When `cx dashboards create` did **not** print a `View in Coralogix:` line (no console link could be resolved for the profile and no `console_url` override configured), omit the link entirely — do not invent a URL. Use this template instead:
 
 ````
 ## Plan
-<the approved Phase 3 plan>
+<the Phase 3 plan>
 
 ## Verification
 - PromQL queries verified: <N>/<N>
@@ -361,7 +361,7 @@ When `cx dashboards create` did **not** print a `View in Coralogix:` line (no co
 - Folder: `<folder name or "root">`
 - Profile: `<cx profile>`
 
-Adjust filter values (e.g. `account_id`) after opening it.
+<only when the dashboard has top-level filters:> Adjust filter values (e.g. `account_id`) after opening it.
 ````
 
 ---

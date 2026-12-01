@@ -254,7 +254,7 @@ A top-N result is one number per category, so it also fits the bar and pie rows.
       "queryDefinitions": [
         {
           "id": "<uuid>",
-          "query": {"metrics": {"promqlQuery": {"value": "sum by (account_id) (increase(foo_total[${__range}]))"}, "promqlQueryType": "PROM_QL_QUERY_TYPE_INSTANT", "editorMode": "METRICS_QUERY_EDITOR_MODE_TEXT"}}
+          "query": {"metrics": {"promqlQuery": {"value": "sort_desc(topk(10, sum by (account_id) (increase(foo_total[${__range}]))))"}, "promqlQueryType": "PROM_QL_QUERY_TYPE_INSTANT", "editorMode": "METRICS_QUERY_EDITOR_MODE_TEXT"}}
         }
       ],
       "visualization": {"table": {
@@ -268,6 +268,8 @@ A top-N result is one number per category, so it also fits the bar and pie rows.
   }
 }
 ```
+
+**Row order.** A table shows rows in the order the query returns them and stores no sort, and `topk` returns its rows in no set order. Wrap a ranked PromQL query in `sort_desc(...)` (`sort(...)` for lowest first), as above. A DataPrime table ends with `| orderby <alias> desc`.
 
 **Column headers.** A table heads each column with its key: a PromQL label name (`cx_alert_def_name`) or `value`. Give each such column a readable header with a `columnDisplayName` rule, as above: one rule per column, scoped to the column's keypath. List in `columns` only what the reader needs: leave out IDs that repeat a name already shown. A DataPrime table can instead alias its columns in the query (`groupby $l.subsystemname as subsystem`).
 

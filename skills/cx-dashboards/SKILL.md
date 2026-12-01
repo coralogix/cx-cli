@@ -270,6 +270,7 @@ Run this checklist against the final JSON. Fix and re-check if any item fails be
 - [ ] Every gauge has numeric `min` and `max`, and `min < max`.
 - [ ] Success-rate gauges use `thresholdType: "THRESHOLD_TYPE_ABSOLUTE"` with green at high values; error and DLQ count stats use red at high values.
 - [ ] A `gauge` shows a value with a known range (percent, capacity). A total or count with no upper bound, from any query, is a `dynamic` widget with a `stat` visualization.
+- [ ] Every ranked table query sets its order: PromQL wrapped in `sort_desc(...)`, DataPrime ending in `orderby ... desc`.
 - [ ] Every table column that shows a raw label or field name (`cx_alert_def_name`, `value`) carries a `columnDisplayName` rule, and the table lists only the columns the reader needs.
 - [ ] Top-level `filters` holds the slicing dimensions the user asked for, and nothing else.
 - [ ] Every latency, size, percent or currency widget sets `unit`, and its title carries no unit.

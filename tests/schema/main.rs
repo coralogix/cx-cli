@@ -192,3 +192,52 @@ fn schema_outputs_valid_json_with_expected_commands() {
         "agent_to_agent_mode must be reported as a boolean flag"
     );
 }
+
+#[test]
+fn dashboard_color_overrides_are_discoverable_and_opt_in() {
+    let cx = || std::process::Command::new(env!("CARGO_BIN_EXE_cx"));
+    let output = cx().arg("schema").output().unwrap();
+    assert!(output.status.success());
+    let schema: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let dashboards = schema["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|cmd| cmd["name"] == "dashboards")
+        .unwrap();
+
+    for name in ["create", "replace", "check"] {
+        let command = dashboards["subcommands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|cmd| cmd["name"] == name)
+            .unwrap();
+        let from_file = command["arguments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|arg| arg["flag"] == "--from-file")
+            .unwrap();
+        let help = cx().args(["dashboards", name, "--help"]).output().unwrap();
+        assert!(help.status.success());
+        let help = String::from_utf8(help.stdout).unwrap();
+        for guidance in [from_file["description"].as_str().unwrap(), &help] {
+            assert!(guidance.contains("colorOverrides"), "{name}: {guidance}");
+            assert!(
+                guidance.contains("only for explicitly requested"),
+                "{name}: {guidance}"
+            );
+            assert!(
+                guidance.contains("cx dashboards --help"),
+                "{name}: {guidance}"
+            );
+        }
+    }
+
+    let help = cx().args(["dashboards", "--help"]).output().unwrap();
+    assert!(help.status.success());
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(help.contains("SERIES_COLOR_RED_600"));
+    assert!(help.contains("cx-dashboards skill"));
+}

@@ -37,13 +37,30 @@ An **AI span** is a GenAI span or a guardrail span (one Guardrails SDK invocatio
 | filter ((tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null) && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))) || tags['otel.library.name']:string == 'cx_guardrails.client'
 ```
 
-**Why it is mandatory on every query.** AI Center is only about GenAI applications. `source spans` also holds ordinary APM spans (lambdas, databases, HTTP services). Without the GenAI filter you compute GenAI metrics over non-AI traffic and return wrong answers, for example a non-AI service topping "highest error rate", or inflated counts and cost. This includes org-wide "which app ...?" questions. The one exception is **root cause** analysis, which pulls the whole trace including sibling non-GenAI spans (see playbooks.md).
+**Why it is mandatory on every query.** AI Center is only about GenAI applications. `source spans` also holds ordinary APM spans (lambdas, databases, HTTP services). Without the GenAI filter you compute GenAI metrics over non-AI traffic and return wrong answers, for example a non-AI service topping "highest error rate", or inflated counts and cost. This includes org-wide "which app ...?" questions. The exceptions are **root cause** analysis, which pulls the whole trace including sibling non-GenAI spans (see playbooks.md), and **MCP server** questions, which use their own filter (MCP servers, below).
 
 ### Which filter for which metric
 
 - **GenAI plus guardrails filter:** the AI span count, errors and the error rate, time to response, guardrail actions, issues and the issue rate, security issues per user. Numerator and denominator always cover the same AI spans.
 - **GenAI filter:** cost, tokens, models (any breakdown by model, latency by model included), tool calls, sessions and reading conversations. Guardrail spans carry no model, token, cost or tool fields, so these numbers do not change; the smaller filter scans less.
 - **Unique users:** either filter. Guardrail spans may carry the user, but their trace also holds the GenAI spans with it.
+
+## MCP servers
+
+An **MCP server call** is a span the MCP server records for one request it served: `tags['mcp.method.name']:string != null && tags['span.kind']:string == 'server'`. These spans are their own entity: do not apply the GenAI filter to them, and do not count client-side spans, metrics or coding-agent logs of MCP use instead.
+
+| Attribute | Type | Meaning |
+| --- | --- | --- |
+| `mcp.method.name` | string | JSON-RPC method (`tools/call`, `tools/list`, `initialize`, `resources/read`, ...). "Calls" counts every method; tool calls are `tools/call` only |
+| `$l.serviceName` | string | The MCP server |
+| `gen_ai.tool.name` | string | The tool, on `tools/call` spans |
+| `mcp.client.name` | string | The calling client (IDE, agent or SDK) |
+| `enduser.id` | string | The calling user; distinct users = `distinct_count` of it |
+| `error.type`, `otel.status_code`, `rpc.response.status_code` (older `rpc.status_code`) | string | Failure markers (below) |
+
+- **Failed call** = `error.type` is set, or `otel.status_code == 'ERROR'`, or the JSON-RPC response code (`firstNonNull(rpc.response.status_code, rpc.status_code)`) is `-32602` (invalid params).
+- **Latency** = `$m.duration` (microseconds) of the server span: average or `percentile(<fraction>, $m.duration)`.
+- Group by `$l.serviceName` for servers, by server and `gen_ai.tool.name` for tools (the same tool name on two servers is two tools), by `mcp.method.name`, `mcp.client.name` or `enduser.id` for methods, clients and users.
 
 ## Value types and casts
 
@@ -60,14 +77,18 @@ An **AI span** is a GenAI span or a guardrail span (one Guardrails SDK invocatio
 
 - **Error rate** = errored AI spans / all AI spans, span-level, over the same filter and window. Errored means `otel.status_code == 'ERROR'`, not generic `error=true` or HTTP 5xx across all spans. Guardrail spans error when the guardrail call fails, and the guardrails session span (`$l.operationName == 'cx.guardrails.session'`) is also marked `ERROR` when a triggered guardrail raises its blocking error; group by `$l.operationName` to tell errors apart.
 - **Time to response** = AI span duration (`$m.duration`, microseconds), as an average or a percentile (`percentile(0.95, $m.duration)`, the fraction first), span-level over AI spans. Convert to ms or seconds only for display. `gen_ai.response.time_to_first_chunk` (seconds, streaming only) is the time to the first streamed chunk, a part of that duration.
-- **Tokens** = input tokens + output tokens (`gen_ai.usage.input_tokens` + `gen_ai.usage.output_tokens`). Cache and reasoning tokens are not added; report them separately when asked. Cache reads and cache writes each have several alias keys; use the expressions below.
-- **Cache hit rate** depends on the provider's accounting, summed over the window. OpenAI-style (cache reads are part of input): cache reads / input tokens. Anthropic-style (input, cache reads and cache writes are disjoint): cache reads / (input tokens + cache reads + cache writes). When cache reads exceed input tokens, the accounting is disjoint. Compute it per provider (`gen_ai.provider.name`) when the window mixes both.
+- **Tokens** = input tokens + output tokens (`gen_ai.usage.input_tokens` + `gen_ai.usage.output_tokens`). Cache and reasoning tokens are not added; report them separately when asked. Cache reads and cache writes each have several alias keys; use the expressions below. "Token usage over spans that report both" keeps only spans where both tags are set.
+- **Total tokens (all-in)** = per span, the provider-reported `gen_ai.usage.total_tokens` when set; otherwise input + output + cache writes, plus cache reads only when that span's accounting is disjoint (cache reads > input tokens), because otherwise the reads are already inside input. Sum per span, then over the window (`total_tokens` expression below).
+- **Cache hit rate** is computed per result row (the whole window, one model, one app, one provider, whatever the question groups by) from that row's sums of input tokens, cache reads, cache writes, output tokens and reported totals. The row's accounting is **disjoint** (Anthropic-style: input, reads and writes are separate) when its cache reads exceed its input tokens, or its reported totals exceed input + output; then rate = reads / (input + reads + writes). Otherwise (OpenAI-style: reads are part of input) rate = reads / input. Decide per row, never mix formulas inside one row and never average rates across rows. Rows with no span reporting a cache read tag (any alias) have no cache hit rate; omit them. When the question is about "models or apps that report cache tokens", sum only over spans that carry a cache read tag.
 - **Cost** = the sum of the four Coralogix price tags (expression below), in USD.
-- **Model** = the response model, else the requested model (expression below), so no spend lands in an unknown bucket.
-- **Unique users** = distinct values of the end-user expression (below); spans with no user are not counted.
-- **Session** = one `gen_ai.conversation.id`, or one value of the app's own conversation or session ID (above); count them with `distinct_count`. An app with neither has no sessions; count traces instead and say so.
-- **Tool call:** an `execute_tool` span (executed) or a response whose finish reason is a tool call (requested). Per trace, tool calls = the larger of the two counts, because an app may record either or both.
-- **Tool usage share** = interactions (traces) with at least one tool call / all interactions, over the GenAI filter. **Calls per interaction** = the average of the per-trace tool calls over all interactions.
+- **Model** = the response model, else the requested model (expression below). Report model names exactly as stored: never strip provider prefixes (`us.`, `global.`, `openai/`, a proxy name) or merge dated variants, because each value is a separate model row. Spans with no model: keep them as `unknown` when a total must add up (cost, tokens, cache); drop them (`filter model != 'unknown'`) for per-model error rates and latency, where an unknown row describes no model.
+- **Unique users** = distinct values of the end-user expression (below); spans with no user are not counted. A user's activity ("most active users", "LLM calls per user") counts that user's GenAI spans of every operation, the same unit as the AI span count.
+- **Session / conversation** = one `gen_ai.conversation.id` where that tag is set; otherwise one value of the app's own conversation or session ID (above). Never merge two ID keys into one expression (`firstNonNull(conversation_id, other_id)`): report each key separately. An app with neither has no sessions; count traces instead and say so. A **turn** of an agent conversation is one `invoke_agent` span.
+- **LLM call** = a GenAI span that is a model call: `gen_ai.operation.name` is `chat` (or another inference kind), or the span carries output messages or a finish reason; `invoke_agent` and `execute_tool` spans are not LLM calls.
+- **Tool execution** = an `execute_tool` span of the app; the tool is its `gen_ai.tool.name`. MCP server spans (`mcp.method.name`, below) are calls served by an MCP server, not tool executions of the app, even when they carry `gen_ai.tool.name`.
+- **Requested tool calls** = the `tool_call` parts in the `gen_ai.output.messages` of an LLM call whose finish reason contains `tool` (one LLM call can request several), or, in the indexed convention, the `gen_ai.completion.0.tool_calls.<i>.function.name` entries. Count parts, not spans.
+- **Tool calls per trace** = the larger of the trace's tool executions and its requested tool calls, because an app may record either or both. A distribution "per interaction" includes the traces with 0; a statistic of "tool executions per trace" (p95, runaway traces) is over the traces that executed at least one tool.
+- **Tool usage share** per tool = interactions (traces) that used the tool / all interactions, over the GenAI filter, where the traces that used a tool are counted on both sides (traces that executed it, traces that requested it) and the larger of the two is taken. **Calls per interaction** = the average of the per-trace tool calls over all interactions.
 - Guardrail actions, the guardrail action rate, issues, the issue rate, guarded apps and risky users are defined in evaluations-and-guardrails.md.
 
 ## Exact expressions
@@ -80,15 +101,17 @@ Copy these as written wherever the value is needed; they cover the alias keys an
 | create output_tokens from firstNonNull(tags['gen_ai.usage.output_tokens']:number,0)
 | create cache_read from firstNonNull(tags['gen_ai.usage.cache_read.input_tokens']:number, tags['gen_ai.usage.cache_read_input_tokens']:number, tags['gen_ai.usage.cached_tokens']:number, 0)
 | create cache_write from firstNonNull(tags['gen_ai.usage.cache_creation.input_tokens']:number, tags['gen_ai.usage.cache_creation_input_tokens']:number, 0)
+| create total_tokens from firstNonNull(tags['gen_ai.usage.total_tokens']:number, input_tokens + output_tokens + cache_write + if(cache_read > input_tokens, cache_read, 0))
 | create model from firstNonNull(tags['gen_ai.response.model']:string, tags['gen_ai.request.model']:string, 'unknown')
-| create user from firstNonNull(tags['gen_ai.request.user'], tags['gen_ai.openai.request.user'], tags['enduser.id'], tags['user.id'], tags['traceloop.association.properties.user_id'], tags['langsmith.metadata.user_id'])
+| create user from firstNonNull(tags['gen_ai.request.user']:string, tags['enduser.id']:string, tags['user.id']:string, tags['traceloop.association.properties.user_id']:string, tags['langsmith.metadata.user_id']:string, tags['litellm.metadata.user_api_key_alias']:string, tags['litellm.metadata.user_api_key_user_id']:string, tags['litellm.metadata.user_api_key_end_user_id']:string)
 | create is_error from tags['otel.status_code']:string == 'ERROR'
 | create is_guardrail_action from tags['guardrails.triggered']:string.toLowerCase() == 'true'
 | create tool_executed from tags['gen_ai.operation.name']:string == 'execute_tool'
-| create tool_requested from tags['gen_ai.response.finish_reasons']:string ~ 'tool_'
+| create tool_requested from firstNonNull(tags['gen_ai.completion.0.finish_reason']:string, tags['gen_ai.response.finish_reasons']:string, '').contains('tool') && firstNonNull(tags['gen_ai.operation.name']:string, 'chat') != 'invoke_agent'
 ```
 
-- Tokens = `input_tokens + output_tokens`. `user` is null when no user tag is set; add `| filter user != null` for per-user questions.
+- Tokens = `input_tokens + output_tokens`; `total_tokens` needs the four token lines before it. `user` is null when no user tag is set; add `| filter user != null` for per-user questions. The user keys are tried in this order (an LLM proxy such as LiteLLM records the calling API key's alias or user when the app sets no user).
+- `tool_requested` marks an LLM call that asked for tools; count its requested tool calls from the messages (query-library.md, "Tool names and tool calls").
 - Use `count_if(is_error)`, `count_if(is_guardrail_action)` and so on for counts, then the rate in a later step (`| create error_rate from errors * 100.0 / ai_spans`).
 
 ## Time, duration and prefixes
@@ -142,14 +165,15 @@ Span kind is `gen_ai.operation.name`: `chat` (LLM inference; also `generate_cont
 | `gen_ai.agent.{id,name,description,version}` / `gen_ai.workflow.name` | string | Agent / workflow identity |
 | `gen_ai.request.model` / `gen_ai.response.model` / `gen_ai.response.id` | string | Requested / actual model; completion id |
 | `gen_ai.conversation.id` | string | Conversation, session or thread id |
-| `enduser.id` / `user.id` (plus fallbacks `gen_ai.request.user` [non-standard, not in OTel], `gen_ai.openai.request.user`, `traceloop.association.properties.user_id`, `langsmith.metadata.user_id`) | string | End user; read it with the `user` expression |
+| `enduser.id` / `user.id` (plus fallbacks `gen_ai.request.user` [non-standard, not in OTel], `traceloop.association.properties.user_id`, `langsmith.metadata.user_id`, `litellm.metadata.user_api_key_{alias,user_id,end_user_id}`) | string | End user; read it with the `user` expression |
 | `gen_ai.data_source.id` | string | Grounding source (RAG or vector store) |
 | `gen_ai.output.type` | string | `text` / `json` / `image` / `speech` |
 | `gen_ai.request.{choice.count,seed,max_tokens,temperature,top_p,top_k,frequency_penalty,presence_penalty}` | number | Request parameters |
 | `gen_ai.request.{stream,stop_sequences,encoding_formats}` | string | Request parameters (flag / JSON text) |
-| `gen_ai.response.finish_reasons` | JSON text | Stop reasons as a JSON array, for example `["stop"]`. Match with `~`: `~ 'length'` = truncated, `~ 'tool_'` = tool call (values seen: `tool_calls`, `tool-calls`, `tool_use`) |
+| `gen_ai.response.finish_reasons` (indexed convention: `gen_ai.completion.0.finish_reason`) | JSON text / string | Stop reasons, for example `["stop"]`. Read `firstNonNull` of both keys. Contains `length` = truncated (cut off by the token limit); contains `tool` = tool call (values seen: `tool_calls`, `tool-calls`, `tool_use`). A truncation or tool share is over the spans that report a finish reason |
 | `gen_ai.response.time_to_first_chunk` | number | Time to first chunk, seconds, streaming only |
 | `gen_ai.usage.{input_tokens,output_tokens,reasoning.output_tokens,cache_read.input_tokens,cache_creation.input_tokens}` | number | Token counts; cache keys have aliases (Exact expressions) |
+| `gen_ai.usage.total_tokens` | number | Provider-reported total for the span, when the SDK sets it (Total tokens) |
 | `gen_ai.embeddings.dimension.count` | number | Embedding dimensions |
 | `server.address` / `server.port` | string / number | GenAI server host and port |
 | `gen_ai.input.messages` / `gen_ai.output.messages` (current) | JSON text | Conversation transcript (opt-in). Read it with the extraction queries in query-library.md |

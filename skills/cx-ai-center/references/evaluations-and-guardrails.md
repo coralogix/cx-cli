@@ -14,9 +14,10 @@ Evaluations run automatically on spans, with no added latency. The target is **p
   - `label` (string): **`'p1'` marks a flagged issue** (severity High or Low). A span that was evaluated but not flagged usually has no `label` tag, so count flagged spans with `label == 'p1'` and evaluated spans with `score != null`.
   - `score` (number, 0 to 1): **higher is worse** (more likely an issue); a score at or above the evaluation's threshold gets the `p1` label. Cast it, `tags['gen_ai.response.evaluations.<eval_type>.score']:number`, and bucket a distribution with `round(<score>, 1)`.
   - `version` (string) and `details` (JSON text, per-class scores).
-- **Custom:** `gen_ai.{target}.evaluations.custom.{n}.{name,target,category,triggered,score,threshold,label}`, where `{n}` is a **slot from 0 to 9**, one per custom evaluation configured on the app. The slot number is not the policy: read `name` to know which policy a slot holds, and check all ten slots when you look for any custom result.
+- **Custom:** `gen_ai.{target}.evaluations.custom.{n}.{name,target,category,triggered,score,threshold,label}`, where `{target}` is `prompt`, `response` or `conversation` (custom evaluations can judge the whole conversation) and `{n}` is a **slot from 0 to 9**, one per custom evaluation configured on the app. The slot number is not the policy: read `name` to know which policy a slot holds, and check all ten slots when you look for any custom result.
   - `triggered` (flag, `'true'` / `'false'`): the custom evaluation flagged the target. This, not `label`, marks a custom issue.
-  - `category` (string): the policy type, `security` or `quality` (`quality` when none was set). Compare case-insensitively.
+  - `category` (string): the policy type, `security` or `quality`. Compare case-insensitively; a custom result counts as Quality only when its category is `quality`, otherwise as Security.
+  - Older data may carry one legacy custom result per target, `gen_ai.{target}.evaluations.custom_evaluation.label` (`'p1'` = flagged); count it as a custom issue.
   - `name`, `target` (string); `score`, `threshold` (number).
 - **Eval types:**
   - Hallucinations: `hallucination_context_adherence|context_relevance|completeness|correctness|task_adherence`, `sql_hallucination`
@@ -24,7 +25,8 @@ Evaluations run automatically on spans, with no added latency. The target is **p
   - Toxicity: `toxicity`, `sexism`
   - Topics: `restricted_topics`, `allowed_topics`, `competition`
   - User experience: `language_mismatch`
-- **Issue class:** an issue is Security when it comes from a Security eval type (`prompt_injection`, `pii`, `sql_*`), a custom evaluation whose `category` is `security` (compare case-insensitively), or a security guardrail (below). Everything else is Quality.
+- **Issue class:** an issue is Security when it comes from a Security eval type (`prompt_injection`, `pii`, `sql_read_only`, `sql_load`, `sql_restricted_tables`, `sql_allowed_tables`; `sql_hallucination` is a Hallucinations type), a custom evaluation whose `category` is not `quality`, or a security guardrail (below). Everything else is Quality.
+- A **security evaluation issue** (security violations, security evaluation issues per day or per user, risky users) is narrower: a **built-in** Security eval type flagged `p1`, counted once per span and target. It does not include custom evaluations or guardrails.
 - To find which eval types an app has, read its configured evaluations from configuration, or search the span fields for "evaluations"; build the detection only from the types and slots that exist.
 
 ## Guardrails
@@ -34,8 +36,8 @@ Guardrails act in real time through the `cx-guardrails` SDK: they check a prompt
 - Each invocation is a span with `otel.library.name == 'cx_guardrails.client'`. The check spans also carry `gen_ai.operation.name == 'guardrails'`; the session span around them (`$l.operationName == 'cx.guardrails.session'`) carries no `gen_ai.*` tag, which is why the GenAI plus guardrails filter adds the `otel.library.name` clause.
 - `$l.operationName` starts with `guardrails.prompt` or `guardrails.response`, which tells the target. `guardrails.prompt.<n>` / `guardrails.response.<n>` (string) hold the checked text.
 - `guardrails.triggered` (flag, written `True` / `False`): the guardrail triggered (a policy detected a violation) or passed. Compare with `tags['guardrails.triggered']:string.toLowerCase() == 'true'`. Blocking is up to the app: the SDK raises an error on a trigger, which the app can catch or turn off, so a trigger is not proof that the request was blocked. When the error is raised, the guardrails session span is marked `ERROR`, so blocks count in the error rate.
-- Per-policy results: `gen_ai.{prompt|response}.guardrails.{policy}.triggered` (flag), with `{policy}` such as `pii` or `prompt_injection`, and `gen_ai.{prompt|response}.guardrails.custom.{n}.{name,category,triggered,score,threshold}` for custom guardrails (slots 0 to 9, typed as for custom evaluations). Filter on these for one specific guardrail. The generic `guardrails.triggered` carries no policy and no category.
-- **Security guardrails:** the `pii` and `prompt_injection` guardrails, and custom guardrails whose `category` is `security`.
+- Per-policy results: `gen_ai.{prompt|response}.guardrails.{policy}.triggered` (flag), with `{policy}` the lower-case eval type name (`pii`, `prompt_injection`, `toxicity`, `sql_read_only`, ...; never upper case), and `gen_ai.{prompt|response}.guardrails.custom.{n}.{name,category,triggered,score,threshold}` for custom guardrails (slots 0 to 9, typed as for custom evaluations). Filter on these for one specific guardrail. The generic `guardrails.triggered` carries no policy and no category.
+- **Security guardrails:** the guardrails of the Security eval types (`pii`, `prompt_injection`, `sql_*` except `sql_hallucination`), and custom guardrails whose `category` is `security`.
 - Prebuilt guardrails: **Prompt Injection, PII, Toxicity**, plus **custom** guardrails.
 - Guardrail spans are AI spans: they count in the AI span count, the error rate, time to response, the issue rate and guardrail actions; use the GenAI plus guardrails filter for those (data-model.md).
 - A **guardrail action** is a guardrail span with `guardrails.triggered` true (`is_guardrail_action` in data-model.md). **Guardrail action rate** = guardrail actions / AI spans, span-level, over the same filter and window.
@@ -53,9 +55,10 @@ The two counts are at different levels:
 
 - **Issue rate** (trace-level) = traces with an issue / all traces, over the GenAI plus guardrails filter. A trace has a prompt issue, a response issue, or an issue (either target) if any of its spans has one. Roll up per trace first, then count traces (query-library.md).
 - **Issue count** (span-level) = spans with a prompt or response issue, `count_if(prompt_issue || response_issue)`.
-- To break issues down, group the same detection by eval category, eval type or by application. For security issues, use only the Security detection (Issue class above).
+- **Issues by evaluator, eval type or class** (per evaluator, security vs quality share, per app security and quality counts) count flags, not spans: one per eval type (or custom slot, or guardrail policy) per target that flagged, so a span flagged by two evaluators, or on both prompt and response, counts more than once. Report each evaluator under its own class (Issue class above); a custom slot goes under the class of its `category`.
+- For security issues, use only the Security detection (Issue class above).
 
-A **risky user** is a user with at least one security issue in the window: a Security eval type flagged `p1`, a custom evaluation with category `security` that triggered, or a security guardrail that triggered. Rank users by the number of their traces with a security issue. Guardrail spans do not always carry the user, so attach the user per trace, not per span (query-library.md).
+A **risky user** is a user with at least one security evaluation issue in the window. Rank users by their number of security evaluation issues (built-in Security eval types flagged `p1`, one per span and target, over the GenAI spans that carry the user); show only users above zero.
 
 To check a quality or hallucination flag, pre-filter on the `p1` label if you like, but **confirm by reading the messages** (playbooks.md). When no evaluation or guardrail tags exist, the policies are not enabled; content questions can still be answered by reading the conversations.
 

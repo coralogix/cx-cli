@@ -139,7 +139,7 @@ The `grp` / `idx` sort prefix orders prompt before completion and by index (`col
 
 ## Issue detection
 
-The issue definitions are in evaluations-and-guardrails.md. Append these lines after the GenAI plus guardrails filter. Write the `{eval}` term once per eval type the app has, and the `custom.{n}` term once per configured custom slot (0 to 9):
+The issue definitions are in evaluations-and-guardrails.md. Append these lines after the GenAI plus guardrails filter. Write the `{eval}` term once per eval type the app has, and the `custom.{n}` term once per configured custom slot (0 to 9); a custom evaluation on the `conversation` target and the legacy `custom_evaluation.label` count on both sides:
 
 ```dataprime
 | create prompt_issue from (tags['gen_ai.prompt.evaluations.{eval}.label']:string == 'p1' || tags['gen_ai.prompt.evaluations.custom.{n}.triggered']:string.toLowerCase() == 'true' || ($l.operationName.startsWith('guardrails.prompt') && tags['guardrails.triggered']:string.toLowerCase() == 'true'))
@@ -150,35 +150,25 @@ The issue definitions are in evaluations-and-guardrails.md. Append these lines a
 
 - The rates are each `*_traces * 100.0 / traces`. For the span-level issue count, stop before the `groupby` and `aggregate count_if(prompt_issue || response_issue)`.
 - **Security only:** keep the Security eval types, add `&& tags['gen_ai.{target}.evaluations.custom.{n}.category']:string.toLowerCase() == 'security'` to each custom term, and replace the generic guardrail term with the security guardrails' per-policy tags, because `guardrails.triggered` has no category: `tags['gen_ai.{target}.guardrails.pii.triggered']`, `...guardrails.prompt_injection.triggered`, and `...guardrails.custom.{n}.triggered` with its `category` equal to `security`.
-- **Per user** (risky users): create the `user` expression and a `security_issue` flag, attach the user per trace (guardrail spans do not always carry it), then count per user:
-
-```dataprime
-| groupby $d.traceID aggregate max(user) as user, max(if(security_issue, 1, 0)) as has_security_issue
-| filter user != null
-| groupby user aggregate count() as interactions, sum(has_security_issue) as security_issue_traces
-| filter security_issue_traces > 0
-```
+- **Per evaluator:** one `count_if(<that evaluator's flag on that target>)` per eval type, custom slot (read its `name` and `category`) and guardrail policy, then sum the columns of each class.
+- **Per user** (risky users): after the GenAI filter, create the `user` expression, `| filter user != null`, then per user sum one `count_if` per built-in Security eval type and target, and keep users above zero.
 
 ## Tool names and tool calls
 
-A response that only ends with a tool call often has no `gen_ai.tool.name`; the name is inside its messages. After the GenAI filter:
+The definitions (tool execution, requested tool calls, tool calls per trace, tool usage share) are in data-model.md. Executions are `execute_tool` spans and carry the tool in `gen_ai.tool.name`; group them by it for executions, errors, latency and the size of `gen_ai.tool.call.arguments` and `.result`. Requested tool calls live inside the LLM call's output messages, one `tool_call` part per call, so parse the parts. After the GenAI filter:
 
 ```dataprime
-| filter tags['gen_ai.operation.name']:string == 'execute_tool' || tags['gen_ai.response.finish_reasons']:string ~ 'tool_'
-| extract tags['gen_ai.output.messages']:string into msg_tool using regexp(e=/"type"\s*:\s*"tool_call".*?"name"\s*:\s*"(?<name>[^"]+)"/)
-| create tool from firstNonNull(tags['gen_ai.tool.name']:string, msg_tool.name, tags['gen_ai.completion.0.tool_calls.0.function.name']:string, 'unknown')
+| create requested_tools from firstNonNull(tags['gen_ai.completion.0.finish_reason']:string, tags['gen_ai.response.finish_reasons']:string, '').contains('tool') && firstNonNull(tags['gen_ai.operation.name']:string, 'chat') != 'invoke_agent'
+| extract concat('{"m":', if(requested_tools, firstNonNull(tags['gen_ai.output.messages']:string, 'null'), 'null'), '}') into parsed using jsonobject()
+| explode parsed.m into msg original preserve
+| explode msg.parts into part original preserve
 ```
 
-The name comes from `gen_ai.tool.name` (on `execute_tool` spans), else the `tool_call` part of `gen_ai.output.messages` (current convention), else `gen_ai.completion.0.tool_calls.0.function.name` (indexed). If `unknown` still dominates, scope to `execute_tool` spans, which always carry the name. Then group by `tool`.
+Each requested tool call is now one row with `part.type == 'tool_call'` and its name in `part.name`; every other span stays one row. In the indexed convention the names are `gen_ai.completion.0.tool_calls.<i>.function.name` (`i` = 0, 1, ...; list the indexes you need with `[tags['...0.function.name']:string, tags['...1.function.name']:string, ...]` and `explode` the array). Then:
 
-**Tool calls per interaction** (trace-level, over all interactions, so no tool filter), as the Tool call definition in data-model.md:
-
-```dataprime
-| groupby $d.traceID aggregate count_if(tags['gen_ai.operation.name']:string == 'execute_tool') as executed, count_if(tags['gen_ai.response.finish_reasons']:string ~ 'tool_') as requested
-| create tool_calls from if(executed > requested, executed, requested)
-```
-
-Then `aggregate count() as interactions, count_if(tool_calls > 0) as with_tools, avg(tool_calls) as calls_per_interaction` for the tool usage share (`with_tools * 100.0 / interactions`) and calls per interaction, or `groupby tool_calls aggregate count()` for the distribution.
+- **Requested calls per tool:** `| filter part.type == 'tool_call' | groupby part.name:string as tool aggregate count() as requested, distinct_count($d.traceID) as interactions`.
+- **Tool calls per trace:** `| groupby $d.traceID aggregate count_if(tags['gen_ai.operation.name']:string == 'execute_tool') as executed, count_if(part.type == 'tool_call') as requested | create tool_calls from if(executed > requested, executed, requested)`, then `groupby tool_calls aggregate count()` for the distribution or `avg(tool_calls)` for calls per interaction.
+- **Tool calls per LLM call:** keep the LLM calls (data-model.md), then `groupby $d.spanID aggregate count_if(part.type == 'tool_call') as tool_calls`.
 
 ## Agent chain
 

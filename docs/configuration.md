@@ -324,11 +324,18 @@ rejected. Before running any command other than `cx profiles delete`, `cx`
 copies the API keys and OAuth tokens it finds in profile files to the OS store,
 and removes the plaintext fields only after every write succeeds.
 
-The same native-policy locations also support `RequireReadOnly`. A
-true/non-zero value blocks every remote write operation, regardless of a
-user's `read_only = false` setting. For Jamf, add
-`<key>RequireReadOnly</key><true/>` to the same `com.coralogix.cx` custom
-settings payload.
+### Managed read-only policy
+
+`RequireReadOnly` blocks every remote write operation, regardless of a user's
+`read_only = false` setting.
+
+| Platform | Policy location | Value |
+|---|---|---|
+| macOS | Managed Preferences domain `com.coralogix.cx` | Boolean `RequireReadOnly = true` in a Jamf or other MDM configuration profile |
+| Windows | `HKLM\SOFTWARE\Policies\Coralogix\cx` | Non-zero `REG_DWORD` named `RequireReadOnly`, deployed through Group Policy or Intune |
+
+For Jamf, add `<key>RequireReadOnly</key><true/>` to the same
+`com.coralogix.cx` custom-settings payload.
 
 A profile that cannot be read or copied keeps its file unchanged and is skipped
 with a warning, so other profiles and the `cx profiles` commands keep working.
@@ -336,8 +343,8 @@ A command that uses that profile stops instead of reading its plaintext
 credentials. Replace the profile with `cx profiles add <name> --force`, or
 remove it with `cx profiles delete <name>`.
 
-An unreadable or malformed native policy is an error: `cx` stops instead of
-falling back to file storage.
+An unreadable or malformed credential-storage policy is an error: `cx` stops
+instead of falling back to file storage.
 
 Linux ignores this policy and retains its existing credential-storage behavior.
 

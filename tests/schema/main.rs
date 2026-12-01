@@ -192,3 +192,69 @@ fn schema_outputs_valid_json_with_expected_commands() {
         "agent_to_agent_mode must be reported as a boolean flag"
     );
 }
+
+#[test]
+fn dashboard_file_help_preserves_input_contract_and_opt_in_guidance() {
+    let cx = || std::process::Command::new(env!("CARGO_BIN_EXE_cx"));
+    let output = cx().arg("schema").output().unwrap();
+    assert!(output.status.success());
+    let schema: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let dashboards = schema["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|cmd| cmd["name"] == "dashboards")
+        .unwrap();
+
+    let request_id = "`requestId` envelope field is generated automatically";
+    let replace_id = "must include the dashboard `id` field";
+    let check_conflict = "Mutually exclusive with <DASHBOARD_ID>";
+    for (name, requirements) in [
+        ("create", &[request_id][..]),
+        ("replace", &[request_id, replace_id][..]),
+        ("check", &[check_conflict][..]),
+    ] {
+        let command = dashboards["subcommands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|cmd| cmd["name"] == name)
+            .unwrap();
+        let from_file = command["arguments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|arg| arg["flag"] == "--from-file")
+            .unwrap();
+        let short_help = cx().args(["dashboards", name, "-h"]).output().unwrap();
+        let long_help = cx().args(["dashboards", name, "--help"]).output().unwrap();
+        assert!(short_help.status.success() && long_help.status.success());
+        for guidance in [
+            from_file["description"].as_str().unwrap(),
+            std::str::from_utf8(&short_help.stdout).unwrap(),
+            std::str::from_utf8(&long_help.stdout).unwrap(),
+        ] {
+            let guidance = guidance.split_whitespace().collect::<Vec<_>>().join(" ");
+            for detail in [
+                "bare dashboard document",
+                "`{\"dashboard\": {...}}` wrapper",
+                "colorOverrides only for explicitly requested series colors",
+                "cx dashboards --help",
+            ]
+            .into_iter()
+            .chain(requirements.iter().copied())
+            {
+                assert!(
+                    guidance.contains(detail),
+                    "{name} missing {detail}: {guidance}"
+                );
+            }
+        }
+    }
+
+    let help = cx().args(["dashboards", "--help"]).output().unwrap();
+    assert!(help.status.success());
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(help.contains("SERIES_COLOR_RED_600"));
+    assert!(help.contains("cx-dashboards skill"));
+}

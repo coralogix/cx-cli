@@ -602,6 +602,14 @@ Examples:
     },
 
     /// Manage and inspect dashboards.
+    #[command(after_long_help = r#"Per-series color overrides
+  Omit colorOverrides by default. Add entries only for explicitly requested
+  series colors, at the dashboard root or in the supported chart or query settings.
+  For example:
+    "colorOverrides": {"failure": {"preset": "SERIES_COLOR_RED_600"}}
+  A chart or query override takes precedence over a dashboard override.
+  Preserve unrelated entries when editing. See the cx-dashboards skill for
+  supported locations and series key matching."#)]
     Dashboards {
         #[command(subcommand)]
         cmd: DashboardsCmd,
@@ -967,6 +975,8 @@ Examples:
   cx olly ask \"What alerts fired today?\"
   cx olly ask \"Show me error logs\" --chat-id <id>
   cx olly ask \"Analyze this metric\" --model claude-sonnet-4-5
+  cx olly ask \"Investigate the checkout latency\" --no-wait
+  cx olly interactions get <chat-id> <interaction-id>
   cx olly chats list
   cx olly chats get <chat-id>
   cx olly models
@@ -1297,13 +1307,14 @@ Examples:
   cx olly ask \"What alerts fired today?\"
   cx olly ask \"Show me error logs\" --chat-id <uuid>
   cx olly ask \"Analyze this\" --model claude-sonnet-4-5
-  cx olly ask \"Find error logs that start with 'Cart Not Found' in the last 6 hours\" --agent-to-agent-mode")]
+  cx olly ask \"Find error logs that start with 'Cart Not Found' in the last 6 hours\" --agent-to-agent-mode
+  cx olly ask \"Investigate the checkout latency\" --no-wait")]
     Ask {
         /// The message to send to the assistant.
         message: String,
 
         /// Continue an existing chat (omit to create a new chat).
-        #[arg(long)]
+        #[arg(long, value_parser = parse_chat_id)]
         chat_id: Option<String>,
 
         /// Model choice. Run `cx olly models` to list the models available in your region.
@@ -1314,6 +1325,11 @@ Examples:
         #[arg(long, default_value_t = 900)]
         timeout: u32,
 
+        /// Return the chat and interaction IDs at once instead of waiting for
+        /// the answer. Check on it with `cx olly interactions get`.
+        #[arg(long, conflicts_with = "timeout")]
+        no_wait: bool,
+
         /// Ask Olly as a sub-agent (agent-to-agent mode): shorter responses, no
         /// charts/tables, asks clarifying questions instead of guessing.
         /// Defaults to false (human-facing); pass this flag if you're an
@@ -1322,13 +1338,19 @@ Examples:
         agent_to_agent_mode: bool,
     },
 
+    /// Check on interactions (one question and its answer).
+    Interactions {
+        #[command(subcommand)]
+        cmd: OllyInteractionsCmd,
+    },
+
     /// Manage artifacts from assistant responses.
     Artifacts {
         #[command(subcommand)]
         cmd: OllyArtifactsCmd,
     },
 
-    /// List and read chats.
+    /// List, read and manage chats.
     Chats {
         #[command(subcommand)]
         cmd: OllyChatsCmd,
@@ -1403,6 +1425,72 @@ Examples:
         #[arg(value_parser = parse_chat_id)]
         chat_id: String,
     },
+
+    /// Change a chat's title [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx olly chats rename <chat-id> \"Checkout latency investigation\" --yes")]
+    Rename {
+        /// Chat ID.
+        #[arg(value_parser = parse_chat_id)]
+        chat_id: String,
+
+        /// The new title.
+        title: String,
+    },
+
+    /// Delete a chat with its interactions, artifacts and uploaded files [requires --yes].
+    #[command(after_help = "\
+Only the chat's owner can delete it.
+
+Examples:
+  cx olly chats delete <chat-id> --yes")]
+    Delete {
+        /// Chat ID.
+        #[arg(value_parser = parse_chat_id)]
+        chat_id: String,
+    },
+
+    /// Change who can see a chat [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx olly chats share <chat-id> --with org --yes
+  cx olly chats share <chat-id> --with private --yes
+  cx olly chats share <chat-id> --with entities --entity-id <id> --entity-id <id> --yes")]
+    Share {
+        /// Chat ID.
+        #[arg(value_parser = parse_chat_id)]
+        chat_id: String,
+
+        /// Who can see the chat: `private` (only you), `org` (the whole
+        /// organization) or `entities` (the IDs given with --entity-id).
+        #[arg(long, value_parser = ["private", "org", "entities"])]
+        with: String,
+
+        /// An entity to share with (repeatable). Replaces the chat's current
+        /// list, so pass everyone who should keep access. Required with
+        /// `--with entities`, not allowed otherwise.
+        #[arg(long, value_name = "ID", required_if_eq("with", "entities"))]
+        entity_id: Vec<String>,
+    },
+
+    /// Stop an answer that is still running. Runs without a confirmation prompt.
+    #[command(after_help = "\
+Find the chat with `cx olly chats list`, then the running interaction (status
+`in_progress`) under `interactions` in `cx olly chats get <chat-id> -o json`.
+Stopping an answer that has already finished fails with the API's message.
+
+Examples:
+  cx olly chats stop <chat-id> <interaction-id>")]
+    Stop {
+        /// Chat ID.
+        #[arg(value_parser = parse_chat_id)]
+        chat_id: String,
+
+        /// The interaction (one question and its answer) to stop.
+        #[arg(value_parser = parse_olly_id)]
+        interaction_id: String,
+    },
 }
 
 /// Chat IDs go into the URL path, so reject anything but a UUID before the
@@ -1411,6 +1499,15 @@ fn parse_chat_id(raw: &str) -> Result<String, String> {
     match uuid::Uuid::parse_str(raw) {
         Ok(id) => Ok(id.hyphenated().to_string()),
         Err(_) => Err("not a chat ID. Chat IDs are UUIDs; see `cx olly chats list`".to_string()),
+    }
+}
+
+/// Interaction and artifact IDs go into the URL path too, so the same rule
+/// applies: `..` or a `/` in one would send the request to another endpoint.
+fn parse_olly_id(raw: &str) -> Result<String, String> {
+    match uuid::Uuid::parse_str(raw) {
+        Ok(id) => Ok(id.hyphenated().to_string()),
+        Err(_) => Err("not a valid ID. Interaction and artifact IDs are UUIDs".to_string()),
     }
 }
 
@@ -1523,6 +1620,26 @@ fn parse_rule_id(raw: &str) -> Result<String, String> {
 }
 
 #[derive(Subcommand)]
+enum OllyInteractionsCmd {
+    /// Show an interaction's status and, once Olly has produced one, the answer.
+    #[command(after_help = "\
+Statuses: in_progress, completed, error, stopped, timed_out.
+
+Examples:
+  cx olly interactions get <chat-id> <interaction-id>
+  cx olly interactions get <chat-id> <interaction-id> -o json")]
+    Get {
+        /// Chat ID (printed by `cx olly ask`).
+        #[arg(value_parser = parse_chat_id)]
+        chat_id: String,
+
+        /// Interaction ID (printed by `cx olly ask --no-wait`).
+        #[arg(value_parser = parse_olly_id)]
+        interaction_id: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum OllyArtifactsCmd {
     /// List artifacts, newest first.
     #[command(after_help = "\
@@ -1571,6 +1688,7 @@ Examples:
   cx olly artifacts get <artifact-id> -o json")]
     Get {
         /// Artifact ID (UUID from the assistant's response).
+        #[arg(value_parser = parse_olly_id)]
         artifact_id: String,
     },
 }
@@ -1656,8 +1774,10 @@ Examples:
   cat dashboard.json | cx dashboards create")]
     Create {
         /// Path to a JSON file with the dashboard definition. Use '-' for stdin.
-        /// Accepts either a bare dashboard document or a `{\"dashboard\": {...}}` wrapper;
-        /// the `requestId` envelope field is generated automatically.
+        /// Accepts a bare dashboard document or a `{"dashboard": {...}}` wrapper.
+        /// The `requestId` envelope field is generated automatically.
+        /// Add colorOverrides only for explicitly requested series colors.
+        /// See `cx dashboards --help` for an example.
         #[arg(long, default_value = "-")]
         from_file: String,
 
@@ -1675,9 +1795,11 @@ Examples:
   cat dash.json | cx dashboards replace")]
     Replace {
         /// Path to a JSON file with the updated dashboard definition. Use '-' for stdin.
-        /// The JSON must include the dashboard `id` field. Accepts either a bare dashboard
-        /// document or a `{"dashboard": {...}}` wrapper; the `requestId` envelope field
+        /// The JSON must include the dashboard `id` field. Accepts a bare dashboard
+        /// document or a `{"dashboard": {...}}` wrapper. The `requestId` envelope field
         /// is generated automatically.
+        /// Edit colorOverrides only for explicitly requested series colors. Preserve other entries.
+        /// See `cx dashboards --help` for an example.
         #[arg(long, default_value = "-")]
         from_file: String,
     },
@@ -1694,8 +1816,10 @@ Examples:
   cx -p prod -p staging dashboards check 01234abcd   # multi-profile")]
     Check {
         /// Path to a JSON file with the dashboard definition. Use '-' for stdin.
-        /// Accepts either a bare dashboard document or a `{\"dashboard\": {...}}` wrapper.
+        /// Accepts a bare dashboard document or a `{"dashboard": {...}}` wrapper.
         /// Mutually exclusive with <DASHBOARD_ID>.
+        /// Add colorOverrides only for explicitly requested series colors.
+        /// See `cx dashboards --help` for an example.
         #[arg(long, conflicts_with = "dashboard_id")]
         from_file: Option<String>,
 
@@ -7622,6 +7746,7 @@ async fn main() -> Result<()> {
                     chat_id,
                     model,
                     timeout,
+                    no_wait,
                     agent_to_agent_mode,
                 } => {
                     commands::olly::run_ask(
@@ -7629,12 +7754,27 @@ async fn main() -> Result<()> {
                         &message,
                         chat_id.as_deref(),
                         &model,
-                        timeout,
+                        (!no_wait).then_some(timeout),
                         agent_to_agent_mode,
+                        selected_profiles.first().map(String::as_str),
                         output,
                     )
                     .await?;
                 }
+                OllyCmd::Interactions { cmd } => match cmd {
+                    OllyInteractionsCmd::Get {
+                        chat_id,
+                        interaction_id,
+                    } => {
+                        commands::olly::run_interactions_get(
+                            &targets,
+                            &chat_id,
+                            &interaction_id,
+                            output,
+                        )
+                        .await?;
+                    }
+                },
                 OllyCmd::Artifacts { cmd } => match cmd {
                     OllyArtifactsCmd::List {
                         chat_id,
@@ -7691,6 +7831,53 @@ async fn main() -> Result<()> {
                             &temp_dir,
                         )
                         .await?;
+                    }
+                    OllyChatsCmd::Rename { chat_id, title } => {
+                        confirm_destructive(
+                            &format!("Rename chat '{chat_id}' to '{title}'?"),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::olly::run_chats_rename(&targets, &chat_id, &title).await?;
+                    }
+                    OllyChatsCmd::Delete { chat_id } => {
+                        confirm_destructive(
+                            &format!(
+                                "Delete chat '{chat_id}'? Its interactions, artifacts and \
+                                 uploaded files are deleted too."
+                            ),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::olly::run_chats_delete(&targets, &chat_id).await?;
+                    }
+                    OllyChatsCmd::Share {
+                        chat_id,
+                        with,
+                        entity_id,
+                    } => {
+                        if with != "entities" && !entity_id.is_empty() {
+                            bail!("--entity-id is only allowed with `--with entities`.");
+                        }
+                        confirm_destructive(
+                            &format!(
+                                "Share chat '{chat_id}' with: {}?",
+                                commands::olly::share_audience(&with, &entity_id)
+                            ),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::olly::run_chats_share(&targets, &chat_id, &with, &entity_id)
+                            .await?;
+                    }
+                    // Stopping is urgent and only ends a running answer, so it
+                    // does not prompt. `--read-only` still blocks it.
+                    OllyChatsCmd::Stop {
+                        chat_id,
+                        interaction_id,
+                    } => {
+                        commands::olly::run_chats_stop(&targets, &chat_id, &interaction_id)
+                            .await?;
                     }
                 },
                 OllyCmd::Models => {

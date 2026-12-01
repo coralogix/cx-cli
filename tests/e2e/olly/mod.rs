@@ -1,6 +1,7 @@
-//! `cx olly`: one paid, slow `ask` round-trip (skippable with
-//! `CX_E2E_SKIP_OLLY=1`), the artifact commands, the read-only chat and
-//! model commands, and the rules lifecycle for team and personal rules.
+//! `cx olly`: one paid, slow `ask` round-trip and one `ask --no-wait` +
+//! `interactions get` (both skippable with `CX_E2E_SKIP_OLLY=1`), the artifact
+//! commands, the read-only chat and model commands, the chat write lifecycle,
+//! and the rules lifecycle for team and personal rules.
 
 use crate::harness;
 
@@ -91,6 +92,71 @@ fn olly_ask_round_trip_with_all_flags() {
     assert!(
         text.contains(&chat_id),
         "--chat-id continues the same chat: {text}"
+    );
+}
+
+/// Ask without waiting, then read the interaction back with the IDs it
+/// printed. Does not wait for Olly to finish: any of the five statuses is a
+/// valid answer here.
+#[test]
+#[ignore]
+fn olly_ask_no_wait_then_interactions_get() {
+    if harness::require_creds("olly_ask_no_wait_then_interactions_get").is_none()
+        || skip_olly_ask("olly_ask_no_wait_then_interactions_get")
+    {
+        return;
+    }
+    let asked = harness::cx()
+        .args([
+            "olly",
+            "ask",
+            "Reply with the single word OK and nothing else.",
+            "--no-wait",
+            "--agent-to-agent-mode",
+            "-o",
+            "json",
+        ])
+        .output()
+        .expect("cx must run");
+    if !asked.status.success() {
+        let stderr = String::from_utf8_lossy(&asked.stderr);
+        if stderr.contains("AI features are not enabled") {
+            eprintln!(
+                "[e2e] not covered: olly ask --no-wait / interactions get - AI features are not \
+                 enabled for the test team (API answered: {})",
+                stderr.trim()
+            );
+            return;
+        }
+        panic!("cx olly ask --no-wait failed: {stderr}");
+    }
+    let keys = ["chat_id", "interaction_id", "status"];
+    let v: serde_json::Value =
+        serde_json::from_slice(&asked.stdout).expect("olly ask -o json must print valid JSON");
+    harness::assert_nonempty_array_of_objects_with_keys(&v, &keys);
+    let chat_id = v[0]["chat_id"].as_str().expect("chat_id is a string");
+    let interaction_id = v[0]["interaction_id"]
+        .as_str()
+        .expect("interaction_id is a string");
+
+    let got = harness::run_ok_nonempty(&[
+        "olly",
+        "interactions",
+        "get",
+        chat_id,
+        interaction_id,
+        "-o",
+        "json",
+    ]);
+    let got: serde_json::Value =
+        serde_json::from_slice(&got).expect("interactions get -o json must print valid JSON");
+    harness::assert_nonempty_array_of_objects_with_keys(&got, &keys);
+    assert_eq!(got[0]["chat_id"], v[0]["chat_id"]);
+    assert_eq!(got[0]["interaction_id"], v[0]["interaction_id"]);
+    let status = got[0]["status"].as_str().unwrap_or_default().to_lowercase();
+    assert!(
+        ["in_progress", "completed", "error", "stopped", "timed_out"].contains(&status.as_str()),
+        "unexpected status: {got}"
     );
 }
 
@@ -246,8 +312,7 @@ fn olly_models() {
     harness::run_ok(&["olly", "models", "-o", "toon"]);
 }
 
-/// `list` with paging and a type filter, then `get` on a listed chat when the
-/// team has one; a made-up id is a 404 either way.
+/// `list` with paging and a type filter; `get` on a made-up id is a 404.
 #[test]
 #[ignore]
 fn olly_chats_list_and_get() {
@@ -286,24 +351,106 @@ fn olly_chats_list_and_get() {
         assert_eq!(chat["type"], "ai_connector", "{chat}");
     }
 
-    match chats.first() {
-        Some(first) => {
-            let id = first["id"].as_str().expect("chat id").to_string();
-            let chat = harness::run_ok_json(&["olly", "chats", "get", &id, "-o", "json"]);
-            harness::assert_object_with_keys(&chat, &["id", "messages", "interactions"]);
-            assert_eq!(chat["id"], id);
-            let text = harness::run_ok_nonempty(&["olly", "chats", "get", &id]);
-            assert!(String::from_utf8_lossy(&text).contains(&id));
-        }
-        None => eprintln!("[e2e] olly chats get: no chats on test team, only the 404 path runs"),
-    }
-
+    // `get` on a real chat is in `olly_chats_write_lifecycle`: a chat listed
+    // here may be one that test is deleting.
     let stderr = harness::run_fail(&[
         "olly",
         "chats",
         "get",
         "00000000-0000-0000-0000-000000000000",
     ]);
+    assert!(stderr.contains("404"), "{stderr}");
+}
+
+/// rename -> share -> stop -> delete on a chat this test creates. The CLI has
+/// no command that creates an empty chat (`ask` does, but it is paid and
+/// slow), so the chat comes from the API client directly.
+#[test]
+#[ignore]
+fn olly_chats_write_lifecycle() {
+    if harness::require_write_creds("olly_chats_write_lifecycle").is_none() {
+        return;
+    }
+    let api = coralogix_cli::commands::olly::api::OllyApi::from_client(harness::api_client());
+    let chat_id = match harness::block_on(api.create_chat()) {
+        Ok(chat) => chat.id,
+        // Olly is a per-team entitlement: without it, creating a chat is a 403.
+        Err(e) if e.to_string().contains("AI features are not enabled") => {
+            eprintln!(
+                "[e2e] not covered: olly chats rename/share/stop/delete - AI features are \
+                 not enabled for the test team (API answered: {e})"
+            );
+            return;
+        }
+        Err(e) => panic!("creating a chat failed: {e}"),
+    };
+    let mut cleanup = harness::Cleanup::new(&["olly", "chats", "delete", &chat_id]);
+
+    let title = harness::unique_name("olly-chat");
+    harness::run_write_ok(&["olly", "chats", "rename", &chat_id, &title]);
+    let chat = harness::run_ok_json(&["olly", "chats", "get", &chat_id, "-o", "json"]);
+    harness::assert_object_with_keys(&chat, &["id", "messages", "interactions"]);
+    assert_eq!(chat["title"], title, "{chat}");
+    let text = harness::run_ok_nonempty(&["olly", "chats", "get", &chat_id]);
+    assert!(String::from_utf8_lossy(&text).contains(&chat_id));
+
+    harness::run_write_ok(&["olly", "chats", "share", &chat_id, "--with", "org"]);
+    let chat = harness::run_ok_json(&["olly", "chats", "get", &chat_id, "-o", "json"]);
+    assert_eq!(
+        chat["shared_options"]["shared_type"], "entire_organization",
+        "{chat}"
+    );
+    let entity = harness::unique_name("olly-entity");
+    harness::run_write_ok(&[
+        "olly",
+        "chats",
+        "share",
+        &chat_id,
+        "--with",
+        "entities",
+        "--entity-id",
+        &entity,
+    ]);
+    let chat = harness::run_ok_json(&["olly", "chats", "get", &chat_id, "-o", "json"]);
+    assert_eq!(
+        chat["shared_options"]["shared_type"], "specific_entities",
+        "{chat}"
+    );
+    assert_eq!(
+        chat["shared_options"]["shared_entity_ids"][0], entity,
+        "{chat}"
+    );
+
+    harness::run_write_ok(&["olly", "chats", "share", &chat_id, "--with", "private"]);
+    let chat = harness::run_ok_json(&["olly", "chats", "get", &chat_id, "-o", "json"]);
+    assert_eq!(chat["shared_options"]["shared_type"], "private", "{chat}");
+
+    // `stop` on an answer that has already finished: the API answers 400.
+    // An unknown interaction ID is a 404, the same as a wrong path, so the
+    // test asks one short question to get a real, finished interaction.
+    if !skip_olly_ask("olly_chats_write_lifecycle stop step") {
+        let asked = harness::run_ok_json(&[
+            "olly",
+            "ask",
+            "Reply with the single word OK and nothing else.",
+            "--chat-id",
+            &chat_id,
+            "--timeout",
+            "600",
+            "-o",
+            "json",
+        ]);
+        let interaction_id = asked[0]["interaction_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("olly ask -o json names the interaction: {asked}"))
+            .to_string();
+        let stderr = harness::run_fail(&["olly", "chats", "stop", &chat_id, &interaction_id]);
+        assert!(stderr.contains("(400)"), "{stderr}");
+    }
+
+    harness::run_write_ok(&["olly", "chats", "delete", &chat_id]);
+    cleanup.disarm();
+    let stderr = harness::run_fail(&["olly", "chats", "get", &chat_id]);
     assert!(stderr.contains("404"), "{stderr}");
 }
 

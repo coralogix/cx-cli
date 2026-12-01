@@ -7,9 +7,10 @@ description: >
   through the `cx` CLI, and creates or updates dashboards via `cx dashboards create`
   and `cx dashboards replace`. Use whenever the user asks to create, build, generate,
   deploy, update, replace, or modify a Coralogix dashboard, monitoring dashboard,
-  or observability dashboard for a service, app, or pipeline.
+  or observability dashboard for a service, app, or pipeline, including requests
+  to set, change, or remove per-series colors.
 metadata:
-  version: "0.2.3"
+  version: "0.2.4"
 ---
 
 # Create Coralogix Dashboard
@@ -32,6 +33,7 @@ Load these files for domain-specific guidance:
 | Span field discovery, latency analysis, trace queries | [`references/spans-querying.md`](references/spans-querying.md) |
 | Dashboard-specific query gotchas (`${__range}`, `promqlQueryType`) | [`references/query-syntax.md`](references/query-syntax.md) |
 | Widget JSON templates | [`references/widget-templates.md`](references/widget-templates.md) |
+| Requested per-series colors | [Color overrides](references/widget-templates.md#opt-in-per-series-color-overrides) |
 
 For choosing the right signal (metrics / logs / traces), use `cx-telemetry-querying`.
 
@@ -64,6 +66,8 @@ cx dashboards replace --from-file dashboard.json
 ```
 
 `replace` overwrites the whole dashboard with no conflict check, so run `get` right before `replace` and change only what the user asked for in the fetched JSON. Edits made since an older copy was fetched are silently lost. If `check` reports an issue in a part the diff does not show as changed, the fetched JSON is damaged: stop and tell the user rather than deleting that part to pass the check. Full steps: [`references/deploy.md`](references/deploy.md) section 5.
+
+Preserve existing `colorOverrides` during unrelated edits. When the user requests a color change, edit only the requested entries at the requested scope and re-fetch the dashboard after replacing it to confirm those entries.
 
 To duplicate a dashboard as a new copy:
 
@@ -209,6 +213,7 @@ Produce a single JSON document following [`references/widget-templates.md`](refe
 8. **Series names** - a grouped PromQL chart sets `seriesNameTemplate` to the grouping label (`"{{service_name}}"`); each query of a multi-query chart gets a `name` and a `seriesNameTemplate` that say which query it is (`"p95"`). Otherwise the legend shows the raw label set or `Query 1`, `Query 2`.
 9. **Descriptions** - a widget gets a one-sentence `description` when its title leaves open what is counted, what is excluded, or which statuses count as errors.
 10. **Thresholds on headline numbers** - a stat or gauge for an error count, error rate, success rate or latency carries `thresholds`, so its colour says good or bad.
+11. **Per-series colors** - omit `colorOverrides` by default. When the user explicitly requests custom series colors, use the [opt-in example and supported locations](references/widget-templates.md#opt-in-per-series-color-overrides).
 
 For query syntax follow [`references/query-syntax.md`](references/query-syntax.md); for the full query languages load [`references/dataprime-reference.md`](references/dataprime-reference.md) and [`references/promql-guidelines.md`](references/promql-guidelines.md).
 
@@ -278,6 +283,7 @@ Run this checklist against the final JSON. Fix and re-check if any item fails be
 - [ ] Every `stat` query returns one column, the one in `valueFields`.
 - [ ] All IDs are freshly generated UUIDs, unique within the document.
 - [ ] Every `queryDisplaySettings[].queryId` equals the `id` of a `queryDefinitions[]` entry in the same widget. `cx dashboards check` accepts a mismatch, and the widget then renders empty.
+- [ ] New `colorOverrides` entries correspond to explicitly requested series colors. Existing entries outside the requested edits are preserved.
 
 ### Content
 - [ ] Dashboard name is descriptive (`"<Service> - <Purpose>"`).

@@ -1774,11 +1774,10 @@ Examples:
   cat dashboard.json | cx dashboards create")]
     Create {
         /// Path to a JSON file with the dashboard definition. Use '-' for stdin.
-        /// Add colorOverrides only for explicitly requested series colors.
-        /// See `cx dashboards --help` for an example.
-        ///
         /// Accepts a bare dashboard document or a `{"dashboard": {...}}` wrapper.
         /// The `requestId` envelope field is generated automatically.
+        /// Add colorOverrides only for explicitly requested series colors.
+        /// See `cx dashboards --help` for an example.
         #[arg(long, default_value = "-")]
         from_file: String,
 
@@ -1796,12 +1795,11 @@ Examples:
   cat dash.json | cx dashboards replace")]
     Replace {
         /// Path to a JSON file with the updated dashboard definition. Use '-' for stdin.
-        /// Edit colorOverrides only for explicitly requested series colors. Preserve other entries.
-        /// See `cx dashboards --help` for an example.
-        ///
         /// The JSON must include the dashboard `id` field. Accepts a bare dashboard
         /// document or a `{"dashboard": {...}}` wrapper. The `requestId` envelope field
         /// is generated automatically.
+        /// Edit colorOverrides only for explicitly requested series colors. Preserve other entries.
+        /// See `cx dashboards --help` for an example.
         #[arg(long, default_value = "-")]
         from_file: String,
     },
@@ -1818,11 +1816,10 @@ Examples:
   cx -p prod -p staging dashboards check 01234abcd   # multi-profile")]
     Check {
         /// Path to a JSON file with the dashboard definition. Use '-' for stdin.
-        /// Add colorOverrides only for explicitly requested series colors.
-        /// See `cx dashboards --help` for an example.
-        ///
         /// Accepts a bare dashboard document or a `{"dashboard": {...}}` wrapper.
         /// Mutually exclusive with <DASHBOARD_ID>.
+        /// Add colorOverrides only for explicitly requested series colors.
+        /// See `cx dashboards --help` for an example.
         #[arg(long, conflicts_with = "dashboard_id")]
         from_file: Option<String>,
 

@@ -194,7 +194,7 @@ fn schema_outputs_valid_json_with_expected_commands() {
 }
 
 #[test]
-fn dashboard_color_overrides_are_discoverable_and_opt_in() {
+fn dashboard_file_help_preserves_input_contract_and_opt_in_guidance() {
     let cx = || std::process::Command::new(env!("CARGO_BIN_EXE_cx"));
     let output = cx().arg("schema").output().unwrap();
     assert!(output.status.success());
@@ -206,7 +206,14 @@ fn dashboard_color_overrides_are_discoverable_and_opt_in() {
         .find(|cmd| cmd["name"] == "dashboards")
         .unwrap();
 
-    for name in ["create", "replace", "check"] {
+    let request_id = "`requestId` envelope field is generated automatically";
+    let replace_id = "must include the dashboard `id` field";
+    let check_conflict = "Mutually exclusive with <DASHBOARD_ID>";
+    for (name, requirements) in [
+        ("create", &[request_id][..]),
+        ("replace", &[request_id, replace_id][..]),
+        ("check", &[check_conflict][..]),
+    ] {
         let command = dashboards["subcommands"]
             .as_array()
             .unwrap()
@@ -219,19 +226,29 @@ fn dashboard_color_overrides_are_discoverable_and_opt_in() {
             .iter()
             .find(|arg| arg["flag"] == "--from-file")
             .unwrap();
-        let help = cx().args(["dashboards", name, "--help"]).output().unwrap();
-        assert!(help.status.success());
-        let help = String::from_utf8(help.stdout).unwrap();
-        for guidance in [from_file["description"].as_str().unwrap(), &help] {
-            assert!(guidance.contains("colorOverrides"), "{name}: {guidance}");
-            assert!(
-                guidance.contains("only for explicitly requested"),
-                "{name}: {guidance}"
-            );
-            assert!(
-                guidance.contains("cx dashboards --help"),
-                "{name}: {guidance}"
-            );
+        let short_help = cx().args(["dashboards", name, "-h"]).output().unwrap();
+        let long_help = cx().args(["dashboards", name, "--help"]).output().unwrap();
+        assert!(short_help.status.success() && long_help.status.success());
+        for guidance in [
+            from_file["description"].as_str().unwrap(),
+            std::str::from_utf8(&short_help.stdout).unwrap(),
+            std::str::from_utf8(&long_help.stdout).unwrap(),
+        ] {
+            let guidance = guidance.split_whitespace().collect::<Vec<_>>().join(" ");
+            for detail in [
+                "bare dashboard document",
+                "`{\"dashboard\": {...}}` wrapper",
+                "colorOverrides only for explicitly requested series colors",
+                "cx dashboards --help",
+            ]
+            .into_iter()
+            .chain(requirements.iter().copied())
+            {
+                assert!(
+                    guidance.contains(detail),
+                    "{name} missing {detail}: {guidance}"
+                );
+            }
         }
     }
 

@@ -2,6 +2,7 @@ use std::io::Read;
 use std::sync::Arc;
 
 use anyhow::{bail, Result};
+use clap::ValueEnum;
 use colored::Colorize;
 use rand::RngExt;
 use serde::Serialize;
@@ -9,18 +10,64 @@ use serde_json::{json, Value};
 use toon_format::encode_default as toon_encode;
 
 pub mod api;
+pub mod grafana;
 
+use crate::api_client::CxClient;
 use crate::config::OutputFormat;
+use crate::error::CxError;
 use crate::execution::{fan_out, report_errors_and_collect_successes, ExecutionTarget};
 use crate::render;
 use api::{
     DashboardFolderItem, DashboardSearchResult, DashboardsApi, IssueSeverity, QueryByFieldResult,
     QuerySearchResult,
 };
+use grafana::{GrafanaApi, GrafanaSearchHit};
 
 use crate::safety::confirm_destructive;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+/// Which kind of dashboard an id or link refers to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DashboardType {
+    /// Coralogix custom dashboard.
+    Custom,
+    /// Hosted Grafana dashboard.
+    Grafana,
+}
+
+impl DashboardType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Custom => "custom",
+            Self::Grafana => "grafana",
+        }
+    }
+}
+
+/// Split a dashboard reference into its id and, for a link, its type.
+///
+/// Accepts a bare id, a custom dashboard link (`…/dashboards/<id>`) or a
+/// Grafana link (`…/grafana/d/<uid>/<slug>`), with hash or path routing.
+pub fn parse_dashboard_ref(input: &str) -> (String, Option<DashboardType>) {
+    let input = input.trim();
+    for (marker, kind) in [
+        ("/grafana/d/", DashboardType::Grafana),
+        ("/dashboards/", DashboardType::Custom),
+    ] {
+        if let Some(pos) = input.find(marker) {
+            let id: String = input[pos + marker.len()..]
+                .chars()
+                .take_while(|c| !matches!(c, '/' | '?' | '#' | '&' | ')' | ' '))
+                .collect();
+            if !id.is_empty() {
+                return (id, Some(kind));
+            }
+        }
+    }
+    (input.to_string(), None)
+}
 
 /// JSON key for the source profile when merging multi-profile dashboard REST rows.
 const JSON_KEY_PROFILE: &str = "profile";
@@ -157,30 +204,108 @@ async fn collect_semantic_search_results(
     Ok(all_results)
 }
 
+/// One `cx dashboards search` hit, custom (semantic) or Grafana (title).
+enum SearchRow {
+    Custom(DashboardSearchResult),
+    Grafana(GrafanaSearchHit),
+}
+
+impl SearchRow {
+    fn dashboard_type(&self) -> DashboardType {
+        match self {
+            Self::Custom(_) => DashboardType::Custom,
+            Self::Grafana(_) => DashboardType::Grafana,
+        }
+    }
+}
+
+/// Grafana title search on every target. With `strict` (`--type grafana`)
+/// failures are errors as for custom search; otherwise they are warnings and
+/// a 403 (no Grafana access) is skipped silently.
+async fn collect_grafana_search_results(
+    targets: &[Arc<ExecutionTarget>],
+    query_text: &str,
+    limit: u32,
+    strict: bool,
+) -> Result<Vec<(String, GrafanaSearchHit)>> {
+    let query_owned = query_text.to_string();
+    let per_profile = fan_out(targets, |target| {
+        let query_clone = query_owned.clone();
+        async move {
+            let api = GrafanaApi::new(&target.client);
+            Ok(api.search_ranked(&query_clone, limit).await?)
+        }
+    })
+    .await;
+    merge_grafana_search_results(per_profile, strict)
+}
+
+fn merge_grafana_search_results(
+    per_profile: Vec<(String, Result<Vec<GrafanaSearchHit>>)>,
+    strict: bool,
+) -> Result<Vec<(String, GrafanaSearchHit)>> {
+    let per_profile = if strict {
+        report_errors_and_collect_successes(per_profile)?
+    } else {
+        let mut ok = Vec::new();
+        for (profile, res) in per_profile {
+            match res {
+                Ok(hits) => ok.push((profile, hits)),
+                Err(e) if matches!(e.downcast_ref(), Some(CxError::Permission(_))) => {}
+                Err(e) => eprintln!(
+                    "{}",
+                    format!(
+                        "warning: Grafana dashboard search failed for profile '{profile}': {e}"
+                    )
+                    .yellow()
+                ),
+            }
+        }
+        ok
+    };
+    Ok(per_profile
+        .into_iter()
+        .flat_map(|(profile, hits)| hits.into_iter().map(move |h| (profile.clone(), h)))
+        .collect())
+}
+
 fn semantic_search_merged_json_rows(
-    rows: &[(String, DashboardSearchResult)],
+    rows: &[(String, SearchRow)],
     include_profile: bool,
 ) -> Result<Vec<Value>> {
     rows.iter()
         .map(|(profile, r)| {
-            profiled_api_row_to_json(profile, r, include_profile, "dashboard semantic search")
+            let mut v = match r {
+                SearchRow::Custom(r) => {
+                    profiled_api_row_to_json(profile, r, include_profile, "dashboard search")?
+                }
+                SearchRow::Grafana(r) => {
+                    profiled_api_row_to_json(profile, r, include_profile, "dashboard search")?
+                }
+            };
+            if let Value::Object(ref mut m) = v {
+                m.insert(
+                    "dashboard_type".to_string(),
+                    Value::String(r.dashboard_type().as_str().to_string()),
+                );
+            }
+            Ok(v)
         })
         .collect()
 }
 
-fn render_semantic_search_text_table(
-    rows: &[(String, DashboardSearchResult)],
-    include_profile: bool,
-) {
+fn render_semantic_search_text_table(rows: &[(String, SearchRow)], include_profile: bool) {
     if rows.is_empty() {
         println!("{}", "No matching dashboards found.".yellow());
         return;
     }
     let table_rows: Vec<Vec<String>> = rows
         .iter()
-        .map(|(profile, r)| {
-            vec![
+        .map(|(profile, row)| match row {
+            SearchRow::Custom(r) => vec![
                 profile.clone(),
+                "custom".to_string(),
+                r.dashboard_id.clone(),
                 r.dashboard_name.clone().unwrap_or_default(),
                 r.dashboard_folder.clone().unwrap_or_default(),
                 r.widget_count.map(|n| n.to_string()).unwrap_or_default(),
@@ -192,11 +317,29 @@ fn render_semantic_search_text_table(
                     .chars()
                     .take(60)
                     .collect(),
-            ]
+            ],
+            SearchRow::Grafana(r) => vec![
+                profile.clone(),
+                "grafana".to_string(),
+                r.dashboard_id.clone(),
+                r.dashboard_name.clone().unwrap_or_default(),
+                r.dashboard_folder.clone().unwrap_or_default(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ],
         })
         .collect();
     render::render_table(
-        &["Name", "Folder", "Widgets", "Similarity", "Description"],
+        &[
+            "Type",
+            "ID",
+            "Name",
+            "Folder",
+            "Widgets",
+            "Similarity",
+            "Description",
+        ],
         table_rows,
         include_profile,
     );
@@ -333,6 +476,7 @@ pub async fn run_semantic_search(
     targets: &[Arc<ExecutionTarget>],
     query_text: &str,
     limit: u32,
+    dashboard_type: Option<DashboardType>,
     output: OutputFormat,
 ) -> Result<()> {
     if query_text.trim().is_empty() {
@@ -344,7 +488,34 @@ pub async fn run_semantic_search(
     );
 
     let include_profile = targets.len() > 1;
-    let all_results = collect_semantic_search_results(targets, query_text, limit).await?;
+    let want_custom = dashboard_type != Some(DashboardType::Grafana);
+    let want_grafana = dashboard_type != Some(DashboardType::Custom);
+
+    let (custom, grafana) = tokio::join!(
+        async {
+            if want_custom {
+                collect_semantic_search_results(targets, query_text, limit).await
+            } else {
+                Ok(Vec::new())
+            }
+        },
+        async {
+            if want_grafana {
+                collect_grafana_search_results(targets, query_text, limit, !want_custom).await
+            } else {
+                Ok(Vec::new())
+            }
+        }
+    );
+    let mut all_results: Vec<(String, SearchRow)> = custom?
+        .into_iter()
+        .map(|(p, r)| (p, SearchRow::Custom(r)))
+        .collect();
+    all_results.extend(
+        grafana?
+            .into_iter()
+            .map(|(p, r)| (p, SearchRow::Grafana(r))),
+    );
 
     match output {
         OutputFormat::Json => {
@@ -496,38 +667,113 @@ pub async fn run_queries_by_field(
     Ok(())
 }
 
+/// Whether `err` means "no such dashboard of this type".
+///
+/// Custom: 400 (a Grafana-shaped uid is rejected) or 404. Grafana: 404, and
+/// 403 when the id was only being tried as a Grafana uid (the proxy answers
+/// 403 to users without Grafana access whatever the uid).
+fn is_dashboard_miss(kind: DashboardType, err: &CxError, probing: bool) -> bool {
+    match (kind, err) {
+        (DashboardType::Custom, CxError::Api { status, .. }) => matches!(status, 400 | 404),
+        (DashboardType::Grafana, CxError::Api { status: 404, .. }) => true,
+        (DashboardType::Grafana, CxError::Permission(_)) => probing,
+        _ => false,
+    }
+}
+
+/// How a miss is listed in "not found (checked: ...)".
+fn miss_label(kind: DashboardType, err: &CxError) -> &'static str {
+    match (kind, err) {
+        (DashboardType::Grafana, CxError::Permission(_)) => "grafana (no access)",
+        _ => kind.as_str(),
+    }
+}
+
+/// Fetch a dashboard by trying each type in `kinds`, in order.
+async fn fetch_dashboard(
+    client: &CxClient,
+    id: &str,
+    kinds: &[DashboardType],
+) -> Result<(DashboardType, Value)> {
+    let probing = kinds.len() > 1;
+    let mut misses: Vec<&str> = Vec::new();
+    let mut failures: Vec<(DashboardType, CxError)> = Vec::new();
+    for &kind in kinds {
+        let res = match kind {
+            DashboardType::Custom => DashboardsApi::new(client).get(id).await,
+            DashboardType::Grafana => GrafanaApi::new(client).get(id).await,
+        };
+        match res {
+            Ok(v) => return Ok((kind, v)),
+            Err(e) if is_dashboard_miss(kind, &e, probing) => misses.push(miss_label(kind, &e)),
+            Err(e) => failures.push((kind, e)),
+        }
+    }
+    if failures.is_empty() {
+        bail!("Dashboard {id} not found (checked: {})", misses.join(", "));
+    }
+    if failures.len() == 1 && misses.is_empty() {
+        let (_, e) = failures.remove(0);
+        return Err(e.into());
+    }
+    let mut msg = format!("Failed to fetch dashboard {id}");
+    if !misses.is_empty() {
+        msg.push_str(&format!(": not a {} dashboard", misses.join(" or ")));
+    }
+    for (kind, e) in failures {
+        msg.push_str(&format!("; {} lookup failed: {e}", kind.as_str()));
+    }
+    bail!(msg)
+}
+
+/// Get a custom or hosted Grafana dashboard by id or link.
+///
+/// A link names its type; a bare id is tried as `dashboard_type` if given,
+/// else as a custom dashboard, then as a Grafana uid. The output is the
+/// API's own JSON (`{dashboard, ...}`) plus `dashboardType`. A Grafana
+/// dashboard's library panels are filled in from the library.
 pub async fn run_get(
     targets: &[Arc<ExecutionTarget>],
-    dashboard_id: &str,
+    dashboard_ref: &str,
+    dashboard_type: Option<DashboardType>,
     output: OutputFormat,
 ) -> Result<()> {
-    if dashboard_id.trim().is_empty() {
+    let (dashboard_id, link_type) = parse_dashboard_ref(dashboard_ref);
+    if dashboard_id.is_empty() {
         bail!("dashboard id cannot be empty");
     }
+    let kinds = match link_type.or(dashboard_type) {
+        Some(kind) => vec![kind],
+        None => vec![DashboardType::Custom, DashboardType::Grafana],
+    };
     eprintln!(
         "{}",
         format!("Fetching dashboard {dashboard_id}...").dimmed()
     );
 
     let include_profile = targets.len() > 1;
-    let dashboard_id_owned = dashboard_id.to_string();
+    let dashboard_id = dashboard_id.as_str();
 
     let per_profile = fan_out(targets, |target| {
-        let dashboard_id_clone = dashboard_id_owned.clone();
-        async move {
-            let api = DashboardsApi::new(&target.client);
-            Ok(api.get(&dashboard_id_clone).await?)
-        }
+        let kinds = kinds.clone();
+        async move { fetch_dashboard(&target.client, dashboard_id, &kinds).await }
     })
     .await;
 
     let mut all_results: Vec<Value> = Vec::new();
-    for (profile, mut val) in report_errors_and_collect_successes(per_profile)? {
+    for (profile, (kind, mut val)) in report_errors_and_collect_successes(per_profile)? {
+        if let Value::Object(ref mut m) = val {
+            m.insert(
+                "dashboardType".to_string(),
+                Value::String(kind.as_str().to_string()),
+            );
+        }
         if include_profile {
             render::tag_get_result(&mut val, &profile);
         }
-        crate::execution::emit_console_link_for_profile(targets, &profile, |b| {
-            crate::console_url::dashboard_url(b, dashboard_id)
+        crate::execution::emit_console_link_for_profile(targets, &profile, |b| match kind {
+            DashboardType::Custom => crate::console_url::dashboard_url(b, dashboard_id),
+            DashboardType::Grafana => crate::console_url::grafana_dashboard_url(b, dashboard_id),
         })
         .await;
         all_results.push(val);
@@ -546,24 +792,31 @@ pub async fn run_get(
                 include_profile,
                 "Dashboard not found.",
                 Some(&|val| {
-                    let name = val
-                        .get("name")
-                        .or_else(|| val.get("dashboard").and_then(|d| d.get("name")))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("-");
-                    let id = val
-                        .get("id")
-                        .or_else(|| val.get("dashboard").and_then(|d| d.get("id")))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("-");
-                    let desc = val
-                        .get("description")
-                        .or_else(|| val.get("dashboard").and_then(|d| d.get("description")))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
+                    let field = |keys: &[&str]| {
+                        keys.iter()
+                            .find_map(|k| {
+                                val.get(*k)
+                                    .or_else(|| val.get("dashboard").and_then(|d| d.get(*k)))
+                                    .and_then(|v| v.as_str())
+                            })
+                            .unwrap_or("")
+                    };
+                    let name = field(&["name", "title"]);
+                    let id = field(&["id", "uid"]);
+                    let desc = field(&["description"]);
+                    let kind = field(&["dashboardType"]);
 
-                    println!("{}: {}", "Name".bold(), name);
-                    println!("{}:   {}", "ID".bold(), id);
+                    println!(
+                        "{}: {}",
+                        "Name".bold(),
+                        if name.is_empty() { "-" } else { name }
+                    );
+                    println!(
+                        "{}:   {}",
+                        "ID".bold(),
+                        if id.is_empty() { "-" } else { id }
+                    );
+                    println!("{}: {}", "Type".bold(), kind);
                     if !desc.is_empty() {
                         println!("{}: {}", "Desc".bold(), desc);
                     }
@@ -1133,6 +1386,97 @@ pub async fn run_check(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn grafana_hit(uid: &str) -> GrafanaSearchHit {
+        GrafanaSearchHit {
+            dashboard_id: uid.into(),
+            dashboard_name: None,
+            dashboard_folder: None,
+            url: None,
+        }
+    }
+
+    fn forbidden() -> anyhow::Error {
+        CxError::Permission("no grafana".into()).into()
+    }
+
+    #[test]
+    fn grafana_search_lenient_skips_failures() {
+        let rows = merge_grafana_search_results(
+            vec![
+                ("a".into(), Err(forbidden())),
+                ("b".into(), Err(anyhow::anyhow!("boom"))),
+            ],
+            false,
+        )
+        .unwrap();
+        assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn grafana_search_strict_fails_on_403() {
+        let err = merge_grafana_search_results(vec![("a".into(), Err(forbidden()))], true)
+            .expect_err("strict 403 must fail");
+        assert!(format!("{err:#}").contains("Permission denied"), "{err:#}");
+    }
+
+    #[test]
+    fn grafana_search_strict_keeps_partial_successes() {
+        let rows = merge_grafana_search_results(
+            vec![
+                ("a".into(), Ok(vec![grafana_hit("u1")])),
+                ("b".into(), Err(forbidden())),
+            ],
+            true,
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "a");
+        assert_eq!(rows[0].1.dashboard_id, "u1");
+    }
+
+    #[test]
+    fn grafana_403_miss_says_no_access() {
+        let forbidden = CxError::Permission("x".into());
+        let not_found = CxError::Api {
+            status: 404,
+            message: "x".into(),
+        };
+        assert_eq!(
+            miss_label(DashboardType::Grafana, &forbidden),
+            "grafana (no access)"
+        );
+        assert_eq!(miss_label(DashboardType::Grafana, &not_found), "grafana");
+        assert_eq!(miss_label(DashboardType::Custom, &not_found), "custom");
+    }
+
+    #[test]
+    fn parses_bare_id() {
+        assert_eq!(parse_dashboard_ref(" abc123 "), ("abc123".into(), None));
+    }
+
+    #[test]
+    fn parses_grafana_links() {
+        for link in [
+            "https://team.app.eu2.coralogix.com/#/grafana/d/aws_ebs/aws-ebs?orgId=31&var-x=a",
+            "https://team.app.eu2.coralogix.com/grafana/d/aws_ebs",
+            "(https://team.app.eu2.coralogix.com/grafana/d/aws_ebs)",
+        ] {
+            assert_eq!(
+                parse_dashboard_ref(link),
+                ("aws_ebs".into(), Some(DashboardType::Grafana)),
+                "{link}"
+            );
+        }
+    }
+
+    #[test]
+    fn parses_custom_links() {
+        assert_eq!(
+            parse_dashboard_ref("https://t.app.eu2.coralogix.com/#/dashboards/AbC?from=now-1h"),
+            ("AbC".into(), Some(DashboardType::Custom))
+        );
+    }
 
     /// Regression guard for the `render_table` profile-column contract.
     ///

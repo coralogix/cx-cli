@@ -10,7 +10,7 @@ description: >
   or observability dashboard for a service, app, or pipeline, including requests
   to set, change, or remove per-series colors.
 metadata:
-  version: "0.2.3"
+  version: "0.2.4"
 ---
 
 # Create Coralogix Dashboard
@@ -46,13 +46,16 @@ Beyond creating dashboards, use these commands to manage existing ones:
 | Command | Purpose |
 |---|---|
 | `cx dashboards catalog -o json` | List all dashboards in the catalog |
-| `cx dashboards get <id> -o json` | Get a dashboard definition (useful as a template) |
+| `cx dashboards get <id-or-link> -o json > dash.json` | Get a custom or hosted Grafana dashboard definition (by id, uid, or link) into a file; read it with `jq`, not whole. `dashboardType` says which type it is |
+| `cx dashboards search "<text>" -o json` | Find custom and hosted Grafana dashboards (`dashboard_type` on each result) |
 | `cx dashboards folders list -o json` | List dashboard folders |
 | `cx dashboards folders create --name "Name"` | Create a dashboard folder |
 | `cx dashboards folders create --name "Sub" --parent-id <id>` | Create a nested folder |
 | `cx dashboards replace --from-file dashboard.json` | Replace an existing dashboard with updated JSON |
 | `cx dashboards check --from-file dashboard.json` | Validate a dashboard definition without persisting (server-side strict check; exits non-zero on errors) |
 | `cx dashboards check <dashboard-id>` | Validate a stored dashboard by id |
+
+Hosted Grafana dashboards are read-only here: `replace`, `check`, and `delete` work on custom dashboards only.
 
 To update an existing dashboard:
 

@@ -48,6 +48,11 @@ pub fn dashboard_url(base: &str, id: &str) -> String {
     format!("{}/dashboards/{id}", trim_base(base))
 }
 
+/// Build the console URL for a hosted Grafana dashboard: `{base}/grafana/d/{uid}`.
+pub fn grafana_dashboard_url(base: &str, uid: &str) -> String {
+    format!("{}/grafana/d/{uid}", trim_base(base))
+}
+
 /// Build the console URL for the dashboards page: `{base}/dashboards`.
 ///
 /// Not a literal catalog view - the bare route redirects client-side to the
@@ -329,6 +334,14 @@ mod tests {
         assert_eq!(
             dashboard_url("https://c4c.app.eu2.coralogix.com", "dash-abc123"),
             "https://c4c.app.eu2.coralogix.com/dashboards/dash-abc123"
+        );
+    }
+
+    #[test]
+    fn grafana_dashboard_url_joins_base_and_uid() {
+        assert_eq!(
+            grafana_dashboard_url("https://c4c.app.eu2.coralogix.com/", "aws_ebs"),
+            "https://c4c.app.eu2.coralogix.com/grafana/d/aws_ebs"
         );
     }
 

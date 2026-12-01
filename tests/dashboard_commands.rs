@@ -185,7 +185,7 @@ async fn dashboard_get_returns_result() {
     let target = common::test_target("test-profile", &server.uri());
     let targets = vec![target];
 
-    dashboards::run_get(&targets, "dash-001", OutputFormat::Json)
+    dashboards::run_get(&targets, "dash-001", None, OutputFormat::Json)
         .await
         .expect("get should succeed");
 }
@@ -206,7 +206,7 @@ async fn dashboard_get_404_returns_error() {
     let target = common::test_target("test-profile", &server.uri());
     let targets = vec![target];
 
-    let result = dashboards::run_get(&targets, "nonexistent", OutputFormat::Json).await;
+    let result = dashboards::run_get(&targets, "nonexistent", None, OutputFormat::Json).await;
     assert!(result.is_err(), "404 should return Err for get");
 }
 
@@ -214,7 +214,7 @@ async fn dashboard_get_404_returns_error() {
 async fn dashboard_get_empty_id_returns_error() {
     let target = common::test_target("test-profile", "http://127.0.0.1:1");
     let targets = vec![target];
-    let result = dashboards::run_get(&targets, "   ", OutputFormat::Json).await;
+    let result = dashboards::run_get(&targets, "   ", None, OutputFormat::Json).await;
     assert!(result.is_err(), "blank dashboard id should return Err");
 }
 
@@ -241,9 +241,183 @@ async fn dashboard_get_multi_profile_includes_profile_field() {
         common::test_target("profile-b", &server_b.uri()),
     ];
 
-    dashboards::run_get(&targets, "dash-001", OutputFormat::Json)
+    dashboards::run_get(&targets, "dash-001", None, OutputFormat::Json)
         .await
         .expect("multi-profile get should succeed");
+}
+
+// ── get: hosted Grafana ───────────────────────────────────────────────────────
+
+fn grafana_dashboard_body() -> serde_json::Value {
+    json!({
+        "meta": {"folderTitle": "Platform", "url": "/grafana/d/g-uid/slug"},
+        "dashboard": {
+            "uid": "g-uid",
+            "title": "Gateway",
+            "panels": [
+                {"id": 1, "type": "row", "panels": [
+                    {"id": 2, "gridPos": {"x": 0}, "libraryPanel": {"uid": "lib-1", "name": "Req"}}
+                ]},
+                {"id": 3, "title": "Inline", "targets": [{"expr": "up"}]}
+            ]
+        }
+    })
+}
+
+async fn mount_grafana_dashboard(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path("/grafana/api/dashboards/uid/g-uid"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(grafana_dashboard_body()))
+        .expect(1)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/grafana/api/library-elements/lib-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": {"uid": "lib-1", "model": {
+                "id": 77, "title": "Requests", "type": "timeseries",
+                "targets": [{"refId": "A", "expr": "sum(rate(requests_total[5m]))"}]
+            }}
+        })))
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn dashboard_get_bare_id_falls_back_to_grafana() {
+    let server = MockServer::start().await;
+    // Custom API rejects a Grafana-shaped uid with 400.
+    Mock::given(method("GET"))
+        .and(path("/mgmt/openapi/5/dashboards/dashboards/v1/g-uid"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({"message": "bad id"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    mount_grafana_dashboard(&server).await;
+
+    let target = common::test_target("test-profile", &server.uri());
+    dashboards::run_get(&[target], "g-uid", None, OutputFormat::Json)
+        .await
+        .expect("bare Grafana uid should resolve after the custom miss");
+}
+
+#[tokio::test]
+async fn dashboard_get_grafana_link_skips_custom_lookup() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/mgmt/openapi/5/dashboards/dashboards/v1/g-uid"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(0)
+        .mount(&server)
+        .await;
+    mount_grafana_dashboard(&server).await;
+
+    let target = common::test_target("test-profile", &server.uri());
+    dashboards::run_get(
+        &[target],
+        "https://team.app.eu2.coralogix.com/#/grafana/d/g-uid/slug?orgId=1&var-env=prod",
+        None,
+        OutputFormat::Json,
+    )
+    .await
+    .expect("Grafana link should be fetched from Grafana only");
+}
+
+#[tokio::test]
+async fn dashboard_get_unknown_id_reports_not_found_for_both_types() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/mgmt/openapi/5/dashboards/dashboards/v1/nope"))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount(&server)
+        .await;
+    // No Grafana access: a 403 while probing counts as a miss.
+    Mock::given(method("GET"))
+        .and(path("/grafana/api/dashboards/uid/nope"))
+        .respond_with(ResponseTemplate::new(403))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let target = common::test_target("test-profile", &server.uri());
+    let err = dashboards::run_get(&[target], "nope", None, OutputFormat::Json)
+        .await
+        .expect_err("unknown id should fail");
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains("Dashboard nope not found (checked: custom, grafana (no access))"),
+        "{msg}"
+    );
+}
+
+#[tokio::test]
+async fn dashboard_get_grafana_type_403_is_reported() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/grafana/api/dashboards/uid/g-uid"))
+        .respond_with(ResponseTemplate::new(403))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let target = common::test_target("test-profile", &server.uri());
+    let err = dashboards::run_get(
+        &[target],
+        "g-uid",
+        Some(dashboards::DashboardType::Grafana),
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("an explicit Grafana lookup must surface a 403");
+    assert!(format!("{err:#}").contains("ermission"), "{err:#}");
+}
+
+#[tokio::test]
+async fn dashboard_get_grafana_login_redirect_is_auth_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/grafana/api/dashboards/uid/g-uid"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("<html>login</html>"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let target = common::test_target("test-profile", &server.uri());
+    let err = dashboards::run_get(
+        &[target],
+        "g-uid",
+        Some(dashboards::DashboardType::Grafana),
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("an HTML body must not parse as a dashboard");
+    assert!(format!("{err:#}").contains("did not accept"), "{err:#}");
+}
+
+#[tokio::test]
+async fn dashboard_get_grafana_non_json_non_html_is_json_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/grafana/api/dashboards/uid/g-uid"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{\"dashboard\": "))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let target = common::test_target("test-profile", &server.uri());
+    let err = dashboards::run_get(
+        &[target],
+        "g-uid",
+        Some(dashboards::DashboardType::Grafana),
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("a truncated JSON body must fail");
+    let msg = format!("{err:#}");
+    assert!(msg.contains("JSON error"), "{msg}");
+    assert!(!msg.contains("did not accept"), "{msg}");
 }
 
 // ── create ────────────────────────────────────────────────────────────────────

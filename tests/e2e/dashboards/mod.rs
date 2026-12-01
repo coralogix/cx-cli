@@ -868,3 +868,35 @@ fn dashboards_replace_rejects_missing_id() {
         "expected id validation error, got: {stderr}"
     );
 }
+
+#[test]
+#[ignore]
+fn dashboards_grafana_search_and_get() {
+    if harness::require_creds("dashboards_grafana_search_and_get").is_none() {
+        return;
+    }
+    // Grafana title search per word; a team without Grafana access returns [].
+    let v = harness::run_ok_json(&[
+        "dashboards",
+        "search",
+        "overview",
+        "--type",
+        "grafana",
+        "-o",
+        "json",
+    ]);
+    let Some(uid) = v
+        .as_array()
+        .and_then(|rows| rows.first())
+        .and_then(|row| row.get("dashboard_id"))
+        .and_then(|x| x.as_str())
+        .map(String::from)
+    else {
+        eprintln!("[e2e] skipping Grafana get: no Grafana dashboards on test team");
+        return;
+    };
+    // Bare uid: tried as custom first, then Grafana.
+    let v = harness::run_ok_json(&["dashboards", "get", &uid, "-o", "json"]);
+    assert_eq!(v["dashboardType"], "grafana", "{v}");
+    assert_eq!(v["dashboard"]["uid"], uid.as_str(), "{v}");
+}

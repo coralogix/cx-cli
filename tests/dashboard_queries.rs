@@ -5,6 +5,7 @@ use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use coralogix_cli::commands::dashboards;
+use coralogix_cli::commands::dashboards::DashboardType;
 use coralogix_cli::config::OutputFormat;
 
 #[tokio::test]
@@ -154,6 +155,7 @@ async fn dashboard_semantic_search_returns_results() {
         &targets,
         "kubernetes pod memory usage",
         10,
+        None,
         OutputFormat::Json,
     )
     .await
@@ -199,9 +201,15 @@ async fn dashboard_semantic_search_encodes_query_text_for_http() {
     let target = common::test_target("test-profile", &server.uri());
     let targets = vec![target];
 
-    dashboards::run_semantic_search(&targets, "café & x", 10, OutputFormat::Json)
-        .await
-        .expect("semantic search with special characters should succeed");
+    dashboards::run_semantic_search(
+        &targets,
+        "café & x",
+        10,
+        Some(DashboardType::Custom),
+        OutputFormat::Json,
+    )
+    .await
+    .expect("semantic search with special characters should succeed");
 
     let reqs = server
         .received_requests()
@@ -285,7 +293,7 @@ async fn dashboard_semantic_search_with_agents_runs_toon_encode_path() {
     let target = common::test_target("test-profile", &server.uri());
     let targets = vec![target];
 
-    dashboards::run_semantic_search(&targets, "plain query", 10, OutputFormat::Toon)
+    dashboards::run_semantic_search(&targets, "plain query", 10, None, OutputFormat::Toon)
         .await
         .expect("agents output (TOON) should succeed for semantic search");
 }
@@ -360,7 +368,7 @@ async fn dashboard_semantic_search_multi_profile_merges_results() {
         common::test_target("profile-b", &server_b.uri()),
     ];
 
-    dashboards::run_semantic_search(&targets, "kubernetes", 10, OutputFormat::Json)
+    dashboards::run_semantic_search(&targets, "kubernetes", 10, None, OutputFormat::Json)
         .await
         .expect("multi-profile semantic search should succeed");
 }
@@ -403,7 +411,8 @@ async fn dashboard_semantic_search_api_401_returns_error() {
     let targets = vec![target];
 
     let result =
-        dashboards::run_semantic_search(&targets, "memory usage", 10, OutputFormat::Json).await;
+        dashboards::run_semantic_search(&targets, "memory usage", 10, None, OutputFormat::Json)
+            .await;
     assert!(result.is_err(), "401 from all profiles should return Err");
 }
 
@@ -489,7 +498,7 @@ async fn dashboard_queries_by_field_empty_field_returns_error() {
 async fn dashboard_semantic_search_empty_query_returns_error() {
     let target = common::test_target("test-profile", "http://127.0.0.1:1");
     let targets = vec![target];
-    let result = dashboards::run_semantic_search(&targets, "", 10, OutputFormat::Json).await;
+    let result = dashboards::run_semantic_search(&targets, "", 10, None, OutputFormat::Json).await;
     assert!(result.is_err(), "empty query_text should return Err");
 }
 
@@ -658,7 +667,7 @@ async fn dashboard_semantic_search_text_output_with_results() {
         .await;
 
     let target = common::test_target("test-profile", &server.uri());
-    dashboards::run_semantic_search(&[target], "kubernetes pods", 10, OutputFormat::Text)
+    dashboards::run_semantic_search(&[target], "kubernetes pods", 10, None, OutputFormat::Text)
         .await
         .expect("run_semantic_search text output with results should not panic");
 }
@@ -675,7 +684,185 @@ async fn dashboard_semantic_search_text_output_empty_results() {
         .await;
 
     let target = common::test_target("test-profile", &server.uri());
-    dashboards::run_semantic_search(&[target], "zzz", 10, OutputFormat::Text)
+    dashboards::run_semantic_search(&[target], "zzz", 10, None, OutputFormat::Text)
         .await
         .expect("run_semantic_search text with no results should succeed");
+}
+
+// ── hosted Grafana search ─────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn dashboard_search_grafana_only_searches_phrase_and_words() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("GET"))
+        .and(path("/grafana/api/search"))
+        .and(query_param("type", "dash-db"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"uid": "kafka-lag", "title": "Kafka Lag", "folderTitle": "Platform",
+             "url": "/grafana/d/kafka-lag/kafka-lag"}
+        ])))
+        .mount(&server)
+        .await;
+
+    let target = common::test_target("test-profile", &server.uri());
+    dashboards::run_semantic_search(
+        &[target],
+        "kafka lag",
+        10,
+        Some(DashboardType::Grafana),
+        OutputFormat::Json,
+    )
+    .await
+    .expect("Grafana-only search should succeed");
+
+    let reqs = server.received_requests().await.unwrap();
+    // The phrase, then each word; no custom (olly-kb) search.
+    let queries: Vec<String> = reqs
+        .iter()
+        .map(|r| {
+            assert_eq!(r.url.path(), "/grafana/api/search");
+            r.url
+                .query_pairs()
+                .find(|(k, _)| k == "query")
+                .map(|(_, v)| v.into_owned())
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(queries.len(), 3);
+    for q in ["kafka lag", "kafka", "lag"] {
+        assert!(queries.iter().any(|x| x == q), "missing search for {q:?}");
+    }
+}
+
+#[tokio::test]
+async fn dashboard_search_grafana_failure_does_not_fail_custom_search() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("GET"))
+        .and(path("/api/v1/olly-kb/dashboards/semantic-search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"results": [], "total": 0})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/grafana/api/search"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&server)
+        .await;
+
+    let target = common::test_target("test-profile", &server.uri());
+    dashboards::run_semantic_search(&[target], "kafka", 10, None, OutputFormat::Json)
+        .await
+        .expect("a Grafana 403 must not fail the search");
+}
+
+#[tokio::test]
+async fn dashboard_search_grafana_type_403_is_an_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/grafana/api/search"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&server)
+        .await;
+
+    let target = common::test_target("test-profile", &server.uri());
+    let err = dashboards::run_semantic_search(
+        &[target],
+        "kafka",
+        10,
+        Some(DashboardType::Grafana),
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("--type grafana must surface a Grafana failure");
+    assert!(format!("{err:#}").contains("ermission"), "{err:#}");
+}
+
+#[tokio::test]
+async fn dashboard_search_grafana_type_partial_profile_failure_succeeds() {
+    let ok = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/grafana/api/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&ok)
+        .await;
+    let bad = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/grafana/api/search"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&bad)
+        .await;
+
+    let targets = vec![
+        common::test_target("profile-a", &ok.uri()),
+        common::test_target("profile-b", &bad.uri()),
+    ];
+    dashboards::run_semantic_search(
+        &targets,
+        "kafka",
+        10,
+        Some(DashboardType::Grafana),
+        OutputFormat::Json,
+    )
+    .await
+    .expect("one failed profile out of two is a partial failure");
+}
+
+#[tokio::test]
+async fn dashboard_search_grafana_failed_word_search_is_skipped() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/grafana/api/search"))
+        .and(query_param("query", "lag"))
+        .respond_with(ResponseTemplate::new(500))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/grafana/api/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"uid": "kafka-lag", "title": "Kafka Lag"}
+        ])))
+        .mount(&server)
+        .await;
+
+    let target = common::test_target("test-profile", &server.uri());
+    dashboards::run_semantic_search(
+        &[target],
+        "kafka lag",
+        10,
+        Some(DashboardType::Grafana),
+        OutputFormat::Json,
+    )
+    .await
+    .expect("a failed per-word search must not fail the Grafana search");
+}
+
+#[tokio::test]
+async fn dashboard_search_grafana_failed_phrase_search_is_an_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/grafana/api/search"))
+        .and(query_param("query", "kafka lag"))
+        .respond_with(ResponseTemplate::new(500))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/grafana/api/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+
+    let target = common::test_target("test-profile", &server.uri());
+    dashboards::run_semantic_search(
+        &[target],
+        "kafka lag",
+        10,
+        Some(DashboardType::Grafana),
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("a failed whole-phrase search fails the Grafana search");
 }

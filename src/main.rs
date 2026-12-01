@@ -1761,10 +1761,24 @@ Examples:
   cx dashboards catalog
   cx dashboards catalog -o json")]
     Catalog,
-    /// Get a single dashboard by ID.
+    /// Get a custom or hosted Grafana dashboard by ID or link.
+    ///
+    /// A bare ID is tried as a custom dashboard, then as a Grafana uid. A link
+    /// (`.../dashboards/<id>` or `.../grafana/d/<uid>/...`) says which it is.
+    /// Grafana output is Grafana's own `{dashboard, meta}` JSON with library
+    /// panels filled in; both types add `dashboardType`.
+    #[command(after_help = "\
+Examples:
+  cx dashboards get <id> -o json
+  cx dashboards get <uid> --type grafana -o json
+  cx dashboards get 'https://<team>.app.<region>.coralogix.com/grafana/d/<uid>/<slug>?var-env=prod'")]
     Get {
-        /// Dashboard ID.
+        /// Dashboard ID, Grafana uid, or dashboard link.
         dashboard_id: String,
+
+        /// Only look the ID up as this dashboard type.
+        #[arg(long = "type", value_enum)]
+        dashboard_type: Option<commands::dashboards::DashboardType>,
     },
     /// Create a new dashboard from a JSON definition file [requires --yes].
     #[command(after_help = "\
@@ -1832,18 +1846,23 @@ Examples:
         /// Dashboard ID.
         dashboard_id: String,
     },
-    /// Search dashboards semantically by description.
+    /// Search custom dashboards semantically and hosted Grafana dashboards by title.
     #[command(after_help = "\
 Examples:
   cx dashboards search \"kubernetes pod memory\"
-  cx dashboards search \"latency over time\" --limit 5")]
+  cx dashboards search \"latency over time\" --limit 5
+  cx dashboards search \"kafka lag\" --type grafana")]
     Search {
         /// Natural-language description to search for.
         description: String,
 
-        /// Maximum number of results to return.
+        /// Maximum number of results to return per dashboard type.
         #[arg(long, default_value_t = 10)]
         limit: u32,
+
+        /// Only search this dashboard type.
+        #[arg(long = "type", value_enum)]
+        dashboard_type: Option<commands::dashboards::DashboardType>,
     },
 
     /// Search dashboard queries by field reference or description.
@@ -5915,8 +5934,12 @@ async fn main() -> Result<()> {
                 DashboardsCmd::Catalog => {
                     commands::dashboards::run_catalog(&targets, output).await?;
                 }
-                DashboardsCmd::Get { dashboard_id } => {
-                    commands::dashboards::run_get(&targets, &dashboard_id, output).await?;
+                DashboardsCmd::Get {
+                    dashboard_id,
+                    dashboard_type,
+                } => {
+                    commands::dashboards::run_get(&targets, &dashboard_id, dashboard_type, output)
+                        .await?;
                 }
                 DashboardsCmd::Create { from_file, folder } => {
                     confirm_destructive("Create a new dashboard?", yes, agent_mode)?;
@@ -5954,11 +5977,16 @@ async fn main() -> Result<()> {
                     )?;
                     commands::dashboards::run_delete(&targets, &dashboard_id).await?;
                 }
-                DashboardsCmd::Search { description, limit } => {
+                DashboardsCmd::Search {
+                    description,
+                    limit,
+                    dashboard_type,
+                } => {
                     commands::dashboards::run_semantic_search(
                         &targets,
                         &description,
                         limit,
+                        dashboard_type,
                         output,
                     )
                     .await?;

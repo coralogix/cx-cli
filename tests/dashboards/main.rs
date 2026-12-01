@@ -415,7 +415,10 @@ async fn dashboard_commands_preserve_opt_in_color_overrides() {
 
         let get = cx().args(["get", "dash-001"]).assert().success();
         let fetched: Value = serde_json::from_slice(&get.get_output().stdout).unwrap();
-        assert_eq!(fetched, get_response);
+        assert_eq!(
+            fetched,
+            json!({"dashboard": dashboard, "dashboardType": "custom"})
+        );
 
         let mut new_dashboard = fetched["dashboard"].clone();
         new_dashboard.as_object_mut().unwrap().remove("id");

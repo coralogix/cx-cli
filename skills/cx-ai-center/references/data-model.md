@@ -25,16 +25,16 @@ Before any `distinct_count` or `groupby` of these entities, even when `distinct_
 
 ## The GenAI filter (mandatory)
 
-Query `source spans` and apply the GenAI filter. It selects spans that follow the OTel GenAI conventions and excludes coding-agent services, which are not AI applications:
+Query `source spans` and apply the GenAI filter. It selects spans that name their GenAI provider (`gen_ai.system`, or `gen_ai.provider.name` in newer conventions) and excludes coding-agent services, which are not AI applications. A span that carries only `gen_ai.operation.name` (for example a framework's tool or handoff span without a provider) is not an AI span and is not counted:
 
 ```dataprime
-| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null || tags['gen_ai.operation.name']:string != null) && !(['cursor-agent','codex_cli_rs','codex-app-server','github-copilot','gemini-cli'].arrayContains($l.serviceName))
+| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null) && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))
 ```
 
 An **AI span** is a GenAI span or a guardrail span (one Guardrails SDK invocation). Metrics over AI spans use the GenAI **plus guardrails** filter:
 
 ```dataprime
-| filter ((tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null || tags['gen_ai.operation.name']:string != null) && !(['cursor-agent','codex_cli_rs','codex-app-server','github-copilot','gemini-cli'].arrayContains($l.serviceName))) || tags['otel.library.name']:string == 'cx_guardrails.client'
+| filter ((tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null) && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))) || tags['otel.library.name']:string == 'cx_guardrails.client'
 ```
 
 **Why it is mandatory on every query.** AI Center is only about GenAI applications. `source spans` also holds ordinary APM spans (lambdas, databases, HTTP services). Without the GenAI filter you compute GenAI metrics over non-AI traffic and return wrong answers, for example a non-AI service topping "highest error rate", or inflated counts and cost. This includes org-wide "which app ...?" questions. The one exception is **root cause** analysis, which pulls the whole trace including sibling non-GenAI spans (see playbooks.md).

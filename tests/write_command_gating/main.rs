@@ -375,6 +375,48 @@ fn olly_scheduled_tasks_writes() {
 }
 
 #[test]
+fn olly_chats_rename() {
+    assert_gated(
+        &[
+            "olly",
+            "chats",
+            "rename",
+            "00000000-0000-0000-0000-000000000000",
+            "New title",
+        ],
+        "olly chats rename",
+    );
+}
+
+#[test]
+fn olly_chats_delete() {
+    assert_gated(
+        &[
+            "olly",
+            "chats",
+            "delete",
+            "00000000-0000-0000-0000-000000000000",
+        ],
+        "olly chats delete",
+    );
+}
+
+#[test]
+fn olly_chats_share() {
+    assert_gated(
+        &[
+            "olly",
+            "chats",
+            "share",
+            "00000000-0000-0000-0000-000000000000",
+            "--with",
+            "org",
+        ],
+        "olly chats share",
+    );
+}
+
+#[test]
 fn olly_rules_writes() {
     for args in [
         &["olly", "rules", "create", "--rule", "x"][..],

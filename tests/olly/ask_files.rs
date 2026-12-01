@@ -68,7 +68,8 @@ async fn mount_upload_url(server: &MockServer, file_name: &str, content_type: &s
 async fn mount_storage(server: &MockServer, id: &str, status: u16) {
     Mock::given(method("POST"))
         .and(path(format!("/storage/{id}")))
-        .respond_with(ResponseTemplate::new(status))
+        .respond_with(ResponseTemplate::new(status).set_body_string("EntityTooLarge"))
+        .expect(1)
         .mount(server)
         .await;
 }
@@ -169,7 +170,11 @@ async fn ask_uploads_files_then_attaches_them() {
     let body = String::from_utf8_lossy(&upload.body);
     let field = body.find("name=\"policy\"").expect("policy field");
     let file = body.find("name=\"file\"").expect("file part");
-    assert!(field < file, "the file must be the last form part");
+    assert!(field < file, "the fields must come before the file");
+    assert!(
+        !body[file + 1..].contains("; name=\""),
+        "the file must be the last form part"
+    );
     assert!(body.contains("filename=\"error.png\""), "{body}");
     assert!(body.contains("png-bytes"), "{body}");
 }
@@ -274,6 +279,7 @@ async fn failed_upload_sends_no_message() {
     let output = run(&server, &["--file", png.to_str().unwrap()]);
     assert!(!output.status.success());
     let stderr = stderr(&output);
+    assert!(stderr.contains("EntityTooLarge"), "{stderr}");
     assert!(
         stderr.contains("Failed to upload") && stderr.contains("error.png"),
         "{stderr}"

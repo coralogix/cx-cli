@@ -39,14 +39,13 @@ pub fn resolve_attachments(paths: &[PathBuf]) -> Result<Vec<Attachment>> {
 
 fn resolve_attachment(path: &Path) -> Result<Attachment> {
     let content_type = content_type_for(path)?;
-    // Opening the file, not only reading its metadata, also catches a file
-    // the user may not read.
-    let metadata = std::fs::File::open(path)
-        .and_then(|file| file.metadata())
-        .map_err(|e| invalid(format!("Cannot read file {}: {e}", path.display())))?;
+    let unreadable = |e| invalid(format!("Cannot read file {}: {e}", path.display()));
+    let metadata = std::fs::metadata(path).map_err(unreadable)?;
     if !metadata.is_file() {
         return Err(invalid(format!("{} is not a file", path.display())));
     }
+    // Metadata alone does not show a file the user may not read.
+    std::fs::File::open(path).map_err(unreadable)?;
     let file_name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -161,10 +160,19 @@ pub async fn upload_to_storage(
         .timeout(UPLOAD_TIMEOUT)
         .send()
         .await?;
-    if !response.status().is_success() {
+    let status = response.status();
+    if !status.is_success() {
+        // The body says why: the file grew past the limit, the URL expired.
+        let reason: String = response
+            .text()
+            .await
+            .unwrap_or_default()
+            .chars()
+            .take(300)
+            .collect();
         return Err(CxError::Api {
-            status: response.status().as_u16(),
-            message: format!("The storage refused {}", file.file_name),
+            status: status.as_u16(),
+            message: format!("The storage refused {}: {reason}", file.file_name),
         });
     }
     Ok(())
@@ -174,13 +182,15 @@ fn invalid(message: String) -> CxError {
     CxError::InvalidArgument(message)
 }
 
+/// The exact byte count is included because two sizes one byte apart round
+/// to the same number.
 fn human_size(bytes: u64) -> String {
     const KB: f64 = 1024.0;
-    let bytes = bytes as f64;
-    if bytes >= KB * KB {
-        format!("{:.1} MB", bytes / (KB * KB))
+    let size = bytes as f64;
+    if size >= KB * KB {
+        format!("{:.1} MB ({bytes} bytes)", size / (KB * KB))
     } else {
-        format!("{:.1} KB", bytes / KB)
+        format!("{:.1} KB ({bytes} bytes)", size / KB)
     }
 }
 
@@ -280,6 +290,10 @@ mod tests {
     #[test]
     fn text_file_over_the_limit_is_named() {
         let error = limit_error(&[attachment("big.csv", 201)]);
+        assert!(
+            error.contains("(201 bytes)") && error.contains("(200 bytes)"),
+            "{error}"
+        );
         assert!(
             error.contains("big.csv") && error.contains("text files"),
             "{error}"

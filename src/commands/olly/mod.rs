@@ -146,11 +146,13 @@ async fn upload_files(
     for file in &attachments {
         eprintln!("{}", format!("Uploading {}...", file.file_name).dimmed());
         let failed = || format!("Failed to upload {}", file.path.display());
+        // Read first, so a file that vanished is not registered with Olly.
+        let bytes = tokio::fs::read(&file.path).await.with_context(failed)?;
         let upload = api
             .create_upload_url(&file.file_name, file.content_type)
             .await
+            .map_err(|e| attachments_refused(e, auth_kind))
             .with_context(failed)?;
-        let bytes = tokio::fs::read(&file.path).await.with_context(failed)?;
         files::upload_to_storage(&upload.presigned_post, file, bytes)
             .await
             .with_context(failed)?;
@@ -608,4 +610,21 @@ fn render_artifacts_list_text(artifacts: &[api::ArtifactListItem]) -> Result<()>
     println!("{table}");
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attachments_hint_is_only_for_api_key_profiles() {
+        let refused = || CxError::Permission("no".into());
+        let hint = "logged-in profile";
+        let api_key = attachments_refused(refused(), AuthKind::ApiKey);
+        assert!(format!("{api_key:#}").contains(hint));
+        let oauth = attachments_refused(refused(), AuthKind::OAuth);
+        assert!(!format!("{oauth:#}").contains(hint));
+        let other = attachments_refused(CxError::Timeout, AuthKind::ApiKey);
+        assert!(!format!("{other:#}").contains(hint));
+    }
 }

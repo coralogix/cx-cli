@@ -95,6 +95,7 @@ cx olly ask "What is wrong in this screenshot?" --file error.png --file requests
 - **Limits**, at the time of writing: 5 files per message; 2 MB for each image or PDF; 200 KB for each text file, and 200 KB for all text files of one message together. The CLI reads the current limits from Olly and checks them before it uploads anything, so cut a large log down to the relevant lines first.
 - A file belongs to one message. To refer to it again in the same chat, just ask with `--chat-id`; do not attach it again unless it changed.
 - `--file` works with `--chat-id` and `--no-wait`.
+- Each file upload has its own 60 second limit. `--http-timeout` does not change it.
 - If a file is rejected, nothing is sent and no chat is created: fix the file and run the command again.
 - **API keys:** if the error says Olly refused the API key for file attachments, the region does not accept API keys for attachments yet. Tell the user to use a logged-in profile (`cx profiles add --oauth`).
 

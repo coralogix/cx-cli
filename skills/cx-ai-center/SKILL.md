@@ -38,9 +38,9 @@ Two sources, matched to the question:
 
 | Question is about | Read |
 | --- | --- |
-| Where data lives, span attributes, message formats, cost fields, counting units | [references/data-model.md](references/data-model.md) |
+| Where data lives, counting units, filters, attributes and their types, metric definitions, exact expressions (cost, tokens, user, model), message formats | [references/data-model.md](references/data-model.md) |
 | Evaluations, guardrails, policies, issues, issue rate | [references/evaluations-and-guardrails.md](references/evaluations-and-guardrails.md) |
-| A ready query: a metric, reading conversations, listing traces (Q1 to Q15) | [references/query-library.md](references/query-library.md) |
+| Composing a query; recipes for reading conversations, listing traces, issue detection, tool names, agent chains | [references/query-library.md](references/query-library.md) |
 | Sentiment, frustration, topics, hallucination, root cause, agent drift, walkthroughs, comparisons, model switch | [references/playbooks.md](references/playbooks.md) |
 | Zero results, missing tags, configuration-only data, data that is not available | [references/troubleshooting.md](references/troubleshooting.md) |
 | General DataPrime syntax and span fields | [references/dataprime-reference.md](references/dataprime-reference.md), [references/spans-querying.md](references/spans-querying.md) |
@@ -49,7 +49,7 @@ Two sources, matched to the question:
 
 ## Querying GenAI spans
 
-Run the queries from [references/query-library.md](references/query-library.md) with `cx spans`:
+Run the DataPrime you build from [references/query-library.md](references/query-library.md) with `cx spans`:
 
 ```bash
 cx spans '<DataPrime query>' --start now-1d --end now -o json

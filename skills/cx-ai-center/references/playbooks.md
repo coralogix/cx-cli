@@ -1,6 +1,6 @@
 # AI Center playbooks
 
-How to answer the common question types. The queries are in query-library.md, the fields in data-model.md, the evaluation and guardrail tags in evaluations-and-guardrails.md.
+How to answer the common question types. The building blocks (filters, attributes, definitions, exact expressions) are in data-model.md, the evaluation and guardrail tags in evaluations-and-guardrails.md, and how to compose a query and the recipes for the hard parts in query-library.md.
 
 **Match the data to the question.** For **content** questions (quality, hallucination, sentiment, frustration, satisfaction, topics) read the conversations and reason about them; verdict tags alone are not enough. For everything else compute from tags and aggregations. Scope by app and time, read real messages from a capped sample (report matched vs read), and cite the `traceID` of every interaction you reference.
 
@@ -17,7 +17,7 @@ The default method; do not ask first. Pick a sensible scope, state it, and proce
 
 ## Who is using, and sessions
 
-Q13 gives interactions, sessions and cost per user. To count sessions or conversations, first find the app's own ID (data-model.md). Read the turns within one conversation ID for repeats and abandonment.
+Per user, group by the `user` expression (data-model.md) and count interactions (`distinct_count($d.traceID)`), sessions and cost as the question asks. To count sessions or conversations, first find the app's own ID (data-model.md). Read the turns within one conversation ID for repeats and abandonment.
 
 ## Topic analysis
 
@@ -33,11 +33,11 @@ Q13 gives interactions, sessions and cost per user. To count sessions or convers
 
 ## Session walkthrough
 
-Given a `traceID` (or a conversation ID), extract its transcript and narrate the turns in order (Q12).
+Given a `traceID` (or a conversation ID), extract its transcript and narrate the turns in order (query-library.md, one session).
 
 ## Agentic workflow walkthrough
 
-For multi-step agents, reconstruct the `invoke_agent` to `execute_tool` chain and the reasoning from the trace (Q14). Each `invoke_agent` / `invoke_workflow` row is a step; `execute_tool` rows show the tool, its arguments and its result. For "how often, which tools" across many traces, use Q10.
+For multi-step agents, reconstruct the `invoke_agent` to `execute_tool` chain and the reasoning from the trace (query-library.md, agent chain). Each `invoke_agent` / `invoke_workflow` row is a step; `execute_tool` rows show the tool, its arguments and its result. For "how often, which tools" across many traces, use the tool name recipe in query-library.md.
 
 ## Quality and hallucination
 
@@ -59,7 +59,7 @@ For "is the agent off-task" or "which agent deviates from its instructions": rea
 
 "How much would we save by switching from model X to model Y?"
 
-1. Take the app's **current token volume** for the source model (Q5, Q6).
+1. Take the app's **current token volume** for the source model: input and output tokens grouped by `model` (data-model.md).
 2. **Re-price** it at the target model's rate: the team's custom price for the target model from the AI Center configuration if one is set; otherwise per-token rates from the target model's own spans, `sum(prompt_price) / sum(input_tokens)` and `sum(response_price) / sum(output_tokens)`, cache tokens excluded, over a window that starts after the last pricing change. If neither is available, ask the user for the rate instead of guessing.
 3. Report the savings, absolute and as a percentage. If the named model is not in the telemetry, say which models you see and which one you mapped it to.
 4. **Always add the quality caveat:** a cheaper or smaller model can reduce answer quality, so recommend validating the switch with an evaluation or a sampled quality comparison first. It is a quality and cost trade-off, not just a price cut.
@@ -74,10 +74,9 @@ When a question names an app or agent, resolve the exact (`applicationName`, `su
 | Which apps lack guardrails? | The application list, apps whose guarded status (`guardrailsIntegrated`) is false |
 | Which policies are configured for app X? | The app's configured evaluations from configuration |
 | Which region or agent is the most active? | GenAI filter, no app filter, `groupby $l.applicationName, $l.subsystemName aggregate count() as spans`, order by spans |
-| Average time to response for one app in the last 24 hours | Q1 with only `avg(duration)`, scoped to the pair, 24-hour window (Q2 for the trend; `percentile(0.95, duration)` for p95) |
-| Token spend by model this week | Q6 over this week |
-| Which apps have the highest error rate? | Q8, error rate by app, no app filter, ordered by `error_rate` |
+| Average time to response for one app in the last 24 hours | GenAI plus guardrails filter, scoped to the pair, `aggregate avg($m.duration)` over a 24-hour window (time to response in data-model.md) |
+| Which apps have the highest error rate? | GenAI plus guardrails filter, no app filter, errors and AI spans per app pair, then the error rate (data-model.md) |
 | How many interactions or conversations? | The app's own ID first (data-model.md), plus the trace count, labelled |
-| Are users frustrated in app X? | The sentiment method above, Q11 to read the conversations |
+| Are users frustrated in app X? | The sentiment method above, with the capped sample and the extraction query (query-library.md) |
 | Which agent deviates from its intended task? | Agent drift, above |
 | Is the PII policy catching PII? | Configuration (is the policy enabled on the app) plus telemetry (the `pii` verdicts and the messages) |

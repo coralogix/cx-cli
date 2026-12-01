@@ -34,7 +34,7 @@ impl InputContentBlock {
 #[derive(Debug, Deserialize)]
 pub struct SharedOptions {
     pub shared_type: Option<String>,
-    pub shared_user_ids: Option<Vec<String>>,
+    pub shared_entity_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -126,8 +126,12 @@ impl Interaction {
         self.status.eq_ignore_ascii_case("stopped")
     }
 
+    pub fn is_timed_out(&self) -> bool {
+        self.status.eq_ignore_ascii_case("timed_out")
+    }
+
     pub fn is_terminal(&self) -> bool {
-        self.is_completed() || self.is_error() || self.is_stopped()
+        self.is_completed() || self.is_error() || self.is_stopped() || self.is_timed_out()
     }
 
     pub fn assistant_text(&self) -> Option<String> {
@@ -165,8 +169,42 @@ pub struct Artifact {
     pub filename: Option<String>,
     pub content_type: Option<String>,
     pub size: Option<u64>,
+}
+
+/// One row of `GET /artifacts/`. The list response carries no download URL or
+/// query params; those come from `get_artifact`.
+#[derive(Debug, Deserialize)]
+pub struct ArtifactListItem {
+    pub id: Option<String>,
     pub created_at: Option<String>,
+    #[serde(rename = "type")]
     pub artifact_type: Option<String>,
+    pub chat_id: Option<String>,
+    pub chat_title: Option<String>,
+    pub chat_type: Option<String>,
+    pub interaction_id: Option<String>,
+}
+
+/// Values the server accepts for the `artifact_type` filter.
+pub const ARTIFACT_TYPES: [&str; 7] = [
+    "coralogix_dataprime",
+    "coralogix_metrics",
+    "kubernetes_query_results",
+    "alert_watch_data",
+    "github_file_content",
+    "sandbox_generated_file",
+    "schema_health_suggestions",
+];
+
+/// Filters for `list_artifacts`. `start` and `end` are ISO 8601 timestamps.
+#[derive(Debug, Default)]
+pub struct ArtifactListFilters {
+    pub chat_id: Option<String>,
+    pub artifact_type: Option<String>,
+    pub start: Option<String>,
+    pub end: Option<String>,
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
 }
 
 // ── API client ─────────────────────────────────────────────────────────────────
@@ -191,11 +229,81 @@ impl OllyApi {
             .await
     }
 
-    pub async fn get_chat(&self, chat_id: &str) -> Result<ChatWithMessages> {
+    /// List chats, most recently active first. `metadata` is a JSON object
+    /// the API matches by containment before it applies `skip` and `limit`.
+    pub async fn list_chats(
+        &self,
+        limit: u32,
+        skip: u32,
+        chat_type: Option<&str>,
+        metadata: Option<&str>,
+    ) -> Result<Vec<Value>> {
+        let (limit, skip) = (limit.to_string(), skip.to_string());
+        let mut params = vec![("limit", limit.as_str()), ("skip", skip.as_str())];
+        if let Some(chat_type) = chat_type {
+            params.push(("chat_type", chat_type));
+        }
+        if let Some(metadata) = metadata {
+            params.push(("metadata", metadata));
+        }
+        self.client.get(&format!("{CHATS_BASE}/"), &params).await
+    }
+
+    /// The full chat as the API returns it. Parse it into
+    /// [`ChatWithMessages`] to walk the conversation.
+    pub async fn get_chat(&self, chat_id: &str) -> Result<Value> {
         let path = format!("{CHATS_BASE}/{chat_id}");
         self.client
-            .get(&path, &[("response_format", "CONTENT_BLOCKS")])
+            .get(&path, &[("response_format", "content_blocks")])
             .await
+    }
+
+    pub async fn rename_chat(&self, chat_id: &str, title: &str) -> Result<()> {
+        let path = format!("{CHATS_BASE}/{chat_id}/title");
+        let _: Value = self.client.patch(&path, &json!({ "title": title })).await?;
+        Ok(())
+    }
+
+    /// Delete a chat with its interactions, artifacts and uploaded files.
+    /// Only the owner can delete; the API answers 404 for anyone else.
+    pub async fn delete_chat(&self, chat_id: &str) -> Result<()> {
+        let _: Value = self
+            .client
+            .delete(&format!("{CHATS_BASE}/{chat_id}"))
+            .await?;
+        Ok(())
+    }
+
+    /// Change who can see a chat. `shared_type` is `private`,
+    /// `specific_entities` or `entire_organization`; the API requires
+    /// `shared_entity_ids` for `specific_entities` and rejects them otherwise.
+    pub async fn share_chat(
+        &self,
+        chat_id: &str,
+        shared_type: &str,
+        entity_ids: &[String],
+    ) -> Result<()> {
+        let path = format!("{CHATS_BASE}/{chat_id}/shared");
+        let mut body = json!({ "shared_type": shared_type });
+        if !entity_ids.is_empty() {
+            body["shared_entity_ids"] = json!(entity_ids);
+        }
+        let _: Value = self.client.patch(&path, &body).await?;
+        Ok(())
+    }
+
+    /// Stop an answer that is still running. The API answers 400 when the
+    /// interaction has already finished.
+    pub async fn stop_interaction(&self, chat_id: &str, interaction_id: &str) -> Result<()> {
+        let path = format!("{CHATS_BASE}/{chat_id}/stop");
+        self.client
+            .post_raw(&path, &json!({ "interaction_id": interaction_id }))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn list_models(&self) -> Result<Vec<String>> {
+        self.client.get(&format!("{CHATS_BASE}/models"), &[]).await
     }
 
     /// Send a message to an Olly chat.
@@ -206,23 +314,28 @@ impl OllyApi {
     /// relies on the parent agent's broader context. Defaults to `false` in
     /// the CLI since `cx olly ask` is used directly by humans as well as by
     /// agents; LLM/agent callers should pass `--agent-to-agent-mode` to opt in.
+    ///
+    /// `timeout_seconds`: `Some` waits for the answer up to that long; `None`
+    /// returns at once with an `in_progress` interaction.
     pub async fn send_message(
         &self,
         chat_id: &str,
         content: &str,
         model_choice: &str,
-        timeout_seconds: u32,
+        timeout_seconds: Option<u32>,
         agent_to_agent_mode: bool,
     ) -> Result<Interaction> {
         let path = format!("{CHATS_BASE}/{chat_id}/interactions/");
-        let body = json!({
+        let mut body = json!({
             "content": [InputContentBlock::text(content)],
             "interaction_mode": "skill",
             "model_choice": model_choice,
-            "should_block": true,
-            "timeout_seconds": timeout_seconds,
+            "should_block": timeout_seconds.is_some(),
             "agent_to_agent_mode": agent_to_agent_mode
         });
+        if let Some(timeout) = timeout_seconds {
+            body["timeout_seconds"] = json!(timeout);
+        }
         self.client
             .post_with_headers(&path, None, &body, &[INTERACTION_SOURCE_HEADER])
             .await
@@ -239,14 +352,154 @@ impl OllyApi {
 
     // ── Artifacts ──────────────────────────────────────────────────────────────
 
-    pub async fn list_artifacts(&self) -> Result<Vec<Artifact>> {
+    /// List artifacts, newest first. Only the filters that are set are sent.
+    pub async fn list_artifacts(
+        &self,
+        filters: &ArtifactListFilters,
+    ) -> Result<Vec<ArtifactListItem>> {
         let path = format!("{ARTIFACTS_BASE}/");
-        self.client.get(&path, &[]).await
+        let limit = filters.limit.map(|n| n.to_string());
+        let offset = filters.offset.map(|n| n.to_string());
+        let params: Vec<(&str, &str)> = [
+            ("chat_id", filters.chat_id.as_deref()),
+            ("artifact_type", filters.artifact_type.as_deref()),
+            ("start_time", filters.start.as_deref()),
+            ("end_time", filters.end.as_deref()),
+            ("limit", limit.as_deref()),
+            ("offset", offset.as_deref()),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|v| (name, v)))
+        .collect();
+        self.client.get(&path, &params).await
     }
 
     pub async fn get_artifact(&self, artifact_id: &str) -> Result<Artifact> {
         let path = format!("{ARTIFACTS_BASE}/{artifact_id}");
         self.client.get(&path, &[]).await
+    }
+}
+
+// ── Rules ──────────────────────────────────────────────────────────────────────
+
+const USER_RULES_BASE: &str = "/api/v2/olly/user-rules";
+const TEAM_RULES_BASE: &str = "/api/v2/olly/team-rules";
+
+/// Whose rules a command acts on. Personal rules apply to the caller's own
+/// chats; team rules apply to everyone on the team.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuleScope {
+    Personal,
+    Team,
+}
+
+impl RuleScope {
+    pub fn from_team_flag(team: bool) -> Self {
+        if team {
+            Self::Team
+        } else {
+            Self::Personal
+        }
+    }
+
+    /// The word used for this scope in messages: `personal` or `team`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Personal => "personal",
+            Self::Team => "team",
+        }
+    }
+
+    fn base(self) -> &'static str {
+        match self {
+            Self::Personal => USER_RULES_BASE,
+            Self::Team => TEAM_RULES_BASE,
+        }
+    }
+}
+
+/// Rules are returned as the API sends them: `{id, rule, enabled, created_at}`.
+impl OllyApi {
+    /// Team rules that are disabled are listed only for callers with
+    /// `olly-team-rules:Manage`.
+    pub async fn list_rules(&self, scope: RuleScope) -> Result<Vec<Value>> {
+        self.client.get(&format!("{}/", scope.base()), &[]).await
+    }
+
+    pub async fn get_rule(&self, scope: RuleScope, rule_id: &str) -> Result<Value> {
+        let path = format!("{}/{rule_id}", scope.base());
+        self.client.get(&path, &[]).await
+    }
+
+    /// The API checks the text for prompt injection and foul language and
+    /// answers 422 with its reason when the check fails.
+    pub async fn create_rule(&self, scope: RuleScope, rule: &str) -> Result<Value> {
+        self.client
+            .post(&format!("{}/", scope.base()), &json!({ "rule": rule }))
+            .await
+    }
+
+    /// Change the text, the enabled state, or both. The API rejects a body
+    /// with neither.
+    pub async fn update_rule(
+        &self,
+        scope: RuleScope,
+        rule_id: &str,
+        rule: Option<&str>,
+        enabled: Option<bool>,
+    ) -> Result<Value> {
+        let path = format!("{}/{rule_id}", scope.base());
+        self.client
+            .put(&path, &rule_update_body(rule, enabled))
+            .await
+    }
+
+    pub async fn delete_rule(&self, scope: RuleScope, rule_id: &str) -> Result<()> {
+        let path = format!("{}/{rule_id}", scope.base());
+        let _: Value = self.client.delete(&path).await?;
+        Ok(())
+    }
+}
+
+/// Only the fields that were given, so an enable or disable never resends
+/// (and never re-validates) the rule text.
+fn rule_update_body(rule: Option<&str>, enabled: Option<bool>) -> Value {
+    let mut body = json!({});
+    if let Some(rule) = rule {
+        body["rule"] = json!(rule);
+    }
+    if let Some(enabled) = enabled {
+        body["enabled"] = json!(enabled);
+    }
+    body
+}
+
+#[cfg(test)]
+mod rules_tests {
+    use super::*;
+
+    #[test]
+    fn scope_follows_the_team_flag() {
+        assert_eq!(RuleScope::from_team_flag(false), RuleScope::Personal);
+        assert_eq!(RuleScope::from_team_flag(true), RuleScope::Team);
+        assert_eq!(RuleScope::Personal.base(), "/api/v2/olly/user-rules");
+        assert_eq!(RuleScope::Team.base(), "/api/v2/olly/team-rules");
+    }
+
+    #[test]
+    fn update_body_holds_only_the_given_fields() {
+        assert_eq!(
+            rule_update_body(Some("Answer in English"), None),
+            json!({"rule": "Answer in English"})
+        );
+        assert_eq!(
+            rule_update_body(None, Some(false)),
+            json!({"enabled": false})
+        );
+        assert_eq!(
+            rule_update_body(Some("x"), Some(true)),
+            json!({"rule": "x", "enabled": true})
+        );
     }
 }
 
@@ -266,7 +519,7 @@ mod tests {
             "created_at": "2024-01-01T00:00:00Z",
             "shared_options": {
                 "shared_type": "private",
-                "shared_user_ids": null
+                "shared_entity_ids": null
             },
             "type": "cli",
             "metadata": null
@@ -360,6 +613,29 @@ mod tests {
     }
 
     #[test]
+    fn deserialize_interaction_timed_out_keeps_partial_answer() {
+        let json = json!({
+            "id": "interaction-123",
+            "chat_id": "chat-456",
+            "status": "timed_out",
+            "responses": [
+                {
+                    "id": "msg-789",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "So far I found..."}]
+                }
+            ]
+        });
+        let interaction: Interaction = serde_json::from_value(json).unwrap();
+        assert!(interaction.is_timed_out());
+        assert!(interaction.is_terminal());
+        assert_eq!(
+            interaction.assistant_text().as_deref(),
+            Some("So far I found...")
+        );
+    }
+
+    #[test]
     fn deserialize_message_with_text() {
         let json = json!({
             "id": "msg-123",
@@ -436,6 +712,37 @@ mod tests {
     }
 
     #[test]
+    fn deserialize_chat_get_response_as_returned_by_the_api() {
+        let json = json!({
+            "title": "Reply with 'OK'",
+            "id": "chat-123",
+            "entity_id": "user-1",
+            "created_at": "2026-11-24T11:54:16.594717Z",
+            "shared_options": {"shared_type": "private", "shared_entity_ids": null},
+            "task_shared_options": null,
+            "type": "ai_connector",
+            "metadata": null,
+            "execution_runtime": "default",
+            "messages": [
+                {"id": "m1", "role": "user", "content": [{"type": "text", "text": "Reply OK"}]},
+                {"id": "m2", "role": "assistant", "content": [{"type": "text", "text": "OK"}]}
+            ],
+            "interactions": [{"id": "i1", "chat_id": "chat-123", "status": "COMPLETED"}]
+        });
+        let chat: ChatWithMessages = serde_json::from_value(json).unwrap();
+        assert_eq!(chat.messages[0].role, "user");
+        assert_eq!(chat.messages[1].text_content(), "OK");
+        assert!(chat.interactions[0].is_completed());
+    }
+
+    #[test]
+    fn deserialize_model_list() {
+        let models: Vec<String> =
+            serde_json::from_value(json!(["gpt-5.2", "claude-sonnet-4-5"])).unwrap();
+        assert_eq!(models, ["gpt-5.2", "claude-sonnet-4-5"]);
+    }
+
+    #[test]
     fn deserialize_artifact() {
         let json = json!({
             "id": "artifact-123",
@@ -456,6 +763,40 @@ mod tests {
         let artifact: Artifact = serde_json::from_value(json).unwrap();
         assert!(artifact.id.is_none());
         assert!(artifact.download_url.is_none());
+    }
+
+    #[test]
+    fn deserialize_artifact_list_item() {
+        let json = json!({
+            "id": "artifact-123",
+            "created_at": "2026-01-02T03:04:05.000000Z",
+            "is_user_managed": false,
+            "chat_id": "chat-123",
+            "type": "coralogix_metrics",
+            "interaction_id": "interaction-123",
+            "data_source_id": null,
+            "chat_title": "Checkout latency",
+            "chat_type": "api"
+        });
+        let item: ArtifactListItem = serde_json::from_value(json).unwrap();
+        assert_eq!(item.id.as_deref(), Some("artifact-123"));
+        assert_eq!(item.artifact_type.as_deref(), Some("coralogix_metrics"));
+        assert_eq!(item.chat_id.as_deref(), Some("chat-123"));
+        assert_eq!(item.chat_title.as_deref(), Some("Checkout latency"));
+        assert_eq!(item.chat_type.as_deref(), Some("api"));
+        assert_eq!(item.interaction_id.as_deref(), Some("interaction-123"));
+        assert_eq!(
+            item.created_at.as_deref(),
+            Some("2026-01-02T03:04:05.000000Z")
+        );
+    }
+
+    #[test]
+    fn deserialize_artifact_list_item_minimal() {
+        let item: ArtifactListItem = serde_json::from_value(json!({})).unwrap();
+        assert!(item.id.is_none());
+        assert!(item.artifact_type.is_none());
+        assert!(item.chat_title.is_none());
     }
 
     #[test]

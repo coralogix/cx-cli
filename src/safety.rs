@@ -8,6 +8,7 @@ const WRITE_VERBS: &[&str] = &[
     "acknowledge",
     "activate",
     "add",
+    "archive",
     "assign",
     "batch",
     "bulk-delete",
@@ -18,8 +19,10 @@ const WRITE_VERBS: &[&str] = &[
     "deploy",
     "disable",
     "enable",
+    "mute",
     "overwrite",
     "remove",
+    "rename",
     "reorder",
     "replace",
     "resolve",
@@ -27,12 +30,18 @@ const WRITE_VERBS: &[&str] = &[
     "set-active",
     "set-default",
     "set-idp",
+    "set-parent",
     "set-priority",
     "set-status",
     "settings-update",
+    "share",
+    "stop",
     "unacknowledge",
+    "unarchive",
     "unassign",
     "undeploy",
+    "unlink",
+    "unmute",
     "update",
 ];
 
@@ -49,6 +58,35 @@ pub fn get_leaf_subcommand_name(matches: &clap::ArgMatches) -> Option<String> {
 
 pub fn get_top_level_subcommand_name(matches: &clap::ArgMatches) -> Option<String> {
     matches.subcommand().map(|(name, _)| name.to_string())
+}
+
+/// Every subcommand name on the path to the leaf, for example
+/// `["alerts", "delete"]`.
+pub fn get_subcommand_path(matches: &clap::ArgMatches) -> Vec<String> {
+    let mut path = Vec::new();
+    let mut current = matches;
+    while let Some((name, sub)) = current.subcommand() {
+        path.push(name.to_string());
+        current = sub;
+    }
+    path
+}
+
+/// The stderr line printed before a write command runs against more than one
+/// profile (repeated `-p`, or `--label`), so the blast radius is visible in a
+/// terminal, in logs and in an agent's session. `None` for a single profile
+/// or for a read command.
+pub fn multi_profile_write_notice(command_path: &[String], profiles: &[String]) -> Option<String> {
+    let leaf = command_path.last()?;
+    if profiles.len() < 2 || !is_write_verb(leaf) {
+        return None;
+    }
+    Some(format!(
+        "Running '{}' against {} profiles: {}",
+        command_path.join(" "),
+        profiles.len(),
+        profiles.join(", ")
+    ))
 }
 
 pub fn env_is_truthy(var: &str) -> bool {
@@ -142,6 +180,31 @@ pub fn confirm_destructive(action: &str, yes: bool, agent_mode: bool) -> Result<
 mod tests {
     use super::*;
 
+    fn names(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn multi_profile_write_notice_names_command_and_every_profile() {
+        let line =
+            multi_profile_write_notice(&names(&["alerts", "delete"]), &names(&["a", "b", "c"]));
+        assert_eq!(
+            line.as_deref(),
+            Some("Running 'alerts delete' against 3 profiles: a, b, c")
+        );
+    }
+
+    #[test]
+    fn multi_profile_write_notice_is_silent_for_one_profile_or_a_read() {
+        assert!(
+            multi_profile_write_notice(&names(&["alerts", "delete"]), &names(&["a"])).is_none()
+        );
+        assert!(
+            multi_profile_write_notice(&names(&["alerts", "list"]), &names(&["a", "b"])).is_none()
+        );
+        assert!(multi_profile_write_notice(&[], &names(&["a", "b"])).is_none());
+    }
+
     #[test]
     fn test_write_verbs_sorted() {
         let mut sorted = WRITE_VERBS.to_vec();
@@ -184,6 +247,11 @@ mod tests {
             "batch",
             "activate",
             "settings-update",
+            "rename",
+            "share",
+            "stop",
+            "archive",
+            "unarchive",
         ];
         for verb in verbs {
             assert!(

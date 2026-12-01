@@ -256,3 +256,172 @@ fn views_folders_delete() {
 fn slos_delete() {
     assert_gated(&["slos", "delete", "nonexistent"], "slos delete");
 }
+
+#[test]
+fn service_catalog_insight_types_archive() {
+    assert_gated(
+        &[
+            "service-catalog",
+            "insight-types",
+            "archive",
+            "--type",
+            "no-slo",
+        ],
+        "service-catalog insight-types archive",
+    );
+}
+
+#[test]
+fn service_catalog_insight_types_archive_rejects_a_typo_before_confirming() {
+    let (failed, stderr) = cx_agent(&[
+        "service-catalog",
+        "insight-types",
+        "archive",
+        "--type",
+        "no-such-type",
+    ]);
+    assert!(
+        failed
+            && stderr.contains("unknown --type")
+            && !stderr.contains("requires user confirmation"),
+        "expected the type check before the confirmation gate, stderr: {stderr}"
+    );
+}
+
+#[test]
+fn service_catalog_insight_types_unarchive() {
+    assert_gated(
+        &[
+            "service-catalog",
+            "insight-types",
+            "unarchive",
+            "--type",
+            "no-slo",
+        ],
+        "service-catalog insight-types unarchive",
+    );
+}
+
+#[test]
+fn product_analytics_saved_writes() {
+    for kind in ["funnels", "pathways", "heatmaps"] {
+        assert_gated(
+            &["product-analytics", kind, "delete", "1"],
+            &format!("product-analytics {kind} delete"),
+        );
+        assert_gated(
+            &[
+                "product-analytics",
+                kind,
+                "create",
+                "--from-file",
+                "missing.json",
+            ],
+            &format!("product-analytics {kind} create"),
+        );
+        assert_gated(
+            &[
+                "product-analytics",
+                kind,
+                "update",
+                "1",
+                "--from-file",
+                "missing.json",
+            ],
+            &format!("product-analytics {kind} update"),
+        );
+    }
+}
+
+#[test]
+fn product_analytics_settings_update() {
+    assert_gated(
+        &[
+            "product-analytics",
+            "settings",
+            "update",
+            "--enabled",
+            "false",
+        ],
+        "product-analytics settings update",
+    );
+}
+
+#[test]
+fn olly_chats_rename() {
+    assert_gated(
+        &[
+            "olly",
+            "chats",
+            "rename",
+            "00000000-0000-0000-0000-000000000000",
+            "New title",
+        ],
+        "olly chats rename",
+    );
+}
+
+#[test]
+fn olly_chats_delete() {
+    assert_gated(
+        &[
+            "olly",
+            "chats",
+            "delete",
+            "00000000-0000-0000-0000-000000000000",
+        ],
+        "olly chats delete",
+    );
+}
+
+#[test]
+fn olly_chats_share() {
+    assert_gated(
+        &[
+            "olly",
+            "chats",
+            "share",
+            "00000000-0000-0000-0000-000000000000",
+            "--with",
+            "org",
+        ],
+        "olly chats share",
+    );
+}
+
+#[test]
+fn olly_rules_writes() {
+    for args in [
+        &["olly", "rules", "create", "--rule", "x"][..],
+        &[
+            "olly",
+            "rules",
+            "update",
+            "11111111-1111-4111-8111-111111111111",
+            "--rule",
+            "x",
+        ],
+        &[
+            "olly",
+            "rules",
+            "enable",
+            "11111111-1111-4111-8111-111111111111",
+        ],
+        &[
+            "olly",
+            "rules",
+            "disable",
+            "11111111-1111-4111-8111-111111111111",
+            "--team",
+        ],
+        &[
+            "olly",
+            "rules",
+            "delete",
+            "11111111-1111-4111-8111-111111111111",
+            "--team",
+        ],
+    ] {
+        assert_gated(args, &args.join(" "));
+    }
+}

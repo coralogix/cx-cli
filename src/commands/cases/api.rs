@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::anyhow;
+use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -171,17 +172,34 @@ impl TeammateDirectory {
 // --- API client ---
 
 const CASES_BASE: &str = "/mgmt/openapi/5/cases/cases/v1";
+const CASES_CREATE: &str = "/mgmt/openapi/5/cases/cases/create/v1";
 const EVENTS_BASE: &str = "/mgmt/openapi/5/cases/events/v1";
 const PRIORITY_BASE: &str = "/mgmt/openapi/5/cases/priority-override/v1";
 const ASSIGNED_BASE: &str = "/mgmt/openapi/5/cases/assigned/v1";
 const ACKNOWLEDGED_BASE: &str = "/mgmt/openapi/5/cases/acknowledged/v1";
 const CLOSED_BASE: &str = "/mgmt/openapi/5/cases/closed/v1";
 const RESOLVED_BASE: &str = "/mgmt/openapi/5/cases/resolved/v1";
+const MUTED_BASE: &str = "/mgmt/openapi/5/cases/muted/v1";
+/// `linkAs` value that makes the case in the path the child of `targetCaseId`.
+const LINK_AS_CHILD: &str = "LINKED_CASE_RELATIONSHIP_CHILD";
 const NOTIFICATION_DELIVERIES_BASE: &str = "/mgmt/openapi/5/cases/notifications/v1/deliveries";
 const USERS_BASE: &str = "/mgmt/openapi/5/aaa/teams/v2";
 /// Page size for the paginated team-users search. The endpoint caps how many
 /// rows it returns per call, so we walk pages until `nextPageToken` is absent.
 const USERS_PAGE_SIZE: i64 = 300;
+
+/// Case and event ids come from user (or agent) input and travel as one URL
+/// path segment, so encode everything except RFC 3986 unreserved characters.
+/// Without this, an id such as `x/../y` would rewrite the request path.
+const PATH_SEGMENT_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+
+fn path_segment(id: &str) -> String {
+    utf8_percent_encode(id, PATH_SEGMENT_ENCODE_SET).to_string()
+}
 
 pub struct CasesApi<'a> {
     client: &'a CxClient,
@@ -194,53 +212,65 @@ impl<'a> CasesApi<'a> {
 
     /// Get a single case by ID.
     pub async fn get(&self, id: &str) -> Result<Value> {
-        let path = format!("{CASES_BASE}/{id}");
+        let path = format!("{CASES_BASE}/{}", path_segment(id));
         self.client.get(&path, &[]).await
+    }
+
+    pub async fn deep_links(&self, id: &str) -> Result<Value> {
+        let path = format!("{CASES_BASE}/{}/deep-links", path_segment(id));
+        self.client.get(&path, &[]).await
+    }
+
+    /// Create a case manually. The body is a `CreateCaseRequest` (title,
+    /// priority, and optional description, labels, assignee, status); the
+    /// created case is not linked to any indicator.
+    pub async fn create(&self, body: &Value) -> Result<Value> {
+        self.client.post(CASES_CREATE, body).await
     }
 
     /// Update a case (partial patch). The endpoint takes the updatable fields
     /// directly as the request body — it has no `patch` wrapper field.
     pub async fn update(&self, id: &str, patch: &Value) -> Result<Value> {
-        let path = format!("{CASES_BASE}/{id}");
+        let path = format!("{CASES_BASE}/{}", path_segment(id));
         self.client.put(&path, patch).await
     }
 
     /// Assign a case to a user.
     pub async fn assign(&self, id: &str, user_id: &str) -> Result<Value> {
-        let path = format!("{ASSIGNED_BASE}/{id}");
+        let path = format!("{ASSIGNED_BASE}/{}", path_segment(id));
         let body = serde_json::json!({ "assignee": { "userId": user_id } });
         self.client.post(&path, &body).await
     }
 
     /// Remove the assignee from a case.
     pub async fn unassign(&self, id: &str) -> Result<Value> {
-        let path = format!("{ASSIGNED_BASE}/{id}");
+        let path = format!("{ASSIGNED_BASE}/{}", path_segment(id));
         self.client.delete(&path).await
     }
 
     /// Acknowledge a case.
     pub async fn acknowledge(&self, id: &str) -> Result<Value> {
-        let path = format!("{ACKNOWLEDGED_BASE}/{id}");
+        let path = format!("{ACKNOWLEDGED_BASE}/{}", path_segment(id));
         let body = serde_json::json!({});
         self.client.put(&path, &body).await
     }
 
     /// Remove the acknowledgment from a case.
     pub async fn unacknowledge(&self, id: &str) -> Result<Value> {
-        let path = format!("{ACKNOWLEDGED_BASE}/{id}");
+        let path = format!("{ACKNOWLEDGED_BASE}/{}", path_segment(id));
         self.client.delete(&path).await
     }
 
     /// Close a case.
     pub async fn close(&self, id: &str) -> Result<Value> {
-        let path = format!("{CLOSED_BASE}/{id}");
+        let path = format!("{CLOSED_BASE}/{}", path_segment(id));
         let body = serde_json::json!({});
         self.client.post(&path, &body).await
     }
 
     /// Resolve a case with an optional reason.
     pub async fn resolve(&self, id: &str, reason: Option<&str>) -> Result<Value> {
-        let path = format!("{RESOLVED_BASE}/{id}");
+        let path = format!("{RESOLVED_BASE}/{}", path_segment(id));
         let mut body = serde_json::Map::new();
         if let Some(r) = reason {
             body.insert("reason".to_string(), Value::String(r.to_string()));
@@ -250,35 +280,109 @@ impl<'a> CasesApi<'a> {
 
     /// Override a case's priority.
     pub async fn set_priority(&self, id: &str, priority: &str) -> Result<Value> {
-        let path = format!("{PRIORITY_BASE}/{id}");
+        let path = format!("{PRIORITY_BASE}/{}", path_segment(id));
         let body = serde_json::json!({ "priority": priority });
         self.client.put(&path, &body).await
     }
 
     /// Clear a case's priority override.
     pub async fn clear_priority(&self, id: &str) -> Result<Value> {
-        let path = format!("{PRIORITY_BASE}/{id}");
+        let path = format!("{PRIORITY_BASE}/{}", path_segment(id));
         self.client.delete(&path).await
     }
 
-    /// List events for a case.
-    pub async fn list_events(&self, case_id: &str) -> Result<ListEventsResponse> {
-        let path = format!("{CASES_BASE}/{case_id}/events");
+    /// Mute a case so it stops sending notifications. Its status is unchanged.
+    pub async fn mute(&self, id: &str) -> Result<Value> {
+        let path = format!("{MUTED_BASE}/{}", path_segment(id));
+        self.client
+            .put_or_empty(&path, &serde_json::json!({}))
+            .await
+    }
+
+    /// Restore notifications for a muted case.
+    pub async fn unmute(&self, id: &str) -> Result<Value> {
+        let path = format!("{MUTED_BASE}/{}", path_segment(id));
+        self.client.delete(&path).await
+    }
+
+    /// Read a case's parent or children.
+    pub async fn list_linked(&self, id: &str) -> Result<Value> {
+        let path = format!("{CASES_BASE}/{}/linked-cases", path_segment(id));
         self.client.get(&path, &[]).await
+    }
+
+    /// Make `child_id` a child of `parent_uuid`. The link endpoint takes the
+    /// parent only as a UUID.
+    pub async fn set_parent(
+        &self,
+        child_id: &str,
+        parent_uuid: &str,
+        mute_child: bool,
+    ) -> Result<Value> {
+        let path = format!("{CASES_BASE}/{}/linked-cases", path_segment(child_id));
+        let body = serde_json::json!({
+            "targetCaseId": parent_uuid,
+            "linkAs": LINK_AS_CHILD,
+            "muteChild": mute_child,
+        });
+        self.client.post_or_empty(&path, &body).await
+    }
+
+    /// Remove the parent-child link between `id` and `linked_uuid`.
+    pub async fn unlink(&self, id: &str, linked_uuid: &str) -> Result<Value> {
+        let path = format!(
+            "{CASES_BASE}/{}/linked-cases/{}",
+            path_segment(id),
+            path_segment(linked_uuid)
+        );
+        self.client.delete(&path).await
+    }
+
+    /// Resolve a case reference (UUID or readable ID such as CASE-123) to its
+    /// UUID, for the endpoints that accept only UUIDs.
+    pub async fn resolve_case_uuid(&self, id: &str) -> Result<String> {
+        let trimmed = id.trim();
+        if uuid::Uuid::parse_str(trimmed).is_ok() {
+            return Ok(trimmed.to_string());
+        }
+        let case: Value = self.get(trimmed).await?;
+        case.get("case")
+            .and_then(|c| c.get("id"))
+            .and_then(Value::as_str)
+            .map(String::from)
+            .ok_or_else(|| crate::error::CxError::Api {
+                status: 0,
+                message: format!("case '{trimmed}' has no id in the API response"),
+            })
+    }
+
+    /// List events for a case.
+    pub async fn list_events(
+        &self,
+        case_id: &str,
+        include_children: bool,
+    ) -> Result<ListEventsResponse> {
+        let path = format!("{CASES_BASE}/{}/events", path_segment(case_id));
+        let params: &[(&str, &str)] = if include_children {
+            &[("includeChildrenEvents", "true")]
+        } else {
+            &[]
+        };
+        self.client.get(&path, params).await
     }
 
     /// Add a comment to a case. The body field is `text`; the server stores it
     /// as a comment event (`eventData.comment.unsafeText`) and returns the
     /// created event.
     pub async fn create_comment(&self, case_id: &str, text: &str) -> Result<Value> {
-        let path = format!("{CASES_BASE}/{case_id}/comments");
+        let path = format!("{CASES_BASE}/{}/comments", path_segment(case_id));
         let body = serde_json::json!({ "text": text });
         self.client.post(&path, &body).await
     }
 
     /// Get a single case event by event ID.
     pub async fn get_event(&self, event_id: &str) -> Result<Value> {
-        let path = format!("{EVENTS_BASE}/{event_id}");
+        let path = format!("{EVENTS_BASE}/{}", path_segment(event_id));
         self.client.get(&path, &[]).await
     }
 
@@ -337,6 +441,17 @@ impl<'a> CasesApi<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn path_segment_keeps_ids_in_one_segment() {
+        assert_eq!(path_segment("CASE-383"), "CASE-383");
+        assert_eq!(
+            path_segment("0b7c1f2e-9a4d-4c1e-8f00-123456789abc"),
+            "0b7c1f2e-9a4d-4c1e-8f00-123456789abc"
+        );
+        assert_eq!(path_segment("bad id/../x"), "bad%20id%2F..%2Fx");
+        assert_eq!(path_segment("a?b#c"), "a%3Fb%23c");
+    }
     use serde_json::json;
 
     #[test]

@@ -8,7 +8,7 @@ For query-language rules:
 - Full DataPrime syntax: `cx-dataprime` skill → `skills/cx-dataprime/references/dataprime-reference.md`.
 - Full PromQL reference: `cx-metrics-query` skill → `skills/cx-metrics-query/references/promql-guidelines.md`.
 
-> For metrics, a "stat" widget in Coralogix docs is emitted as a typed `gauge` in the JSON; there is no typed stat widget. For logs, spans or DataPrime, a stat is a `dynamic` widget with a `stat` visualization (see *Widget: dynamic*).
+> A stat (one number, no arc) is a `dynamic` widget with a `stat` visualization, for metrics, logs, spans and DataPrime alike (see *Widget: dynamic*). A typed `gauge` draws an arc from `min` to `max`, so use it only for a value with a known range: a percentage, or use of a known capacity. On a total such as bytes ingested or a request count the arc means nothing.
 
 > Every query below must pass live verification via `cx metrics query` / `cx logs` / `cx spans` before deploy - see SKILL.md Phase 5.
 
@@ -53,7 +53,7 @@ Every widget type accepts an optional `"description": "<one sentence>"` next to 
 
 ## Widget: gauge (metrics "stat"/total)
 
-Use for headline numbers from a metrics query: counts, percentages, success rates.
+Use for a headline number from a metrics query that has a known range: a percentage, a success rate, use of a known capacity. A total or count with no upper bound is a metrics stat (*Widget: dynamic* → "One row, one number").
 
 Gauge `min` and `max` must be numeric and `min < max`. This API constraint applies even when `thresholdType` is `THRESHOLD_TYPE_ABSOLUTE`; use a real range such as `0..100` for percentages, a known capacity/limit when available, or a max above the highest threshold.
 
@@ -257,11 +257,19 @@ A top-N result is one number per category, so it also fits the bar and pie rows.
           "query": {"metrics": {"promqlQuery": {"value": "sum by (account_id) (increase(foo_total[${__range}]))"}, "promqlQueryType": "PROM_QL_QUERY_TYPE_INSTANT", "editorMode": "METRICS_QUERY_EDITOR_MODE_TEXT"}}
         }
       ],
-      "visualization": {"table": {"columns": [{"field": {"keypath": ["account_id"], "scope": "DATASET_SCOPE_USER_DATA"}}, {"field": {"keypath": ["value"], "scope": "DATASET_SCOPE_USER_DATA"}}]}}
+      "visualization": {"table": {
+        "columns": [{"field": {"keypath": ["account_id"], "scope": "DATASET_SCOPE_USER_DATA"}}, {"field": {"keypath": ["value"], "scope": "DATASET_SCOPE_USER_DATA"}}],
+        "rules": [
+          {"id": {"value": "<uuid>"}, "name": "Account", "ruleScope": {"field": {"keypath": ["account_id"], "scope": "DATASET_SCOPE_USER_DATA"}}, "properties": [{"id": {"value": "<uuid>"}, "definition": {"columnDisplayName": "Account"}}]},
+          {"id": {"value": "<uuid>"}, "name": "Messages", "ruleScope": {"field": {"keypath": ["value"], "scope": "DATASET_SCOPE_USER_DATA"}}, "properties": [{"id": {"value": "<uuid>"}, "definition": {"columnDisplayName": "Messages"}}]}
+        ]
+      }}
     }
   }
 }
 ```
+
+**Column headers.** A table heads each column with its key: a PromQL label name (`cx_alert_def_name`) or `value`. Give each such column a readable header with a `columnDisplayName` rule, as above: one rule per column, scoped to the column's keypath. List in `columns` only what the reader needs: leave out IDs that repeat a name already shown. A DataPrime table can instead alias its columns in the query (`groupby $l.subsystemname as subsystem`).
 
 **One number per time bucket** (error count over time). The field mapping sits in `queryDisplaySettings[]`, keyed by the query definition's `id` (`<query-uuid>`, the same value in both places). The single-query `timeSeriesLines` is deprecated:
 
@@ -303,7 +311,7 @@ A top-N result is one number per category, so it also fits the bar and pie rows.
 }
 ```
 
-**One row, one number** (total errors):
+**One row, one number** (total errors). For a metrics total, the query is a `metrics` query as in the metrics-backed table above, and the value field is `value`: `"valueFields": [{"keypath": ["value"], "scope": "DATASET_SCOPE_USER_DATA"}]`, with a `unit` such as `UNIT_BYTES`.
 
 ```json
 {

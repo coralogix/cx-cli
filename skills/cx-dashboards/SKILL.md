@@ -156,7 +156,7 @@ Write a markdown plan before JSON generation:
 ```
 
 **Section design**:
-- First section: at-a-glance health (gauges + key rates), always expanded.
+- First section: at-a-glance health (headline numbers + key rates), always expanded.
 - Pair related time-series in the same row (rate + latency).
 - Final section (raw logs, rare breakdowns): `collapsed: true`.
 - Aim for 3–5 sections, 6–20 widgets total.
@@ -166,7 +166,8 @@ Write a markdown plan before JSON generation:
 
 | Signal | Widget type |
 |---|---|
-| Single headline number from a metrics query (count, % success, totals) | `gauge` (Coralogix calls this "stat") |
+| Single headline number from a metrics query with a known range (% success, use of a capacity) | `gauge` |
+| Single headline number from a metrics query with no upper bound (a total, a count, bytes) | `dynamic` with a `metrics` query and a `stat` visualization |
 | Breakdown across ≤8 categories from a metrics query | `pieChart` |
 | Change over time from a metrics query (rate, latency, count per bucket) | `lineChart` |
 | Top-N tables and listings, from any query (PromQL `topk` included) | `dynamic` with a `table` visualization (never legacy `dataTable`) |
@@ -255,7 +256,7 @@ Run this checklist against the final JSON. Fix and re-check if any item fails be
 
 ### Query syntax (dashboard-specific)
 - [ ] PromQL range vectors use `[${__range}]` in single-value widgets (gauge, pieChart, dynamic table or stat) and `[${__rate_interval}]` / `[${__interval}]` in `lineChart` widgets, where `[${__range}]` flattens the line into an average over the whole dashboard range. Never `[$__range]` (missing braces), never `[5m]` (unless the panel is intentionally a sliding window). Table: [`references/query-syntax.md`](references/query-syntax.md) §1.
-- [ ] `promqlQueryType` is `PROM_QL_QUERY_TYPE_INSTANT` for single-value widgets (gauge, pieChart, dynamic table). Omitted for `lineChart`.
+- [ ] `promqlQueryType` is `PROM_QL_QUERY_TYPE_INSTANT` for single-value widgets (gauge, pieChart, dynamic table or stat). Omitted for `lineChart`.
 - [ ] DataPrime log queries use `$d.<field>` / `$l.applicationname` / unquoted severity enums (full rules: [`references/dataprime-reference.md`](references/dataprime-reference.md)).
 - [ ] Every DataPrime widget query starts with `source logs` or `source spans` (dashboard widgets require the source prefix; Phase 5 verification strips it before handing the pipeline to `cx logs` / `cx spans`).
 - [ ] Success-rate denominators in single-value widgets wrapped in `clamp_min(..., 1)`; unclamped in a `lineChart`.
@@ -267,8 +268,9 @@ Run this checklist against the final JSON. Fix and re-check if any item fails be
 - [ ] Each row has `id.value`, `appearance.height`, and `widgets`.
 - [ ] Each widget has a unique `id.value` and a `definition` with exactly one of `gauge` / `pieChart` / `lineChart` / `dynamic`.
 - [ ] Every gauge has numeric `min` and `max`, and `min < max`.
-- [ ] Success-rate gauges use `thresholdType: "THRESHOLD_TYPE_ABSOLUTE"` with green at high values; error/DLQ gauges use red at high values.
-- [ ] Metrics "Total" / "stat" widgets are encoded as `gauge`. A logs, spans or DataPrime total is a `dynamic` widget with a `stat` visualization.
+- [ ] Success-rate gauges use `thresholdType: "THRESHOLD_TYPE_ABSOLUTE"` with green at high values; error and DLQ count stats use red at high values.
+- [ ] A `gauge` shows a value with a known range (percent, capacity). A total or count with no upper bound, from any query, is a `dynamic` widget with a `stat` visualization.
+- [ ] Every table column that shows a raw label or field name (`cx_alert_def_name`, `value`) carries a `columnDisplayName` rule, and the table lists only the columns the reader needs.
 - [ ] Top-level `filters` holds the slicing dimensions the user asked for, and nothing else.
 - [ ] Every latency, size, percent or currency widget sets `unit`, and its title carries no unit.
 - [ ] Every grouped PromQL chart sets `seriesNameTemplate`; every query in a multi-query chart has a `name`.

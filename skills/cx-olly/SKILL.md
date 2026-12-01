@@ -243,7 +243,7 @@ cx olly scheduled-tasks create --title "Deploy check" --prompt "Did the 09:00 de
 - `--every` is a whole number of hours from `1h` to `1w` (`6h`, `1d`, `1w`). `--monthly` repeats every month. With neither, the task runs once.
 - `--reasoning-effort` is `none`, `minimal`, `low`, `medium` (default), `high` or `xhigh`.
 
-A task with a notification, a dashboard to watch, or sharing needs `--from-file` (`-` reads stdin). The file is the API's create body:
+A task with a notification, a dashboard to watch, sharing, or more than one fixed run time (`future_runs`) needs `--from-file` (`-` reads stdin). The file is the API's create body:
 
 ```json
 {
@@ -270,12 +270,14 @@ cx olly scheduled-tasks create --from-file task.json --yes
 ```
 
 - Only `title`, `prompt`, `model_choice` and `next_run_at` (the first run, what `--start-at` sets) are required. A key the API does not read (a misspelled key, for example) fails the command before any request; the read-only keys of `get -o json` (`id`, `owner`, `last_run_at`, ...) are accepted.
-- `interval_seconds` is a whole number of hours from 3600 to 604800. Use `"interval_months": 1` instead for monthly. Leave both out for a one-off. A one-off may add up to 5 more run times in `future_runs` (each 1 hour to 1 month after the one before); a recurring task cannot have them.
+- `interval_seconds` is a whole number of hours from 3600 to 604800. Use `"interval_months": 1` instead for monthly. Leave both out for a one-off.
+- A one-off may add up to 5 more run times in `future_runs`: a list of times in order, the first 1 hour to 1 month after `next_run_at` and each next one 1 hour to 1 month after the one before. A recurring task cannot have them. Example: `"next_run_at": "<first time>", "future_runs": ["<second time>", "<third time>"]`, with no `interval_seconds`.
+- Times in a file are ISO-8601 with a timezone (`now+1h` works only in `--start-at`). Get the current time with `date -u +%Y-%m-%dT%H:%M:%SZ` before you write them.
 - `kind` is `standard` (default; no `metadata`) or `watch_dashboard` (needs `metadata.dashboard_url`).
 - `notification.type` is `every_run` (after every run), `olly_judges` (Olly decides whether the result is worth a notification) or `on_condition` (when `condition` is met; the only type that takes `condition`). `connector_ids` takes 1 to 5 email, Slack or Microsoft Teams connector IDs from `cx notifications connectors list`.
 - `shared_options.shared_type` is `private` (default), `entire_organization`, or `specific_entities` with `shared_entity_ids`.
 
-To copy a task, save it with `get -o json`, edit the file and create it again. Give it a new title and a new `next_run_at` (and new `future_runs`, if any): the saved ones are usually in the past.
+To copy a task, save it with `get -o json`, edit the file and create it again. Give it a new title. In a saved task `next_run_at` is the next run, not the first one: it is `null` when a one-off has finished and can be in the past when the task is disabled. Set it (and `future_runs`, if any) to times that are still ahead, and set `enabled` to `true` if the copy should run.
 
 ### Change a task
 
@@ -291,8 +293,8 @@ cx olly scheduled-tasks delete <task-id> --yes
 ```
 
 - `update` changes only the fields you pass. The notification can only be changed from a file; `"notification": null` stops notifications. An update file may hold `title`, `prompt`, `model_choice`, `reasoning_effort` and `notification`; any other key fails the command.
-- `set-schedule` replaces the whole schedule: without `--every` or `--monthly` the task becomes a one-off, and a one-off's `future_runs` are cleared. It also turns a disabled task on; run `disable` afterwards to keep it paused.
-- `enable` and `disable` keep the schedule, including `future_runs`. A one-off task with no run time left cannot be enabled; give it a new time with `set-schedule`, which also enables it.
+- `set-schedule` replaces the whole schedule: without `--every` or `--monthly` the task becomes a one-off. It always clears `future_runs`, and no command can change them afterwards. Before `set-schedule` on a task that has them (`get` shows `Future runs`), tell the user they will be lost; to keep or change them, create the task again from a file and delete the old one. It also turns a disabled task on; run `disable` afterwards to keep it paused.
+- `enable` and `disable` keep the schedule, including `future_runs`. Run times that passed while the task was disabled are skipped, not run late: `enable` moves the task to its next run time that is still ahead and prints it as `Next run`. A one-off task with no run time left cannot be enabled; give it a new time with `set-schedule`, which also enables it.
 - `share --with` takes `private`, `org` or `entities` (with `--entity-id`). Everyone the task is shared with can read the task, its run history and its run chats. A task whose prompt uses `/case-management` is shared with the whole organization when it is created, and `share --with private` or `entities` fails for it.
 - Only the owner can change, run, share or delete a task. For a task that is only shared with you, these commands fail and name the owner.
 - A title must be unique among your tasks, and one dashboard can have one watch task. A second one fails with "already exists".

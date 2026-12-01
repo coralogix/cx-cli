@@ -36,6 +36,7 @@ fn read_only_flag_blocks_write_command() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("read-only mode"), "stderr: {stderr}");
+    assert!(stderr.contains("--read-only flag"), "stderr: {stderr}");
 }
 
 #[test]
@@ -57,6 +58,10 @@ fn read_only_env_var_blocks_write_command() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("read-only mode"), "stderr: {stderr}");
+    assert!(
+        stderr.contains("CX_READ_ONLY environment variable"),
+        "stderr: {stderr}"
+    );
 }
 
 #[test]
@@ -135,7 +140,7 @@ fn read_only_profile_blocks_writes() {
     .unwrap();
 
     let output = cx()
-        .env("CX_HOME", home)
+        .env("CX_HOME", &home)
         .args([
             "--profile",
             "readonly",
@@ -150,6 +155,10 @@ fn read_only_profile_blocks_writes() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("read-only mode"), "stderr: {stderr}");
+    assert!(
+        stderr.contains(&profile_dir.join("readonly.toml").display().to_string()),
+        "stderr: {stderr}"
+    );
 }
 
 #[test]

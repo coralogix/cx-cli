@@ -477,7 +477,7 @@ Each profile stores credentials and endpoint configuration. `credential_storage`
 | `region` | Yes | Coralogix region identifier or a custom URL (see below) |
 | `credential_storage` | No | `"file"` or `"os_store"`. Omitted means `"file"`. See [Credentials on macOS](#credentials-on-macos). |
 | `labels` | No | Free-form labels, for example `["production", "eu"]`. The global `--label` flag runs a command against every profile that has one of the given labels (see [Multi-profile fan-out](multi-profile.md)). A legacy `label = "production"` string still loads as a one-item list. New writes use `labels` only. |
-| `read_only` | No | `true` blocks writes targeting this profile. Omitted means `false`. A syntactically valid non-Boolean value prints a warning and is treated as `false`. When multiple profiles are selected, any read-only profile blocks the write for the entire invocation. |
+| `read_only` | No | `true` blocks writes targeting this profile. Omitted means `false`. A syntactically valid non-Boolean value prints a warning and is treated as `false`. When multiple profiles are selected, read-only profiles are reported as failed while the write continues for the remaining profiles. |
 | `console_url` | No | Overrides the web console base URL used to build "View in Coralogix" links. If unset, `cx` resolves it automatically via `GET /identity/whoami` - see [Console links](#console-links). |
 
 ### OAuth-specific fields

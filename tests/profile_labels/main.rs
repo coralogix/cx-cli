@@ -382,6 +382,49 @@ async fn write_across_several_profiles_prints_the_blast_radius() {
 }
 
 #[tokio::test]
+async fn write_skips_only_read_only_profiles() {
+    let writable = MockServer::start().await;
+    let read_only = MockServer::start().await;
+    delete_alert_mock(&writable, "key-writable", 1).await;
+    delete_alert_mock(&read_only, "key-read-only", 0).await;
+
+    let home = temp_home();
+    write_profile(
+        &home,
+        "writable",
+        "key-writable",
+        &writable.uri(),
+        r#"labels = ["prod"]"#,
+    );
+    write_profile(
+        &home,
+        "read-only",
+        "key-read-only",
+        &read_only.uri(),
+        "labels = [\"prod\"]\nread_only = true",
+    );
+    write_config(&home, "writable");
+
+    let output = cx(&home)
+        .args(["alerts", "delete", "alert-001", "--label", "prod", "--yes"])
+        .output()
+        .expect("failed to run cx");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(output.status.success(), "stderr: {stderr}");
+    assert!(
+        stderr.contains(
+            "error from profile 'read-only': Write operation 'delete' is blocked in read-only mode: read_only = true in"
+        ),
+        "stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("Running 'alerts delete' against 1 profile: writable"),
+        "the notice should identify the only writable target: {stderr}"
+    );
+}
+
+#[tokio::test]
 async fn read_across_several_profiles_is_quiet() {
     let prod_a = MockServer::start().await;
     let prod_b = MockServer::start().await;

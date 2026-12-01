@@ -5420,10 +5420,24 @@ async fn main() -> Result<()> {
     // Load global config early for read-only / risky / olly gating.
     let global_cfg_early = config::load_config().unwrap_or_default();
 
-    let read_only = cli.read_only
-        || safety::env_is_truthy("CX_READ_ONLY")
-        || global_cfg_early.read_only
-        || managed_policy::requires_read_only()?;
+    let managed_read_only = managed_policy::requires_read_only()?;
+    let mut read_only_sources = Vec::new();
+    if cli.read_only {
+        read_only_sources.push("the --read-only flag".to_string());
+    }
+    if safety::env_is_truthy("CX_READ_ONLY") {
+        read_only_sources.push("the CX_READ_ONLY environment variable".to_string());
+    }
+    if global_cfg_early.read_only {
+        let path = config::config_file()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|_| "~/.cx/config.toml".to_string());
+        read_only_sources.push(format!("read_only = true in {path}"));
+    }
+    if managed_read_only {
+        read_only_sources.push("a managed administrator policy".to_string());
+    }
+    let read_only = !read_only_sources.is_empty();
     let no_console_link = cli.no_console_link
         || safety::env_is_truthy("CX_NO_CONSOLE_LINK")
         || global_cfg_early.no_console_link;
@@ -5440,7 +5454,7 @@ async fn main() -> Result<()> {
         );
         if !is_local {
             if let Some(leaf) = safety::get_leaf_subcommand_name(&matches) {
-                safety::enforce_read_only(&leaf)?;
+                safety::enforce_read_only_with_reason(&leaf, &read_only_sources.join("; "))?;
             }
         }
     }
@@ -5722,23 +5736,59 @@ async fn main() -> Result<()> {
         }
     };
 
-    // Per-profile read-only mode applies to every target selected for the
-    // invocation. No explicit selection means the configured default profile.
-    // A profile that cannot be loaded is left to `resolve_all` below, which
-    // reports its configuration error with the usual guidance.
-    let read_only_profiles: Vec<&str> = if selected_profiles.is_empty() {
-        vec![global_cfg_early.default_profile.as_str()]
-    } else {
-        selected_profiles.iter().map(String::as_str).collect()
-    };
-    let profile_read_only = read_only_profiles.iter().any(|name| {
-        config::load_profile(name)
-            .map(|profile| profile.read_only)
-            .unwrap_or(false)
-    });
-    if profile_read_only {
-        if let Some(leaf) = safety::get_leaf_subcommand_name(&matches) {
-            safety::enforce_read_only(&leaf)?;
+    // Per-profile read-only mode rejects writes only for that profile. Keep
+    // executing against the writable targets, matching normal fan-out partial
+    // failure behavior. A profile that cannot be loaded is left to
+    // `resolve_all` below, which reports its configuration error with the
+    // usual guidance.
+    let leaf = safety::get_leaf_subcommand_name(&matches);
+    let is_write = leaf.as_deref().is_some_and(safety::is_write_verb);
+    let mut execution_profiles = selected_profiles.clone();
+    let mut read_only_profiles = Vec::new();
+    if is_write {
+        if execution_profiles.is_empty() {
+            execution_profiles.push(global_cfg_early.default_profile.clone());
+        }
+        execution_profiles.retain(|name| {
+            let is_read_only = config::load_profile(name)
+                .map(|profile| profile.read_only)
+                .unwrap_or(false);
+            if is_read_only {
+                read_only_profiles.push(name.clone());
+            }
+            !is_read_only
+        });
+
+        if execution_profiles.is_empty() {
+            let blocked_profiles = read_only_profiles
+                .iter()
+                .map(|profile| {
+                    let path = config::profile_file(profile)
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_else(|_| format!("~/.cx/profiles/{profile}.toml"));
+                    format!("{profile} ({path})")
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            bail!(
+                "Write operation '{}' is blocked in read-only mode: read_only = true in profile TOML for profile{}: {}.",
+                leaf.as_deref().expect("write command has a leaf"),
+                if read_only_profiles.len() == 1 {
+                    ""
+                } else {
+                    "s"
+                },
+                blocked_profiles,
+            );
+        }
+        for profile in &read_only_profiles {
+            let path = config::profile_file(profile)
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|_| format!("~/.cx/profiles/{profile}.toml"));
+            eprintln!(
+                "error from profile '{profile}': Write operation '{}' is blocked in read-only mode: read_only = true in {path}.",
+                leaf.as_deref().expect("write command has a leaf"),
+            );
         }
     }
 
@@ -5747,9 +5797,15 @@ async fn main() -> Result<()> {
     // follows; this only makes the blast radius visible.
     if let Some(notice) = safety::multi_profile_write_notice(
         &safety::get_subcommand_path(&matches),
-        &selected_profiles,
+        &execution_profiles,
     ) {
         eprintln!("{notice}");
+    } else if is_write && selected_profiles.len() > 1 && execution_profiles.len() == 1 {
+        eprintln!(
+            "Running '{}' against 1 profile: {}",
+            safety::get_subcommand_path(&matches).join(" "),
+            execution_profiles[0],
+        );
     }
 
     // Reject --api-key / --region when more than one profile is selected,
@@ -5772,7 +5828,7 @@ async fn main() -> Result<()> {
 
     // Resolve one or more profiles into execution targets.
     let configs =
-        match config::resolve_all(&selected_profiles, effective_api_key, effective_region).await {
+        match config::resolve_all(&execution_profiles, effective_api_key, effective_region).await {
             Ok(configs) => configs,
             Err(error) => {
                 // First-run guidance: when nothing is configured at all (no profile

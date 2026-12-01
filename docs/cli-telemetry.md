@@ -6,19 +6,19 @@ generic crate owns OpenTelemetry environment configuration, HTTPS checks, host f
 and caller detection, safe-field filtering, and the one-second default export deadline.
 Its optional Coralogix feature supplies the application and subsystem routing values.
 
-## Opt-in policy
+## Telemetry settings
 
-Telemetry is disabled by default. Set `CX_TELEMETRY=1` (or another truthy value) to opt
-in. To disable it for one command, prefix the command with `DO_NOT_TRACK=1`, for example:
+Telemetry is enabled by default when a destination is configured. No telemetry is sent
+without a destination. To disable it for one command, prefix the command with
+`DO_NOT_TRACK=1`, for example:
 
     DO_NOT_TRACK=1 cx schema
 
 To disable it for the current Bash or Zsh session, run `export DO_NOT_TRACK=1`. In
 PowerShell, run `$env:DO_NOT_TRACK = "1"`. To keep it disabled in future sessions, add the
-variable to your shell profile. `DO_NOT_TRACK` overrides `CX_TELEMETRY` when both are set.
-The opt-in is environment-only and is not remembered in `~/.cx/config.toml`. A telemetry
-destination must also be configured; cx does not export to the generic library's
-localhost default when no destination is set.
+variable to your shell profile. `DO_NOT_TRACK=1` overrides `CX_TELEMETRY` when both are set.
+You can also set `CX_TELEMETRY=0` to disable cx telemetry. These settings are
+environment-only and are not remembered in `~/.cx/config.toml`.
 
 ## Export destination
 

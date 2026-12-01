@@ -603,6 +603,14 @@ Examples:
     },
 
     /// Manage and inspect dashboards.
+    #[command(after_long_help = r#"Per-series color overrides
+  Omit colorOverrides by default. Add entries only for explicitly requested
+  series colors, at the dashboard root or in the supported chart or query settings.
+  For example:
+    "colorOverrides": {"failure": {"preset": "SERIES_COLOR_RED_600"}}
+  A chart or query override takes precedence over a dashboard override.
+  Preserve unrelated entries when editing. See the cx-dashboards skill for
+  supported locations and series key matching."#)]
     Dashboards {
         #[command(subcommand)]
         cmd: DashboardsCmd,
@@ -1767,8 +1775,10 @@ Examples:
   cat dashboard.json | cx dashboards create")]
     Create {
         /// Path to a JSON file with the dashboard definition. Use '-' for stdin.
-        /// Accepts either a bare dashboard document or a `{\"dashboard\": {...}}` wrapper;
-        /// the `requestId` envelope field is generated automatically.
+        /// Accepts a bare dashboard document or a `{"dashboard": {...}}` wrapper.
+        /// The `requestId` envelope field is generated automatically.
+        /// Add colorOverrides only for explicitly requested series colors.
+        /// See `cx dashboards --help` for an example.
         #[arg(long, default_value = "-")]
         from_file: String,
 
@@ -1786,9 +1796,11 @@ Examples:
   cat dash.json | cx dashboards replace")]
     Replace {
         /// Path to a JSON file with the updated dashboard definition. Use '-' for stdin.
-        /// The JSON must include the dashboard `id` field. Accepts either a bare dashboard
-        /// document or a `{"dashboard": {...}}` wrapper; the `requestId` envelope field
+        /// The JSON must include the dashboard `id` field. Accepts a bare dashboard
+        /// document or a `{"dashboard": {...}}` wrapper. The `requestId` envelope field
         /// is generated automatically.
+        /// Edit colorOverrides only for explicitly requested series colors. Preserve other entries.
+        /// See `cx dashboards --help` for an example.
         #[arg(long, default_value = "-")]
         from_file: String,
     },
@@ -1805,8 +1817,10 @@ Examples:
   cx -p prod -p staging dashboards check 01234abcd   # multi-profile")]
     Check {
         /// Path to a JSON file with the dashboard definition. Use '-' for stdin.
-        /// Accepts either a bare dashboard document or a `{\"dashboard\": {...}}` wrapper.
+        /// Accepts a bare dashboard document or a `{"dashboard": {...}}` wrapper.
         /// Mutually exclusive with <DASHBOARD_ID>.
+        /// Add colorOverrides only for explicitly requested series colors.
+        /// See `cx dashboards --help` for an example.
         #[arg(long, conflicts_with = "dashboard_id")]
         from_file: Option<String>,
 

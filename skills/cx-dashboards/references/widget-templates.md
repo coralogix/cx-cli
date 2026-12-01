@@ -317,6 +317,35 @@ A top-N result is one number per category, so it also fits the bar and pie rows.
 
 ---
 
+## Opt-in per-series color overrides
+
+Add `colorOverrides` only when the user explicitly requests a custom color for a series. Use this example for a request to color `failure` red dashboard-wide. Add the field to the dashboard object alongside `layout`.
+
+```json
+{
+  "colorOverrides": {
+    "failure": {"preset": "SERIES_COLOR_RED_600"}
+  }
+}
+```
+
+For a chart or query override, add the same map to the object at the corresponding path in the widget's `definition`.
+
+| Chart | Object containing `colorOverrides` |
+|---|---|
+| Bar, horizontal bar, or pie | `barChart`, `horizontalBarChart`, or `pieChart` |
+| Line chart | Each selected `lineChart.queryDefinitions[]` entry |
+| Dynamic multi-query lines | The `dynamic.visualization.timeSeriesLinesMulti.queryDisplaySettings[]` entry whose `queryId` matches the query definition's `id` |
+| Other supported dynamic charts | The selected `dynamic.visualization` object under `timeSeriesLines`, `timeSeriesBars`, `pieChart`, `horizontalBars`, `horizontalBarsMulti`, `verticalBars`, or `verticalBarsMulti` |
+
+- Match keys exactly, including case. Use the original series name before any name template. For an existing Semantic color scheme, use the value of the group-by field used for coloring when available. Use observed query values or the keys from a saved override on the same chart to confirm the match.
+- A matching chart or query preset takes precedence over a dashboard preset. The chart falls back to its automatic coloring when neither scope supplies a matching preset. A missing `preset` or `SERIES_COLOR_UNSPECIFIED` counts as no preset at that scope.
+- Use a published `SeriesColor` enum name for `preset`, such as `SERIES_COLOR_RED_600`, `SERIES_COLOR_GREEN_600`, or `SERIES_COLOR_BLUE_500`. Remove a key to clear its override at that scope. A matching override at another scope can still apply.
+
+[Widget color guide](https://coralogix.com/docs/user-guides/custom-dashboards/widgets/legend-configuration-for-widgets/#per-series-color-override) · [Dashboard API v5](https://coralogix.com/docs/api-reference/v5/dashboard-service/)
+
+---
+
 ## Top-level filters
 
 Add one entry per slicing dimension the user approved. Users fill in `values` at view time.

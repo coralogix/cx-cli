@@ -100,7 +100,8 @@ pub fn enforce_read_only(verb: &str) -> Result<()> {
     if is_write_verb(verb) {
         bail!(
             "Write operation '{verb}' is blocked in read-only mode \
-             (--read-only flag, CX_READ_ONLY env var, or read_only = true in ~/.cx/config.toml)."
+             (--read-only flag, CX_READ_ONLY env var, global or per-profile \
+             read_only config, or an administrator policy)."
         );
     }
     Ok(())

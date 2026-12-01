@@ -15,6 +15,7 @@ use coralogix_cli::commands;
 use coralogix_cli::commands::dataprime::DataprimeFilter;
 use coralogix_cli::config;
 use coralogix_cli::execution::build_targets;
+use coralogix_cli::managed_policy;
 use coralogix_cli::onboarding;
 use coralogix_cli::safety;
 use coralogix_cli::safety::confirm_destructive;
@@ -5405,8 +5406,10 @@ async fn main() -> Result<()> {
     // Load global config early for read-only / risky / olly gating.
     let global_cfg_early = config::load_config().unwrap_or_default();
 
-    let read_only =
-        cli.read_only || safety::env_is_truthy("CX_READ_ONLY") || global_cfg_early.read_only;
+    let read_only = cli.read_only
+        || safety::env_is_truthy("CX_READ_ONLY")
+        || global_cfg_early.read_only
+        || managed_policy::requires_read_only()?;
     let no_console_link = cli.no_console_link
         || safety::env_is_truthy("CX_NO_CONSOLE_LINK")
         || global_cfg_early.no_console_link;
@@ -5704,6 +5707,26 @@ async fn main() -> Result<()> {
             std::process::exit(1);
         }
     };
+
+    // Per-profile read-only mode applies to every target selected for the
+    // invocation. No explicit selection means the configured default profile.
+    // A profile that cannot be loaded is left to `resolve_all` below, which
+    // reports its configuration error with the usual guidance.
+    let read_only_profiles: Vec<&str> = if selected_profiles.is_empty() {
+        vec![global_cfg_early.default_profile.as_str()]
+    } else {
+        selected_profiles.iter().map(String::as_str).collect()
+    };
+    let profile_read_only = read_only_profiles.iter().any(|name| {
+        config::load_profile(name)
+            .map(|profile| profile.read_only)
+            .unwrap_or(false)
+    });
+    if profile_read_only {
+        if let Some(leaf) = safety::get_leaf_subcommand_name(&matches) {
+            safety::enforce_read_only(&leaf)?;
+        }
+    }
 
     // A write that reaches several profiles says so up front, on stderr, so
     // stdout stays clean for scripts. The per-command confirmation still

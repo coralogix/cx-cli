@@ -1,4 +1,4 @@
-//! Platform-native, IT-managed credential storage policy.
+//! Platform-native, IT-managed security policies.
 //!
 //! macOS reads a forced Managed Preferences value and Windows reads a machine
 //! registry policy. Neither platform relies on a user-accessible policy file.
@@ -8,11 +8,13 @@ use anyhow::Result;
 #[cfg(any(target_os = "macos", test))]
 const POLICY_DOMAIN: &str = "com.coralogix.cx";
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
-const POLICY_KEY: &str = "RequireCredentialStorage";
+const CREDENTIAL_STORAGE_POLICY_KEY: &str = "RequireCredentialStorage";
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+const READ_ONLY_POLICY_KEY: &str = "RequireReadOnly";
 #[cfg(target_os = "windows")]
 const WINDOWS_POLICY_PATH: &str = r"SOFTWARE\Policies\Coralogix\cx";
 
-/// Whether this build supports an IT-managed credential policy.
+/// Whether this build supports IT-managed native policies.
 ///
 /// Linux deliberately remains unchanged because a consistent OS credential
 /// store is not available everywhere.
@@ -27,29 +29,56 @@ pub const fn supported_platform() -> bool {
 /// policy is an error rather than a silent fallback to file storage.
 pub fn requires_os_store() -> Result<bool> {
     #[cfg(target_os = "macos")]
-    return requires_os_store_macos();
+    return requires_bool_policy_macos(CREDENTIAL_STORAGE_POLICY_KEY);
 
     #[cfg(target_os = "windows")]
-    return requires_os_store_windows();
+    return requires_bool_policy_windows(CREDENTIAL_STORAGE_POLICY_KEY);
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     Ok(false)
 }
 
+/// Returns whether IT requires read-only operation.
+///
+/// This policy is additive: when it is enabled, user-controlled settings
+/// cannot re-enable write operations. A malformed or unreadable policy emits
+/// a warning and is treated as disabled, so it never accidentally enables
+/// read-only mode.
+pub fn requires_read_only() -> Result<bool> {
+    #[cfg(target_os = "macos")]
+    return requires_bool_policy_macos(READ_ONLY_POLICY_KEY)
+        .or_else(disable_malformed_read_only_policy);
+
+    #[cfg(target_os = "windows")]
+    return requires_bool_policy_windows(READ_ONLY_POLICY_KEY)
+        .or_else(disable_malformed_read_only_policy);
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    Ok(false)
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn disable_malformed_read_only_policy(error: anyhow::Error) -> Result<bool> {
+    eprintln!(
+        "warning: ignoring invalid managed read-only policy {POLICY_DOMAIN}/{READ_ONLY_POLICY_KEY}: {error}"
+    );
+    Ok(false)
+}
+
 #[cfg(any(target_os = "macos", test))]
-fn forced_preference_value(is_forced: bool, value: Option<bool>) -> Result<bool> {
+fn forced_preference_value(policy_key: &str, is_forced: bool, value: Option<bool>) -> Result<bool> {
     if !is_forced {
         return Ok(false);
     }
     value.ok_or_else(|| {
         anyhow::anyhow!(
-            "Managed preference {POLICY_DOMAIN}/{POLICY_KEY} is forced but has no value"
+            "Managed preference {POLICY_DOMAIN}/{policy_key} is forced but has no value"
         )
     })
 }
 
 #[cfg(target_os = "macos")]
-fn requires_os_store_macos() -> Result<bool> {
+fn requires_bool_policy_macos(policy_key: &str) -> Result<bool> {
     use core_foundation::{
         base::{CFType, TCFType},
         boolean::CFBoolean,
@@ -59,7 +88,7 @@ fn requires_os_store_macos() -> Result<bool> {
         CFPreferencesAppValueIsForced, CFPreferencesCopyAppValue,
     };
 
-    let key = CFString::new(POLICY_KEY);
+    let key = CFString::new(policy_key);
     let domain = CFString::new(POLICY_DOMAIN);
     // A user preference under this domain must not activate the managed policy.
     let is_forced = unsafe {
@@ -78,7 +107,7 @@ fn requires_os_store_macos() -> Result<bool> {
             // non-null Core Foundation property-list reference.
             let value = unsafe { CFType::wrap_under_create_rule(value) };
             if !value.instance_of::<CFBoolean>() {
-                anyhow::bail!("Managed preference {POLICY_DOMAIN}/{POLICY_KEY} must be a Boolean");
+                anyhow::bail!("Managed preference {POLICY_DOMAIN}/{policy_key} must be a Boolean");
             }
             // SAFETY: the type check above guarantees that this is a
             // CFBooleanRef; the get rule retains it so both wrappers can drop
@@ -87,11 +116,11 @@ fn requires_os_store_macos() -> Result<bool> {
             Some(bool::from(value))
         }
     };
-    forced_preference_value(is_forced != 0, value)
+    forced_preference_value(policy_key, is_forced != 0, value)
 }
 
 #[cfg(target_os = "windows")]
-fn requires_os_store_windows() -> Result<bool> {
+fn requires_bool_policy_windows(policy_key: &str) -> Result<bool> {
     use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr::null_mut};
     use windows_sys::Win32::System::Registry::{
         RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD,
@@ -101,7 +130,7 @@ fn requires_os_store_windows() -> Result<bool> {
         .encode_wide()
         .chain(Some(0))
         .collect();
-    let name: Vec<u16> = OsStr::new(POLICY_KEY)
+    let name: Vec<u16> = OsStr::new(policy_key)
         .encode_wide()
         .chain(Some(0))
         .collect();
@@ -120,11 +149,11 @@ fn requires_os_store_windows() -> Result<bool> {
             &mut size,
         )
     };
-    registry_policy_value(status, size, value)
+    registry_policy_value(policy_key, status, size, value)
 }
 
 #[cfg(target_os = "windows")]
-fn registry_policy_value(status: u32, size: u32, value: u32) -> Result<bool> {
+fn registry_policy_value(policy_key: &str, status: u32, size: u32, value: u32) -> Result<bool> {
     use windows_sys::Win32::Foundation::{
         ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS,
     };
@@ -132,11 +161,11 @@ fn registry_policy_value(status: u32, size: u32, value: u32) -> Result<bool> {
     match status {
         ERROR_SUCCESS if size == std::mem::size_of_val(&value) as u32 => Ok(value != 0),
         ERROR_SUCCESS => anyhow::bail!(
-            "Registry policy HKLM\\{WINDOWS_POLICY_PATH}\\{POLICY_KEY} has an invalid DWORD size {size}"
+            "Registry policy HKLM\\{WINDOWS_POLICY_PATH}\\{policy_key} has an invalid DWORD size {size}"
         ),
         ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(false),
         status => anyhow::bail!(
-            "Cannot read registry policy HKLM\\{WINDOWS_POLICY_PATH}\\{POLICY_KEY} (Windows error {status})"
+            "Cannot read registry policy HKLM\\{WINDOWS_POLICY_PATH}\\{policy_key} (Windows error {status})"
         ),
     }
 }
@@ -149,6 +178,7 @@ mod tests {
     fn linux_ignores_the_managed_policy() {
         if cfg!(target_os = "linux") {
             assert!(!requires_os_store().expect("Linux ignores policy files"));
+            assert!(!requires_read_only().expect("Linux ignores policy files"));
         }
     }
 
@@ -163,26 +193,33 @@ mod tests {
     #[test]
     fn policy_identity_is_stable() {
         assert_eq!(POLICY_DOMAIN, "com.coralogix.cx");
-        assert_eq!(POLICY_KEY, "RequireCredentialStorage");
+        assert_eq!(CREDENTIAL_STORAGE_POLICY_KEY, "RequireCredentialStorage");
+        assert_eq!(READ_ONLY_POLICY_KEY, "RequireReadOnly");
     }
 
     #[test]
     fn unmanaged_preference_does_not_enforce_storage() {
         assert!(
-            !forced_preference_value(false, Some(true)).expect("unmanaged preference is ignored")
+            !forced_preference_value(READ_ONLY_POLICY_KEY, false, Some(true))
+                .expect("unmanaged preference is ignored")
         );
     }
 
     #[test]
     fn forced_boolean_preference_enforces_its_value() {
-        assert!(forced_preference_value(true, Some(true)).expect("forced true"));
-        assert!(!forced_preference_value(true, Some(false)).expect("forced false"));
+        assert!(
+            forced_preference_value(READ_ONLY_POLICY_KEY, true, Some(true)).expect("forced true")
+        );
+        assert!(
+            !forced_preference_value(READ_ONLY_POLICY_KEY, true, Some(false))
+                .expect("forced false")
+        );
     }
 
     #[test]
     fn forced_preference_without_value_is_rejected() {
-        let err =
-            forced_preference_value(true, None).expect_err("a forced preference needs a value");
+        let err = forced_preference_value(READ_ONLY_POLICY_KEY, true, None)
+            .expect_err("a forced preference needs a value");
         assert!(err.to_string().contains("has no value"));
     }
 
@@ -192,7 +229,8 @@ mod tests {
         // The real reader cannot be exercised without an MDM profile; this
         // verifies the domain and key used for that profile.
         assert_eq!(POLICY_DOMAIN, "com.coralogix.cx");
-        assert_eq!(POLICY_KEY, "RequireCredentialStorage");
+        assert_eq!(CREDENTIAL_STORAGE_POLICY_KEY, "RequireCredentialStorage");
+        assert_eq!(READ_ONLY_POLICY_KEY, "RequireReadOnly");
     }
 
     #[cfg(target_os = "windows")]
@@ -203,12 +241,24 @@ mod tests {
         };
 
         let size = std::mem::size_of::<u32>() as u32;
-        assert!(registry_policy_value(ERROR_SUCCESS, size, 1).expect("enabled DWORD"));
-        assert!(!registry_policy_value(ERROR_SUCCESS, size, 0).expect("disabled DWORD"));
-        assert!(!registry_policy_value(ERROR_FILE_NOT_FOUND, size, 0).expect("missing value"));
-        assert!(!registry_policy_value(ERROR_PATH_NOT_FOUND, size, 0).expect("missing key"));
-        assert!(registry_policy_value(ERROR_SUCCESS, 1, 1).is_err());
+        assert!(
+            registry_policy_value(READ_ONLY_POLICY_KEY, ERROR_SUCCESS, size, 1)
+                .expect("enabled DWORD")
+        );
+        assert!(
+            !registry_policy_value(READ_ONLY_POLICY_KEY, ERROR_SUCCESS, size, 0)
+                .expect("disabled DWORD")
+        );
+        assert!(
+            !registry_policy_value(READ_ONLY_POLICY_KEY, ERROR_FILE_NOT_FOUND, size, 0)
+                .expect("missing value")
+        );
+        assert!(
+            !registry_policy_value(READ_ONLY_POLICY_KEY, ERROR_PATH_NOT_FOUND, size, 0)
+                .expect("missing key")
+        );
+        assert!(registry_policy_value(READ_ONLY_POLICY_KEY, ERROR_SUCCESS, 1, 1).is_err());
         assert_eq!(WINDOWS_POLICY_PATH, r"SOFTWARE\Policies\Coralogix\cx");
-        assert_eq!(POLICY_KEY, "RequireCredentialStorage");
+        assert_eq!(CREDENTIAL_STORAGE_POLICY_KEY, "RequireCredentialStorage");
     }
 }

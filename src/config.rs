@@ -527,6 +527,9 @@ pub struct Profile {
     /// Falls back to `Archive` when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_tier: Option<crate::Tier>,
+    /// When true, block write operations that target this profile.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
     /// Explicit override for the Coralogix web console base URL used to build
     /// "View in Coralogix" links. Include the team subdomain - console links
     /// resolve to a team, and the team name is not always derivable
@@ -586,6 +589,8 @@ struct ProfileDe {
     default_output_format: Option<OutputFormat>,
     #[serde(default)]
     default_tier: Option<crate::Tier>,
+    #[serde(default, deserialize_with = "deserialize_read_only")]
+    read_only: bool,
     #[serde(default)]
     console_url: Option<String>,
     #[serde(default)]
@@ -596,6 +601,28 @@ struct ProfileDe {
     cached_team_id: Option<i64>,
     #[serde(default)]
     cached_team_name: Option<String>,
+}
+
+fn deserialize_read_only<'de, D>(deserializer: D) -> std::result::Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum ReadOnlyValue {
+        Bool(bool),
+        Invalid(toml::Value),
+    }
+
+    match ReadOnlyValue::deserialize(deserializer)? {
+        ReadOnlyValue::Bool(value) => Ok(value),
+        ReadOnlyValue::Invalid(value) => {
+            eprintln!(
+                "warning: ignoring invalid read_only value {value:?} in profile TOML; treating it as false"
+            );
+            Ok(false)
+        }
+    }
 }
 
 impl From<ProfileDe> for Profile {
@@ -611,6 +638,7 @@ impl From<ProfileDe> for Profile {
             oauth_tokens: file.oauth_tokens,
             default_output_format: file.default_output_format,
             default_tier: file.default_tier,
+            read_only: file.read_only,
             console_url: file.console_url,
             cached_console_url: file.cached_console_url,
             cached_console_url_at: file.cached_console_url_at,
@@ -1737,6 +1765,7 @@ api_key = "mykey"
             oauth_tokens: None,
             default_output_format: None,
             default_tier: None,
+            read_only: false,
             console_url: None,
             cached_console_url: None,
             cached_console_url_at: None,
@@ -1941,6 +1970,7 @@ labels = [" eu ", "prod", "eu", "", "staging"]
             oauth_tokens: None,
             default_output_format: None,
             default_tier: None,
+            read_only: true,
             console_url: None,
             cached_console_url: None,
             cached_console_url_at: None,
@@ -1953,9 +1983,17 @@ labels = [" eu ", "prod", "eu", "", "staging"]
         assert_eq!(restored.credential_storage, CredentialStorage::OsStore);
         assert!(restored.api_key.is_none());
         assert_eq!(restored.labels, vec!["prod".to_string()]);
+        assert!(restored.read_only);
         // oauth_client_id / oauth_base_url are skip_serializing_if = None, so absent
         assert!(restored.oauth_client_id.is_none());
         assert!(restored.oauth_tokens.is_none());
+    }
+
+    #[test]
+    fn invalid_profile_read_only_value_is_ignored() {
+        let profile: Profile =
+            toml::from_str("region = \"eu1\"\nread_only = \"yes\"\n").expect("valid TOML");
+        assert!(!profile.read_only);
     }
 
     /// OAuth profile with file-stored tokens round-trips through TOML.
@@ -1977,6 +2015,7 @@ labels = [" eu ", "prod", "eu", "", "staging"]
             }),
             default_output_format: None,
             default_tier: None,
+            read_only: false,
             console_url: None,
             cached_console_url: None,
             cached_console_url_at: None,
@@ -2007,6 +2046,7 @@ labels = [" eu ", "prod", "eu", "", "staging"]
             oauth_tokens: None,
             default_output_format: None,
             default_tier: None,
+            read_only: false,
             console_url: None,
             cached_console_url: None,
             cached_console_url_at: None,
@@ -2101,6 +2141,7 @@ labels = [" eu ", "prod", "eu", "", "staging"]
                 oauth_tokens: None,
                 default_output_format: None,
                 default_tier: None,
+                read_only: false,
                 console_url: None,
                 cached_console_url: None,
                 cached_console_url_at: None,
@@ -2143,6 +2184,7 @@ labels = [" eu ", "prod", "eu", "", "staging"]
             oauth_tokens: None,
             default_output_format: None,
             default_tier: None,
+            read_only: false,
             console_url: None,
             cached_console_url: None,
             cached_console_url_at: None,
@@ -2171,6 +2213,7 @@ labels = [" eu ", "prod", "eu", "", "staging"]
             oauth_tokens: None,
             default_output_format: None,
             default_tier: None,
+            read_only: false,
             console_url: None,
             cached_console_url: None,
             cached_console_url_at: None,
@@ -2200,6 +2243,7 @@ labels = [" eu ", "prod", "eu", "", "staging"]
             oauth_tokens: None,
             default_output_format: None,
             default_tier: None,
+            read_only: false,
             console_url: None,
             cached_console_url: None,
             cached_console_url_at: None,
@@ -2229,6 +2273,7 @@ labels = [" eu ", "prod", "eu", "", "staging"]
             oauth_tokens: None,
             default_output_format: None,
             default_tier: None,
+            read_only: false,
             console_url: None,
             cached_console_url: None,
             cached_console_url_at: None,
@@ -2269,6 +2314,7 @@ labels = [" eu ", "prod", "eu", "", "staging"]
             oauth_tokens: None,
             default_output_format: None,
             default_tier: None,
+            read_only: false,
             console_url: None,
             cached_console_url: Some("https://cached.app.eu2.coralogix.com".to_string()),
             cached_console_url_at: cached_at,

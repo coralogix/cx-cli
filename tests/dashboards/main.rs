@@ -334,7 +334,16 @@ const CHECK_PATH: &str = "/mgmt/openapi/5/dashboards/check/v1";
 #[tokio::test]
 async fn dashboard_commands_preserve_opt_in_color_overrides() {
     let dashboards_path = "/mgmt/openapi/5/dashboards/dashboards/v1";
-    let home = std::env::temp_dir().join(format!("cx-dashboard-test-{}", uuid::Uuid::new_v4()));
+    /// Removes the temporary `CX_HOME` directory when the test ends, even on a failed assertion.
+    struct TempHome(std::path::PathBuf);
+    impl Drop for TempHome {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let home =
+        TempHome(std::env::temp_dir().join(format!("cx-dashboard-test-{}", uuid::Uuid::new_v4())));
+    let home = &home.0;
 
     for with_overrides in [false, true] {
         let server = MockServer::start().await;
@@ -387,7 +396,7 @@ async fn dashboard_commands_preserve_opt_in_color_overrides() {
         let cx = || {
             let mut command = Command::new(env!("CARGO_BIN_EXE_cx"));
             command
-                .env("CX_HOME", &home)
+                .env("CX_HOME", home)
                 .env("CX_NO_UPDATE_NOTIFIER", "1")
                 .env_remove("CX_PROFILE")
                 .env_remove("CX_READ_ONLY")

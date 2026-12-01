@@ -810,6 +810,10 @@ pub async fn run_add(args: AddArgs) -> Result<()> {
         None => "default".to_string(),
     };
 
+    // Reconfiguring a profile replaces its authentication details but must not
+    // silently weaken its local write-safety setting.
+    let existing_read_only = load_profile(&name).ok().map(|profile| profile.read_only);
+
     if profile_file(&name)?.exists() && !force {
         if interactive {
             let confirmed = Confirm::new(&format!("Reconfigure profile '{name}'?"))
@@ -860,6 +864,7 @@ pub async fn run_add(args: AddArgs) -> Result<()> {
     // setup) prompts, and skipping keeps whatever the profile already has.
     // Non-interactive runs never invent labels: omit the flag to keep them.
     profile.labels = resolve_profile_labels(&name, labels, interactive, quick)?;
+    profile.read_only = existing_read_only.unwrap_or(profile.read_only);
 
     // ── Common: default output format (per-profile) ────────────────────────────
     // Quick setup pins JSON without asking. Non-interactive runs leave it unset,

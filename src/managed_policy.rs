@@ -5,7 +5,7 @@
 
 use anyhow::Result;
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 const POLICY_DOMAIN: &str = "com.coralogix.cx";
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 const CREDENTIAL_STORAGE_POLICY_KEY: &str = "RequireCredentialStorage";

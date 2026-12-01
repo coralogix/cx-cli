@@ -17,6 +17,7 @@ use crate::oauth;
 /// only exists to recover from a bad cache and to pick up the rare region
 /// migration.
 const CONSOLE_URL_CACHE_TTL_DAYS: i64 = 7;
+static INVALID_READ_ONLY_WARNING: std::sync::Once = std::sync::Once::new();
 
 /// Authentication method used by a profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
@@ -617,9 +618,11 @@ where
     match ReadOnlyValue::deserialize(deserializer)? {
         ReadOnlyValue::Bool(value) => Ok(value),
         ReadOnlyValue::Invalid(value) => {
-            eprintln!(
-                "warning: ignoring invalid read_only value {value:?} in profile TOML; treating it as false"
-            );
+            INVALID_READ_ONLY_WARNING.call_once(|| {
+                eprintln!(
+                    "warning: ignoring invalid read_only value {value:?} in profile TOML; treating it as false"
+                );
+            });
             Ok(false)
         }
     }

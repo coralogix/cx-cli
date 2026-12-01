@@ -654,6 +654,44 @@ fn add_existing_profile_with_force_overwrites() {
     );
 }
 
+#[test]
+fn add_existing_profile_with_force_preserves_read_only() {
+    let tmp = temp_home();
+    seed_profile(&tmp, "default");
+    seed_config(&tmp, "default_profile = \"default\"\n");
+    let profile_path = tmp.join(".cx").join("profiles").join("default.toml");
+    fs::write(
+        &profile_path,
+        format!(
+            "{}\nread_only = true\n",
+            fs::read_to_string(&profile_path).unwrap()
+        ),
+    )
+    .unwrap();
+
+    let output = cx(&tmp)
+        .args([
+            "profiles",
+            "add",
+            "--api-key",
+            "new-key",
+            "--region",
+            "eu2",
+            "--force",
+        ])
+        .output()
+        .expect("failed to run cx");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "should succeed, stderr: {stderr}");
+    let profile: coralogix_cli::config::Profile =
+        toml::from_str(&load_profile_toml(&tmp, "default")).unwrap();
+    assert!(
+        profile.read_only,
+        "reconfiguring must preserve the profile's read_only setting"
+    );
+}
+
 // ── profiles add: --set-default non-interactive ──────────────────────────────
 
 #[test]

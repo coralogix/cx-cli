@@ -1,6 +1,7 @@
 # cx CLI telemetry (v1)
 
-`cx` uses the Coralogix-owned `cli-otel` crate for one execution span per command. The
+`cx` uses the Coralogix-owned `cli-otel` crate for one execution span per command and a
+correlated failure log when a command fails. The
 generic crate owns OpenTelemetry environment configuration, HTTPS checks, host fields, CI
 and caller detection, safe-field filtering, and the one-second default export deadline.
 Its optional Coralogix feature supplies the application and subsystem routing values.
@@ -32,6 +33,12 @@ For cx-only setup, `CX_OTLP_ENDPOINT` is the exact traces URL and `CX_OTLP_API_K
 sent as a Bearer token. The Coralogix application and subsystem headers are supplied by
 the library's Coralogix feature. The export timeout defaults to one second and can be
 changed with the supported timeout environment variables.
+
+Failure logs use the same consent and export timeout as spans. When the trace endpoint's
+path is exactly `/v1/traces`, a failed command also sends a generic `CLI command failed`
+log to `/v1/logs` on the same origin. Other trace endpoint paths do not produce failure
+logs. Logs include the safe command name and flag names, exit code, termination reason,
+and error category; they do not include argument values or the error message.
 
 `TRACEPARENT` and `TRACESTATE` are accepted as optional parent context inputs. Export
 failures never change the command result or exit status.

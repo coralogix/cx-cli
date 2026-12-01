@@ -1,7 +1,7 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use colored::Colorize;
 use serde_json::{json, Value};
 use toon_format::encode_default as toon_encode;
@@ -9,6 +9,7 @@ use toon_format::encode_default as toon_encode;
 pub mod api;
 mod artifact;
 mod chats;
+mod files;
 mod rules;
 
 pub use chats::{
@@ -24,7 +25,8 @@ pub use rules::{
 use api::{ArtifactListFilters, OllyApi};
 use artifact::{download_content, ArtifactContent};
 
-use crate::config::OutputFormat;
+use crate::config::{AuthKind, OutputFormat};
+use crate::error::CxError;
 use crate::execution::ExecutionTarget;
 use crate::render;
 use crate::spill::{self, maybe_spill, SpillOutcome};
@@ -36,11 +38,13 @@ use crate::spill::{self, maybe_spill, SpillOutcome};
 /// Creates a new chat if `chat_id` is None, otherwise continues an existing chat.
 /// `timeout` is how long to wait for the answer; `None` returns at once with
 /// the IDs to pass to `cx olly interactions get`. `profile` is the profile the
-/// user selected, if any; the no-wait hint repeats it.
+/// user selected, if any; the no-wait hint repeats it. `files` are uploaded
+/// and attached to the message.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_ask(
     targets: &[Arc<ExecutionTarget>],
     message: &str,
+    files: &[PathBuf],
     chat_id: Option<&str>,
     model: &str,
     timeout: Option<u32>,
@@ -56,6 +60,9 @@ pub async fn run_ask(
     let target = &targets[0];
     let api = OllyApi::from_client(target.client.clone());
 
+    // Before the chat is created, so that a bad file leaves no empty chat.
+    let user_file_ids = upload_files(&api, target.cfg.auth_kind, files).await?;
+
     // Create a new chat if no chat_id provided
     let chat_id = match chat_id {
         Some(id) => id.to_string(),
@@ -68,7 +75,14 @@ pub async fn run_ask(
 
     eprintln!("{}", "Sending message...".dimmed());
     let interaction = api
-        .send_message(&chat_id, message, model, timeout, agent_to_agent_mode)
+        .send_message(
+            &chat_id,
+            message,
+            model,
+            timeout,
+            agent_to_agent_mode,
+            &user_file_ids,
+        )
         .await?;
 
     // Olly is single-profile only, so unlike other command groups this uses
@@ -109,6 +123,56 @@ pub async fn run_ask(
     }
 
     Ok(())
+}
+
+/// Check the files and upload them. Returns the IDs to attach to the message.
+async fn upload_files(
+    api: &OllyApi,
+    auth_kind: AuthKind,
+    paths: &[PathBuf],
+) -> Result<Vec<String>> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let attachments = files::resolve_attachments(paths)?;
+    let options = api
+        .upload_options()
+        .await
+        .map_err(|e| attachments_refused(e, auth_kind))?;
+    files::check_limits(&attachments, &options)?;
+
+    let mut user_file_ids = Vec::with_capacity(attachments.len());
+    for file in &attachments {
+        eprintln!("{}", format!("Uploading {}...", file.file_name).dimmed());
+        let failed = || format!("Failed to upload {}", file.path.display());
+        let upload = api
+            .create_upload_url(&file.file_name, file.content_type)
+            .await
+            .with_context(failed)?;
+        let bytes = tokio::fs::read(&file.path).await.with_context(failed)?;
+        files::upload_to_storage(&upload.presigned_post, file, bytes)
+            .await
+            .with_context(failed)?;
+        user_file_ids.push(upload.user_file_id);
+    }
+    Ok(user_file_ids)
+}
+
+/// Olly's file endpoints reject API keys in regions that do not have the
+/// change that accepts them yet. Say so, because the plain 401/403 text
+/// points at the key's permissions.
+fn attachments_refused(error: CxError, auth_kind: AuthKind) -> anyhow::Error {
+    let refused = matches!(error, CxError::Auth(_) | CxError::Permission(_));
+    if refused && auth_kind == AuthKind::ApiKey {
+        anyhow::Error::new(error).context(
+            "Olly refused this API key for file attachments. If the key has the \
+             `olly:SendMessage` permission, this region does not accept API keys for \
+             attachments yet: use a logged-in profile (`cx profiles add --oauth`).",
+        )
+    } else {
+        error.into()
+    }
 }
 
 /// Show the status of an interaction and, once Olly has produced one, the answer.

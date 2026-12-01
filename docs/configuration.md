@@ -61,7 +61,7 @@ Run `cx init` to set up a profile and get started.
 
 | Command | Purpose |
 |---|---|
-| `cx profiles list` | List every configured profile and show which one is the default. `--label <name>` (repeatable, or comma-separated) shows only profiles that have any of those labels, which is the set the global `--label` flag would run against. |
+| `cx profiles list` | List every configured profile, including its read-only status and which one is the default. `--label <name>` (repeatable, or comma-separated) shows only profiles that have any of those labels, which is the set the global `--label` flag would run against. |
 | `cx profiles add [NAME]` | Create or reconfigure a profile (see below). |
 | `cx profiles refresh <NAME>` | Sign an OAuth profile in again. Keeps its region and settings; only the tokens change. |
 | `cx profiles set-default <NAME>` | Make an existing profile the default, so commands without `-p` use it. |
@@ -313,8 +313,9 @@ managed Macs where Keychain-only credential storage is required.
 Windows value through the Registry API. It does not read a policy file, so
 users cannot redirect, replace, or bypass the policy through filesystem
 permissions. The former `policy.toml` location is not supported. A missing
-policy means the device is unmanaged. An unreadable or malformed native policy
-is an error rather than a fallback to file storage.
+policy means the device is unmanaged. An invalid `RequireReadOnly` policy
+prints a warning and is treated as disabled; it never accidentally enables
+read-only mode.
 
 When enabled, `cx` stores credentials only in macOS Keychain or Windows
 Credential Manager. The interactive setup flow skips the credential-storage
@@ -323,14 +324,27 @@ rejected. Before running any command other than `cx profiles delete`, `cx`
 copies the API keys and OAuth tokens it finds in profile files to the OS store,
 and removes the plaintext fields only after every write succeeds.
 
+### Managed read-only policy
+
+`RequireReadOnly` blocks every remote write operation, regardless of a user's
+`read_only = false` setting.
+
+| Platform | Policy location | Value |
+|---|---|---|
+| macOS | Managed Preferences domain `com.coralogix.cx` | Boolean `RequireReadOnly = true` in a Jamf or other MDM configuration profile |
+| Windows | `HKLM\SOFTWARE\Policies\Coralogix\cx` | Non-zero `REG_DWORD` named `RequireReadOnly`, deployed through Group Policy or Intune |
+
+For Jamf, add `<key>RequireReadOnly</key><true/>` to the same
+`com.coralogix.cx` custom-settings payload.
+
 A profile that cannot be read or copied keeps its file unchanged and is skipped
 with a warning, so other profiles and the `cx profiles` commands keep working.
 A command that uses that profile stops instead of reading its plaintext
 credentials. Replace the profile with `cx profiles add <name> --force`, or
 remove it with `cx profiles delete <name>`.
 
-An unreadable or malformed native policy is an error: `cx` stops instead of
-falling back to file storage.
+An unreadable or malformed credential-storage policy is an error: `cx` stops
+instead of falling back to file storage.
 
 Linux ignores this policy and retains its existing credential-storage behavior.
 
@@ -463,6 +477,7 @@ Each profile stores credentials and endpoint configuration. `credential_storage`
 | `region` | Yes | Coralogix region identifier or a custom URL (see below) |
 | `credential_storage` | No | `"file"` or `"os_store"`. Omitted means `"file"`. See [Credentials on macOS](#credentials-on-macos). |
 | `labels` | No | Free-form labels, for example `["production", "eu"]`. The global `--label` flag runs a command against every profile that has one of the given labels (see [Multi-profile fan-out](multi-profile.md)). A legacy `label = "production"` string still loads as a one-item list. New writes use `labels` only. |
+| `read_only` | No | `true` blocks writes targeting this profile. Omitted means `false`. A syntactically valid non-Boolean value prints a warning and is treated as `false`. When multiple profiles are selected, read-only profiles are reported as failed while the write continues for the remaining profiles. |
 | `console_url` | No | Overrides the web console base URL used to build "View in Coralogix" links. If unset, `cx` resolves it automatically via `GET /identity/whoami` - see [Console links](#console-links). |
 
 ### OAuth-specific fields
@@ -624,12 +639,14 @@ There are three ways to enable it, listed from narrowest to broadest scope:
 | `--read-only` flag | Single invocation | `cx --read-only alerts list` |
 | `CX_READ_ONLY` env var | Shell session / CI job | `export CX_READ_ONLY=true` |
 | `read_only = true` in `~/.cx/config.toml` | All invocations | See global config table above |
+| `read_only = true` in a profile TOML | Commands targeting that profile | `~/.cx/profiles/production.toml` |
+| `RequireReadOnly` administrator policy | Managed device | Enforced despite user configuration |
 
 When a write operation is attempted in read-only mode, `cx` exits with an error:
 
 ```
 Error: Write operation 'create' is blocked in read-only mode
-(--read-only flag, CX_READ_ONLY env var, or read_only = true in ~/.cx/config.toml).
+(--read-only flag, CX_READ_ONLY env var, global or per-profile read_only config, or an administrator policy).
 ```
 
 Local commands (`profiles`, `cleanup`, `completions`) are exempt from read-only enforcement - they manage local configuration and never touch the Coralogix API.

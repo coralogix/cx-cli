@@ -51,7 +51,7 @@ Every widget type accepts an optional `"description": "<one sentence>"` next to 
 
 ---
 
-## Widget: gauge (metrics "stat"/total)
+## Widget: gauge (value with a known range)
 
 Use for a headline number from a metrics query that has a known range: a percentage, a success rate, use of a known capacity. A total or count with no upper bound is a metrics stat (*Widget: dynamic* → "One row, one number").
 

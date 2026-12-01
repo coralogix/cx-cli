@@ -46,8 +46,8 @@ Beyond creating dashboards, use these commands to manage existing ones:
 | `cx dashboards catalog -o json` | List all dashboards in the catalog |
 | `cx dashboards get <id> -o json` | Get a dashboard definition (useful as a template) |
 | `cx dashboards folders list -o json` | List dashboard folders |
-| `cx dashboards folders create --name "Name" --yes` | Create a dashboard folder |
-| `cx dashboards folders create --name "Sub" --parent-id <id> --yes` | Create a nested folder |
+| `cx dashboards folders create --name "Name" --yes` | Create a dashboard folder the user named |
+| `cx dashboards folders create --name "Sub" --parent-id <id> --yes` | Create a nested folder the user named |
 | `cx dashboards replace --from-file dashboard.json` | Replace an existing dashboard with updated JSON |
 | `cx dashboards check --from-file dashboard.json` | Validate a dashboard definition without persisting (server-side strict check; exits non-zero on errors) |
 | `cx dashboards check <dashboard-id>` | Validate a stored dashboard by id |

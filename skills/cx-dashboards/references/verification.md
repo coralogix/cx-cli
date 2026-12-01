@@ -84,7 +84,7 @@ Check both the exit code and the output — some errors surface only in the outp
 
 ---
 
-## 4. Restore `${__range}` before Phase 6
+## 4. Restore the dashboard variables before Phase 6
 
 Once every PromQL and DataPrime query passes, restore `${__range}`, `${__rate_interval}` and `${__interval}` (and any other variables) in the emitted JSON. PromQL verification swapped them for concrete windows; the final JSON keeps the injected variables intact. (DataPrime queries don't carry `${__range}`, so nothing to restore there beyond keeping the `source logs` / `source spans` prefix in the widget JSON.)
 

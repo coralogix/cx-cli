@@ -97,16 +97,7 @@ Gauge `min` and `max` must be numeric and `min < max`. This API constraint appli
 }
 ```
 
-**For "count of bad things" (errors, DLQ):** use `unit: "UNIT_NUMBER"`, green at low values, red at high:
-
-```json
-"thresholds": [
-  {"from": 0,  "color": "var(--c-visualization-green-05)"},
-  {"from": 1,  "color": "var(--c-visualization-yellow-05)"},
-  {"from": 10, "color": "var(--c-visualization-red-05)"}
-],
-"thresholdType": "THRESHOLD_TYPE_ABSOLUTE"
-```
+A count of errors or DLQ messages has no upper bound, so it is a stat, not a gauge: see the error-count thresholds under *Widget: dynamic* → "One row, one number".
 
 **For a DataPrime-driven count (e.g. error log count):** don't put DataPrime in a typed `gauge`. Use a `dynamic` widget with a `stat` visualization ("One row, one number" under *Widget: dynamic*).
 
@@ -215,7 +206,7 @@ The widget for tables and for charts over a logs, spans or DataPrime query. A `d
 
 | Query returns | `visualization` |
 |---|---|
-| One row, one number | `stat`, or `gauge` when there is a known good/bad range |
+| One row, one number | `stat`, or `gauge` when the value has a known range (percent, capacity) |
 | One number per category, not a top-N list | `verticalBars` or `horizontalBars` (long labels); `pieChart` only when the values add up to a whole (counts, never latencies, percentiles or rates) |
 | One number per time bucket | `timeSeriesLinesMulti` (`timeSeriesBars` for counts per bucket) |
 | Series per time bucket per category | `timeSeriesLinesMulti` with `categoryFields` set |
@@ -346,6 +337,21 @@ A stat takes a unit and thresholds like a gauge does. For a latency in milliseco
     {"from": 0,    "color": "var(--c-visualization-green-05)"},
     {"from": 1000, "color": "var(--c-visualization-yellow-05)"},
     {"from": 2000, "color": "var(--c-visualization-red-05)"}
+  ],
+  "thresholdType": "THRESHOLD_TYPE_ABSOLUTE",
+  "thresholdBy": "THRESHOLD_BY_BACKGROUND"
+}}
+```
+
+For a count of bad things (errors, DLQ messages), keep the default unit (`UNIT_UNSPECIFIED`), green at 0, yellow from 1, red from 10:
+
+```json
+"visualization": {"stat": {
+  "valueFields": [{"keypath": ["error_count"], "scope": "DATASET_SCOPE_USER_DATA"}],
+  "thresholds": [
+    {"from": 0,  "color": "var(--c-visualization-green-05)"},
+    {"from": 1,  "color": "var(--c-visualization-yellow-05)"},
+    {"from": 10, "color": "var(--c-visualization-red-05)"}
   ],
   "thresholdType": "THRESHOLD_TYPE_ABSOLUTE",
   "thresholdBy": "THRESHOLD_BY_BACKGROUND"

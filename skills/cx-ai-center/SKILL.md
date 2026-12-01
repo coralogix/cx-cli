@@ -66,7 +66,7 @@ cx spans '<DataPrime query>' --start now-1d --end now -o json
 cat > /tmp/q.dp <<'EOF'
 source spans
 | filter $l.applicationName == 'my-app' && $l.subsystemName == 'my-sub'
-| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null) && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))
+| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null || (tags['mcp.method.name']:string != null && tags['gen_ai.operation.name']:string != null)) && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))
 | aggregate distinct_count($d.traceID) as interactions
 EOF
 cx spans "$(cat /tmp/q.dp)" --start now-1d --end now -o json

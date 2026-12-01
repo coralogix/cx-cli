@@ -26,7 +26,7 @@ Evaluations run automatically on spans, with no added latency. The target is **p
   - Topics: `restricted_topics`, `allowed_topics`, `competition`
   - User experience: `language_mismatch`
 - **Issue class:** an issue is Security when it comes from a Security eval type (`prompt_injection`, `pii`, `sql_read_only`, `sql_load`, `sql_restricted_tables`, `sql_allowed_tables`; `sql_hallucination` is a Hallucinations type), a custom evaluation whose `category` is not `quality`, or a security guardrail (below). Everything else is Quality.
-- A **security evaluation issue** (security violations, security evaluation issues per day or per user, risky users) is narrower: a **built-in** Security eval type flagged `p1`, counted once per span and target. It does not include custom evaluations or guardrails.
+- A **security evaluation issue** (security violations, security evaluation issues per day or per user, risky users) is narrower: a **built-in** Security eval type flagged `p1`, counted once per eval type per target (a span flagged by `pii` and `prompt_injection` on its prompt counts 2). It does not include custom evaluations or guardrails.
 - To find which eval types an app has, read its configured evaluations from configuration, or search the span fields for "evaluations"; build the detection only from the types and slots that exist.
 
 ## Guardrails
@@ -58,7 +58,7 @@ The two counts are at different levels:
 - **Issues by evaluator, eval type or class** (per evaluator, security vs quality share, per app security and quality counts) count flags, not spans: one per eval type (or custom slot, or guardrail policy) per target that flagged, so a span flagged by two evaluators, or on both prompt and response, counts more than once. Report each evaluator under its own class (Issue class above); a custom slot goes under the class of its `category`.
 - For security issues, use only the Security detection (Issue class above).
 
-A **risky user** is a user with at least one security evaluation issue in the window. Rank users by their number of security evaluation issues (built-in Security eval types flagged `p1`, one per span and target, over the GenAI spans that carry the user); show only users above zero.
+A **risky user** is a user with at least one security evaluation issue in the window. Rank users by their number of security evaluation issues (built-in Security eval types flagged `p1`, one per eval type per target, over the GenAI spans that carry the user); show only users above zero.
 
 To check a quality or hallucination flag, pre-filter on the `p1` label if you like, but **confirm by reading the messages** (playbooks.md). When no evaluation or guardrail tags exist, the policies are not enabled; content questions can still be answered by reading the conversations.
 

@@ -13,7 +13,8 @@ where
 {
     let config = Config::from_env("cx")
         .with_service_version(env!("CARGO_PKG_VERSION"))
-        .with_coralogix_application("cx-cli", "usage");
+        .with_coralogix_application("cx-cli", "usage")
+        .with_command_failure_logs(true);
     let session = CommandSession::start(config);
     let matches = match session.parse(build_command()) {
         Ok(matches) => matches,

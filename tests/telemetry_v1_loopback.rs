@@ -1,5 +1,6 @@
 use std::process::Command;
 
+use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use opentelemetry_proto::tonic::common::v1::any_value::Value;
 use prost::Message;
@@ -63,6 +64,12 @@ async fn telemetry_v1_skips_export_when_do_not_track() {
         .expect(0)
         .mount(&server)
         .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/logs"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
 
     let home = TempDir::new().expect("temp home");
     let mut cx = base_command(&home);
@@ -86,6 +93,12 @@ async fn telemetry_v1_skips_export_when_cx_telemetry_unset() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/logs"))
         .respond_with(ResponseTemplate::new(200))
         .expect(0)
         .mount(&server)
@@ -121,6 +134,12 @@ async fn telemetry_classifies_help_version_and_invalid_arguments() {
             .expect(1)
             .mount(&server)
             .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/logs"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(if is_error { 1 } else { 0 })
+            .mount(&server)
+            .await;
         let home = TempDir::new().expect("temp home");
         let output = base_command(&home)
             .env("CX_TELEMETRY", "1")
@@ -134,9 +153,14 @@ async fn telemetry_classifies_help_version_and_invalid_arguments() {
             "argument: {argument}"
         );
         let requests = server.received_requests().await.expect("captured requests");
-        assert_eq!(requests.len(), 1);
+        assert_eq!(requests.len(), if is_error { 2 } else { 1 });
+        let trace_request = requests
+            .iter()
+            .find(|request| request.url.path() == "/v1/traces")
+            .expect("trace request");
+        assert!(!trace_request.headers.contains_key("authorization"));
         let trace =
-            ExportTraceServiceRequest::decode(requests[0].body.as_slice()).expect("OTLP trace");
+            ExportTraceServiceRequest::decode(trace_request.body.as_slice()).expect("OTLP trace");
         let spans = &trace.resource_spans[0].scope_spans[0].spans;
         assert_eq!(spans.len(), 1);
         let attrs = &spans[0].attributes;
@@ -146,6 +170,21 @@ async fn telemetry_classifies_help_version_and_invalid_arguments() {
             assert!(
                 matches!(error.and_then(|kv| kv.value.as_ref()).and_then(|v| v.value.as_ref()), Some(Value::StringValue(value)) if value == "argument_parse")
             );
+            let log_request = requests
+                .iter()
+                .find(|request| request.url.path() == "/v1/logs")
+                .expect("log request");
+            assert!(!log_request.headers.contains_key("authorization"));
+            let logs =
+                ExportLogsServiceRequest::decode(log_request.body.as_slice()).expect("OTLP log");
+            let record = &logs.resource_logs[0].scope_logs[0].log_records[0];
+            assert_eq!(record.severity_text, "ERROR");
+            assert_eq!(record.trace_id, spans[0].trace_id);
+            assert_eq!(record.span_id, spans[0].span_id);
+            assert!(
+                matches!(record.body.as_ref().and_then(|v| v.value.as_ref()), Some(Value::StringValue(value)) if value == "CLI command failed")
+            );
+            assert!(!format!("{record:?}").contains(argument));
         } else {
             assert!(error.is_none(), "{argument} should not be an error");
         }

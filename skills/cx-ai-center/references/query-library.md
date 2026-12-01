@@ -15,12 +15,12 @@ There are no ready per-metric queries. Write one minimal query for exactly what 
    - per dimension: `| groupby <dimension> aggregate ...` (the app pair, `model`, `user`, `$l.operationName`, `gen_ai.provider.name`, an eval type);
    - over time: `| groupby roundTime($m.timestamp, <interval>ms) as Time aggregate ... | orderby Time`.
    Functions: `count()`, `count_if(<condition>)`, `sum`, `avg`, `min`, `max`, `percentile(<fraction>, <value>)`, `distinct_count`, `collect(<value>, distinct=true)`.
-   A breakdown by an attribute has one row per value that is set: `filter <dimension> != null` (and not empty) first, so there is no null or empty row, unless a total must add up (cost and tokens keep the `unknown` model row, data-model.md).
+   A breakdown by an attribute has one row per value that is set: group by exactly the attribute asked about (a GenAI operation is `gen_ai.operation.name`; never `firstNonNull` it with another field such as `$l.operationName`) and `filter <dimension> != null` (and not empty) first, so there is no null, empty or substitute row, unless a total must add up (cost and tokens keep the `unknown` model row, data-model.md).
 6. **Rates:** compute the part and the whole in the same aggregate, then `| create <rate> from <part> * 100.0 / <whole>`. A span-level rate counts spans; a trace-level rate first rolls up per trace (`groupby $d.traceID aggregate max(if(<condition>,1,0)) as flag`) and then counts the trace rows.
 7. **Ranking:** `| orderby <measure> desc | limit <N>`, with the measure and N from the question.
 8. **Check the result is complete.** If `cx` reports a `bytesScannedLimitWarning`, the scan stopped early and the numbers are partial. Split the scan into smaller parts and combine them: by time range (one query per day) for sums and counts, which add up; by a key that never spans two parts (for example the app pair) for a distinct count, which does not add across time ranges. If you cannot split it, say the value is partial.
 
-Keep only the aggregations asked for and report only those values. Aggregations (counts, cost, error and issue rates, percentiles, score distributions) return **all matching data** in the time window; never sample them.
+Keep only the aggregations asked for and report only those values, but report **every row** a breakdown asks for ("each model", "each application", "which users"): never fold the tail into an "other" row or leave rows only in a file; for a very long list, give all rows in a compact table. Aggregations (counts, cost, error and issue rates, percentiles, score distributions) return **all matching data** in the time window; never sample them.
 
 ## Read at most 150 traces: matched vs read
 
@@ -152,7 +152,7 @@ The issue definitions are in evaluations-and-guardrails.md. Append these lines a
 
 - The rates are each `*_traces * 100.0 / traces`. For the span-level issue count, stop before the `groupby` and `aggregate count_if(prompt_issue || response_issue)`.
 - **Security only:** keep the Security eval types, add `&& tags['gen_ai.{target}.evaluations.custom.{n}.category']:string.toLowerCase() == 'security'` to each custom term, and replace the generic guardrail term with the security guardrails' per-policy tags, because `guardrails.triggered` has no category: `tags['gen_ai.{target}.guardrails.pii.triggered']`, `...guardrails.prompt_injection.triggered`, and `...guardrails.custom.{n}.triggered` with its `category` equal to `security`.
-- **Per evaluator:** one `count_if(<that evaluator's flag on that target>)` per eval type, custom slot (read its `name` and `category`) and guardrail policy, then sum the columns of each class.
+- **Per evaluator:** one `count_if(<that evaluator's flag on that target>)` per eval type, custom slot (read its `name` and `category`) and guardrail policy, on **both** targets, then sum the columns of each class. Find which per-policy guardrail and custom keys exist with one field search ("guardrails triggered", "evaluations custom") rather than guessing, and attribute every guardrail trigger to its policy tag on its own target.
 - **Per user** (risky users): after the GenAI filter, create the `user` expression, `| filter user != null`, then per user sum one `count_if` per built-in Security eval type and target, and keep users above zero.
 
 ## Tool names and tool calls
@@ -166,7 +166,7 @@ The definitions (tool execution, requested tool calls, tool calls per trace, too
 | explode msg.parts into part original preserve
 ```
 
-Each requested tool call is now one row with `part.type == 'tool_call'` and its name in `part.name`; every other span stays one row. In the indexed convention the names are `gen_ai.completion.0.tool_calls.<i>.function.name` (`i` = 0, 1, ...; list the indexes you need with `[tags['...0.function.name']:string, tags['...1.function.name']:string, ...]` and `explode` the array). Then:
+Each requested tool call is now one row with `part.type == 'tool_call'` and its name in `part.name`; every other span stays one row. Keep `original preserve` on both `explode` lines: without it the span's own fields (`$d.traceID`, tags) are dropped. In the indexed convention the names are `gen_ai.completion.0.tool_calls.<i>.function.name` (`i` = 0, 1, ...; list the indexes you need with `[tags['...0.function.name']:string, tags['...1.function.name']:string, ...]` and `explode` the array). Then:
 
 - **Requested calls per tool:** `| filter part.type == 'tool_call' | groupby part.name:string as tool aggregate count() as requested, distinct_count($d.traceID) as interactions`.
 - **Tool calls per trace:** `| groupby $d.traceID aggregate count_if(tags['gen_ai.operation.name']:string == 'execute_tool') as executed, count_if(part.type == 'tool_call') as requested | create tool_calls from if(executed > requested, executed, requested)`, then `groupby tool_calls aggregate count()` for the distribution or `avg(tool_calls)` for calls per interaction.

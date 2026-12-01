@@ -36,8 +36,9 @@ const UPDATE_FIELDS: [&str; 5] = [
     "notification",
 ];
 /// What `POST /` reads besides [`UPDATE_FIELDS`].
-const CREATE_ONLY_FIELDS: [&str; 7] = [
-    "start_at",
+const CREATE_ONLY_FIELDS: [&str; 8] = [
+    "next_run_at",
+    "future_runs",
     "interval_seconds",
     "interval_months",
     "enabled",
@@ -47,12 +48,11 @@ const CREATE_ONLY_FIELDS: [&str; 7] = [
 ];
 /// What a task from `get -o json` has that no request reads. A create file
 /// may keep these, so that a saved task can be created again.
-const READ_ONLY_FIELDS: [&str; 9] = [
+const READ_ONLY_FIELDS: [&str; 8] = [
     "id",
     "team_id",
     "owner",
     "is_owner",
-    "next_run_at",
     "last_run_at",
     "created_at",
     "updated_at",
@@ -98,10 +98,11 @@ pub struct ScheduleFlags {
 impl ScheduleFlags {
     fn into_schedule(self, enabled: bool) -> Result<TaskSchedule> {
         Ok(TaskSchedule {
-            start_at: parse_timestamp_allowing_future(&self.start_at)?,
+            next_run_at: Some(parse_timestamp_allowing_future(&self.start_at)?),
             interval_seconds: self.every,
             interval_months: self.monthly.then_some(1),
             enabled,
+            future_runs: Vec::new(),
         })
     }
 }
@@ -250,7 +251,7 @@ fn explain(error: CxError) -> anyhow::Error {
 }
 
 /// The messages of the API's 422 body, where `detail` is a list with one
-/// entry per broken rule: `{"loc": ["body", "start_at"], "msg": "..."}`.
+/// entry per broken rule: `{"loc": ["body", "next_run_at"], "msg": "..."}`.
 /// Each message is prefixed with its field unless the rule is about the whole
 /// body. `None` when the body has any other shape.
 fn validation_messages(body: &str) -> Option<String> {
@@ -489,14 +490,15 @@ fn format_task(task: &ScheduledTask) -> String {
     lines.extend([
         (
             "Schedule",
-            format!(
-                "{}, starting {}",
-                schedule_label(task.interval_seconds, task.interval_months),
-                task.start_at
-            ),
+            schedule_label(task.interval_seconds, task.interval_months),
         ),
         ("Enabled", render::bool_display(Some(task.enabled))),
         ("Next run", or_dash(&task.next_run_at).to_string()),
+    ]);
+    if !task.future_runs.is_empty() {
+        lines.push(("Future runs", task.future_runs.join(", ")));
+    }
+    lines.extend([
         ("Last run", or_dash(&task.last_run_at).to_string()),
         ("Model", or_dash(&task.model_choice).to_string()),
         ("Reasoning", or_dash(&task.reasoning_effort).to_string()),
@@ -693,24 +695,18 @@ pub async fn run_tasks_set_enabled(
         );
         return print_written_task(current, output);
     }
-    // The API refuses any schedule with a past start time and no interval,
-    // whatever `enabled` is, and its message does not say what to do.
+    // The API refuses to enable a one-off with no run ahead, and its message
+    // does not say what to do. A paused task may keep any time.
     let one_off = task.interval_seconds.is_none() && task.interval_months.is_none();
-    let started = task
-        .start_at
-        .parse::<DateTime<Utc>>()
-        .is_ok_and(|start_at| start_at <= Utc::now());
-    if one_off && started {
-        let next = if enabled {
-            "Give it a new time, which also enables it"
-        } else {
-            "It will not run again. To run it again, give it a new time"
-        };
+    let last_run = task.future_runs.last().or(task.next_run_at.as_ref());
+    let run_ahead = last_run
+        .and_then(|time| time.parse::<DateTime<Utc>>().ok())
+        .is_some_and(|time| time > Utc::now());
+    if enabled && one_off && !run_ahead {
         bail!(
-            "Scheduled task {task_id} is a one-off and its start time ({}) has passed, \
-             so it cannot be {state}. {next}:\n  \
-             cx olly scheduled-tasks set-schedule {task_id} --start-at <time>",
-            task.start_at
+            "Scheduled task {task_id} is a one-off with no run time left, so it cannot be \
+             enabled. Give it a new time, which also enables it:\n  \
+             cx olly scheduled-tasks set-schedule {task_id} --start-at <time>"
         );
     }
 
@@ -907,15 +903,15 @@ mod tests {
         };
         assert_eq!(
             json(flags(Some(21_600), false), true),
-            json!({"start_at": "2026-12-01T09:00:00.000Z", "interval_seconds": 21_600, "enabled": true})
+            json!({"next_run_at": "2026-12-01T09:00:00.000Z", "interval_seconds": 21_600, "enabled": true})
         );
         assert_eq!(
             json(flags(None, true), false),
-            json!({"start_at": "2026-12-01T09:00:00.000Z", "interval_months": 1, "enabled": false})
+            json!({"next_run_at": "2026-12-01T09:00:00.000Z", "interval_months": 1, "enabled": false})
         );
         assert_eq!(
             json(flags(None, false), true),
-            json!({"start_at": "2026-12-01T09:00:00.000Z", "enabled": true})
+            json!({"next_run_at": "2026-12-01T09:00:00.000Z", "enabled": true})
         );
     }
 
@@ -939,8 +935,8 @@ mod tests {
             {
                 "type": "value_error",
                 "loc": ["body"],
-                "msg": "Value error, interval_seconds or interval_months is required when start_at is in the past",
-                "input": {"start_at": "2026-11-20T09:00:00Z", "enabled": true}
+                "msg": "Value error, interval_seconds or interval_months is required when next_run_at is in the past",
+                "input": {"next_run_at": "2026-11-20T09:00:00Z", "enabled": true}
             },
             {
                 "type": "uuid_parsing",
@@ -959,7 +955,7 @@ mod tests {
         assert_eq!(
             unprocessable(&body.to_string()),
             "API request failed (422): interval_seconds or interval_months is required when \
-             start_at is in the past; task_id: Input should be a valid UUID"
+             next_run_at is in the past; task_id: Input should be a valid UUID"
         );
         // Any other shape is shown as the API sent it.
         for other in [
@@ -1059,7 +1055,7 @@ mod tests {
     #[test]
     fn ignored_keys_are_the_ones_no_request_reads() {
         let saved_task = json!({
-            "id": "task-1", "title": "T", "start_at": "x", "owner": {}, "next_run_at": null,
+            "id": "task-1", "title": "T", "future_runs": [], "owner": {}, "next_run_at": null,
             "notifications": {}, "interval_second": 3600
         });
         assert_eq!(
@@ -1090,9 +1086,9 @@ mod tests {
             "model_choice": "gpt-5.2",
             "reasoning_effort": "medium",
             "kind": "standard",
-            "start_at": "2026-11-20T09:00:00Z",
             "interval_seconds": 86400,
             "next_run_at": "2026-11-26T09:00:00Z",
+            "future_runs": ["2026-11-27T09:00:00Z"],
             "enabled": true,
             "notification": {"type": "on_condition", "condition": "errors > 5%", "connector_ids": ["c1", "c2"]},
             "shared_options": {"shared_type": "private"},
@@ -1105,9 +1101,10 @@ mod tests {
             "ID: task-1\n\
              Title: Daily errors\n\
              Kind: standard\n\
-             Schedule: every 1d, starting 2026-11-20T09:00:00Z\n\
+             Schedule: every 1d\n\
              Enabled: yes\n\
              Next run: 2026-11-26T09:00:00Z\n\
+             Future runs: 2026-11-27T09:00:00Z\n\
              Last run: -\n\
              Model: gpt-5.2\n\
              Reasoning: medium\n\

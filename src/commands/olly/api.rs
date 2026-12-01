@@ -32,12 +32,16 @@ impl InputContentBlock {
 /// When a scheduled task runs. Neither interval makes it a one-off.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TaskSchedule {
-    pub start_at: String,
+    /// Null only on a paused one-off with no run left.
+    pub next_run_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interval_seconds: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interval_months: Option<u32>,
     pub enabled: bool,
+    /// A one-off task's extra run times. The API clears them when omitted.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub future_runs: Vec<String>,
 }
 
 /// The body of the scheduled-task `shared` endpoint. The API
@@ -241,10 +245,11 @@ pub struct ScheduledTask {
     pub model_choice: Option<String>,
     pub reasoning_effort: Option<String>,
     pub kind: Option<String>,
-    pub start_at: String,
     pub interval_seconds: Option<u64>,
     pub interval_months: Option<u32>,
     pub next_run_at: Option<String>,
+    #[serde(default)]
+    pub future_runs: Vec<String>,
     pub last_run_at: Option<String>,
     pub enabled: bool,
     pub notification: Option<TaskNotification>,
@@ -258,10 +263,11 @@ impl ScheduledTask {
     /// The schedule the task has now, to write back with one field changed.
     pub fn schedule(&self) -> TaskSchedule {
         TaskSchedule {
-            start_at: self.start_at.clone(),
+            next_run_at: self.next_run_at.clone(),
             interval_seconds: self.interval_seconds,
             interval_months: self.interval_months,
             enabled: self.enabled,
+            future_runs: self.future_runs.clone(),
         }
     }
 }
@@ -710,10 +716,10 @@ mod tests {
             "prompt": "Summarize new errors",
             "model_choice": "gpt-5.2",
             "reasoning_effort": "medium",
-            "start_at": "2026-11-20T09:00:00Z",
             "interval_seconds": 86400,
             "interval_months": null,
             "next_run_at": "2026-11-26T09:00:00Z",
+            "future_runs": [],
             "last_run_at": "2026-11-25T09:00:03Z",
             "enabled": true,
             "notification": {
@@ -761,7 +767,6 @@ mod tests {
             "id": "task-2",
             "title": "Once",
             "prompt": "Check the deploy",
-            "start_at": "2026-12-01T09:00:00Z",
             "interval_seconds": null,
             "interval_months": null,
             "next_run_at": null,
@@ -784,9 +789,28 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&schedule).unwrap(),
             json!({
-                "start_at": "2026-11-20T09:00:00Z",
+                "next_run_at": "2026-11-26T09:00:00Z",
                 "interval_seconds": 86400,
                 "enabled": false
+            })
+        );
+    }
+
+    #[test]
+    fn schedule_keeps_the_future_runs_of_a_one_off_task() {
+        let task: ScheduledTask = serde_json::from_value(json!({
+            "id": "task-3",
+            "next_run_at": "2026-12-03T09:00:00Z",
+            "future_runs": ["2026-12-04T09:00:00Z"],
+            "enabled": true
+        }))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(task.schedule()).unwrap(),
+            json!({
+                "next_run_at": "2026-12-03T09:00:00Z",
+                "enabled": true,
+                "future_runs": ["2026-12-04T09:00:00Z"]
             })
         );
     }

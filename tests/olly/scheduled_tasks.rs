@@ -25,10 +25,10 @@ fn task(id: &str, title: &str) -> Value {
         "prompt": "Summarize new errors",
         "model_choice": "gpt-5.2",
         "reasoning_effort": "medium",
-        "start_at": "2026-11-20T09:00:00Z",
         "interval_seconds": 86400,
         "interval_months": null,
         "next_run_at": "2026-11-26T09:00:00Z",
+        "future_runs": [],
         "last_run_at": null,
         "enabled": true,
         "notification": null,
@@ -208,7 +208,7 @@ async fn get_prints_the_facts_in_text_and_the_full_response_in_json() {
     let text = stdout_of(&mut tasks_cmd(&home, &["get", "task-1"]));
     for expected in [
         "ID: task-1",
-        "Schedule: every 1d, starting 2026-11-20T09:00:00Z",
+        "Schedule: every 1d\nEnabled: yes\nNext run: 2026-11-26T09:00:00Z\nLast run",
         "Enabled: yes",
         "Notification: every_run to connectors conn-1",
         "Owner: owner@example.com (you)",
@@ -233,7 +233,7 @@ async fn create_from_file_sends_the_file_as_is() {
         "title": "Checkout watch",
         "prompt": "Check the dashboard",
         "model_choice": "gpt-5.2",
-        "start_at": "2026-12-01T09:00:00Z",
+        "next_run_at": "2026-12-01T09:00:00Z",
         "interval_months": 1,
         "kind": "watch_dashboard",
         "metadata": {"dashboard_url": "https://t.app.coralogix.com/#/dashboards/abc"},
@@ -284,7 +284,7 @@ async fn create_from_flags_builds_the_create_body() {
             "prompt": "Summarize new errors",
             "model_choice": "gpt-5.2",
             "reasoning_effort": "high",
-            "start_at": "2026-12-01T09:00:00.000Z",
+            "next_run_at": "2026-12-01T09:00:00.000Z",
             "interval_seconds": 21600,
             "enabled": true
         }),
@@ -292,7 +292,7 @@ async fn create_from_flags_builds_the_create_body() {
             "title": "Monthly cost",
             "prompt": "Summarize spend",
             "model_choice": "gpt-5.2",
-            "start_at": "2026-12-01T09:00:00.000Z",
+            "next_run_at": "2026-12-01T09:00:00.000Z",
             "interval_months": 1,
             "enabled": true
         }),
@@ -300,7 +300,7 @@ async fn create_from_flags_builds_the_create_body() {
             "title": "Deploy check",
             "prompt": "Did the deploy raise errors?",
             "model_choice": "gpt-5.2",
-            "start_at": "2026-12-01T09:00:00.000Z",
+            "next_run_at": "2026-12-01T09:00:00.000Z",
             "enabled": true
         }),
     ] {
@@ -379,9 +379,12 @@ async fn create_accepts_a_relative_start_time() {
         .body_json()
         .unwrap();
     let start_at =
-        chrono::DateTime::parse_from_rfc3339(sent["start_at"].as_str().unwrap()).unwrap();
+        chrono::DateTime::parse_from_rfc3339(sent["next_run_at"].as_str().unwrap()).unwrap();
     let ahead = (start_at.to_utc() - chrono::Utc::now()).num_seconds();
-    assert!((3500..=3600).contains(&ahead), "start_at is {ahead}s ahead");
+    assert!(
+        (3500..=3600).contains(&ahead),
+        "next_run_at is {ahead}s ahead"
+    );
 }
 
 #[tokio::test]
@@ -715,9 +718,9 @@ async fn set_schedule_replaces_the_schedule_and_turns_a_paused_task_on() {
         .mount(&server)
         .await;
     for body in [
-        json!({"start_at": "2026-12-01T09:00:00.000Z", "interval_seconds": 21600, "enabled": true}),
-        json!({"start_at": "2026-12-01T09:00:00.000Z", "interval_months": 1, "enabled": true}),
-        json!({"start_at": "2026-12-01T09:00:00.000Z", "enabled": true}),
+        json!({"next_run_at": "2026-12-01T09:00:00.000Z", "interval_seconds": 21600, "enabled": true}),
+        json!({"next_run_at": "2026-12-01T09:00:00.000Z", "interval_months": 1, "enabled": true}),
+        json!({"next_run_at": "2026-12-01T09:00:00.000Z", "enabled": true}),
     ] {
         Mock::given(method("PUT"))
             .and(path(SCHEDULE_1))
@@ -772,12 +775,12 @@ async fn enable_and_disable_write_the_same_schedule_back() {
             .expect(1)
             .mount(&server)
             .await;
-        // The start time is in the past and is sent back unchanged: the API
-        // accepts that for a recurring task and keeps its cadence.
+        // The next run is in the past and is sent back unchanged: the API
+        // moves a recurring task to its next run on the same cadence.
         Mock::given(method("PUT"))
             .and(path(SCHEDULE_1))
             .and(body_json(json!({
-                "start_at": "2026-11-20T09:00:00Z",
+                "next_run_at": "2026-11-26T09:00:00Z",
                 "interval_seconds": 86400,
                 "enabled": !was_enabled
             })))
@@ -816,7 +819,7 @@ async fn enable_keeps_a_monthly_cadence() {
     Mock::given(method("PUT"))
         .and(path(SCHEDULE_1))
         .and(body_json(json!({
-            "start_at": "2026-11-20T09:00:00Z",
+            "next_run_at": "2026-11-26T09:00:00Z",
             "interval_months": 1,
             "enabled": true
         })))
@@ -849,17 +852,23 @@ async fn enable_does_nothing_when_the_task_is_already_enabled() {
 }
 
 #[tokio::test]
-async fn enable_and_disable_refuse_a_one_off_task_in_the_past_before_any_write() {
+async fn enable_refuses_a_one_off_task_with_no_run_left_before_any_write() {
     // The API answers this schedule with a 422 whose text does not say what
     // to do, so the CLI stops first and names the command that helps.
-    for (verb, was_enabled) in [("enable", false), ("disable", true)] {
+    for changes in [
+        json!({"next_run_at": "2026-11-26T09:00:00Z"}),
+        json!({"next_run_at": null}),
+        json!({"future_runs": ["2026-11-27T09:00:00Z"]}),
+    ] {
         let (server, home) = server_with_home().await;
+        let mut paused = with(
+            task("task-1", "Deploy check"),
+            json!({"interval_seconds": null, "enabled": false}),
+        );
+        paused = with(paused, changes);
         Mock::given(method("GET"))
             .and(path(TASK_1))
-            .respond_with(ResponseTemplate::new(200).set_body_json(with(
-                task("task-1", "Deploy check"),
-                json!({"interval_seconds": null, "enabled": was_enabled}),
-            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(paused))
             .mount(&server)
             .await;
         Mock::given(method("PUT"))
@@ -868,9 +877,9 @@ async fn enable_and_disable_refuse_a_one_off_task_in_the_past_before_any_write()
             .mount(&server)
             .await;
 
-        let stderr = stderr_of_failure(&mut tasks_cmd(&home, &[verb, "task-1", "--yes"]));
+        let stderr = stderr_of_failure(&mut tasks_cmd(&home, &["enable", "task-1", "--yes"]));
         assert!(
-            stderr.contains("is a one-off and its start time (2026-11-20T09:00:00Z) has passed"),
+            stderr.contains("is a one-off with no run time left"),
             "{stderr}"
         );
         assert!(
@@ -881,28 +890,64 @@ async fn enable_and_disable_refuse_a_one_off_task_in_the_past_before_any_write()
 }
 
 #[tokio::test]
-async fn enable_writes_a_one_off_task_that_has_not_started() {
+async fn disable_writes_back_a_one_off_task_whose_time_has_passed() {
     let (server, home) = server_with_home().await;
-    let start_at = (chrono::Utc::now() + chrono::Duration::days(2)).to_rfc3339();
     Mock::given(method("GET"))
         .and(path(TASK_1))
         .respond_with(ResponseTemplate::new(200).set_body_json(with(
             task("task-1", "Deploy check"),
-            json!({"interval_seconds": null, "enabled": false, "start_at": start_at}),
+            json!({"interval_seconds": null, "next_run_at": null}),
         )))
         .mount(&server)
         .await;
     Mock::given(method("PUT"))
         .and(path(SCHEDULE_1))
-        .and(body_json(json!({"start_at": start_at, "enabled": true})))
+        .and(body_json(json!({"next_run_at": null, "enabled": false})))
         .respond_with(ResponseTemplate::new(200).set_body_json(task("task-1", "Deploy check")))
         .expect(1)
         .mount(&server)
         .await;
 
-    tasks_cmd(&home, &["enable", "task-1", "--yes"])
+    tasks_cmd(&home, &["disable", "task-1", "--yes"])
         .assert()
         .success();
+}
+
+#[tokio::test]
+async fn enable_and_disable_keep_the_future_runs_of_a_one_off_task() {
+    let next_run_at = (chrono::Utc::now() + chrono::Duration::days(2)).to_rfc3339();
+    let later = (chrono::Utc::now() + chrono::Duration::days(3)).to_rfc3339();
+    for (verb, was_enabled) in [("enable", false), ("disable", true)] {
+        let (server, home) = server_with_home().await;
+        Mock::given(method("GET"))
+            .and(path(TASK_1))
+            .respond_with(ResponseTemplate::new(200).set_body_json(with(
+                task("task-1", "Deploy check"),
+                json!({
+                    "interval_seconds": null,
+                    "enabled": was_enabled,
+                    "next_run_at": next_run_at,
+                    "future_runs": [later]
+                }),
+            )))
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path(SCHEDULE_1))
+            .and(body_json(json!({
+                "next_run_at": next_run_at,
+                "enabled": !was_enabled,
+                "future_runs": [later]
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(task("task-1", "Deploy check")))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        tasks_cmd(&home, &[verb, "task-1", "--yes"])
+            .assert()
+            .success();
+    }
 }
 
 #[tokio::test]
@@ -919,8 +964,8 @@ async fn set_schedule_shows_the_messages_of_a_validation_error() {
         .respond_with(ResponseTemplate::new(422).set_body_json(json!({"detail": [{
             "type": "value_error",
             "loc": ["body"],
-            "msg": "Value error, start_at must be within one month from now",
-            "input": {"start_at": "2027-06-01T09:00:00.000Z", "enabled": true},
+            "msg": "Value error, next_run_at must be within one month from now",
+            "input": {"next_run_at": "2027-06-01T09:00:00.000Z", "enabled": true},
             "ctx": {"error": {}}
         }]})))
         .expect(1)
@@ -938,7 +983,7 @@ async fn set_schedule_shows_the_messages_of_a_validation_error() {
         ],
     ));
     assert!(
-        stderr.contains("API request failed (422): start_at must be within one month from now"),
+        stderr.contains("API request failed (422): next_run_at must be within one month from now"),
         "{stderr}"
     );
     assert!(

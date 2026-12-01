@@ -1753,18 +1753,18 @@ Examples:
     #[command(after_help = "\
 Flags cover a plain task. Use --from-file for a notification, a dashboard
 watch or sharing: the file is the API's create body, so the output of
-`get -o json` can be edited and created again (give it a new `start_at`).
+`get -o json` can be edited and created again (give it a new `next_run_at`).
 
---start-at must be in the future and at most one month ahead. Without --every
-or --monthly the task runs once.
+--start-at (`next_run_at` in a file) must be in the future and at most one
+month ahead. Without --every or --monthly the task runs once.
 
-Example file (only title, prompt, model_choice and start_at are required):
+Example file (only title, prompt, model_choice and next_run_at are required):
   {
     \"title\": \"Checkout dashboard watch\",
     \"prompt\": \"Check the checkout dashboard for anomalies\",
     \"model_choice\": \"<model-id>\",
     \"reasoning_effort\": \"medium\",
-    \"start_at\": \"2026-12-01T09:00:00Z\",
+    \"next_run_at\": \"<ISO-8601 time>\",
     \"interval_seconds\": 86400,
     \"enabled\": true,
     \"kind\": \"watch_dashboard\",
@@ -1778,7 +1778,9 @@ Example file (only title, prompt, model_choice and start_at are required):
   }
 
 `interval_seconds` is a whole number of hours from 3600 to 604800; use
-`interval_months: 1` instead for monthly. `kind` is `standard` (default, no
+`interval_months: 1` instead for monthly. A one-off task (no interval) may
+add up to 5 more run times in `future_runs`, each 1 hour to 1 month after the
+one before. `kind` is `standard` (default, no
 `metadata`) or `watch_dashboard`. `notification.type` is `every_run`,
 `olly_judges` or `on_condition` (the only one with `condition`), with 1 to 5
 email, Slack or Microsoft Teams connectors. A key the API does not read
@@ -1788,7 +1790,7 @@ Examples:
   cx olly scheduled-tasks create --title \"Daily errors\" --prompt \"Summarize new errors\" \\
       --model <model-id> --start-at now+1h --every 1d --yes
   cx olly scheduled-tasks create --title \"Deploy check\" --prompt \"Did the deploy raise errors?\" \\
-      --model <model-id> --start-at 2026-12-01T09:00:00Z --yes
+      --model <model-id> --start-at now+1d --yes
   cx olly scheduled-tasks create --from-file task.json --yes
   cat task.json | cx olly scheduled-tasks create --from-file - --yes")]
     Create {
@@ -1880,13 +1882,14 @@ Examples:
 
     /// Change when a task runs [requires --yes].
     #[command(after_help = "\
-This replaces the whole schedule. Without --every or --monthly the task
-becomes a one-off. A disabled task is turned on, as the API does;
-run `disable` afterwards to keep it paused.
+This replaces the whole schedule, so a one-off task's `future_runs` are
+cleared. Without --every or --monthly the task becomes a one-off. A disabled
+task is turned on, as the API does; run `disable` afterwards to keep it
+paused.
 
 Examples:
   cx olly scheduled-tasks set-schedule <task-id> --start-at now+1h --every 6h --yes
-  cx olly scheduled-tasks set-schedule <task-id> --start-at 2026-12-01T09:00:00Z --monthly --yes
+  cx olly scheduled-tasks set-schedule <task-id> --start-at now+1d --monthly --yes
   cx olly scheduled-tasks set-schedule <task-id> --start-at now+2d --yes")]
     SetSchedule {
         /// Task ID.
@@ -1910,9 +1913,9 @@ Examples:
 
     /// Turn a task's schedule back on [requires --yes].
     #[command(after_help = "\
-The task keeps its schedule. A one-off task whose start time has passed
-cannot be enabled or disabled; give it a new time with `set-schedule`, which
-also enables it.
+The task keeps its schedule, including a one-off task's `future_runs`. A
+one-off task with no run time left cannot be enabled; give it a new time with
+`set-schedule`, which also enables it.
 
 Examples:
   cx olly scheduled-tasks enable <task-id> --yes")]
@@ -1924,8 +1927,7 @@ Examples:
 
     /// Pause a task: it keeps its schedule but does not run [requires --yes].
     #[command(after_help = "\
-A one-off task whose start time has passed cannot be disabled: it will not
-run again anyway.
+The task keeps its schedule, including a one-off task's `future_runs`.
 
 Examples:
   cx olly scheduled-tasks disable <task-id> --yes")]

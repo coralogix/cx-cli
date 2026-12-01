@@ -109,7 +109,10 @@ fn olly_scheduled_tasks_list_or_team_key_refusal() {
     let output = harness::run_raw(&["olly", "scheduled-tasks", "list", "-o", "json"]);
     if output.status.success() {
         let tasks = harness::parse_json(&output.stdout).expect("list -o json must print JSON");
-        harness::assert_array_of_objects_with_keys(&tasks, &["id", "title", "start_at", "enabled"]);
+        harness::assert_array_of_objects_with_keys(
+            &tasks,
+            &["id", "title", "next_run_at", "enabled"],
+        );
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(

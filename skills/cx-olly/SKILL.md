@@ -15,7 +15,7 @@ Use this skill to interact with Coralogix's Observability Agent (Olly) via the `
 
 | Command | Purpose | Key flags |
 |---|---|---|
-| `cx olly ask "message"` | Send a message to the Observability Agent | `--chat-id`, `--model`, `--timeout`, `--agent-to-agent-mode` |
+| `cx olly ask "message"` | Send a message to the Observability Agent | `--chat-id`, `--model`, `--timeout`, `--file`, `--agent-to-agent-mode` |
 | `cx olly chats list` | List chats, most recently active first | `--type`, `--metadata`, `--limit`, `--offset` |
 | `cx olly chats get <chat-id>` | Show a chat with its messages | - |
 | `cx olly chats rename <chat-id> <title>` | Change the title | `--yes` |
@@ -82,6 +82,21 @@ cx olly ask "Deep analysis of last week's incidents" --timeout 1800 --agent-to-a
 `--http-timeout <SECONDS>` (or `CX_HTTP_TIMEOUT`) sets the HTTP request
 deadline for all CLI commands, including Olly. It is separate from the Olly
 response timeout.
+
+### Attaching files
+
+`--file <path>` attaches a file to the message. Repeat the flag for several files:
+
+```bash
+cx olly ask "What is wrong in this screenshot?" --file error.png --file requests.csv --agent-to-agent-mode
+```
+
+- **Types**, taken from the file extension: `.png`, `.jpg`, `.jpeg`, `.webp`, `.pdf`, `.json`, `.csv`, `.txt`, `.md`. For any other text file (a `.log`, a `.yaml`), copy it to a `.txt` file first.
+- **Limits**, at the time of writing: 5 files per message; 2 MB for each image or PDF; 200 KB for each text file, and 200 KB for all text files of one message together. The CLI reads the current limits from Olly and checks them before it uploads anything, so cut a large log down to the relevant lines first.
+- A file belongs to one message. To refer to it again in the same chat, just ask with `--chat-id`; do not attach it again unless it changed.
+- `--file` works with `--chat-id` and `--no-wait`.
+- If a file is rejected, nothing is sent and no chat is created: fix the file and run the command again.
+- **API keys:** if the error says Olly refused the API key for file attachments, the region does not accept API keys for attachments yet. Tell the user to use a logged-in profile (`cx profiles add --oauth`).
 
 ### Agent-to-agent mode
 

@@ -5,7 +5,8 @@ use anyhow::{bail, Result};
 use colored::Colorize;
 use serde_json::Value;
 
-use super::api::{OllyApi, RuleScope};
+use super::api::RuleScope;
+use super::single_api;
 use crate::config::OutputFormat;
 use crate::error::CxError;
 use crate::execution::ExecutionTarget;
@@ -13,14 +14,6 @@ use crate::render;
 
 /// Longest rule text shown in the `list` table. JSON output is never cut.
 const TABLE_RULE_CHARS: usize = 80;
-
-/// Rules belong to one user or team, so `cx olly rules` takes one profile.
-fn single_api(targets: &[Arc<ExecutionTarget>]) -> Result<OllyApi> {
-    if targets.len() > 1 {
-        bail!("cx olly does not support multi-profile. Use a single profile with -p <profile>.");
-    }
-    Ok(OllyApi::from_client(targets[0].client.clone()))
-}
 
 /// Personal rules belong to a user, so the API refuses a team API key with
 /// "A user identity is required. Team API keys are not supported for this

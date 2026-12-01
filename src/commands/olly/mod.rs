@@ -37,6 +37,14 @@ use crate::execution::ExecutionTarget;
 use crate::render;
 use crate::spill::{self, maybe_spill, SpillOutcome};
 
+/// Olly data belongs to one user or team, so `cx olly` takes one profile.
+fn single_api(targets: &[Arc<ExecutionTarget>]) -> Result<OllyApi> {
+    if targets.len() > 1 {
+        bail!("cx olly does not support multi-profile. Use a single profile with -p <profile>.");
+    }
+    Ok(OllyApi::from_client(targets[0].client.clone()))
+}
+
 // ── Subcommand runners ─────────────────────────────────────────────────────────
 
 /// Send a message to the AI assistant.

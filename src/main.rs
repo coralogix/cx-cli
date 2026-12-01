@@ -1799,7 +1799,7 @@ Examples:
         #[arg(long, required_unless_present = "from_file")]
         prompt: Option<String>,
 
-        /// Model ID, as `cx olly ask --model` takes it.
+        /// Model ID. Run `cx olly models` to list the models available in your region.
         #[arg(long, required_unless_present = "from_file")]
         model: Option<String>,
 
@@ -1861,7 +1861,7 @@ Examples:
         #[arg(long)]
         prompt: Option<String>,
 
-        /// The new model ID, as `cx olly ask --model` takes it.
+        /// The new model ID. Run `cx olly models` to list the models available in your region.
         #[arg(long)]
         model: Option<String>,
 
@@ -1983,6 +1983,7 @@ failed run has an error reason. Read a run's answer with its chat ID.
 Examples:
   cx olly scheduled-tasks runs <task-id>
   cx olly scheduled-tasks runs <task-id> -o json
+  cx olly chats get <chat-id>
   cx olly ask \"Summarize this run\" --chat-id <chat-id>")]
     Runs {
         /// Task ID.

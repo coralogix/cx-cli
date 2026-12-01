@@ -227,7 +227,7 @@ cx olly scheduled-tasks get <task-id> -o json
 
 ### Create a task
 
-A plain task needs only flags. `--model` takes the same model IDs as `cx olly ask --model`.
+A plain task needs only flags. `--model` takes a model ID from `cx olly models`.
 
 ```bash
 # Every day, first run in one hour
@@ -302,6 +302,7 @@ cx olly scheduled-tasks delete <task-id> --yes
 ```bash
 cx olly scheduled-tasks run <task-id> --yes     # starts a run in the background
 cx olly scheduled-tasks runs <task-id>          # status, times, error reason, chat ID, interaction ID
+cx olly chats get <chat-id>                     # read the run's answer
 cx olly ask "Summarize this run" --chat-id <chat-id>   # ask about the run in its chat
 ```
 

@@ -6,6 +6,7 @@ use colored::Colorize;
 use serde_json::{json, Map, Value};
 
 use super::api::{OllyApi, ScheduledTask, ScheduledTaskRun, TaskSchedule};
+use super::single_api;
 use crate::config::OutputFormat;
 use crate::error::CxError;
 use crate::execution::ExecutionTarget;
@@ -151,9 +152,7 @@ pub fn parse_id(input: &str) -> std::result::Result<String, String> {
 /// refuse a team API key before any request. The API would answer that key
 /// with a 403 on every endpoint.
 fn tasks_api(targets: &[Arc<ExecutionTarget>]) -> Result<OllyApi> {
-    if targets.len() > 1 {
-        bail!("cx olly does not support multi-profile. Use a single profile with -p <profile>.");
-    }
+    let api = single_api(targets)?;
     if targets[0].cfg.api_key.starts_with(TEAM_KEY_PREFIX) {
         bail!(
             "Scheduled tasks need a user identity, and this profile uses a team API key \
@@ -161,7 +160,7 @@ fn tasks_api(targets: &[Arc<ExecutionTarget>]) -> Result<OllyApi> {
              Use a personal API key or a logged-in profile."
         );
     }
-    Ok(OllyApi::from_client(targets[0].client.clone()))
+    Ok(api)
 }
 
 /// The API's `shared_type` for a `--with` value.

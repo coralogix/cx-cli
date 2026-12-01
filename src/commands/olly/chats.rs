@@ -4,19 +4,12 @@ use anyhow::{bail, Result};
 use colored::Colorize;
 use serde_json::Value;
 
-use super::api::{ChatWithMessages, OllyApi};
+use super::api::ChatWithMessages;
+use super::single_api;
 use crate::config::OutputFormat;
 use crate::execution::ExecutionTarget;
 use crate::render;
 use crate::spill::{maybe_spill, SpillOutcome};
-
-/// Chats and models belong to one user or team, so `cx olly` takes one profile.
-fn single_api(targets: &[Arc<ExecutionTarget>]) -> Result<OllyApi> {
-    if targets.len() > 1 {
-        bail!("cx olly does not support multi-profile. Use a single profile with -p <profile>.");
-    }
-    Ok(OllyApi::from_client(targets[0].client.clone()))
-}
 
 fn str_field<'a>(row: &'a Value, key: &str) -> &'a str {
     row.get(key).and_then(Value::as_str).unwrap_or("-")

@@ -592,30 +592,35 @@ fn render_text_table(entries: &[(String, Profile)], global_config: &crate::confi
         .unwrap_or(6)
         .max(6);
     let output_w = 6; // "OUTPUT" header length
+    let read_only_w = "READ ONLY".len();
 
     println!(
-        "{:<name_w$}  {:<label_w$}  {:<region_w$}  {:<8}  {:<output_w$}  DEFAULT",
+        "{:<name_w$}  {:<label_w$}  {:<region_w$}  {:<8}  {:<output_w$}  {:<read_only_w$}  DEFAULT",
         "NAME",
         "LABEL",
         "REGION",
         "AUTH",
         "OUTPUT",
+        "READ ONLY",
         name_w = name_w,
         label_w = label_w,
         region_w = region_w,
         output_w = output_w,
+        read_only_w = read_only_w,
     );
     println!(
-        "{:<name_w$}  {:<label_w$}  {:<region_w$}  {:<8}  {:<output_w$}  -------",
+        "{:<name_w$}  {:<label_w$}  {:<region_w$}  {:<8}  {:<output_w$}  {:<read_only_w$}  -------",
         "-".repeat(name_w),
         "-".repeat(label_w),
         "-".repeat(region_w),
         "--------",
         "-".repeat(output_w),
+        "-".repeat(read_only_w),
         name_w = name_w,
         label_w = label_w,
         region_w = region_w,
         output_w = output_w,
+        read_only_w = read_only_w,
     );
 
     for (name, profile) in entries {
@@ -629,23 +634,26 @@ fn render_text_table(entries: &[(String, Profile)], global_config: &crate::confi
             .default_output_format
             .map(|f| f.as_str())
             .unwrap_or("-");
+        let read_only = if profile.read_only { "yes" } else { "no" };
         let is_default = if *name == global_config.default_profile {
             "yes"
         } else {
             ""
         };
         println!(
-            "{:<name_w$}  {:<label_w$}  {:<region_w$}  {:<8}  {:<output_w$}  {}",
+            "{:<name_w$}  {:<label_w$}  {:<region_w$}  {:<8}  {:<output_w$}  {:<read_only_w$}  {}",
             name,
             label,
             region,
             auth,
             output_fmt,
+            read_only,
             is_default,
             name_w = name_w,
             label_w = label_w,
             region_w = region_w,
             output_w = output_w,
+            read_only_w = read_only_w,
         );
     }
 }

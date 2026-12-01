@@ -61,7 +61,7 @@ Run `cx init` to set up a profile and get started.
 
 | Command | Purpose |
 |---|---|
-| `cx profiles list` | List every configured profile and show which one is the default. `--label <name>` (repeatable, or comma-separated) shows only profiles that have any of those labels, which is the set the global `--label` flag would run against. |
+| `cx profiles list` | List every configured profile, including its read-only status and which one is the default. `--label <name>` (repeatable, or comma-separated) shows only profiles that have any of those labels, which is the set the global `--label` flag would run against. |
 | `cx profiles add [NAME]` | Create or reconfigure a profile (see below). |
 | `cx profiles refresh <NAME>` | Sign an OAuth profile in again. Keeps its region and settings; only the tokens change. |
 | `cx profiles set-default <NAME>` | Make an existing profile the default, so commands without `-p` use it. |

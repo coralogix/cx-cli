@@ -210,6 +210,11 @@ fn list_shows_seeded_profiles() {
     let tmp = temp_home();
     seed_profile(&tmp, "alpha");
     seed_profile(&tmp, "beta");
+    fs::write(
+        tmp.join(".cx").join("profiles").join("alpha.toml"),
+        format!("{}\nread_only = true\n", load_profile_toml(&tmp, "alpha")),
+    )
+    .unwrap();
     seed_config(&tmp, "default_profile = \"alpha\"\n");
 
     let output = cx(&tmp)
@@ -220,6 +225,22 @@ fn list_shows_seeded_profiles() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("alpha"), "should list alpha, got: {stdout}");
     assert!(stdout.contains("beta"), "should list beta, got: {stdout}");
+    assert!(
+        stdout.contains("READ ONLY"),
+        "should show the column, got: {stdout}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.contains("alpha") && line.contains("yes")),
+        "read-only profile should show yes, got: {stdout}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.contains("beta") && line.contains("no")),
+        "writable profile should show no, got: {stdout}"
+    );
 }
 
 #[test]

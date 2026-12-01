@@ -968,6 +968,7 @@ Examples:
   cx olly ask \"Show me error logs\" --chat-id <id>
   cx olly ask \"Analyze this metric\" --model claude-sonnet-4-5
   cx olly ask \"Investigate the checkout latency\" --no-wait
+  cx olly ask \"What is wrong in this screenshot?\" --file error.png
   cx olly interactions get <chat-id> <interaction-id>
   cx olly chats list
   cx olly chats get <chat-id>

@@ -154,7 +154,7 @@ This per-command layout drives `CODEOWNERS`: each domain in the file maps direct
 
 ### Config & Environment
 
-Config lives in `~/.cx/`. Environment variables `CX_PROFILE`, `CX_API_KEY`, `CX_REGION`, `OPENAI_API_KEY` override profile settings.
+Config lives in `~/.cx/`. Environment variables `CX_PROFILE`, `CX_API_KEY`, `CX_REGION`, `OPENAI_API_KEY` override profile settings. CLI telemetry is enabled when a destination is configured; `CX_TELEMETRY=0` or `DO_NOT_TRACK=1` disables it (see [docs/cli-telemetry.md](docs/cli-telemetry.md)).
 
 ### Skills
 
@@ -164,7 +164,7 @@ Config lives in `~/.cx/`. Environment variables `CX_PROFILE`, `CX_API_KEY`, `CX_
 
 **Contributor guides:** [architecture](contributing/architecture.md), [adding a command](contributing/adding-a-command.md), [adding a skill](contributing/adding-a-skill.md), [development](contributing/development.md)
 
-**Reference docs:** [configuration](docs/configuration.md), [TOON output format](docs/toon-output.md), [multi-profile fan-out](docs/multi-profile.md), [time syntax](docs/time-syntax.md)
+**Reference docs:** [configuration](docs/configuration.md), [CLI telemetry](docs/cli-telemetry.md), [TOON output format](docs/toon-output.md), [multi-profile fan-out](docs/multi-profile.md), [time syntax](docs/time-syntax.md)
 
 ## Contributing
 

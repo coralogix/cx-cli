@@ -128,9 +128,10 @@ sandbox. When cx reports that a Keychain-backed profile cannot be used in the
 sandbox, ask the user to run `cx profiles refresh <name>` outside the sandbox
 (for an expired OAuth session), to reconfigure the profile outside the sandbox
 with file storage, or to provide an API key through `CX_API_KEY` before
-continuing; the variable does not read the Keychain secret automatically. `CX_API_KEY` applies when cx selects the default profile. For an
-explicit `--profile` or `--label`, cx intentionally ignores the environment
-override, so pass it explicitly:
+continuing; the variable does not read the Keychain secret automatically.
+`CX_API_KEY` applies when cx selects the default profile. For an explicit
+`--profile` or `--label`, cx intentionally ignores the environment override,
+so pass it explicitly:
 
 ```bash
 cx --profile <name> --api-key "$CX_API_KEY" ...

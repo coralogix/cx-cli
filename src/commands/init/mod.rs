@@ -186,6 +186,11 @@ pub async fn run_init(args: InitArgs) -> Result<()> {
                      Update them anytime with `cx skills install`."
                 );
             }
+            // The missing-Node.js and installer-failure errors from
+            // `run_install` already end with a retry instruction, scoped to
+            // the flag chosen here, so init adds nothing to it. The other
+            // errors (missing scope, a cancelled scope prompt, npx failing
+            // to start) name their cause and need no retry hint.
             Err(error) => eprintln!("warning: skipped the agent-skills install: {error:#}"),
         }
     }

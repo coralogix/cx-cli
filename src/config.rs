@@ -908,21 +908,36 @@ fn reject_os_store_in_keychain_sandbox(
         KeychainSandbox::Denied => managed || credential_storage == CredentialStorage::OsStore,
     };
     if !has_api_key_override && needs_blocked_keychain {
-        let remediation = match credential_hint {
-            SandboxCredentialHint::DefaultProfile => {
-                "Set CX_API_KEY or pass --api-key, or configure file credential storage outside \
-                 the sandbox."
+        let remediation = if managed {
+            match credential_hint {
+                SandboxCredentialHint::DefaultProfile => {
+                    "Set CX_API_KEY or pass --api-key, or run outside the sandbox."
+                }
+                SandboxCredentialHint::ExplicitSingleProfile => {
+                    "Pass --api-key explicitly, or run outside the sandbox."
+                }
+                SandboxCredentialHint::ExplicitMultipleProfiles => "Run outside the sandbox.",
+                SandboxCredentialHint::OAuthRefresh => {
+                    "Run `cx profiles refresh` outside the sandbox."
+                }
             }
-            SandboxCredentialHint::ExplicitSingleProfile => {
-                "Pass --api-key explicitly, or configure file credential storage outside the \
-                 sandbox."
-            }
-            SandboxCredentialHint::ExplicitMultipleProfiles => {
-                "Configure file credential storage for each selected profile outside the sandbox."
-            }
-            SandboxCredentialHint::OAuthRefresh => {
-                "Run `cx profiles refresh` outside the sandbox, or reconfigure \
-                 the profile with file credential storage outside the sandbox."
+        } else {
+            match credential_hint {
+                SandboxCredentialHint::DefaultProfile => {
+                    "Set CX_API_KEY or pass --api-key, or configure file credential storage outside \
+                     the sandbox."
+                }
+                SandboxCredentialHint::ExplicitSingleProfile => {
+                    "Pass --api-key explicitly, or configure file credential storage outside the \
+                     sandbox."
+                }
+                SandboxCredentialHint::ExplicitMultipleProfiles => {
+                    "Configure file credential storage for each selected profile outside the sandbox."
+                }
+                SandboxCredentialHint::OAuthRefresh => {
+                    "Run `cx profiles refresh` outside the sandbox, or reconfigure \
+                     the profile with file credential storage outside the sandbox."
+                }
             }
         };
         bail!(
@@ -1879,6 +1894,50 @@ default_profile = "my-profile"
         assert!(
             !multi.contains("Pass --api-key"),
             "unexpected error: {multi}"
+        );
+    }
+
+    #[test]
+    fn managed_keychain_sandbox_error_does_not_recommend_file_storage() {
+        let error_for = |hint| {
+            reject_os_store_in_keychain_sandbox(
+                "managed-profile",
+                CredentialStorage::OsStore,
+                true,
+                false,
+                KeychainSandbox::Denied,
+                hint,
+            )
+            .unwrap_err()
+            .to_string()
+        };
+
+        let default = error_for(SandboxCredentialHint::DefaultProfile);
+        assert!(
+            default.contains("CX_API_KEY")
+                && default.contains("pass --api-key")
+                && default.contains("run outside the sandbox")
+                && !default.contains("file credential storage"),
+            "unexpected error: {default}"
+        );
+        let explicit = error_for(SandboxCredentialHint::ExplicitSingleProfile);
+        assert!(
+            explicit.contains("Pass --api-key explicitly")
+                && !explicit.contains("file credential storage"),
+            "unexpected error: {explicit}"
+        );
+        let multi = error_for(SandboxCredentialHint::ExplicitMultipleProfiles);
+        assert!(
+            multi.contains("Run outside the sandbox")
+                && !multi.contains("--api-key")
+                && !multi.contains("file credential storage"),
+            "unexpected error: {multi}"
+        );
+        let refresh = error_for(SandboxCredentialHint::OAuthRefresh);
+        assert!(
+            refresh.contains("Run `cx profiles refresh` outside the sandbox")
+                && !refresh.contains("file credential storage"),
+            "unexpected error: {refresh}"
         );
     }
 

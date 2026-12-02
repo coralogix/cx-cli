@@ -1,4 +1,4 @@
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
@@ -36,6 +36,7 @@ async fn telemetry_v1_posts_single_span_to_loopback() {
     cx.env("CX_TELEMETRY", "1")
         .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", server.uri()))
         .env("CX_OTLP_API_KEY", "local-test-key")
+        .stdin(Stdio::null())
         .args(["--profile", "private-profile-sentinel", "schema"]);
 
     let output = cx.output().expect("run cx");
@@ -51,6 +52,24 @@ async fn telemetry_v1_posts_single_span_to_loopback() {
     assert!(!request.headers.contains_key("authorization"));
     let trace = ExportTraceServiceRequest::decode(request.body.as_slice()).expect("OTLP trace");
     assert_eq!(trace.resource_spans.len(), 1);
+    let attrs = &trace.resource_spans[0].scope_spans[0].spans[0].attributes;
+    let value = |key: &str| {
+        attrs
+            .iter()
+            .find(|kv| kv.key == key)
+            .and_then(|kv| kv.value.as_ref())
+            .and_then(|v| v.value.as_ref())
+    };
+    assert!(
+        matches!(value("cli.command"), Some(Value::StringValue(command)) if command == "schema")
+    );
+    assert!(
+        matches!(value("cli.flags"), Some(Value::ArrayValue(flags)) if flags.values.iter().any(|flag| matches!(&flag.value, Some(Value::StringValue(name)) if name == "--profile")))
+    );
+    assert!(matches!(
+        value("process.interactive"),
+        Some(Value::BoolValue(false))
+    ));
     assert!(!format!("{trace:?}").contains("private-profile-sentinel"));
     assert!(!format!("{trace:?}").contains("local-test-key"));
 }

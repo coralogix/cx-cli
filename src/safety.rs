@@ -179,7 +179,7 @@ fn mach_lookup_is_denied(service: &std::ffi::CStr) -> bool {
         sandbox_check(
             std::process::id() as std::os::raw::c_int,
             c"mach-lookup".as_ptr(),
-            SANDBOX_FILTER_GLOBAL_NAME,
+            SANDBOX_FILTER_GLOBAL_NAME | SANDBOX_CHECK_NO_REPORT,
             service.as_ptr(),
         )
     })
@@ -204,7 +204,7 @@ fn login_keychain_data_access_is_denied() -> bool {
         sandbox_check(
             std::process::id() as std::os::raw::c_int,
             c"file-read-data".as_ptr(),
-            SANDBOX_FILTER_PATH,
+            SANDBOX_FILTER_PATH | SANDBOX_CHECK_NO_REPORT,
             path.as_ptr(),
         )
     })
@@ -229,6 +229,7 @@ extern "C" {
         filter_type: std::os::raw::c_int,
         ...
     ) -> std::os::raw::c_int;
+    static SANDBOX_CHECK_NO_REPORT: std::os::raw::c_int;
 }
 
 #[cfg(any(target_os = "macos", test))]

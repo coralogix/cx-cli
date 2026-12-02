@@ -271,6 +271,42 @@ fn seatbelt_denied_non_keychain_service_does_not_reject_os_store_profile() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn seatbelt_deny_by_default_with_keychain_access_does_not_reject_os_store_profile() {
+    let tmp = temp_home();
+    seed_os_store_profile(&tmp, "keychain-allowed");
+
+    let output = seatbelt_cx(
+        &tmp,
+        r#"(version 1)
+(deny default)
+(allow process*)
+(allow file-read*)
+(allow file-write*)
+(allow file-map-executable)
+(allow mach-lookup)
+(allow sysctl-read)
+(allow mach-lookup (global-name "com.apple.SecurityServer"))
+(allow mach-lookup (global-name "com.apple.securityd.xpc"))
+(allow mach-lookup (global-name "com.apple.cfprefsd.xpc.daemon"))"#,
+    )
+    .args(["-p", "keychain-allowed", "logs", "source logs | limit 0"])
+    .output()
+    .expect("failed to run cx under Seatbelt");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "should fail, stderr: {stderr}");
+    assert!(
+        !stderr.contains("not accessed in this macOS sandbox"),
+        "a Keychain-allowed deny-by-default sandbox must not be rejected, stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("No API key found for profile 'keychain-allowed'"),
+        "expected Keychain lookup rather than sandbox rejection, stderr: {stderr}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn migrate_skips_file_profiles_and_returns_nonzero_for_unreadable_profiles() {
     let tmp = temp_home();
     seed_profile(&tmp, "file-backed");

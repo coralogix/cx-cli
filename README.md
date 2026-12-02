@@ -27,7 +27,7 @@ Connect your agents to live logs, traces, metrics, dashboards, and alerts so the
 - Set everything up in one command-`cx init` configures a profile and installs the agent skills in a single guided run, so there is no way to end up with a CLI your agent can't use.
 - Run the same command across multiple profiles or regions in a single invocation with multi-profile fan-out.
 - Give your AI agent a single entry point to production observability: `cx schema` dumps the entire command tree as JSON so agents can self-discover capabilities without manual documentation.
-- Give agents and automation safe, query-only access with `--read-only`, or enforce it across managed macOS and Windows devices with an [administrator policy](docs/configuration.md#managed-read-only-policy).
+- Give agents and automation safe, query-only access with `--read-only` or `read_only = true` in [configuration](docs/configuration.md#read-only-mode), or enforce it across managed macOS and Windows devices with an [administrator policy](docs/configuration.md#managed-read-only-policy).
 - Hand agents results instead of a flooded context window: the `toon` output format is token-efficient JSON that auto-spills to a temp file once the payload exceeds 100 KiB, returning a path.
 - Find the right log or span field by describing it in natural language.
 - Browse the DataPrime language reference offline.

@@ -313,9 +313,7 @@ managed Macs where Keychain-only credential storage is required.
 Windows value through the Registry API. It does not read a policy file, so
 users cannot redirect, replace, or bypass the policy through filesystem
 permissions. The former `policy.toml` location is not supported. A missing
-policy means the device is unmanaged. An invalid `RequireReadOnly` policy
-prints a warning and is treated as disabled; it never accidentally enables
-read-only mode.
+policy means the device is unmanaged.
 
 When enabled, `cx` stores credentials only in macOS Keychain or Windows
 Credential Manager. The interactive setup flow skips the credential-storage
@@ -323,6 +321,15 @@ prompt and saves directly to the OS store; `CX_CREDENTIAL_STORAGE=file` is
 rejected. Before running any command other than `cx profiles delete`, `cx`
 copies the API keys and OAuth tokens it finds in profile files to the OS store,
 and removes the plaintext fields only after every write succeeds.
+
+A profile that cannot be read or copied keeps its file unchanged and is skipped
+with a warning, so other profiles and the `cx profiles` commands keep working.
+A command that uses that profile stops instead of reading its plaintext
+credentials. Replace the profile with `cx profiles add <name> --force`, or
+remove it with `cx profiles delete <name>`.
+
+An unreadable or malformed credential-storage policy is an error: `cx` stops
+instead of falling back to file storage.
 
 ### Managed read-only policy
 
@@ -337,16 +344,15 @@ and removes the plaintext fields only after every write succeeds.
 For Jamf, add `<key>RequireReadOnly</key><true/>` to the same
 `com.coralogix.cx` custom-settings payload.
 
-A profile that cannot be read or copied keeps its file unchanged and is skipped
-with a warning, so other profiles and the `cx profiles` commands keep working.
-A command that uses that profile stops instead of reading its plaintext
-credentials. Replace the profile with `cx profiles add <name> --force`, or
-remove it with `cx profiles delete <name>`.
+`cx` reads the managed preference through the macOS preferences API and the
+Windows value through the Registry API. It does not read a policy file, so
+users cannot redirect, replace, or bypass the policy through filesystem
+permissions. The former `policy.toml` location is not supported. A missing
+policy means the device is unmanaged. An invalid `RequireReadOnly` policy
+prints a warning and is treated as disabled; it never accidentally enables
+read-only mode.
 
-An unreadable or malformed credential-storage policy is an error: `cx` stops
-instead of falling back to file storage.
-
-Linux ignores this policy and retains its existing credential-storage behavior.
+Linux ignores this policy and retains its existing read/write behavior.
 
 ## Credentials on macOS
 
@@ -381,6 +387,34 @@ prompt then falls back to the profile file; when reading an existing Keychain
 credential, it returns an error instead. For CI and coding agents, prefer
 `CX_API_KEY` and `CX_REGION`, or set `CX_CREDENTIAL_STORAGE=file` when a
 profile must be created. See [Environment variables](#environment-variables).
+
+### Keychain-blocked macOS sandboxes
+
+Some macOS Seatbelt sandboxes used by coding agents block Keychain. Before
+opening Keychain, cx asks Seatbelt whether it may use the
+`com.apple.SecurityServer` Keychain service and read and write the login
+Keychain database, so it does not display a dialog that an agent cannot answer.
+Most coding-agent sandboxes allow reads everywhere but writes only in the
+project and temporary folders, which makes Keychain read-only.
+
+- New profiles created in either kind of sandbox use file storage and do not
+  offer `os-store`.
+- When Keychain is read-only, an existing `os_store` profile can still be
+  queried with its stored credentials. An expired OAuth session in it is not
+  refreshed, because the new tokens would be written to Keychain; run
+  `cx profiles refresh <name>` outside the sandbox.
+- When Keychain is denied, an existing `os_store` profile cannot be queried.
+- In both, an `os_store` profile cannot be refreshed, reconfigured, deleted,
+  or migrated. Run those commands outside the sandbox, or reconfigure the
+  profile outside the sandbox with file storage. An API-key override can
+  bypass Keychain for query commands, but not for `cx profiles refresh`.
+- When an IT policy requires the OS credential store, cx does not move file
+  credentials into Keychain in either kind of sandbox, and does not use them.
+- For the default profile, set `CX_API_KEY` or pass `--api-key`. When a single
+  profile is explicitly selected with `--profile`, pass `--api-key` because
+  explicit profile selection deliberately ignores `CX_API_KEY`.
+- A single API-key override cannot be used with multiple `--profile` or
+  `--label` targets. Each selected profile must be file-backed.
 
 ### Move a file profile to the Keychain
 

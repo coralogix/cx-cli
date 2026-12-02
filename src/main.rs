@@ -243,6 +243,10 @@ struct FieldValuesArgs {
   \x1b[1me2m\x1b[0m                Manage Events2Metrics definitions
   \x1b[1mrecording-rules\x1b[0m    Manage Prometheus recording rule groups
 
+\x1b[1m\x1b[4mFleet Management:\x1b[0m
+  \x1b[1mconfiguration-groups\x1b[0m   Manage Fleet Manager configuration groups
+  \x1b[1mconfiguration-overlays\x1b[0m Manage Fleet Manager configuration overlays
+
 \x1b[1m\x1b[4mCost & Storage:\x1b[0m
   \x1b[1musage\x1b[0m              View data usage and consumption metrics
   \x1b[1mtco\x1b[0m                Manage TCO policies and settings
@@ -739,6 +743,42 @@ Examples:
     ParsingRules {
         #[command(subcommand)]
         cmd: ParsingRulesCmd,
+    },
+
+    /// Manage Fleet Manager configuration groups.
+    #[command(after_help = "\
+Examples:
+  cx configuration-groups list
+  cx configuration-groups list --include-archived --page-size 25
+  cx configuration-groups get <group-id>
+  cx configuration-groups create --from-file group.json
+  cx configuration-groups update <group-id> --update-mask name,description --from-file group.json
+  cx configuration-groups archive <group-id> --yes
+
+Create uses the complete JSON request body. Update changes only fields listed
+in `--update-mask`; a masked field omitted from the body may be cleared or reset.
+`archive` is irreversible; `get` and `list` can include archived groups.")]
+    ConfigurationGroups {
+        #[command(subcommand)]
+        cmd: ConfigurationGroupsCmd,
+    },
+
+    /// Manage Fleet Manager configuration overlays.
+    #[command(after_help = "\
+Examples:
+  cx configuration-overlays list
+  cx configuration-overlays list --include-archived --page-size 25
+  cx configuration-overlays get <overlay-id>
+  cx configuration-overlays create --from-file overlay.json
+  cx configuration-overlays update <overlay-id> --update-mask description --from-file overlay.json
+  cx configuration-overlays archive <overlay-id> --yes
+
+Create uses the complete JSON request body. Update changes only fields listed
+in `--update-mask`; a masked field omitted from the body may be cleared or reset.
+`archive` is irreversible; `get` and `list` can include archived overlays.")]
+    ConfigurationOverlays {
+        #[command(subcommand)]
+        cmd: ConfigurationOverlaysCmd,
     },
 
     /// Manage enrichment rules and custom enrichment tables.
@@ -2693,6 +2733,98 @@ enum ParsingRulesCmd {
     },
     /// Show parsing rule usage limits.
     UsageLimits,
+}
+
+#[derive(Subcommand)]
+enum ConfigurationGroupsCmd {
+    /// List a page of Fleet Manager configuration groups.
+    List {
+        /// Include archived groups.
+        #[arg(long)]
+        include_archived: bool,
+        /// Maximum number of groups to return (1–256).
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..=256))]
+        page_size: Option<u16>,
+        /// Opaque token from the previous list response for one profile.
+        #[arg(long)]
+        page_token: Option<String>,
+    },
+    /// Get a configuration group by ID.
+    Get {
+        /// Configuration group ID.
+        id: String,
+        /// Include the group if it has been archived.
+        #[arg(long)]
+        include_archived: bool,
+    },
+    /// Create a configuration group from a JSON request body [requires --yes].
+    Create {
+        /// Path to the complete JSON request body. Use '-' for stdin.
+        #[arg(long, default_value = "-")]
+        from_file: String,
+    },
+    /// Update selected configuration group fields from a JSON request body [requires --yes].
+    Update {
+        /// Configuration group ID.
+        id: String,
+        /// Comma-separated fields to update (for example: name,description,family.active).
+        #[arg(long)]
+        update_mask: String,
+        /// Path to the complete JSON request body. Use '-' for stdin.
+        #[arg(long, default_value = "-")]
+        from_file: String,
+    },
+    /// Archive a configuration group [requires --yes].
+    Archive {
+        /// Configuration group ID.
+        id: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum ConfigurationOverlaysCmd {
+    /// List a page of Fleet Manager configuration overlays.
+    List {
+        /// Include archived overlays.
+        #[arg(long)]
+        include_archived: bool,
+        /// Maximum number of overlays to return (1–256).
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..=256))]
+        page_size: Option<u16>,
+        /// Opaque token from the previous list response for one profile.
+        #[arg(long)]
+        page_token: Option<String>,
+    },
+    /// Get a configuration overlay by ID.
+    Get {
+        /// Configuration overlay ID.
+        id: String,
+        /// Include the overlay if it has been archived.
+        #[arg(long)]
+        include_archived: bool,
+    },
+    /// Create a configuration overlay from a JSON request body [requires --yes].
+    Create {
+        /// Path to the complete JSON request body. Use '-' for stdin.
+        #[arg(long, default_value = "-")]
+        from_file: String,
+    },
+    /// Update selected configuration overlay fields from a JSON request body [requires --yes].
+    Update {
+        /// Configuration overlay ID.
+        id: String,
+        /// Comma-separated fields to update (for example: name,description,active,custom.configuration).
+        #[arg(long)]
+        update_mask: String,
+        /// Path to the complete JSON request body. Use '-' for stdin.
+        #[arg(long, default_value = "-")]
+        from_file: String,
+    },
+    /// Archive a configuration overlay [requires --yes].
+    Archive {
+        /// Configuration overlay ID.
+        id: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -5827,38 +5959,53 @@ async fn main() -> Result<()> {
     let temp_dir = global_config.temp_dir.clone();
 
     // Resolve one or more profiles into execution targets.
-    let configs =
-        match config::resolve_all(&execution_profiles, effective_api_key, effective_region).await {
-            Ok(configs) => configs,
-            Err(error) => {
-                // First-run guidance: when nothing is configured at all (no profile
-                // on disk and no env-only credentials), don't dump the underlying
-                // config-resolution error. Point the user at the single guided entry
-                // point instead. The onboarding commands that *fix* this state
-                // (`cx init`, `cx profiles add`, `cx skills`) are handled earlier and
-                // never reach here, so they can't be short-circuited by this branch.
-                if config::list_profile_names()
-                    .map(|names| names.is_empty())
-                    .unwrap_or(false)
-                {
-                    eprintln!("No Coralogix profile is configured.");
-                    eprintln!("Run `cx init` to set up a profile and get started.");
-                    // Exit here instead of returning the error: propagating it
-                    // would dump the anyhow config-resolution chain (with a second,
-                    // contradicting `cx profiles add` instruction) after the
-                    // guidance. The two lines above are the entire first-run story.
-                    std::process::exit(1);
-                }
-                // The error already names the fix (for example `cx profiles add
-                // <name>`). Exit here instead of returning it: propagating it
-                // would print the same message a second time as `Error: ...`,
-                // and a generic `cx profiles add` line would sit beside the
-                // specific instruction already in the error. `{:?}` keeps a
-                // single copy of the cause chain (parse errors, and so on).
-                eprintln!("Configuration error: {error:?}");
+    let sandbox_credential_hint = if profile_from_cli {
+        if selected_profiles.len() > 1 {
+            config::SandboxCredentialHint::ExplicitMultipleProfiles
+        } else {
+            config::SandboxCredentialHint::ExplicitSingleProfile
+        }
+    } else {
+        config::SandboxCredentialHint::DefaultProfile
+    };
+    let configs = match config::resolve_all_with_credential_hint(
+        &execution_profiles,
+        effective_api_key,
+        effective_region,
+        sandbox_credential_hint,
+    )
+    .await
+    {
+        Ok(configs) => configs,
+        Err(error) => {
+            // First-run guidance: when nothing is configured at all (no profile
+            // on disk and no env-only credentials), don't dump the underlying
+            // config-resolution error. Point the user at the single guided entry
+            // point instead. The onboarding commands that *fix* this state
+            // (`cx init`, `cx profiles add`, `cx skills`) are handled earlier and
+            // never reach here, so they can't be short-circuited by this branch.
+            if config::list_profile_names()
+                .map(|names| names.is_empty())
+                .unwrap_or(false)
+            {
+                eprintln!("No Coralogix profile is configured.");
+                eprintln!("Run `cx init` to set up a profile and get started.");
+                // Exit here instead of returning the error: propagating it
+                // would dump the anyhow config-resolution chain (with a second,
+                // contradicting `cx profiles add` instruction) after the
+                // guidance. The two lines above are the entire first-run story.
                 std::process::exit(1);
             }
-        };
+            // The error already names the fix (for example `cx profiles add
+            // <name>`). Exit here instead of returning it: propagating it
+            // would print the same message a second time as `Error: ...`,
+            // and a generic `cx profiles add` line would sit beside the
+            // specific instruction already in the error. `{:?}` keeps a
+            // single copy of the cause chain (parse errors, and so on).
+            eprintln!("Configuration error: {error:?}");
+            std::process::exit(1);
+        }
+    };
 
     let targets = build_targets(
         configs,
@@ -6639,6 +6786,128 @@ async fn main() -> Result<()> {
                 }
                 ParsingRulesCmd::UsageLimits => {
                     commands::parsing_rules::run_usage_limits(&targets, output).await?;
+                }
+            },
+
+            Commands::ConfigurationGroups { cmd } => match cmd {
+                ConfigurationGroupsCmd::List {
+                    include_archived,
+                    page_size,
+                    page_token,
+                } => {
+                    commands::configuration_groups::run_list(
+                        &targets,
+                        include_archived,
+                        page_size,
+                        page_token.as_deref(),
+                        output,
+                    )
+                    .await?;
+                }
+                ConfigurationGroupsCmd::Get {
+                    id,
+                    include_archived,
+                } => {
+                    commands::configuration_groups::run_get(
+                        &targets,
+                        &id,
+                        include_archived,
+                        output,
+                    )
+                    .await?;
+                }
+                ConfigurationGroupsCmd::Create { from_file } => {
+                    confirm_destructive("Create a new configuration group?", yes, agent_mode)?;
+                    commands::configuration_groups::run_create(&targets, &from_file, output)
+                        .await?;
+                }
+                ConfigurationGroupsCmd::Update {
+                    id,
+                    update_mask,
+                    from_file,
+                } => {
+                    confirm_destructive(
+                        &format!("Update configuration group '{id}'?"),
+                        yes,
+                        agent_mode,
+                    )?;
+                    commands::configuration_groups::run_update(
+                        &targets,
+                        &id,
+                        &update_mask,
+                        &from_file,
+                        output,
+                    )
+                    .await?;
+                }
+                ConfigurationGroupsCmd::Archive { id } => {
+                    confirm_destructive(
+                        &format!("Archive configuration group '{id}'?"),
+                        yes,
+                        agent_mode,
+                    )?;
+                    commands::configuration_groups::run_archive(&targets, &id).await?;
+                }
+            },
+
+            Commands::ConfigurationOverlays { cmd } => match cmd {
+                ConfigurationOverlaysCmd::List {
+                    include_archived,
+                    page_size,
+                    page_token,
+                } => {
+                    commands::configuration_overlays::run_list(
+                        &targets,
+                        include_archived,
+                        page_size,
+                        page_token.as_deref(),
+                        output,
+                    )
+                    .await?;
+                }
+                ConfigurationOverlaysCmd::Get {
+                    id,
+                    include_archived,
+                } => {
+                    commands::configuration_overlays::run_get(
+                        &targets,
+                        &id,
+                        include_archived,
+                        output,
+                    )
+                    .await?;
+                }
+                ConfigurationOverlaysCmd::Create { from_file } => {
+                    confirm_destructive("Create a new configuration overlay?", yes, agent_mode)?;
+                    commands::configuration_overlays::run_create(&targets, &from_file, output)
+                        .await?;
+                }
+                ConfigurationOverlaysCmd::Update {
+                    id,
+                    update_mask,
+                    from_file,
+                } => {
+                    confirm_destructive(
+                        &format!("Update configuration overlay '{id}'?"),
+                        yes,
+                        agent_mode,
+                    )?;
+                    commands::configuration_overlays::run_update(
+                        &targets,
+                        &id,
+                        &update_mask,
+                        &from_file,
+                        output,
+                    )
+                    .await?;
+                }
+                ConfigurationOverlaysCmd::Archive { id } => {
+                    confirm_destructive(
+                        &format!("Archive configuration overlay '{id}'?"),
+                        yes,
+                        agent_mode,
+                    )?;
+                    commands::configuration_overlays::run_archive(&targets, &id).await?;
                 }
             },
 

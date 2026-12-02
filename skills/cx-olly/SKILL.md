@@ -231,7 +231,7 @@ cx olly rules delete <rule-id> --yes
 An Olly skill is a named set of instructions with a description. Olly loads an enabled skill in a chat when its description fits the question. Two kinds never load that way:
 
 - A **disabled** skill (`enabled: false`) never loads.
-- A **manual** skill (`manual: true`) is left out of the list Olly chooses from. It loads only when a message names it with a mention: `/<name>`, `/personal/<name>` or `/team/<name>`. `cx olly skills list -o json` shows `manual`, but the CLI has no flag to set or change it.
+- A **manual** skill (`manual: true`) is left out of the list Olly chooses from. It loads only when a message names it with a mention: `/<name>`, `/personal/<name>` or `/team/<name>`. In a mention the name is in lowercase with a hyphen for each space, so the skill "Checkout runbook" is `/checkout-runbook`. The `jq` field list below shows `manual`, but the CLI has no flag to set or change it.
 
 So when Olly does not use a skill, check `enabled` and `manual` before rewriting its description.
 
@@ -267,18 +267,18 @@ There is no `skills get`. `list -o json` returns every skill with `id`, `name`, 
 A team skill is an instruction set that every team member's Olly chats can load, so do not skip this step. The examples carry `--yes` because the command needs it to run in agent mode; it is not a reason to skip the confirmation.
 
 ```bash
-cx olly skills create --name "Checkout runbook" --description "Steps for checkout incidents" --content-file SKILL.md --yes
-cx olly skills create --name deploy-checks --description "What to verify after a deploy" --content-file SKILL.md --team --yes
-cat SKILL.md | cx olly skills create --name notes --description "Team notes" --content-file - --yes
+cx olly skills create --name "Checkout runbook" --description "Steps for checkout incidents" --content-file runbook.md --yes
+cx olly skills create --name deploy-checks --description "What to verify after a deploy" --content-file deploy-checks.md --team --yes
+cat notes.md | cx olly skills create --name notes --description "Team notes" --content-file - --yes
 cx olly skills update <skill-id> --description "Steps for checkout and payment incidents" --yes
-cx olly skills update <skill-id> --content-file SKILL.md --team --yes
+cx olly skills update <skill-id> --content-file deploy-checks.md --team --yes
 cx olly skills disable <skill-id> --team --yes
 cx olly skills enable <skill-id> --team --yes
 cx olly skills delete <skill-id> --yes
 ```
 
 - `--content-file <path>` uploads the file's content unchanged. `--content-file -` reads it from stdin.
-- **Uploading an agent `SKILL.md`:** the content is the body only. Olly writes its own frontmatter from `--name` and `--description` when it loads the skill, so a frontmatter block in the content becomes part of the instructions. Take `--name` and `--description` from the file's frontmatter, and upload the file without the frontmatter block:
+- **Uploading an agent `SKILL.md`:** the content is the body only. Olly writes its own frontmatter from `--name` and `--description` when it loads the skill, so a frontmatter block in the content becomes part of the instructions. Take `--name` and `--description` from the file's frontmatter, and upload the file without the frontmatter block. This holds for `update --content-file` as well as `create`:
 
   ```bash
   awk 'NR==1 && /^---$/ {fm=1; next} fm && /^---$/ {fm=0; next} !fm' SKILL.md \
@@ -286,6 +286,8 @@ cx olly skills delete <skill-id> --yes
   ```
 
   If the frontmatter `name` does not pass the name rule below (for example it has an underscore or a slash), do not change it silently: propose a valid name to the user (underscores to hyphens) and use the one they approve. If the frontmatter `description` is over 1,200 characters, ask the user for a shorter one.
+
+  An Olly skill is one text. Before the upload, check the body for links to local files (`references/*.md`, scripts). Olly cannot open them. If there are any, tell the user that only the body goes up, and ask whether to inline the referenced text (the result must stay within 40,960 characters) or to upload it as it is.
 - `update` needs at least one of `--name`, `--description` and `--content-file`. Fields that are left out keep their value.
 - `create`, `update`, `enable`, `disable` and `delete` fail in agent mode without `--yes`. `--read-only` blocks all five.
 - With `-o json` every write except `delete` prints the skill, so the new skill's `id` can be read from the output.

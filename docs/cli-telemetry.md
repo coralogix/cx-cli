@@ -50,6 +50,9 @@ The shared library emits standard process, service, OS, and host fields, plus ge
 integration adds `cx.application.name` and `cx.subsystem.name`, plus Coralogix ingress headers.
 The shared library records a detected coding agent with both
 `cli.agent.name` and the current `gen_ai.agent.id` semantic-convention key.
+It also records the canonical subcommand path as `cli.command`, flag names as `cli.flags`,
+and whether stdin is a terminal as `process.interactive`. `os.version` is included when
+it can be detected; unknown versions are omitted.
 
 No raw command argument values, profile names, query text, request/response bodies, or
 credentials are exported.

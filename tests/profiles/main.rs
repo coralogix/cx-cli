@@ -26,6 +26,27 @@ fn cx(home: &std::path::Path) -> Command {
     cmd
 }
 
+fn sandboxed_cx(home: &std::path::Path) -> Command {
+    let mut cmd = cx(home);
+    cmd.env_remove("CX_CREDENTIAL_STORAGE")
+        .env("CX_TEST_KEYCHAIN_SANDBOXED", "1");
+    cmd
+}
+
+#[cfg(target_os = "macos")]
+fn seatbelt_cx(home: &std::path::Path, profile: &str) -> Command {
+    let binary = Command::cargo_bin("cx").expect("cx binary should build");
+    let mut cmd = Command::new("sandbox-exec");
+    cmd.arg("-p")
+        .arg(profile)
+        .arg(binary.get_program())
+        .env("CX_HOME", home)
+        .env_remove("CX_API_KEY")
+        .env_remove("CX_CREDENTIAL_STORAGE")
+        .env_remove("CX_TEST_KEYCHAIN_SANDBOXED");
+    cmd
+}
+
 fn profile_labels(home: &std::path::Path, name: &str) -> Vec<String> {
     let raw = load_profile_toml(home, name);
     let profile: coralogix_cli::config::Profile =
@@ -65,6 +86,187 @@ api_key = "fake-key-000"
 region = "eu1"
 "#;
     fs::write(profiles_dir.join(format!("{name}.toml")), profile_toml).unwrap();
+}
+
+fn seed_os_store_profile(home: &std::path::Path, name: &str) {
+    let profiles_dir = home.join(".cx").join("profiles");
+    fs::create_dir_all(&profiles_dir).unwrap();
+    let profile_toml = r#"
+auth = "api_key"
+credential_storage = "os_store"
+region = "eu1"
+"#;
+    fs::write(profiles_dir.join(format!("{name}.toml")), profile_toml).unwrap();
+}
+
+// ── Keychain-denied sandbox ─────────────────────────────────────────────────
+
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "requires the debug-only CX_TEST_KEYCHAIN_SANDBOXED override"
+)]
+#[test]
+fn sandboxed_add_uses_file_storage_without_an_override() {
+    let tmp = temp_home();
+    let output = sandboxed_cx(&tmp)
+        .args([
+            "profiles",
+            "add",
+            "sandboxed",
+            "--api-key",
+            "fake-key-000",
+            "--region",
+            "eu1",
+        ])
+        .output()
+        .expect("failed to run cx");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "should succeed, stderr: {stderr}");
+    assert_new_api_key_storage(
+        &load_profile_toml(&tmp, "sandboxed"),
+        &stderr,
+        "fake-key-000",
+    );
+}
+
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "requires the debug-only CX_TEST_KEYCHAIN_SANDBOXED override"
+)]
+#[test]
+fn sandboxed_delete_rejects_os_store_profile_before_removing_its_file() {
+    let tmp = temp_home();
+    seed_os_store_profile(&tmp, "keychain");
+
+    let output = sandboxed_cx(&tmp)
+        .args(["profiles", "delete", "keychain", "--force"])
+        .output()
+        .expect("failed to run cx");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "should fail, stderr: {stderr}");
+    assert!(
+        stderr.contains("cannot be deleted in this sandbox"),
+        "expected sandbox rejection, stderr: {stderr}"
+    );
+    assert!(
+        !load_profile_toml(&tmp, "keychain").is_empty(),
+        "profile file must remain after a rejected delete"
+    );
+}
+
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "requires the debug-only CX_TEST_KEYCHAIN_SANDBOXED override"
+)]
+#[test]
+fn sandboxed_explicit_profile_query_recommends_api_key_flag() {
+    let tmp = temp_home();
+    seed_os_store_profile(&tmp, "keychain");
+
+    let output = sandboxed_cx(&tmp)
+        .args(["-p", "keychain", "logs", "source logs | limit 0"])
+        .output()
+        .expect("failed to run cx");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "should fail, stderr: {stderr}");
+    assert!(
+        stderr.contains("Pass --api-key explicitly"),
+        "expected explicit API-key guidance, stderr: {stderr}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn seatbelt_denied_keychain_service_rejects_os_store_profile() {
+    let tmp = temp_home();
+    seed_os_store_profile(&tmp, "keychain-service-denied");
+
+    let output = seatbelt_cx(
+        &tmp,
+        r#"(version 1)
+(allow default)
+(deny mach-lookup (global-name "com.apple.SecurityServer"))"#,
+    )
+    .args([
+        "-p",
+        "keychain-service-denied",
+        "logs",
+        "source logs | limit 0",
+    ])
+    .output()
+    .expect("failed to run cx under Seatbelt");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "should fail, stderr: {stderr}");
+    assert!(
+        stderr.contains("not accessed in this macOS sandbox"),
+        "expected Keychain sandbox rejection, stderr: {stderr}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn seatbelt_denied_login_keychain_file_rejects_os_store_profile() {
+    let tmp = temp_home();
+    seed_os_store_profile(&tmp, "keychain-file-denied");
+    let keychains = std::env::var("HOME")
+        .expect("HOME should be set")
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    let profile = format!(
+        r#"(version 1)
+(allow default)
+(deny file-read-data (subpath "{keychains}/Library/Keychains"))"#
+    );
+
+    let output = seatbelt_cx(&tmp, &profile)
+        .args([
+            "-p",
+            "keychain-file-denied",
+            "logs",
+            "source logs | limit 0",
+        ])
+        .output()
+        .expect("failed to run cx under Seatbelt");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "should fail, stderr: {stderr}");
+    assert!(
+        stderr.contains("not accessed in this macOS sandbox"),
+        "expected Keychain sandbox rejection, stderr: {stderr}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn seatbelt_denied_non_keychain_service_does_not_reject_os_store_profile() {
+    let tmp = temp_home();
+    seed_os_store_profile(&tmp, "keychain-service-allowed");
+
+    let output = seatbelt_cx(
+        &tmp,
+        r#"(version 1)
+(allow default)
+(deny mach-lookup (global-name "com.apple.securityd"))"#,
+    )
+    .args([
+        "-p",
+        "keychain-service-allowed",
+        "logs",
+        "source logs | limit 0",
+    ])
+    .output()
+    .expect("failed to run cx under Seatbelt");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "should fail, stderr: {stderr}");
+    assert!(
+        !stderr.contains("not accessed in this macOS sandbox"),
+        "unrelated Mach denial must not be treated as Keychain denial, stderr: {stderr}"
+    );
 }
 
 #[cfg(target_os = "macos")]

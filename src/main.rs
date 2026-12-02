@@ -5959,38 +5959,53 @@ async fn main() -> Result<()> {
     let temp_dir = global_config.temp_dir.clone();
 
     // Resolve one or more profiles into execution targets.
-    let configs =
-        match config::resolve_all(&execution_profiles, effective_api_key, effective_region).await {
-            Ok(configs) => configs,
-            Err(error) => {
-                // First-run guidance: when nothing is configured at all (no profile
-                // on disk and no env-only credentials), don't dump the underlying
-                // config-resolution error. Point the user at the single guided entry
-                // point instead. The onboarding commands that *fix* this state
-                // (`cx init`, `cx profiles add`, `cx skills`) are handled earlier and
-                // never reach here, so they can't be short-circuited by this branch.
-                if config::list_profile_names()
-                    .map(|names| names.is_empty())
-                    .unwrap_or(false)
-                {
-                    eprintln!("No Coralogix profile is configured.");
-                    eprintln!("Run `cx init` to set up a profile and get started.");
-                    // Exit here instead of returning the error: propagating it
-                    // would dump the anyhow config-resolution chain (with a second,
-                    // contradicting `cx profiles add` instruction) after the
-                    // guidance. The two lines above are the entire first-run story.
-                    std::process::exit(1);
-                }
-                // The error already names the fix (for example `cx profiles add
-                // <name>`). Exit here instead of returning it: propagating it
-                // would print the same message a second time as `Error: ...`,
-                // and a generic `cx profiles add` line would sit beside the
-                // specific instruction already in the error. `{:?}` keeps a
-                // single copy of the cause chain (parse errors, and so on).
-                eprintln!("Configuration error: {error:?}");
+    let sandbox_credential_hint = if profile_from_cli {
+        if selected_profiles.len() > 1 {
+            config::SandboxCredentialHint::ExplicitMultipleProfiles
+        } else {
+            config::SandboxCredentialHint::ExplicitSingleProfile
+        }
+    } else {
+        config::SandboxCredentialHint::DefaultProfile
+    };
+    let configs = match config::resolve_all_with_credential_hint(
+        &execution_profiles,
+        effective_api_key,
+        effective_region,
+        sandbox_credential_hint,
+    )
+    .await
+    {
+        Ok(configs) => configs,
+        Err(error) => {
+            // First-run guidance: when nothing is configured at all (no profile
+            // on disk and no env-only credentials), don't dump the underlying
+            // config-resolution error. Point the user at the single guided entry
+            // point instead. The onboarding commands that *fix* this state
+            // (`cx init`, `cx profiles add`, `cx skills`) are handled earlier and
+            // never reach here, so they can't be short-circuited by this branch.
+            if config::list_profile_names()
+                .map(|names| names.is_empty())
+                .unwrap_or(false)
+            {
+                eprintln!("No Coralogix profile is configured.");
+                eprintln!("Run `cx init` to set up a profile and get started.");
+                // Exit here instead of returning the error: propagating it
+                // would dump the anyhow config-resolution chain (with a second,
+                // contradicting `cx profiles add` instruction) after the
+                // guidance. The two lines above are the entire first-run story.
                 std::process::exit(1);
             }
-        };
+            // The error already names the fix (for example `cx profiles add
+            // <name>`). Exit here instead of returning it: propagating it
+            // would print the same message a second time as `Error: ...`,
+            // and a generic `cx profiles add` line would sit beside the
+            // specific instruction already in the error. `{:?}` keeps a
+            // single copy of the cause chain (parse errors, and so on).
+            eprintln!("Configuration error: {error:?}");
+            std::process::exit(1);
+        }
+    };
 
     let targets = build_targets(
         configs,

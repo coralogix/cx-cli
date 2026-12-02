@@ -382,6 +382,26 @@ credential, it returns an error instead. For CI and coding agents, prefer
 `CX_API_KEY` and `CX_REGION`, or set `CX_CREDENTIAL_STORAGE=file` when a
 profile must be created. See [Environment variables](#environment-variables).
 
+### Keychain-denied macOS sandboxes
+
+Some macOS Seatbelt sandboxes used by coding agents cannot access Keychain. cx
+checks whether Seatbelt denies either the `com.apple.SecurityServer` Keychain
+service or reads of the login Keychain database before opening Keychain, so it
+does not display a dialog that an agent cannot answer.
+
+- New profiles created in that sandbox use file storage and do not offer
+  `os-store`.
+- An existing `os_store` profile cannot be queried, refreshed, reconfigured,
+  deleted, or migrated in that sandbox. Run `cx profiles refresh` outside the
+  sandbox, or reconfigure the profile outside the sandbox with file storage.
+  An API-key override can bypass Keychain for query commands, but not for
+  `cx profiles refresh`.
+- For the default profile, set `CX_API_KEY` or pass `--api-key`. When a single
+  profile is explicitly selected with `--profile`, pass `--api-key` because
+  explicit profile selection deliberately ignores `CX_API_KEY`.
+- A single API-key override cannot be used with multiple `--profile` or
+  `--label` targets. Each selected profile must be file-backed.
+
 ### Move a file profile to the Keychain
 
 `cx init` does not change a profile that already exists. Editing

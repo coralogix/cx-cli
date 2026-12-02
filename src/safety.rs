@@ -135,6 +135,107 @@ pub fn is_agent_mode() -> bool {
     AGENT_ENV_VARS.iter().any(|var| std::env::var(var).is_ok())
 }
 
+/// Whether the current macOS Seatbelt sandbox explicitly denies the Keychain
+/// service or the login Keychain database. `sandbox_check` is exported by the
+/// public System framework and queries the active policy without opening
+/// Keychain, so it cannot trigger the dialog that a credential read would.
+pub fn is_macos_keychain_sandboxed() -> bool {
+    if let Some(value) = test_keychain_sandbox_override() {
+        return value;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        mach_lookup_is_denied(c"com.apple.SecurityServer") || login_keychain_data_access_is_denied()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+/// Debug/test-only switch for integration tests. Release builds always query
+/// Seatbelt directly, so this cannot change shipped credential behavior.
+fn test_keychain_sandbox_override() -> Option<bool> {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var("CX_TEST_KEYCHAIN_SANDBOXED")
+            .ok()
+            .map(|value| {
+                matches!(
+                    value.to_ascii_lowercase().as_str(),
+                    "1" | "true" | "yes" | "on"
+                )
+            })
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn mach_lookup_is_denied(service: &std::ffi::CStr) -> bool {
+    sandbox_access_is_denied(unsafe {
+        sandbox_check(
+            std::process::id() as std::os::raw::c_int,
+            c"mach-lookup".as_ptr(),
+            SANDBOX_FILTER_GLOBAL_NAME,
+            service.as_ptr(),
+        )
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn login_keychain_data_access_is_denied() -> bool {
+    use std::os::unix::ffi::OsStrExt;
+
+    let Some(home) = std::env::var_os("HOME") else {
+        return false;
+    };
+    let path = std::path::Path::new(&home)
+        .join("Library")
+        .join("Keychains")
+        .join("login.keychain-db");
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+
+    sandbox_access_is_denied(unsafe {
+        sandbox_check(
+            std::process::id() as std::os::raw::c_int,
+            c"file-read-data".as_ptr(),
+            SANDBOX_FILTER_PATH,
+            path.as_ptr(),
+        )
+    })
+}
+
+#[cfg(target_os = "macos")]
+const SANDBOX_FILTER_PATH: std::os::raw::c_int = 1;
+
+#[cfg(target_os = "macos")]
+const SANDBOX_FILTER_GLOBAL_NAME: std::os::raw::c_int = 2;
+
+#[cfg(target_os = "macos")]
+// `sandbox_check` returns `0` when allowed, `1` when denied, and `-1` on an
+// invalid query or other error. Errors are deliberately treated as allowed:
+// failing open preserves normal Keychain behavior rather than blocking every
+// profile because detection itself failed.
+#[link(name = "System", kind = "framework")]
+extern "C" {
+    fn sandbox_check(
+        pid: std::os::raw::c_int,
+        operation: *const std::os::raw::c_char,
+        filter_type: std::os::raw::c_int,
+        ...
+    ) -> std::os::raw::c_int;
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn sandbox_access_is_denied(sandbox_check_result: std::os::raw::c_int) -> bool {
+    sandbox_check_result == 1
+}
+
 /// Interactively prompt the user for a required non-empty text value.
 ///
 /// Returns `Ok(Some(value))` when the user supplied a string in an interactive
@@ -358,5 +459,12 @@ mod tests {
             &sorted[..],
             "AGENT_ENV_VARS must be sorted alphabetically"
         );
+    }
+
+    #[test]
+    fn keychain_sandbox_check_only_rejects_denied_access() {
+        assert!(!sandbox_access_is_denied(0));
+        assert!(sandbox_access_is_denied(1));
+        assert!(!sandbox_access_is_denied(-1));
     }
 }

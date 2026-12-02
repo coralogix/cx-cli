@@ -125,8 +125,8 @@ fn os_store_offered_on(platform: OsStorePlatform) -> bool {
 }
 
 /// Storage choices for the setup prompt. `file` is listed first. `os-store` is
-/// appended only when [`os_store_offered_on`] is true. Agent sandboxes get only
-/// `file`, so they never open the OS credential store.
+/// appended only when [`os_store_offered_on`] is true. A sandbox that blocks
+/// Keychain writes gets only `file`, so setup never opens the OS credential store.
 /// `managed` (an IT policy requires the OS store) leaves only `os-store`.
 fn credential_storage_options_for(
     platform: OsStorePlatform,
@@ -731,8 +731,8 @@ pub struct AddArgs {
     /// a new profile).
     /// Credential storage is still asked. On macOS the prompt preselects
     /// `os-store`; elsewhere it preselects `file`. A non-interactive run uses
-    /// that same default, except a Keychain-denied macOS sandbox selects `file`
-    /// without prompting.
+    /// that same default, except a macOS sandbox that blocks Keychain writes
+    /// selects `file` without prompting.
     /// A failed Keychain write falls back to the profile file. Used by `cx
     /// init`'s guided flow; `cx profiles add` leaves it `false` and keeps its
     /// full prompt set.
@@ -1612,10 +1612,10 @@ async fn configure_oauth(
     let tokens = oauth::browser_login(&base_url, &client_id, login).await?;
     println!("Login successful!");
 
-    // Interactive runs (including `cx init`) ask unless Keychain is denied.
-    // macOS preselects the Keychain; other platforms preselect the profile
-    // file. A Keychain-denied sandbox and non-interactive runs use their
-    // respective defaults.
+    // Interactive runs (including `cx init`) ask unless Keychain writes are
+    // blocked. macOS preselects the Keychain; other platforms preselect the
+    // profile file. A sandbox that blocks Keychain writes and non-interactive
+    // runs use their respective defaults.
     // If the OS store is selected but unavailable (common on Linux without
     // Secret Service, or a Keychain write that fails), we fall back to file.
     let credential_storage = if interactive {
@@ -1728,9 +1728,9 @@ fn configure_api_key(
     };
 
     // Reached only on a terminal, including `cx init`. macOS preselects the
-    // Keychain; other platforms preselect the profile file. A Keychain-denied
-    // sandbox skips the picker and uses file storage. If the OS store is
-    // chosen but unavailable, fall back to file.
+    // Keychain; other platforms preselect the profile file. A sandbox that
+    // blocks Keychain writes skips the picker and uses file storage. If the OS
+    // store is chosen but unavailable, fall back to file.
     let help_message =
         credential_storage_help_message("stores credentials in the profile config (0600 perms).");
     let credential_storage = select_credential_storage(
@@ -2332,7 +2332,7 @@ mod tests {
         }
         assert_eq!(
             select_credential_storage("ignored", "ignored", false, true)
-                .expect("Keychain-denied sandbox should not prompt"),
+                .expect("Keychain-blocked sandbox should not prompt"),
             CredentialStorage::File
         );
     }

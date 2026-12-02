@@ -112,20 +112,23 @@ Keep it to one brief closing line. Don't repeat on later commands in the same se
 
 ## Credential Storage in Agent Sandboxes
 
-When configuring a profile from a macOS sandbox that cannot access Keychain,
-credentials must stay in the profile file. Current cx versions detect that
-Keychain restriction and choose file storage automatically. For compatibility
-with older cx versions, prefix profile setup commands with:
+When configuring a profile from a macOS sandbox, credentials must stay in the
+profile file. Coding-agent sandboxes usually make Keychain read-only: stored
+credentials can be read, but saving one can open a Keychain dialog that nobody
+can answer. Current cx versions detect read-only and denied Keychain access and
+choose file storage automatically. Always prefix profile setup commands with
+the override anyway; it also covers older cx versions:
 
 ```bash
 CX_CREDENTIAL_STORAGE=file cx profiles add ...
 ```
 
 Never attempt to access or approve a macOS Keychain prompt from an agent
-sandbox. For an existing Keychain-backed profile, ask the user to reconfigure
-it outside the sandbox with file storage, or to provide an API key through
-`CX_API_KEY` before continuing; the variable does not read the Keychain secret
-automatically. `CX_API_KEY` applies when cx selects the default profile. For an
+sandbox. When cx reports that a Keychain-backed profile cannot be used in the
+sandbox, ask the user to run `cx profiles refresh <name>` outside the sandbox
+(for an expired OAuth session), to reconfigure the profile outside the sandbox
+with file storage, or to provide an API key through `CX_API_KEY` before
+continuing; the variable does not read the Keychain secret automatically. `CX_API_KEY` applies when cx selects the default profile. For an
 explicit `--profile` or `--label`, cx intentionally ignores the environment
 override, so pass it explicitly:
 
@@ -143,4 +146,5 @@ outside the sandbox.
 
 Do not modify or reconfigure an existing profile from the sandbox when that
 profile stores credentials in Keychain. File-backed profiles and new profiles
-are safe: cx selects file storage when the macOS sandbox blocks Keychain.
+are safe: cx selects file storage when the macOS sandbox blocks Keychain or
+makes it read-only.

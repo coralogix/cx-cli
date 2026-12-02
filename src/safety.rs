@@ -135,41 +135,81 @@ pub fn is_agent_mode() -> bool {
     AGENT_ENV_VARS.iter().any(|var| std::env::var(var).is_ok())
 }
 
-/// Whether the current macOS Seatbelt sandbox explicitly denies the Keychain
-/// service or the login Keychain database. `sandbox_check` is exported by the
-/// public System framework and queries the active policy without opening
-/// Keychain, so it cannot trigger the dialog that a credential read would.
-pub fn is_macos_keychain_sandboxed() -> bool {
+/// How much of the macOS Keychain the current Seatbelt sandbox allows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeychainSandbox {
+    /// Not sandboxed, or the sandbox allows the Keychain service and both
+    /// reads and writes of the login Keychain database.
+    Unrestricted,
+    /// Stored items can be read, but the login Keychain database cannot be
+    /// written, so saving or deleting an item can show a Keychain dialog.
+    /// Coding-agent sandboxes that limit writes to the project look like this.
+    ReadOnly,
+    /// The Keychain service or reads of the login Keychain database are denied.
+    Denied,
+}
+
+impl KeychainSandbox {
+    pub fn allows_writes(self) -> bool {
+        self == Self::Unrestricted
+    }
+}
+
+/// Query the current macOS Seatbelt policy for Keychain access.
+/// `sandbox_check` is exported by the public System framework and queries the
+/// active policy without opening Keychain, so it cannot trigger the dialog
+/// that a credential read or write would.
+pub fn macos_keychain_sandbox() -> KeychainSandbox {
     if let Some(value) = test_keychain_sandbox_override() {
         return value;
     }
     #[cfg(target_os = "macos")]
     {
-        mach_lookup_is_denied(c"com.apple.SecurityServer") || login_keychain_data_access_is_denied()
+        if mach_lookup_is_denied(c"com.apple.SecurityServer")
+            || login_keychain_access_is_denied(c"file-read-data")
+        {
+            KeychainSandbox::Denied
+        } else if login_keychain_access_is_denied(c"file-write-data") {
+            KeychainSandbox::ReadOnly
+        } else {
+            KeychainSandbox::Unrestricted
+        }
     }
     #[cfg(not(target_os = "macos"))]
     {
-        false
+        KeychainSandbox::Unrestricted
     }
+}
+
+/// Whether cx must not save or delete Keychain items in this process because
+/// the sandbox denies Keychain or makes it read-only.
+pub fn is_macos_keychain_sandboxed() -> bool {
+    !macos_keychain_sandbox().allows_writes()
 }
 
 /// Debug/test-only switch for integration tests. Release builds always query
 /// Seatbelt directly, so this cannot change shipped credential behavior.
-fn test_keychain_sandbox_override() -> Option<bool> {
+fn test_keychain_sandbox_override() -> Option<KeychainSandbox> {
     #[cfg(debug_assertions)]
     {
         std::env::var("CX_TEST_KEYCHAIN_SANDBOXED")
             .ok()
-            .map(|value| {
-                matches!(
-                    value.to_ascii_lowercase().as_str(),
-                    "1" | "true" | "yes" | "on"
-                )
-            })
+            .map(|value| keychain_sandbox_override_from(&value))
     }
     #[cfg(not(debug_assertions))]
     {
         None
+    }
+}
+
+/// `read-only` selects a read-only Keychain, `1`/`true`/`yes`/`on` a denied
+/// one, and any other value an unrestricted one.
+#[cfg(any(debug_assertions, test))]
+fn keychain_sandbox_override_from(value: &str) -> KeychainSandbox {
+    match value.to_ascii_lowercase().as_str() {
+        "read-only" => KeychainSandbox::ReadOnly,
+        "1" | "true" | "yes" | "on" => KeychainSandbox::Denied,
+        _ => KeychainSandbox::Unrestricted,
     }
 }
 
@@ -186,7 +226,7 @@ fn mach_lookup_is_denied(service: &std::ffi::CStr) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn login_keychain_data_access_is_denied() -> bool {
+fn login_keychain_access_is_denied(operation: &std::ffi::CStr) -> bool {
     use std::os::unix::ffi::OsStrExt;
 
     let Some(home) = std::env::var_os("HOME") else {
@@ -203,7 +243,7 @@ fn login_keychain_data_access_is_denied() -> bool {
     sandbox_access_is_denied(unsafe {
         sandbox_check(
             std::process::id() as std::os::raw::c_int,
-            c"file-read-data".as_ptr(),
+            operation.as_ptr(),
             SANDBOX_FILTER_PATH | SANDBOX_CHECK_NO_REPORT,
             path.as_ptr(),
         )
@@ -467,5 +507,25 @@ mod tests {
         assert!(!sandbox_access_is_denied(0));
         assert!(sandbox_access_is_denied(1));
         assert!(!sandbox_access_is_denied(-1));
+    }
+
+    #[test]
+    fn only_an_unrestricted_keychain_allows_writes() {
+        assert!(KeychainSandbox::Unrestricted.allows_writes());
+        assert!(!KeychainSandbox::ReadOnly.allows_writes());
+        assert!(!KeychainSandbox::Denied.allows_writes());
+    }
+
+    #[test]
+    fn keychain_sandbox_test_override_selects_each_level() {
+        assert_eq!(
+            keychain_sandbox_override_from("read-only"),
+            KeychainSandbox::ReadOnly
+        );
+        assert_eq!(keychain_sandbox_override_from("1"), KeychainSandbox::Denied);
+        assert_eq!(
+            keychain_sandbox_override_from("0"),
+            KeychainSandbox::Unrestricted
+        );
     }
 }

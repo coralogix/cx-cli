@@ -19,7 +19,10 @@ fn cx(home: &std::path::Path) -> Command {
     cmd.env("CX_HOME", home)
         // The login Keychain is per macOS user, not per CX_HOME. Keep tests
         // hermetic and never overwrite a developer's real cx credentials.
-        .env("CX_CREDENTIAL_STORAGE", "file");
+        .env("CX_CREDENTIAL_STORAGE", "file")
+        // A coding agent's sandbox can make Keychain read-only for the whole
+        // test run; profile commands must behave as they do on CI.
+        .env("CX_TEST_KEYCHAIN_SANDBOXED", "0");
     // `profiles add` reads CX_API_KEY; a key exported in the user's shell
     // must not be used in tests.
     cmd.env_remove("CX_API_KEY");
@@ -31,6 +34,67 @@ fn sandboxed_cx(home: &std::path::Path) -> Command {
     cmd.env_remove("CX_CREDENTIAL_STORAGE")
         .env("CX_TEST_KEYCHAIN_SANDBOXED", "1");
     cmd
+}
+
+fn read_only_keychain_cx(home: &std::path::Path) -> Command {
+    let mut cmd = cx(home);
+    cmd.env_remove("CX_CREDENTIAL_STORAGE")
+        .env("CX_TEST_KEYCHAIN_SANDBOXED", "read-only");
+    cmd
+}
+
+#[cfg(target_os = "macos")]
+fn sbpl_path(path: &std::path::Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+}
+
+/// A Seatbelt profile shaped like the one Claude Code generates on macOS:
+/// reads are allowed everywhere, writes only under `writable`, and Mach
+/// lookups only for the services it names, including the Keychain service.
+#[cfg(target_os = "macos")]
+fn claude_code_shaped_profile(writable: &std::path::Path, keychain_writes: bool) -> String {
+    let writable = sbpl_path(&fs::canonicalize(writable).expect("test home should exist"));
+    let keychain_writes = if keychain_writes {
+        let home = std::env::var("HOME").expect("HOME should be set");
+        format!(
+            "\n(allow file-write* (subpath \"{}/Library/Keychains\"))",
+            sbpl_path(std::path::Path::new(&home))
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        r#"(version 1)
+(deny default)
+(allow process-exec)
+(allow process-fork)
+(allow process-info* (target same-sandbox))
+(allow signal (target same-sandbox))
+(allow mach-priv-task-port (target same-sandbox))
+(allow sysctl-read)
+(allow file-ioctl)
+(allow ipc-posix-sem)
+(allow ipc-posix-shm)
+(allow iokit-get-properties)
+(allow pseudo-tty)
+(allow file-read*)
+(allow file-write* (subpath "{writable}") (literal "/dev/null")){keychain_writes}
+(allow mach-lookup
+  (global-name "com.apple.CoreServices.coreservicesd")
+  (global-name "com.apple.SecurityServer")
+  (global-name "com.apple.bsd.dirhelper")
+  (global-name "com.apple.coreservices.launchservicesd")
+  (global-name "com.apple.logd")
+  (global-name "com.apple.lsd.mapdb")
+  (global-name "com.apple.securityd.xpc")
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.system.notification_center")
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.system.opendirectoryd.membership")
+  (global-name "com.apple.trustd.agent"))"#
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -99,7 +163,19 @@ region = "eu1"
     fs::write(profiles_dir.join(format!("{name}.toml")), profile_toml).unwrap();
 }
 
-// ── Keychain-denied sandbox ─────────────────────────────────────────────────
+#[cfg(target_os = "macos")]
+fn seed_os_store_oauth_profile(home: &std::path::Path, name: &str) {
+    let profiles_dir = home.join(".cx").join("profiles");
+    fs::create_dir_all(&profiles_dir).unwrap();
+    let profile_toml = r#"
+auth = "o_auth"
+credential_storage = "os_store"
+region = "eu2"
+"#;
+    fs::write(profiles_dir.join(format!("{name}.toml")), profile_toml).unwrap();
+}
+
+// ── Keychain-blocked sandbox ────────────────────────────────────────────────
 
 #[cfg_attr(
     not(debug_assertions),
@@ -125,6 +201,35 @@ fn sandboxed_add_uses_file_storage_without_an_override() {
     assert!(output.status.success(), "should succeed, stderr: {stderr}");
     assert_new_api_key_storage(
         &load_profile_toml(&tmp, "sandboxed"),
+        &stderr,
+        "fake-key-000",
+    );
+}
+
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "requires the debug-only CX_TEST_KEYCHAIN_SANDBOXED override"
+)]
+#[test]
+fn read_only_keychain_add_uses_file_storage_without_an_override() {
+    let tmp = temp_home();
+    let output = read_only_keychain_cx(&tmp)
+        .args([
+            "profiles",
+            "add",
+            "read-only",
+            "--api-key",
+            "fake-key-000",
+            "--region",
+            "eu1",
+        ])
+        .output()
+        .expect("failed to run cx");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "should succeed, stderr: {stderr}");
+    assert_new_api_key_storage(
+        &load_profile_toml(&tmp, "read-only"),
         &stderr,
         "fake-key-000",
     );
@@ -212,14 +317,12 @@ fn seatbelt_denied_keychain_service_rejects_os_store_profile() {
 fn seatbelt_denied_login_keychain_file_rejects_os_store_profile() {
     let tmp = temp_home();
     seed_os_store_profile(&tmp, "keychain-file-denied");
-    let keychains = std::env::var("HOME")
-        .expect("HOME should be set")
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"");
+    let home = std::env::var("HOME").expect("HOME should be set");
     let profile = format!(
         r#"(version 1)
 (allow default)
-(deny file-read-data (subpath "{keychains}/Library/Keychains"))"#
+(deny file-read-data (subpath "{}/Library/Keychains"))"#,
+        sbpl_path(std::path::Path::new(&home))
     );
 
     let output = seatbelt_cx(&tmp, &profile)
@@ -275,33 +378,93 @@ fn seatbelt_deny_by_default_with_keychain_access_does_not_reject_os_store_profil
     let tmp = temp_home();
     seed_os_store_profile(&tmp, "keychain-allowed");
 
-    let output = seatbelt_cx(
-        &tmp,
-        r#"(version 1)
-(deny default)
-(allow process*)
-(allow file-read*)
-(allow file-write*)
-(allow file-map-executable)
-(allow mach-lookup)
-(allow sysctl-read)
-(allow mach-lookup (global-name "com.apple.SecurityServer"))
-(allow mach-lookup (global-name "com.apple.securityd.xpc"))
-(allow mach-lookup (global-name "com.apple.cfprefsd.xpc.daemon"))"#,
-    )
-    .args(["-p", "keychain-allowed", "logs", "source logs | limit 0"])
-    .output()
-    .expect("failed to run cx under Seatbelt");
+    let output = seatbelt_cx(&tmp, &claude_code_shaped_profile(&tmp, true))
+        .args(["-p", "keychain-allowed", "logs", "source logs | limit 0"])
+        .output()
+        .expect("failed to run cx under Seatbelt");
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "should fail, stderr: {stderr}");
     assert!(
-        !stderr.contains("not accessed in this macOS sandbox"),
+        !stderr.contains("in this macOS sandbox"),
         "a Keychain-allowed deny-by-default sandbox must not be rejected, stderr: {stderr}"
     );
     assert!(
         stderr.contains("No API key found for profile 'keychain-allowed'"),
         "expected Keychain lookup rather than sandbox rejection, stderr: {stderr}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn seatbelt_read_only_keychain_still_reads_os_store_api_key_profile() {
+    let tmp = temp_home();
+    seed_os_store_profile(&tmp, "keychain-read-only");
+
+    let output = seatbelt_cx(&tmp, &claude_code_shaped_profile(&tmp, false))
+        .args(["-p", "keychain-read-only", "logs", "source logs | limit 0"])
+        .output()
+        .expect("failed to run cx under Seatbelt");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "should fail, stderr: {stderr}");
+    assert!(
+        !stderr.contains("in this macOS sandbox"),
+        "reading a stored API key needs no Keychain write, stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("No API key found for profile 'keychain-read-only'"),
+        "expected Keychain lookup rather than sandbox rejection, stderr: {stderr}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn seatbelt_read_only_keychain_does_not_refresh_os_store_oauth_session() {
+    let tmp = temp_home();
+    seed_os_store_oauth_profile(&tmp, "oauth-read-only");
+
+    let output = seatbelt_cx(&tmp, &claude_code_shaped_profile(&tmp, false))
+        .args(["-p", "oauth-read-only", "logs", "source logs | limit 0"])
+        .output()
+        .expect("failed to run cx under Seatbelt");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "should fail, stderr: {stderr}");
+    assert!(
+        stderr.contains("not written in this macOS sandbox"),
+        "expected the refresh to be skipped, stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("Run `cx profiles refresh oauth-read-only` outside the sandbox"),
+        "expected refresh guidance, stderr: {stderr}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn seatbelt_read_only_keychain_adds_profiles_with_file_storage() {
+    let tmp = temp_home();
+
+    let output = seatbelt_cx(&tmp, &claude_code_shaped_profile(&tmp, false))
+        .args([
+            "profiles",
+            "add",
+            "read-only-add",
+            "--api-key",
+            "fake-key-000",
+            "--region",
+            "eu1",
+        ])
+        .output()
+        .expect("failed to run cx under Seatbelt");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "should succeed, stderr: {stderr}");
+    assert_new_api_key_storage(
+        &load_profile_toml(&tmp, "read-only-add"),
+        &stderr,
+        "fake-key-000",
     );
 }
 

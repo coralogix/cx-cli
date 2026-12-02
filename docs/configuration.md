@@ -382,20 +382,28 @@ credential, it returns an error instead. For CI and coding agents, prefer
 `CX_API_KEY` and `CX_REGION`, or set `CX_CREDENTIAL_STORAGE=file` when a
 profile must be created. See [Environment variables](#environment-variables).
 
-### Keychain-denied macOS sandboxes
+### Keychain-blocked macOS sandboxes
 
-Some macOS Seatbelt sandboxes used by coding agents cannot access Keychain. cx
-checks whether Seatbelt denies either the `com.apple.SecurityServer` Keychain
-service or reads of the login Keychain database before opening Keychain, so it
-does not display a dialog that an agent cannot answer.
+Some macOS Seatbelt sandboxes used by coding agents block Keychain. Before
+opening Keychain, cx asks Seatbelt whether it may use the
+`com.apple.SecurityServer` Keychain service and read and write the login
+Keychain database, so it does not display a dialog that an agent cannot answer.
+Most coding-agent sandboxes allow reads everywhere but writes only in the
+project and temporary folders, which makes Keychain read-only.
 
-- New profiles created in that sandbox use file storage and do not offer
-  `os-store`.
-- An existing `os_store` profile cannot be queried, refreshed, reconfigured,
-  deleted, or migrated in that sandbox. Run `cx profiles refresh` outside the
-  sandbox, or reconfigure the profile outside the sandbox with file storage.
-  An API-key override can bypass Keychain for query commands, but not for
-  `cx profiles refresh`.
+- New profiles created in either kind of sandbox use file storage and do not
+  offer `os-store`.
+- When Keychain is read-only, an existing `os_store` profile can still be
+  queried with its stored credentials. An expired OAuth session in it is not
+  refreshed, because the new tokens would be written to Keychain; run
+  `cx profiles refresh <name>` outside the sandbox.
+- When Keychain is denied, an existing `os_store` profile cannot be queried.
+- In both, an `os_store` profile cannot be refreshed, reconfigured, deleted,
+  or migrated. Run those commands outside the sandbox, or reconfigure the
+  profile outside the sandbox with file storage. An API-key override can
+  bypass Keychain for query commands, but not for `cx profiles refresh`.
+- When an IT policy requires the OS credential store, cx does not move file
+  credentials into Keychain in either kind of sandbox, and does not use them.
 - For the default profile, set `CX_API_KEY` or pass `--api-key`. When a single
   profile is explicitly selected with `--profile`, pass `--api-key` because
   explicit profile selection deliberately ignores `CX_API_KEY`.

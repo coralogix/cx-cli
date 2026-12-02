@@ -89,6 +89,12 @@ What it asks you:
 > credential-storage policy](configuration.md#managed-credential-storage-policy)
 > for Jamf, Group Policy, and Intune deployment.
 
+> **Managed read-only access:** IT can require read-only mode on managed macOS
+> and Windows devices. This blocks all remote write operations regardless of
+> user configuration. See [Managed read-only
+> policy](configuration.md#managed-read-only-policy) for the Jamf, Group
+> Policy, and Intune configuration.
+
 Everything else is defaulted rather than asked: profile name `default`, no
 label, and `json` as the profile's default output format
 (pass `-o text` for a run you want to read by eye, or set `default_output_format`

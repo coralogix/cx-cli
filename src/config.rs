@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::keyring_store;
 use crate::oauth;
+use crate::safety::KeychainSandbox;
 
 /// How long (in days) a cached team console base URL (see
 /// [`Profile::cached_console_url`]) stays fresh before it is re-resolved via
@@ -48,6 +49,17 @@ pub enum CredentialStorage {
     File,
     /// Store in the OS credential store (macOS Keychain, Windows Credential Manager, etc.)
     OsStore,
+}
+
+/// Which credential override can be used for the current command selection.
+/// This lets Keychain-sandbox errors recommend an invocation that can actually
+/// reach the resolver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxCredentialHint {
+    DefaultProfile,
+    ExplicitSingleProfile,
+    ExplicitMultipleProfiles,
+    OAuthRefresh,
 }
 
 /// Output format for command results.
@@ -783,6 +795,7 @@ pub fn load_profile(name: &str) -> Result<Profile> {
 pub fn migrate_managed_profiles_to_os_store() -> Result<()> {
     migrate_managed_profiles_with(
         crate::managed_policy::requires_os_store()?,
+        crate::safety::is_macos_keychain_sandboxed,
         list_profile_names,
         |name| {
             load_profile(name)
@@ -797,10 +810,13 @@ pub fn migrate_managed_profiles_to_os_store() -> Result<()> {
 
 fn migrate_managed_profiles_with(
     managed: bool,
+    keychain_sandboxed: impl FnOnce() -> bool,
     list_profiles: impl FnOnce() -> Result<Vec<String>>,
     migrate_profile: impl Fn(&str) -> Result<()>,
 ) -> Result<()> {
-    if !managed {
+    // Moving credentials writes Keychain items. Where a sandbox blocks that,
+    // resolving a profile that still needs the move reports it instead.
+    if !managed || keychain_sandboxed() {
         return Ok(());
     }
 
@@ -871,6 +887,107 @@ fn interactive_reauth_allowed() -> bool {
     std::io::stdin().is_terminal()
         && std::io::stdout().is_terminal()
         && !crate::safety::is_agent_mode()
+}
+
+/// A macOS sandbox that blocks Keychain can display a dialog that cannot be
+/// answered. Reject OS-store resolution before opening the credential store;
+/// an API-key override remains safe because it never reads from the store.
+/// A read-only Keychain still serves stored credentials, so there only the
+/// policy move of file credentials into the store is rejected.
+fn reject_os_store_in_keychain_sandbox(
+    profile_name: &str,
+    credential_storage: CredentialStorage,
+    managed: bool,
+    has_api_key_override: bool,
+    keychain: KeychainSandbox,
+    credential_hint: SandboxCredentialHint,
+) -> Result<()> {
+    let needs_blocked_keychain = match keychain {
+        KeychainSandbox::Unrestricted => false,
+        KeychainSandbox::ReadOnly => managed && credential_storage == CredentialStorage::File,
+        KeychainSandbox::Denied => managed || credential_storage == CredentialStorage::OsStore,
+    };
+    if !has_api_key_override && needs_blocked_keychain {
+        let remediation = if managed {
+            match credential_hint {
+                SandboxCredentialHint::DefaultProfile => {
+                    "Set CX_API_KEY or pass --api-key, or run outside the sandbox."
+                }
+                SandboxCredentialHint::ExplicitSingleProfile => {
+                    "Pass --api-key explicitly, or run outside the sandbox."
+                }
+                SandboxCredentialHint::ExplicitMultipleProfiles => "Run outside the sandbox.",
+                SandboxCredentialHint::OAuthRefresh => {
+                    "Run `cx profiles refresh` outside the sandbox."
+                }
+            }
+        } else {
+            match credential_hint {
+                SandboxCredentialHint::DefaultProfile => {
+                    "Set CX_API_KEY or pass --api-key, or configure file credential storage outside \
+                     the sandbox."
+                }
+                SandboxCredentialHint::ExplicitSingleProfile => {
+                    "Pass --api-key explicitly, or configure file credential storage outside the \
+                     sandbox."
+                }
+                SandboxCredentialHint::ExplicitMultipleProfiles => {
+                    "Configure file credential storage for each selected profile outside the sandbox."
+                }
+                SandboxCredentialHint::OAuthRefresh => {
+                    "Run `cx profiles refresh` outside the sandbox, or reconfigure \
+                     the profile with file credential storage outside the sandbox."
+                }
+            }
+        };
+        bail!(
+            "Profile '{profile_name}' requires the OS credential store, which is not accessed \
+             in this macOS sandbox to avoid a Keychain prompt. {remediation}"
+        );
+    }
+    Ok(())
+}
+
+fn reject_oauth_refresh_in_keychain_sandbox(
+    profile_name: &str,
+    credential_storage: CredentialStorage,
+    managed: bool,
+    keychain_sandboxed: bool,
+) -> Result<()> {
+    // A sign-in saves new tokens, so a read-only Keychain blocks it as fully
+    // as a denied one.
+    let keychain = if keychain_sandboxed {
+        KeychainSandbox::Denied
+    } else {
+        KeychainSandbox::Unrestricted
+    };
+    reject_os_store_in_keychain_sandbox(
+        profile_name,
+        credential_storage,
+        managed,
+        false,
+        keychain,
+        SandboxCredentialHint::OAuthRefresh,
+    )
+}
+
+/// An OS-store OAuth session that needs new tokens in a sandbox where the
+/// Keychain is read-only. Refreshing would save them there, so it is skipped.
+fn os_store_refresh_blocked_error(
+    profile_name: &str,
+    credential_hint: SandboxCredentialHint,
+) -> anyhow::Error {
+    let alternative = match credential_hint {
+        SandboxCredentialHint::DefaultProfile => ", or set CX_API_KEY or pass --api-key",
+        SandboxCredentialHint::ExplicitSingleProfile => ", or pass --api-key explicitly",
+        SandboxCredentialHint::ExplicitMultipleProfiles | SandboxCredentialHint::OAuthRefresh => "",
+    };
+    anyhow::anyhow!(
+        "The OAuth session of profile '{profile_name}' has expired or is missing, and new tokens \
+         would be saved to the OS credential store, which is not written in this macOS sandbox \
+         to avoid a Keychain prompt. Run `cx profiles refresh {profile_name}` outside the \
+         sandbox{alternative}."
+    )
 }
 
 fn normalize_team_url(url: &str) -> &str {
@@ -1157,6 +1274,12 @@ pub async fn refresh_oauth_profile(profile_name: &str) -> Result<()> {
              Run `cx profiles add {profile_name}` to change its credentials."
         );
     }
+    reject_oauth_refresh_in_keychain_sandbox(
+        profile_name,
+        profile.credential_storage,
+        crate::managed_policy::requires_os_store()?,
+        crate::safety::is_macos_keychain_sandboxed(),
+    )?;
     let (base_url, client_id) = oauth_login_target(profile_name, &profile)?;
     let (tokens, whoami) =
         sign_in_to_profile_team(profile_name, &profile, &base_url, &client_id, false).await?;
@@ -1193,6 +1316,21 @@ async fn resolve_single(
     api_key_override: Option<&str>,
     region_override: Option<&str>,
 ) -> Result<ResolvedConfig> {
+    resolve_single_with_credential_hint(
+        profile_name,
+        api_key_override,
+        region_override,
+        SandboxCredentialHint::DefaultProfile,
+    )
+    .await
+}
+
+async fn resolve_single_with_credential_hint(
+    profile_name: &str,
+    api_key_override: Option<&str>,
+    region_override: Option<&str>,
+    credential_hint: SandboxCredentialHint,
+) -> Result<ResolvedConfig> {
     if !profile_file(profile_name)?.exists() {
         if let (Some(key), Some(region)) = (api_key_override, region_override) {
             let region: Region = region.parse()?;
@@ -1210,6 +1348,15 @@ async fn resolve_single(
 
     let mut profile = load_profile(profile_name)?;
     let managed = crate::managed_policy::requires_os_store()?;
+    let keychain = crate::safety::macos_keychain_sandbox();
+    reject_os_store_in_keychain_sandbox(
+        profile_name,
+        profile.credential_storage,
+        managed,
+        api_key_override.is_some(),
+        keychain,
+        credential_hint,
+    )?;
     if managed && api_key_override.is_none() {
         migrate_profile_to_os_store(profile_name, &mut profile).with_context(|| {
             format!(
@@ -1264,6 +1411,7 @@ async fn resolve_single(
                 &client_id,
                 storage,
                 profile.oauth_tokens.as_ref(),
+                keychain.allows_writes(),
             )
             .await;
             let (bearer, refreshed, os_store_fallback_reason, persist_profile) = match resolved {
@@ -1274,6 +1422,12 @@ async fn resolve_single(
                 }) => {
                     let persist = refreshed_tokens.is_some();
                     (bearer, refreshed_tokens, os_store_fallback_reason, persist)
+                }
+                Err(error) if oauth::is_os_store_refresh_blocked(&error) => {
+                    return Err(os_store_refresh_blocked_error(
+                        profile_name,
+                        credential_hint,
+                    ));
                 }
                 Err(error) if oauth::is_reauth_required(&error) && interactive_reauth_allowed() => {
                     // The refresh token is missing or rejected. Sign in in the
@@ -1411,15 +1565,46 @@ pub async fn resolve_all(
     api_key_override: Option<&str>,
     region_override: Option<&str>,
 ) -> Result<Vec<ResolvedConfig>> {
+    resolve_all_with_credential_hint(
+        profiles,
+        api_key_override,
+        region_override,
+        SandboxCredentialHint::DefaultProfile,
+    )
+    .await
+}
+
+/// Resolve one or more profiles while retaining how the profile selection was
+/// made for actionable sandbox credential errors.
+pub async fn resolve_all_with_credential_hint(
+    profiles: &[String],
+    api_key_override: Option<&str>,
+    region_override: Option<&str>,
+    credential_hint: SandboxCredentialHint,
+) -> Result<Vec<ResolvedConfig>> {
     if profiles.is_empty() {
         let cfg = load_config()?;
         return Ok(vec![
-            resolve_single(&cfg.default_profile, api_key_override, region_override).await?,
+            resolve_single_with_credential_hint(
+                &cfg.default_profile,
+                api_key_override,
+                region_override,
+                credential_hint,
+            )
+            .await?,
         ]);
     }
     let mut results = Vec::with_capacity(profiles.len());
     for name in profiles {
-        results.push(resolve_single(name, api_key_override, region_override).await?);
+        results.push(
+            resolve_single_with_credential_hint(
+                name,
+                api_key_override,
+                region_override,
+                credential_hint,
+            )
+            .await?,
+        );
     }
     Ok(results)
 }
@@ -1664,6 +1849,203 @@ default_profile = "my-profile"
             credentials_overridden: false,
         };
         assert_eq!(cfg.profile_name, "prod");
+    }
+
+    #[test]
+    fn keychain_sandbox_rejects_os_store_before_keychain_access() {
+        let err = reject_os_store_in_keychain_sandbox(
+            "sandbox-test",
+            CredentialStorage::OsStore,
+            false,
+            false,
+            KeychainSandbox::Denied,
+            SandboxCredentialHint::DefaultProfile,
+        )
+        .unwrap_err();
+
+        assert!(
+            err.to_string().contains("Keychain prompt"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn keychain_sandbox_error_matches_profile_selection() {
+        let error_for = |hint| {
+            reject_os_store_in_keychain_sandbox(
+                "sandbox-test",
+                CredentialStorage::OsStore,
+                false,
+                false,
+                KeychainSandbox::Denied,
+                hint,
+            )
+            .unwrap_err()
+            .to_string()
+        };
+
+        assert!(error_for(SandboxCredentialHint::DefaultProfile).contains("CX_API_KEY"));
+        assert!(error_for(SandboxCredentialHint::ExplicitSingleProfile).contains("Pass --api-key"));
+        let multi = error_for(SandboxCredentialHint::ExplicitMultipleProfiles);
+        assert!(
+            multi.contains("each selected profile"),
+            "unexpected error: {multi}"
+        );
+        assert!(
+            !multi.contains("Pass --api-key"),
+            "unexpected error: {multi}"
+        );
+    }
+
+    #[test]
+    fn managed_keychain_sandbox_error_does_not_recommend_file_storage() {
+        let error_for = |hint| {
+            reject_os_store_in_keychain_sandbox(
+                "managed-profile",
+                CredentialStorage::OsStore,
+                true,
+                false,
+                KeychainSandbox::Denied,
+                hint,
+            )
+            .unwrap_err()
+            .to_string()
+        };
+
+        let default = error_for(SandboxCredentialHint::DefaultProfile);
+        assert!(
+            default.contains("CX_API_KEY")
+                && default.contains("pass --api-key")
+                && default.contains("run outside the sandbox")
+                && !default.contains("file credential storage"),
+            "unexpected error: {default}"
+        );
+        let explicit = error_for(SandboxCredentialHint::ExplicitSingleProfile);
+        assert!(
+            explicit.contains("Pass --api-key explicitly")
+                && !explicit.contains("file credential storage"),
+            "unexpected error: {explicit}"
+        );
+        let multi = error_for(SandboxCredentialHint::ExplicitMultipleProfiles);
+        assert!(
+            multi.contains("Run outside the sandbox")
+                && !multi.contains("--api-key")
+                && !multi.contains("file credential storage"),
+            "unexpected error: {multi}"
+        );
+        let refresh = error_for(SandboxCredentialHint::OAuthRefresh);
+        assert!(
+            refresh.contains("Run `cx profiles refresh` outside the sandbox")
+                && !refresh.contains("file credential storage"),
+            "unexpected error: {refresh}"
+        );
+    }
+
+    #[test]
+    fn keychain_sandbox_allows_file_storage_and_api_key_overrides() {
+        assert!(reject_os_store_in_keychain_sandbox(
+            "file-profile",
+            CredentialStorage::File,
+            false,
+            false,
+            KeychainSandbox::Denied,
+            SandboxCredentialHint::DefaultProfile,
+        )
+        .is_ok());
+        assert!(reject_os_store_in_keychain_sandbox(
+            "override-profile",
+            CredentialStorage::OsStore,
+            false,
+            true,
+            KeychainSandbox::Denied,
+            SandboxCredentialHint::DefaultProfile,
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn keychain_sandbox_rejects_managed_file_profile_before_migration() {
+        for keychain in [KeychainSandbox::Denied, KeychainSandbox::ReadOnly] {
+            let err = reject_os_store_in_keychain_sandbox(
+                "managed-profile",
+                CredentialStorage::File,
+                true,
+                false,
+                keychain,
+                SandboxCredentialHint::DefaultProfile,
+            )
+            .unwrap_err();
+
+            assert!(
+                err.to_string().contains("OS credential store"),
+                "unexpected error for {keychain:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_only_keychain_keeps_stored_credentials_readable() {
+        for (storage, managed) in [
+            (CredentialStorage::OsStore, false),
+            (CredentialStorage::OsStore, true),
+            (CredentialStorage::File, false),
+        ] {
+            assert!(
+                reject_os_store_in_keychain_sandbox(
+                    "read-only-profile",
+                    storage,
+                    managed,
+                    false,
+                    KeychainSandbox::ReadOnly,
+                    SandboxCredentialHint::DefaultProfile,
+                )
+                .is_ok(),
+                "{storage:?} (managed: {managed}) must stay readable"
+            );
+        }
+    }
+
+    #[test]
+    fn os_store_refresh_blocked_error_matches_profile_selection() {
+        let error_for = |hint| os_store_refresh_blocked_error("oauth-profile", hint).to_string();
+
+        let default = error_for(SandboxCredentialHint::DefaultProfile);
+        assert!(
+            default.contains("Run `cx profiles refresh oauth-profile` outside the sandbox")
+                && default.contains("CX_API_KEY"),
+            "unexpected error: {default}"
+        );
+        assert!(error_for(SandboxCredentialHint::ExplicitSingleProfile)
+            .contains("pass --api-key explicitly"));
+        let multi = error_for(SandboxCredentialHint::ExplicitMultipleProfiles);
+        assert!(!multi.contains("--api-key"), "unexpected error: {multi}");
+    }
+
+    #[test]
+    fn oauth_refresh_is_rejected_before_keychain_access_in_a_sandbox() {
+        let err = reject_oauth_refresh_in_keychain_sandbox(
+            "oauth-profile",
+            CredentialStorage::OsStore,
+            false,
+            true,
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("Run `cx profiles refresh` outside the sandbox"),
+            "unexpected error: {err}"
+        );
+        assert!(
+            !err.to_string().contains("--api-key"),
+            "unexpected error: {err}"
+        );
+        assert!(reject_oauth_refresh_in_keychain_sandbox(
+            "file-profile",
+            CredentialStorage::File,
+            false,
+            true,
+        )
+        .is_ok());
     }
 
     #[test]
@@ -2732,6 +3114,19 @@ labels = [" eu ", "prod", "eu", "", "staging"]
     fn unmanaged_profile_migration_does_not_list_profiles() {
         let result = migrate_managed_profiles_with(
             false,
+            || false,
+            || Err(anyhow::anyhow!("profile listing must not run")),
+            |_| Ok(()),
+        );
+
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn managed_profile_migration_is_skipped_when_keychain_writes_are_blocked() {
+        let result = migrate_managed_profiles_with(
+            true,
+            || true,
             || Err(anyhow::anyhow!("profile listing must not run")),
             |_| Ok(()),
         );
@@ -2744,6 +3139,7 @@ labels = [" eu ", "prod", "eu", "", "staging"]
         let migrated = std::cell::RefCell::new(Vec::new());
         migrate_managed_profiles_with(
             true,
+            || false,
             || Ok(vec!["broken".into(), "working".into()]),
             |name| {
                 migrated.borrow_mut().push(name.to_owned());

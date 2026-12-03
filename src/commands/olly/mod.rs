@@ -25,11 +25,27 @@ pub use rules::{
 use api::{ArtifactListFilters, OllyApi};
 use artifact::{download_content, ArtifactContent};
 
+mod scheduled_tasks;
+
+pub use scheduled_tasks::{
+    parse_every, parse_id, parse_start_at, run_tasks_create, run_tasks_delete, run_tasks_get,
+    run_tasks_list, run_tasks_run, run_tasks_runs, run_tasks_set_enabled, run_tasks_set_schedule,
+    run_tasks_share, run_tasks_update, ScheduleFlags, TaskContentFlags,
+};
+
 use crate::config::{AuthKind, OutputFormat};
 use crate::error::CxError;
 use crate::execution::ExecutionTarget;
 use crate::render;
 use crate::spill::{self, maybe_spill, SpillOutcome};
+
+/// Olly data belongs to one user or team, so `cx olly` takes one profile.
+fn single_api(targets: &[Arc<ExecutionTarget>]) -> Result<OllyApi> {
+    if targets.len() > 1 {
+        bail!("cx olly does not support multi-profile. Use a single profile with -p <profile>.");
+    }
+    Ok(OllyApi::from_client(targets[0].client.clone()))
+}
 
 // ── Subcommand runners ─────────────────────────────────────────────────────────
 

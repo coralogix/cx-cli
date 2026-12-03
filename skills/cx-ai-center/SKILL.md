@@ -58,6 +58,7 @@ cx spans '<DataPrime query>' --start now-1d --end now -o json
 
 - `cx spans` defaults to the **last 1 hour** (`--start now-1h`). Widen it (for example `--start now-1d`) when the question needs more history and the user has not given a window; for a comparison, run twice with different `--start` / `--end`.
 - `cx spans` returns at most 200 rows by default (`--limit`). Raise it for a long listing; aggregations return one row per group.
+- An aggregation over a busy app or a week of data can take several minutes. Run it in the foreground with a long command timeout and wait for the result; never move it to the background and answer before it returns.
 - `-o json` for machine-readable output; `-p <profile>` to pick the team.
 - `cx search-fields "<name or description>" --dataset spans` finds which field holds a value or an app name; `-s value` searches by value content.
 

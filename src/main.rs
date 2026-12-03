@@ -4458,8 +4458,12 @@ cluster = k8s_cluster_name, tenant = tenant_name; owner, language and health are
 Examples:
   cx service-catalog data service --start now-1h --end now --column latency_p99 --column error_rate
   cx service-catalog data k8s-pod --start now-1h --end now --column cpu_usage --column oom_killed
-  cx service-catalog data service --start now-1h --end now --column latency_p99 \\
-    --filter environment=prod --aggregation table --sort-column latency_p99 --sort-order desc --limit 10
+  cx service-catalog data service --start now-1h --end now --column p99 \\
+    --filter deployment_environment_name=prod --sort-column p99 --sort-order desc --page-size 10
+  cx service-catalog data service --start now-1h --end now --column p99 \\
+    --sort-column p99 --page-size 50 --page-index 1
+  cx service-catalog data operation --start now-1h --end now --column p99 \\
+    --sort-column p99 --page-size 20 --name-search checkout
   cx service-catalog data service --start now-1h --end now --column latency_p99 --aggregation timeseries
   cx service-catalog data service --start now-1h --end now --column p99 --owner teamAnemia
   cx service-catalog data service --start now-1h --end now --column p99 --language go --health critical
@@ -4610,17 +4614,33 @@ struct ServiceCatalogDataArgs {
     #[arg(long, default_value = "table")]
     aggregation: String,
 
-    /// Max rows to return. `table` aggregation only.
-    #[arg(long)]
-    limit: Option<i32>,
+    /// Rows per page (1-200), ranked by `--sort-column`. `table` aggregation
+    /// only. Also accepted as `--limit`.
+    #[arg(
+        long,
+        alias = "limit",
+        requires = "sort_column",
+        value_parser = clap::value_parser!(i32).range(1..=200)
+    )]
+    page_size: Option<i32>,
 
-    /// Column id to sort by. `table` aggregation only.
-    #[arg(long)]
+    /// Zero-based page index. Needs `--page-size`.
+    #[arg(long, requires = "page_size", value_parser = clap::value_parser!(i32).range(0..))]
+    page_index: Option<i32>,
+
+    /// Column id to sort by (one of the `--column` ids, or `name`). Needs
+    /// `--page-size`. `table` aggregation only.
+    #[arg(long, requires = "page_size")]
     sort_column: Option<String>,
 
-    /// Sort direction: `asc` or `desc`. `table` aggregation only.
-    #[arg(long)]
+    /// Sort direction: `asc` or `desc` (`desc` when omitted). Needs `--sort-column`.
+    #[arg(long, requires = "sort_column")]
     sort_order: Option<String>,
+
+    /// Case-insensitive substring the entity name must contain (2-256
+    /// characters). Supported for `operation` and `transaction`.
+    #[arg(long)]
+    name_search: Option<String>,
 }
 
 #[derive(Args)]
@@ -7856,9 +7876,11 @@ async fn main() -> Result<()> {
                         sources,
                         span_kind,
                         aggregation,
-                        limit,
+                        page_size,
+                        page_index,
                         sort_column,
                         sort_order,
+                        name_search,
                 }) => {
                     commands::service_catalog::run_data(
                         &targets,
@@ -7872,9 +7894,13 @@ async fn main() -> Result<()> {
                         &sources,
                         span_kind.as_deref(),
                         &aggregation,
-                        limit,
-                        sort_column.as_deref(),
-                        sort_order.as_deref(),
+                        &commands::service_catalog::TableControls {
+                            page_size,
+                            page_index,
+                            sort_column: sort_column.as_deref(),
+                            sort_order: sort_order.as_deref(),
+                            name_search: name_search.as_deref(),
+                        },
                         output,
                     )
                     .await?;

@@ -9,6 +9,7 @@ use coralogix_cli::commands::service_catalog::{
     normalize_insight_types, run_archive_insight_types, run_data, run_entities, run_entity_data,
     run_entity_insight_drilldown, run_entity_insights, run_entity_types, run_facets,
     run_insight_drilldown, run_insights, run_schema, InsightSelectionInput, PopulationFilterArgs,
+    TableControls,
 };
 use coralogix_cli::config::OutputFormat;
 
@@ -249,9 +250,8 @@ async fn data_posts_the_expected_body_and_flattens_table_rows() {
             "columns": [{ "columnId": "latency_p99" }],
             "groupBy": [],
             "filters": [{ "labelName": "environment", "labelValues": ["prod"] }],
-            "limit": 5,
-            "sortColumn": "latency_p99",
-            "sortOrder": "SORT_ORDER_DESCENDING"
+            "pagination": { "pageSize": 5 },
+            "sortBy": [{ "columnId": "latency_p99", "order": "SORT_ORDER_DESCENDING" }]
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "table": {
@@ -282,13 +282,121 @@ async fn data_posts_the_expected_body_and_flattens_table_rows() {
         &[],
         None,
         "table",
-        Some(5),
-        Some("latency_p99"),
-        Some("desc"),
+        &TableControls {
+            page_size: Some(5),
+            sort_column: Some("latency_p99"),
+            sort_order: Some("desc"),
+            ..TableControls::default()
+        },
         OutputFormat::Json,
     )
     .await
     .expect("run_data should send the expected body and flatten the response");
+}
+
+/// One page of a ranked table: `--page-index` and `--name-search` reach the body,
+/// and every format renders the page with its `totalRowCount`.
+#[tokio::test]
+async fn data_posts_pagination_and_name_search_and_renders_the_page() {
+    for format in [OutputFormat::Text, OutputFormat::Json, OutputFormat::Toon] {
+        let server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path(format!("{BASE}/ENTITY_TYPE_OPERATION/data")))
+            .and(body_json(json!({
+                "timeRange": { "start": 1000, "end": 2000 },
+                "dataAggregationType": "DATA_AGGREGATION_TYPE_TABLE",
+                "columns": [{ "columnId": "latency_p99" }],
+                "groupBy": [],
+                "filters": [],
+                "pagination": { "pageSize": 2, "pageIndex": 1 },
+                "sortBy": [{ "columnId": "latency_p99", "order": "SORT_ORDER_ASCENDING" }],
+                "entityNameContains": "check"
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "table": {
+                    "rows": [
+                        {
+                            "identity": { "span_name": "GET /checkout" },
+                            "values": { "latency_p99": { "value": { "metric": 42.5 } } }
+                        }
+                    ],
+                    "columns": [{ "id": "latency_p99" }],
+                    "totalRowCount": 3
+                }
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let targets = vec![common::test_target("test-profile", &server.uri())];
+
+        run_data(
+            &targets,
+            "operation",
+            "1970-01-01T00:16:40Z",
+            "1970-01-01T00:33:20Z",
+            &["latency_p99".to_string()],
+            &[],
+            &[],
+            &PopulationFilterArgs::default(),
+            &[],
+            None,
+            "table",
+            &TableControls {
+                page_size: Some(2),
+                page_index: Some(1),
+                sort_column: Some("latency_p99"),
+                sort_order: Some("asc"),
+                name_search: Some("check"),
+            },
+            format,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("a page should render {format:?}: {e:#}"));
+    }
+}
+
+/// A page past the last one comes back empty with the total still set.
+#[tokio::test]
+async fn data_renders_a_page_past_the_end() {
+    for format in [OutputFormat::Text, OutputFormat::Json] {
+        let server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path(format!("{BASE}/ENTITY_TYPE_SERVICE/data")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "table": { "columns": [{ "id": "latency_p99" }], "totalRowCount": 74 }
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let targets = vec![common::test_target("test-profile", &server.uri())];
+
+        run_data(
+            &targets,
+            "service",
+            "now-1h",
+            "now",
+            &["latency_p99".to_string()],
+            &[],
+            &[],
+            &PopulationFilterArgs::default(),
+            &[],
+            None,
+            "table",
+            &TableControls {
+                page_size: Some(50),
+                page_index: Some(5),
+                sort_column: Some("latency_p99"),
+                ..TableControls::default()
+            },
+            format,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("an empty page should render {format:?}: {e:#}"));
+    }
 }
 
 #[tokio::test]
@@ -310,9 +418,10 @@ async fn data_rejects_table_controls_with_timeseries_aggregation_before_any_requ
         &[],
         None,
         "timeseries",
-        Some(5),
-        None,
-        None,
+        &TableControls {
+            page_size: Some(5),
+            ..TableControls::default()
+        },
         OutputFormat::Json,
     )
     .await
@@ -341,9 +450,7 @@ async fn data_rejects_empty_columns_before_any_request() {
         &[],
         None,
         "table",
-        None,
-        None,
-        None,
+        &TableControls::default(),
         OutputFormat::Json,
     )
     .await
@@ -383,9 +490,7 @@ async fn data_handles_timeseries_aggregation() {
         &[],
         None,
         "timeseries",
-        None,
-        None,
-        None,
+        &TableControls::default(),
         OutputFormat::Json,
     )
     .await
@@ -427,9 +532,7 @@ async fn data_errors_on_malformed_column_result() {
         &[],
         None,
         "table",
-        None,
-        None,
-        None,
+        &TableControls::default(),
         OutputFormat::Json,
     )
     .await
@@ -497,9 +600,7 @@ async fn data_preserves_good_profile_when_another_profile_is_malformed() {
         &[],
         None,
         "table",
-        None,
-        None,
-        None,
+        &TableControls::default(),
         OutputFormat::Json,
     )
     .await
@@ -1314,9 +1415,7 @@ async fn data_sends_every_structured_filter() {
         &["spans".to_string()],
         Some("incoming"),
         "table",
-        None,
-        None,
-        None,
+        &TableControls::default(),
         OutputFormat::Json,
     )
     .await

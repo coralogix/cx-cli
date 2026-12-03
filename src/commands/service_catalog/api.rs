@@ -180,6 +180,8 @@ pub struct TableData {
     pub rows: Vec<TableRow>,
     #[serde(default)]
     pub columns: Vec<ColumnMetadata>,
+    /// Rows matching the request before paging; set on sorted, paged tables.
+    pub total_row_count: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -243,7 +245,7 @@ pub const VALID_HEALTH_STATUSES: &[&str] = &[
 
 /// Parameters for [`ServiceCatalogApi::entities_data`] / [`ServiceCatalogApi::entity_data`].
 ///
-/// `limit` / `sort_column` / `sort_order` only apply to `entities_data` (TABLE
+/// The paging, sorting and name-search fields only apply to `entities_data` (TABLE
 /// aggregation) - callers building an entity-data request simply leave them `None`.
 pub struct DataParams<'p> {
     pub start: i64,
@@ -254,10 +256,14 @@ pub struct DataParams<'p> {
     pub structured_filters: Option<&'p Value>,
     /// Full proto enum name, e.g. `DATA_AGGREGATION_TYPE_TABLE`.
     pub data_aggregation_type: &'p str,
-    pub limit: Option<i32>,
+    /// Sent as `pagination`; `page_index` is only sent with it.
+    pub page_size: Option<i32>,
+    pub page_index: Option<i32>,
+    /// Sent as the single key of `sortBy`.
     pub sort_column: Option<&'p str>,
     /// Full proto enum name, e.g. `SORT_ORDER_ASCENDING`.
     pub sort_order: Option<&'p str>,
+    pub name_search: Option<&'p str>,
 }
 
 /// Builds the JSON body shared by `GetEntitiesDataRequest` / `GetEntityDataRequest`.
@@ -273,16 +279,17 @@ fn build_data_body(params: &DataParams<'_>) -> Value {
         "groupBy": params.group_by,
         "filters": filters_to_json(params.filters),
     });
-    let obj = body.as_object_mut().expect("body is always an object");
-    if let Some(limit) = params.limit {
-        obj.insert("limit".to_string(), json!(limit));
+    if let Some(page_size) = params.page_size {
+        let mut pagination = json!({ "pageSize": page_size });
+        insert_if_some(&mut pagination, "pageIndex", params.page_index);
+        body["pagination"] = pagination;
     }
     if let Some(sort_column) = params.sort_column {
-        obj.insert("sortColumn".to_string(), json!(sort_column));
+        let mut sort_key = json!({ "columnId": sort_column });
+        insert_if_some(&mut sort_key, "order", params.sort_order);
+        body["sortBy"] = json!([sort_key]);
     }
-    if let Some(sort_order) = params.sort_order {
-        obj.insert("sortOrder".to_string(), json!(sort_order));
-    }
+    insert_if_some(&mut body, "entityNameContains", params.name_search);
     insert_if_some(
         &mut body,
         "structuredFilters",
@@ -923,12 +930,14 @@ mod tests {
                         "values": { "latency_p99": { "value": { "metric": 42.5 } } }
                     }
                 ],
-                "columns": [{ "id": "latency_p99" }]
+                "columns": [{ "id": "latency_p99" }],
+                "totalRowCount": 977
             }
         });
         let resp: EntitiesDataResult = serde_json::from_value(json).unwrap();
         let table = resp.table.expect("table should be present");
         assert_eq!(table.rows.len(), 1);
+        assert_eq!(table.total_row_count, Some(977));
         assert_eq!(table.rows[0].identity.get("name").unwrap(), "checkout");
         assert!(resp.timeseries.is_none());
     }
@@ -971,19 +980,28 @@ mod tests {
             filters: &filters,
             structured_filters: None,
             data_aggregation_type: "DATA_AGGREGATION_TYPE_TABLE",
-            limit: None,
+            page_size: None,
+            page_index: None,
             sort_column: None,
             sort_order: None,
+            name_search: None,
         };
         let body = build_data_body(&params);
         assert_eq!(body["timeRange"]["start"], 1000);
         assert_eq!(body["timeRange"]["end"], 2000);
         assert_eq!(body["dataAggregationType"], "DATA_AGGREGATION_TYPE_TABLE");
         assert_eq!(body["columns"], json!([{ "columnId": "latency_p99" }]));
-        assert!(body.get("limit").is_none());
-        assert!(body.get("sortColumn").is_none());
-        assert!(body.get("sortOrder").is_none());
-        assert!(body.get("structuredFilters").is_none());
+        for absent in [
+            "pagination",
+            "sortBy",
+            "entityNameContains",
+            "structuredFilters",
+            "limit",
+            "sortColumn",
+            "sortOrder",
+        ] {
+            assert!(body.get(absent).is_none(), "{absent}");
+        }
         assert!(
             body.get("entityType").is_none(),
             "entityType travels in the URL path, not the body"
@@ -1002,9 +1020,11 @@ mod tests {
             filters: &[],
             structured_filters: Some(&structured_filters),
             data_aggregation_type: "DATA_AGGREGATION_TYPE_TABLE",
-            limit: None,
+            page_size: None,
+            page_index: None,
             sort_column: None,
             sort_order: None,
+            name_search: None,
         });
         assert_eq!(body["structuredFilters"], structured_filters);
     }
@@ -1025,14 +1045,25 @@ mod tests {
             filters: &filters,
             structured_filters: None,
             data_aggregation_type: "DATA_AGGREGATION_TYPE_TABLE",
-            limit: Some(10),
+            page_size: Some(10),
+            page_index: Some(2),
             sort_column: Some("latency_p99"),
             sort_order: Some("SORT_ORDER_DESCENDING"),
+            name_search: Some("checkout"),
         };
         let body = build_data_body(&params);
-        assert_eq!(body["limit"], 10);
-        assert_eq!(body["sortColumn"], "latency_p99");
-        assert_eq!(body["sortOrder"], "SORT_ORDER_DESCENDING");
+        assert_eq!(
+            body["pagination"],
+            json!({ "pageSize": 10, "pageIndex": 2 })
+        );
+        assert_eq!(
+            body["sortBy"],
+            json!([{ "columnId": "latency_p99", "order": "SORT_ORDER_DESCENDING" }])
+        );
+        assert_eq!(body["entityNameContains"], "checkout");
+        for deprecated in ["limit", "sortColumn", "sortOrder"] {
+            assert!(body.get(deprecated).is_none(), "{deprecated} is deprecated");
+        }
         assert_eq!(body["groupBy"], json!(["environment"]));
         assert_eq!(
             body["filters"],

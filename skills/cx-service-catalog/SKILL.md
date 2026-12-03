@@ -33,7 +33,7 @@ usage, etc.) via the v2 Service Catalog API.
 | `cx service-catalog schema <entity-type>` | Columns/labels schema for one entity type | - |
 | `cx service-catalog entities <entity-type>` | Known entities of one type (e.g. service names) | - |
 | `cx service-catalog facets <service\|database>...` | How many entities carry each value of a facet (environment, cluster, tenant, owner, ...) | `--facet` (repeatable), `--filter`, `--owner`, `--language`, `--health`, `--start`/`--end` (default `now-1h`/`now`), `--search`, `--top-values` |
-| `cx service-catalog data <entity-type>` | Aggregated column data across every entity of a type | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, `--owner`, `--language`, `--health`, `--source`, `--span-kind`, `--aggregation`, `--limit`, `--sort-column`, `--sort-order` |
+| `cx service-catalog data <entity-type>` | Aggregated column data across every entity of a type | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, `--owner`, `--language`, `--health`, `--source`, `--span-kind`, `--aggregation`, `--sort-column`, `--sort-order`, `--page-size` (alias `--limit`), `--page-index`, `--name-search` |
 | `cx service-catalog entity-data <entity-type> <entity-id>` | Column data for one named entity (drilldown) | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, `--span-kind`, `--aggregation` |
 | `cx service-catalog insights <entity-type>...` | Insights over every entity of the given types, plus company-wide limits | `--filter`, `--owner`, `--language`, `--health`, `--type`, `--category`, `--exclude-type`, `--exclude-category`, `--archived`, `--breakdown`, `--top-values`, `--breakdown-sort` |
 | `cx service-catalog entity-insights <entity-type> <entity-id>` | Insights of one entity, with the environments each fired in | `--system` (databases), `--environment`, `--type`, `--category`, `--exclude-type`, `--exclude-category`, `--archived`, `--top-values`, `--breakdown-sort` |
@@ -86,11 +86,16 @@ usage, etc.) via the v2 Service Catalog API.
   entities that have a value for the requested column (`totalRequests` counts
   server and consumer spans, so services with neither are left out); `facets`
   counts every entity the filter matches.
-- `--aggregation` is `table` (default behavior when combined with `--limit`/
-  `--sort-column`/`--sort-order`) or `timeseries`. **`--limit`, `--sort-column`,
-  and `--sort-order` only apply to `table`** — the backend silently ignores them
-  for `timeseries`, so the CLI rejects that combination up front rather than
-  sending a request whose flags are quietly dropped.
+- `--aggregation` is `table` (default) or `timeseries`. **`--page-size`,
+  `--page-index`, `--sort-column`, and `--sort-order` are `table` only**; the CLI
+  rejects them with `timeseries`.
+- A ranked page needs both `--sort-column` (one of the `--column` ids, or
+  `name`) and `--page-size` (1-200; `--limit` still works). `--page-index` is
+  zero-based. JSON carries `total_row_count`; the text footer shows the page
+  within it (`51-100 of 409 rows`).
+- `--name-search <text>` (2-256 characters, any case) keeps entities whose name
+  contains the text. Only `operation` and `transaction` support it; other types
+  get a 400.
 - `entity-data` percent-encodes the entity id for you — pass it as returned by
   `entities` (e.g. `checkout/api`), quoted if it contains `/`.
 
@@ -259,7 +264,16 @@ assume a column or label from one entity type exists on another.
 cx service-catalog schema service -o json  # discover column ids first
 cx service-catalog data service --start now-1h --end now \
   --column <column-id> --aggregation table \
-  --sort-column <column-id> --sort-order desc --limit 5 -o json
+  --sort-column <column-id> --sort-order desc --page-size 5 -o json
+```
+
+Next page: add `--page-index 1`. Operations of one service whose name contains
+`checkout`:
+
+```bash
+cx service-catalog data operation --start now-1h --end now \
+  --column <column-id> --filter service_name=<service> \
+  --sort-column <column-id> --page-size 50 --name-search checkout -o json
 ```
 
 ### Filter to one label value

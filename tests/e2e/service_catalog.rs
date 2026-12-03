@@ -1039,8 +1039,10 @@ fn service_catalog_data_timeseries() {
             &column,
             "--aggregation",
             "timeseries",
-            "--limit",
+            "--page-size",
             "2",
+            "--sort-column",
+            &column,
         ])
         .output()
         .expect("cx must run");
@@ -1127,6 +1129,192 @@ fn service_catalog_data_table_sorted_and_limited() {
         "text",
     ]);
     assert!(!String::from_utf8_lossy(&text).trim().is_empty());
+}
+
+/// Two pages of 2 are the first 4 rows of the same ranking, without overlap,
+/// and every page reports the same `total_row_count`; `--sort-order asc`
+/// and `desc` order the sort column's values.
+#[test]
+#[ignore]
+fn service_catalog_data_pages() {
+    if harness::require_creds("service_catalog_data_pages").is_none() {
+        return;
+    }
+    let Some((entity_type, column)) = discover_entity_type_and_column() else {
+        eprintln!("[e2e] skipping service_catalog_data_pages: no entity types");
+        return;
+    };
+    let (start, end) = pinned_window();
+    let page = |order: &str, page_size: &str, page_index: &str| {
+        harness::run_ok_json(&[
+            "service-catalog",
+            "data",
+            &entity_type,
+            "--start",
+            &start,
+            "--end",
+            &end,
+            "--column",
+            &column,
+            "--sort-column",
+            &column,
+            "--sort-order",
+            order,
+            "--page-size",
+            page_size,
+            "--page-index",
+            page_index,
+            "-o",
+            "json",
+        ])
+    };
+    let first_four = page("desc", "4", "0");
+    let first = page("desc", "2", "0");
+    let second = page("desc", "2", "1");
+    for paged in [&first, &second] {
+        assert_eq!(
+            paged["total_row_count"], first_four["total_row_count"],
+            "{paged}"
+        );
+    }
+    let identities = |v: &serde_json::Value| -> Vec<serde_json::Value> {
+        v["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                let mut identity = row.clone();
+                identity.as_object_mut().unwrap().remove(&column);
+                identity
+            })
+            .collect()
+    };
+    let mut both_pages = identities(&first);
+    both_pages.extend(identities(&second));
+    assert_eq!(
+        both_pages,
+        identities(&first_four),
+        "pages 0 and 1 of 2 must be the first 4 rows"
+    );
+
+    for (order, ordered) in [("desc", &first_four), ("asc", &page("asc", "4", "0"))] {
+        let values: Vec<f64> = ordered["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r[&column].as_f64())
+            .collect();
+        let in_order = values.windows(2).all(|w| match order {
+            "asc" => w[0] <= w[1],
+            _ => w[0] >= w[1],
+        });
+        assert!(in_order, "--sort-order {order}: {values:?}");
+    }
+}
+
+/// `--name-search` keeps the operations whose name contains the text, in any
+/// case, in the order the unfiltered ranking has them.
+#[test]
+#[ignore]
+fn service_catalog_data_name_search() {
+    if harness::require_creds("service_catalog_data_name_search").is_none() {
+        return;
+    }
+    let (Some(service_column), Some(column)) = (first_column("service"), first_column("operation"))
+    else {
+        eprintln!("[e2e] skipping service_catalog_data_name_search: no service/operation columns");
+        return;
+    };
+    let (start, end) = pinned_window();
+    let operations = |service: &str, extra_args: &[&str]| {
+        let filter = format!("service_name={service}");
+        let mut args = vec![
+            "service-catalog",
+            "data",
+            "operation",
+            "--start",
+            &start,
+            "--end",
+            &end,
+            "--column",
+            &column,
+            "--filter",
+            &filter,
+            "--sort-column",
+            &column,
+            "--page-size",
+            "200",
+            "-o",
+            "json",
+        ];
+        args.extend_from_slice(extra_args);
+        harness::run_ok_json(&args)["rows"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let services = harness::run_ok_json(&[
+        "service-catalog",
+        "data",
+        "service",
+        "--start",
+        &start,
+        "--end",
+        &end,
+        "--column",
+        &service_column,
+        "--sort-column",
+        &service_column,
+        "--page-size",
+        "5",
+        "-o",
+        "json",
+    ]);
+    let found = services["rows"].as_array().unwrap().iter().find_map(|row| {
+        let service = row["service_name"].as_str()?;
+        let rows = operations(service, &[]);
+        (rows.len() >= 2 && rows.len() < 200).then(|| (service.to_string(), rows))
+    });
+    let Some((service, all_rows)) = found else {
+        eprintln!(
+            "[e2e] skipping service_catalog_data_name_search: no service with 2-199 operations"
+        );
+        return;
+    };
+    let span_name = |row: &serde_json::Value| row["span_name"].as_str().unwrap_or("").to_string();
+    let search: String = span_name(&all_rows[0]).chars().take(64).collect();
+    if search.chars().count() < 2 {
+        eprintln!("[e2e] skipping service_catalog_data_name_search: operation name too short");
+        return;
+    }
+    let expected: Vec<String> = all_rows
+        .iter()
+        .map(span_name)
+        .filter(|name| name.to_lowercase().contains(&search.to_lowercase()))
+        .collect();
+    let matched: Vec<String> = operations(&service, &["--name-search", &search.to_uppercase()])
+        .iter()
+        .map(span_name)
+        .collect();
+    assert_eq!(matched, expected, "--name-search {search} on {service}");
+}
+
+/// A fixed window ending 5 minutes ago, so consecutive requests rank the same data.
+fn pinned_window() -> (String, String) {
+    let end = chrono::Utc::now() - chrono::Duration::minutes(5);
+    let start = end - chrono::Duration::minutes(30);
+    let format = |t: chrono::DateTime<chrono::Utc>| t.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    (format(start), format(end))
+}
+
+/// The first column id of an entity type's schema.
+fn first_column(entity_type: &str) -> Option<String> {
+    let stdout = harness::run_ok(&["service-catalog", "schema", entity_type, "-o", "json"]);
+    let schema = harness::parse_json(&stdout)?;
+    schema["columns"]
+        .as_array()?
+        .iter()
+        .find_map(|c| c["id"].as_str().map(String::from))
 }
 
 /// `--group-by` adds the label to every row's identity; `--filter` on the
@@ -1288,6 +1476,21 @@ fn service_catalog_rejects_bad_flags_locally() {
                 "no-equals",
             ],
             "invalid --filter",
+        ),
+        (
+            vec![
+                "data",
+                "service",
+                "--start",
+                "now-1h",
+                "--end",
+                "now",
+                "--column",
+                "p99",
+                "--page-index",
+                "1",
+            ],
+            "required arguments were not provided",
         ),
         (vec!["schema", "cx-no-such-entity-type"], "entity type"),
         (

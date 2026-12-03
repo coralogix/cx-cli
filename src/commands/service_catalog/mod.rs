@@ -10,16 +10,17 @@ pub mod api;
 use api::{
     normalize_entity_type, normalize_proto_enum, short_enum_name, ApmFilterInput, ColumnMetadata,
     DataParams, EntitiesDataResult, EntitiesInsightDrilldownParams, EntitiesInsightsParams,
-    EntityInsightDrilldownParams, EntityInsightsParams, EntityItem, EntityRef, EntityTypeInfo,
-    EntityTypeMetadata, InsightScope, InsightSelection, ServiceCatalogApi, TableRow,
-    ENTITY_TYPE_PREFIX, ENVIRONMENT_MATCH_PREFIX, EVALUATION_STATUS_PREFIX,
-    INSIGHT_ARCHIVE_FILTER_ALL, INSIGHT_ARCHIVE_FILTER_ARCHIVED_ONLY,
-    INSIGHT_BREAKDOWN_SORT_PREFIX, INSIGHT_CATEGORY_PREFIX, INSIGHT_DIMENSION_PREFIX,
-    INSIGHT_DRILLDOWN_SORT_PREFIX, INSIGHT_TYPE_PREFIX, INSIGHT_UNCHECKED_REASON_PREFIX,
-    REQUEST_KIND_PREFIX, SERVICE_ENTITY_TYPE, SERVICE_SOURCE_PREFIX, SPAN_KIND_CATEGORY_PREFIX,
-    VALID_ENVIRONMENT_MATCHES, VALID_HEALTH_STATUSES, VALID_INSIGHT_BREAKDOWN_SORTS,
-    VALID_INSIGHT_CATEGORIES, VALID_INSIGHT_DIMENSIONS, VALID_INSIGHT_DRILLDOWN_SORTS,
-    VALID_INSIGHT_TYPES, VALID_REQUEST_KINDS, VALID_SERVICE_SOURCES, VALID_SPAN_KIND_CATEGORIES,
+    EntityFacetsParams, EntityInsightDrilldownParams, EntityInsightsParams, EntityItem, EntityRef,
+    EntityTypeInfo, EntityTypeMetadata, InsightScope, InsightSelection, ServiceCatalogApi,
+    TableRow, DIMENSION_FACETS, ENTITY_TYPE_PREFIX, ENVIRONMENT_MATCH_PREFIX,
+    EVALUATION_STATUS_PREFIX, FACETED_ENTITY_TYPES, FACET_ID_PREFIX, INSIGHT_ARCHIVE_FILTER_ALL,
+    INSIGHT_ARCHIVE_FILTER_ARCHIVED_ONLY, INSIGHT_BREAKDOWN_SORT_PREFIX, INSIGHT_CATEGORY_PREFIX,
+    INSIGHT_DIMENSION_PREFIX, INSIGHT_DRILLDOWN_SORT_PREFIX, INSIGHT_TYPE_PREFIX,
+    INSIGHT_UNCHECKED_REASON_PREFIX, REQUEST_KIND_PREFIX, SERVICE_ENTITY_TYPE,
+    SERVICE_SOURCE_PREFIX, SPAN_KIND_CATEGORY_PREFIX, VALID_ENVIRONMENT_MATCHES, VALID_FACETS,
+    VALID_HEALTH_STATUSES, VALID_INSIGHT_BREAKDOWN_SORTS, VALID_INSIGHT_CATEGORIES,
+    VALID_INSIGHT_DIMENSIONS, VALID_INSIGHT_DRILLDOWN_SORTS, VALID_INSIGHT_TYPES,
+    VALID_REQUEST_KINDS, VALID_SERVICE_SOURCES, VALID_SPAN_KIND_CATEGORIES,
 };
 
 use crate::config::OutputFormat;
@@ -219,7 +220,8 @@ pub async fn run_entities(
     Ok(())
 }
 
-/// `--owner`, `--language` and `--health` of `data`, `insights` and `insight-drilldown`.
+/// `--owner`, `--language` and `--health` of `data`, `insights`, `insight-drilldown`
+/// and `facets`.
 #[derive(clap::Args, Debug, Default)]
 pub struct PopulationFilterArgs {
     /// Owning team id, as `insights --breakdown owner` lists it, e.g.
@@ -725,6 +727,85 @@ pub async fn run_entity_insight_drilldown(
         output,
         print_entity_insight_drilldown,
     )
+}
+
+/// `cx service-catalog facets <entity-type>...` - how many entities carry each
+/// value of a facet, cross-filtered by every other filter.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_facets(
+    targets: &[Arc<ExecutionTarget>],
+    entity_types: &[String],
+    facets: &[String],
+    filters: &[String],
+    population: &PopulationFilterArgs,
+    start: &str,
+    end: &str,
+    search: Option<&str>,
+    top_values: Option<i32>,
+    output: OutputFormat,
+) -> Result<()> {
+    if entity_types.is_empty() {
+        bail!("at least one entity type is required");
+    }
+    let normalized_entity_types = entity_types
+        .iter()
+        .map(|entity_type| {
+            normalize_proto_enum(
+                entity_type,
+                ENTITY_TYPE_PREFIX,
+                FACETED_ENTITY_TYPES,
+                "entity type for facets",
+            )
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let normalized_facets = normalize_facets(facets)?;
+    let names_dimension_facet = normalized_facets
+        .iter()
+        .any(|facet| DIMENSION_FACETS.contains(&facet.as_str()));
+    if (search.is_some() || top_values.is_some()) && !names_dimension_facet {
+        bail!(
+            "--search and --top-values apply to the dimension facets; name one with \
+             --facet environment-type, namespace, cluster or tenant"
+        );
+    }
+    let narrows_population = !population.owners.is_empty()
+        || !population.languages.is_empty()
+        || !population.health_statuses.is_empty();
+    // TODO: lift once ws-service-catalog #1735 (CX-64988) is deployed: it applies owner/language/health to the dimension facets.
+    if names_dimension_facet && narrows_population {
+        bail!(
+            "the dimension facets (environment-type, namespace, cluster, tenant) are narrowed \
+             by --filter only; ask for them without --owner/--language/--health"
+        );
+    }
+    let validated_filters = parse_filters(filters)?;
+    let structured_filters =
+        build_structured_filters(population, &[], None, &normalized_entity_types)?;
+    let (start_epoch, end_epoch) = parse_time_range(start, end)?;
+
+    eprintln!("{}", "Fetching facets...".dimmed());
+
+    let params = EntityFacetsParams {
+        entity_types: &normalized_entity_types,
+        filters: &validated_filters,
+        structured_filters: structured_filters.as_ref(),
+        facets: &normalized_facets,
+        start: start_epoch,
+        end: end_epoch,
+        values_search: search,
+        values_limit: top_values,
+    };
+    let per_profile = fan_out(targets, |target| {
+        let params = &params;
+        async move {
+            let api = ServiceCatalogApi::new(&target.client);
+            Ok(api.entity_facets(params).await?)
+        }
+    })
+    .await;
+
+    let results = report_errors_and_collect_successes(per_profile)?;
+    render_insight_results(results, targets.len() > 1, output, print_entity_facets)
 }
 
 /// `--type` values as full proto names, checked before the archive prompt so a
@@ -1296,6 +1377,122 @@ fn parse_scope(raw: &str, allowed: &[&str]) -> Result<InsightScope> {
         _ => unreachable!("kind was checked against the allowed scopes"),
     };
     Ok(scope)
+}
+
+/// `--facet` values as `FACET_ID_*` names, each once: the server rejects two
+/// values queries for one facet.
+fn normalize_facets(facets: &[String]) -> Result<Vec<String>> {
+    let mut normalized: Vec<String> = Vec::new();
+    for facet in facets {
+        let facet_id = normalize_facet(facet)?;
+        if !normalized.iter().any(|seen| seen == facet_id) {
+            normalized.push(facet_id.to_string());
+        }
+    }
+    Ok(normalized)
+}
+
+/// `--facet`: the CLI name (`owner`) or the facet's own name in short
+/// (`metadata-owner`) or full (`FACET_ID_METADATA_OWNER`) form.
+fn normalize_facet(facet: &str) -> Result<&'static str> {
+    let wanted = facet.trim().to_lowercase().replace('_', "-");
+    let wanted = wanted.strip_prefix("facet-id-").unwrap_or(&wanted);
+    VALID_FACETS
+        .iter()
+        .find(|(name, id)| *name == wanted || short_enum_name(id, FACET_ID_PREFIX) == wanted)
+        .map(|(_, id)| *id)
+        .ok_or_else(|| {
+            let supported: Vec<&str> = VALID_FACETS.iter().map(|(name, _)| *name).collect();
+            anyhow!(
+                "unknown --facet '{facet}'; supported: {}",
+                supported.join(", ")
+            )
+        })
+}
+
+// ── Facets rendering ─────────────────────────────────────────────────────────────
+
+const DEPRECATED_DB_SYSTEM_FACET: &str = "FACET_ID_DB_SYSTEM";
+
+/// One block per entity type, one line per facet, e.g.
+/// `  environment: prod (12), staging (5); 2 unattributed`.
+fn print_entity_facets(response: &Value) {
+    let mut printed_any = false;
+    for per_type in json_array(response, "perType") {
+        println!(
+            "{}",
+            short_enum_name(json_str(per_type, "entityType"), ENTITY_TYPE_PREFIX).bold()
+        );
+        for facet in json_array(per_type, "facets") {
+            println!("  {}", format_facet(facet));
+            printed_any = true;
+        }
+        let unavailable: Vec<String> = json_array(per_type, "unavailableFacets")
+            .filter_map(Value::as_str)
+            .map(facet_name)
+            .collect();
+        if !unavailable.is_empty() {
+            println!(
+                "{}",
+                format!("  unavailable: {}", unavailable.join(", ")).yellow()
+            );
+            printed_any = true;
+        }
+    }
+    if let Some(environments) = response.get("environmentAcrossTypes") {
+        println!("{} {}", "across types".bold(), format_facet(environments));
+        printed_any = true;
+    }
+    if !printed_any {
+        render::print_no_results("No facet values found.");
+    }
+}
+
+fn format_facet(facet: &Value) -> String {
+    let values = json_array(facet, "values")
+        .map(|value| {
+            let label = match value.get("healthStatus").and_then(Value::as_str) {
+                Some(status) => short_enum_name(status, EVALUATION_STATUS_PREFIX),
+                None => display_or_dash(Some(json_str(value, "text"))),
+            };
+            format!("{label} ({})", json_i64(value, "entityCount"))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut line = format!(
+        "{}: {}",
+        facet_name(json_str(facet, "facetId")),
+        display_or_dash(Some(&values))
+    );
+    let unattributed = json_i64(facet, "unattributedCount");
+    if unattributed > 0 {
+        line.push_str(&format!("; {unattributed} unattributed"));
+    }
+    if facet
+        .pointer("/dimensionValuesPaging/hasMoreValues")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        line.push_str("; more values (raise --top-values or narrow with --search)");
+    }
+    line
+}
+
+/// The `--facet` name of a `FACET_ID_*`. The default database facets still
+/// carry the deprecated `FACET_ID_DB_SYSTEM`, which counts what `system` does.
+fn facet_name(facet_id: &str) -> String {
+    let facet_id = if facet_id == DEPRECATED_DB_SYSTEM_FACET {
+        "FACET_ID_SYSTEM"
+    } else {
+        facet_id
+    };
+    VALID_FACETS
+        .iter()
+        .find(|(_, id)| *id == facet_id)
+        .map_or_else(
+            || short_enum_name(facet_id, FACET_ID_PREFIX),
+            |(name, _)| name.to_string(),
+        )
 }
 
 // ── Insights rendering ───────────────────────────────────────────────────────────
@@ -2566,5 +2763,83 @@ mod tests {
             err.to_string(),
             "--owner filters services and databases only"
         );
+    }
+
+    // ── facets ────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn normalize_facet_accepts_cli_short_and_full_names() {
+        assert_eq!(normalize_facet("owner").unwrap(), "FACET_ID_METADATA_OWNER");
+        assert_eq!(
+            normalize_facet("metadata-owner").unwrap(),
+            "FACET_ID_METADATA_OWNER"
+        );
+        assert_eq!(
+            normalize_facet("FACET_ID_ENVIRONMENT_TYPE").unwrap(),
+            "FACET_ID_ENVIRONMENT_TYPE"
+        );
+        assert_eq!(
+            normalize_facet(" environment_type ").unwrap(),
+            "FACET_ID_ENVIRONMENT_TYPE"
+        );
+        assert_eq!(normalize_facet("Cluster").unwrap(), "FACET_ID_CLUSTER");
+    }
+
+    #[test]
+    fn normalize_facet_rejects_deprecated_and_unknown_facets() {
+        for facet in [
+            "db-system",
+            "calling-service",
+            "producing-service",
+            "unspecified",
+            "team",
+        ] {
+            let err = normalize_facet(facet).unwrap_err().to_string();
+            assert!(err.contains(&format!("unknown --facet '{facet}'")), "{err}");
+            assert!(err.contains("owner, system, related-service"), "{err}");
+        }
+    }
+
+    #[test]
+    fn facet_name_prints_the_cli_name() {
+        assert_eq!(facet_name("FACET_ID_METADATA_OWNER"), "owner");
+        assert_eq!(facet_name("FACET_ID_TENANT"), "tenant");
+        assert_eq!(facet_name("FACET_ID_DB_SYSTEM"), "system");
+        assert_eq!(facet_name("FACET_ID_CALLING_SERVICE"), "calling-service");
+    }
+
+    #[test]
+    fn normalize_facets_keeps_each_facet_once_in_order() {
+        let facets = strings(&["cluster", "owner", "FACET_ID_CLUSTER", "Cluster"]);
+        assert_eq!(
+            normalize_facets(&facets).unwrap(),
+            strings(&["FACET_ID_CLUSTER", "FACET_ID_METADATA_OWNER"])
+        );
+    }
+
+    #[test]
+    fn format_facet_lists_values_unattributed_and_more() {
+        let facet = json!({
+            "facetId": "FACET_ID_HEALTH",
+            "values": [
+                { "healthStatus": "EVALUATION_STATUS_CRITICAL", "entityCount": 2 },
+                { "healthStatus": "EVALUATION_STATUS_OK", "entityCount": 7 }
+            ]
+        });
+        assert_eq!(format_facet(&facet), "health: critical (2), ok (7)");
+
+        let facet = json!({
+            "facetId": "FACET_ID_CLUSTER",
+            "values": [{ "text": "eu-1", "entityCount": 3 }],
+            "unattributedCount": 4,
+            "dimensionValuesPaging": { "hasMoreValues": true }
+        });
+        assert_eq!(
+            format_facet(&facet),
+            "cluster: eu-1 (3); 4 unattributed; more values (raise --top-values or narrow with --search)"
+        );
+
+        let facet = json!({ "facetId": "FACET_ID_LANGUAGE" });
+        assert_eq!(format_facet(&facet), "language: -");
     }
 }

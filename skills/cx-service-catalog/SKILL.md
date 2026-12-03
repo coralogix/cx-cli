@@ -12,6 +12,7 @@ description: >
   "what's wrong with my APM setup", "which services have no SLO",
   "did the last deployment make a service slower", "APM insights",
   "archive / dismiss an insight type", "hide an insight type", "unarchive an insight",
+  "which clusters / tenants / environments do my services run in",
   or wants to explore APM entities, their metrics, and their insights.
 metadata:
   version: "0.2.0"
@@ -31,6 +32,7 @@ usage, etc.) via the v2 Service Catalog API.
 | `cx service-catalog entity-types` | List entity types this account has data for | - |
 | `cx service-catalog schema <entity-type>` | Columns/labels schema for one entity type | - |
 | `cx service-catalog entities <entity-type>` | Known entities of one type (e.g. service names) | - |
+| `cx service-catalog facets <service\|database>...` | How many entities carry each value of a facet (environment, cluster, tenant, owner, ...) | `--facet` (repeatable), `--filter`, `--owner`, `--language`, `--health`, `--start`/`--end` (default `now-1h`/`now`), `--search`, `--top-values` |
 | `cx service-catalog data <entity-type>` | Aggregated column data across every entity of a type | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, `--owner`, `--language`, `--health`, `--source`, `--span-kind`, `--aggregation`, `--limit`, `--sort-column`, `--sort-order` |
 | `cx service-catalog entity-data <entity-type> <entity-id>` | Column data for one named entity (drilldown) | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, `--span-kind`, `--aggregation` |
 | `cx service-catalog insights <entity-type>...` | Insights over every entity of the given types, plus company-wide limits | `--filter`, `--owner`, `--language`, `--health`, `--type`, `--category`, `--exclude-type`, `--exclude-category`, `--archived`, `--breakdown`, `--top-values`, `--breakdown-sort` |
@@ -49,10 +51,26 @@ usage, etc.) via the v2 Service Catalog API.
   RFC3339 timestamps.
 - `--column` is **required** and repeatable — discover valid column ids with
   `cx service-catalog schema <entity-type>` first; the API rejects unknown ones.
+- **List the values of a dimension before filtering by it** with `facets`:
+  `--facet environment|environment-type|namespace|cluster|tenant` lists the
+  values of `deployment_environment_name`, `deployment_environment_type`,
+  `service_namespace`, `k8s_cluster_name` and `tenant_name`; `owner`,
+  `language` and `health` list the values `--owner`, `--language` and
+  `--health` take (`system` and `related-service` for databases). Without
+  `--facet` the defaults: environment, health, language and owner for
+  services; environment, system and owner for databases. Each facet counts
+  the entities that pass every other filter but its own. environment-type,
+  namespace, cluster and tenant are narrowed by `--filter` only (the CLI
+  rejects them with `--owner`/`--language`/`--health`) and return the top 10
+  values in the `--start`/`--end` window (`--top-values` up to 100,
+  `--search <text>` to narrow); one the entity type's metrics do not carry is
+  left out, one that could not be read is listed as unavailable. Any other
+  facet whose source could not be read (health, owner, related-service) is
+  left out of the response without a note: absent is not "no values".
 - `--filter label=value1,value2` is repeatable **across distinct labels only**
   (filters AND together); combine multiple values for the same label with commas
   rather than repeating the flag — repeating a label is rejected client-side.
-- **Team, language and health** (`data`, `insights`, `insight-drilldown`):
+- **Team, language and health** (`data`, `insights`, `insight-drilldown`, `facets`):
   `--owner <team id>` (as `insights --breakdown owner` lists it, e.g.
   `teamAnemia`; case-insensitive; services and databases),
   `--language <java|go|nodejs|python|...>` and
@@ -214,7 +232,7 @@ cx service-catalog entity-insight-drilldown operation-regression service <entity
   `insight-drilldown` page footer shows its rows within the total
   (`101-200 of 977 entities`); a page past the end names the last
   `--page-index`.
-- `--filter` on `insights` and `insight-drilldown` accepts a fixed label set,
+- `--filter` on `insights`, `insight-drilldown` and `facets` accepts a fixed label set,
   not the `schema` labels: `deployment_environment_name`,
   `deployment_environment_type`, `k8s_cluster_name`, `service_name`,
   `service.name`, `service_namespace`, `tenant_name`, and for `database` also

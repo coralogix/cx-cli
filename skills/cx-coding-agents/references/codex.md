@@ -1,174 +1,245 @@
-# Codex Reference
+# OpenAI Codex
 
-> **DataPrime syntax:** See `dataprime-reference.md` for the query language reference.
-> **Log querying:** See `logs-querying.md` for log data model and filtering patterns.
-> **Span querying:** See `spans-querying.md` for span data model (latency queries only).
+OpenAI API Platform (api.openai.com keys, usage, cost) is a different product; see openai-api-platform.md. Never mix its numbers with Codex.
 
-Codex uses **DataPrime logs** for most dashboard metrics (tokens, sessions, models, users, tools) and **DataPrime spans** only for `run_turn` latency.
+## Integration types
 
----
+Check which integrations are connected first. The integration types for the `CODEX` product decide which planes below exist. Planes can cover **different populations** (vendor APIs cover the whole workspace; OTel and hook cover the machines their configuration reached): never sum or divide a number from one plane by a number from another, and say which plane each number came from.
 
-## Log Data Model
+| Integration type | Set up by | Data it provides | Cost fidelity | Notable gaps |
+|---|---|---|---|---|
+| `VENDOR_ANALYTICS_API` | OpenAI Codex Analytics admin key, polled from `api.chatgpt.com` | Metrics `openai_analytics_codex_*`: credits, `cost_usd`, `cost_available`, tokens, threads, turns, lines added/removed, per-model / per-client splits, PR review funnel. Whole ChatGPT workspace, **user × day**, ~30-day retention | **Credits** = vendor-reported consumption (not gated). `cost_usd` = OpenAI's `estimated_cost_usd`, a **list-price estimate** (not the exact billed price); absent when the workspace hides cost | No session grain, no tools, no repos, no latency, no workspace name, no remaining balance |
+| `VENDOR_COMPLIANCE_API` | OpenAI Compliance Logs Platform (`/logs` export, re-published by a puller). Detected by `openai_compliance_events_total{event_type=~"CODEX_LOG\|CODEX_SECURITY_LOG"}` | Metrics `openai_compliance_codex_session_tokens_total`, `openai_compliance_codex_session_turns_total`, `openai_compliance_user_identity`, `openai_compliance_codex_tool_calls_total`. Whole workspace, **session** grain | **None.** Tokens only, no money field. A per-session $ is an **estimate** (tokens × per-model rate taken from Analytics `cost_usd`), so it needs Analytics too | No credits, lines or review data. No workspace/app/subsystem label |
+| `NATIVE_OTLP` | Codex CLI / Desktop's own OTel exporter. Detected by metric `codex_turn_e2e_duration_ms_count` | Logs (`service.name` `codex_cli_rs` / `codex-app-server`): per-response tokens, `conversation.id`, model, user, tool results. Spans: `run_turn` latency. `codex_*` metrics (no tokens/credits) | **None.** Any $ from these tokens is your own estimate | Covers the machines the exporter configuration reached (usually distributed via MDM). No credits, lines, review data, seats or whole-workspace view |
+| `CORALOGIX_HOOK` | Coralogix repo-tracker hook on the developer machine | Metrics `codex_session_repo_info`, `codex_session_commits` (hook ≥1.1), `codex_session_prs_opened` (≥1.1), `codex_session_lines_added` / `_removed` (≥1.2), per session × `repository_name` | None (no tokens). Repo $ = tokens joined from Compliance/OTel × Analytics rate, an estimate | No user label: join `session_id` = `conversation.id`. Covers the machines the hook was distributed to |
+| `CORALOGIX_TRANSCRIPT_COLLECTOR` | Coralogix collector shipping session transcripts as logs | Session transcripts as logs | None | Detection is currently disabled, so it is never listed as connected. Schema unconfirmed: do not rely on it |
 
-Base source filter (covers both CLI and desktop services):
+Related OpenAI products, **not Codex** and not in the Code Agents integrations list: `CHATGPT` / `CHATGPT_COMPLIANCE` (ChatGPT chat usage, `openai_compliance_events_total{event_type="CONVERSATION_MESSAGE"}`). Never mix their numbers into Codex answers. `CODEX_COMPLIANCE` is Codex's compliance view (identity, governance, audit records, prompts/responses via the Compliance Logs Platform): no usage or cost.
 
-```text
-source logs
-| filter $d.resource.attributes['service.name']:string == 'codex_cli_rs' || $d.resource.attributes['service.name']:string == 'codex-app-server'
+### Answering by integration
+- An integration that could not be verified because its probe failed: say the data may be missing or incomplete rather than reporting zero.
+- **Only `NATIVE_OTLP`**: tokens, sessions, models, tools and turn latency for instrumented developers only. There is no cost. If the user wants dollars, give tokens, and label any $ figure you compute (tokens × a public model rate) as a rough estimate, not spend. No seats, credits, code impact, PR reviews or whole-workspace totals.
+- **`VENDOR_ANALYTICS_API` present**: use it for every "how much / who / which model / cost" question. It covers every seat. Credits are the trustworthy figure. Report `cost_usd` as a list-price estimate, never as billed spend. If no `cost_usd` series exists for a workspace (`cost_available` = 0), say cost is not exposed, never $0. A user's credits can then be valued at credits × $0.04: value consumed, not an amount charged.
+- **Per-session or per-repo $**: always an estimate (Compliance or OTel tokens × Analytics per-model rate). It does not sum to the workspace total. Without Analytics there is no rate, so give tokens only.
+- **Tools**: only from `NATIVE_OTLP` logs. Without it, say tool usage is not collected.
+- **Repos, commits, PRs per session**: only with `CORALOGIX_HOOK`. Users/tokens per repo also need Compliance or OTel for the join.
+- **Session grain for the whole workspace**: only `VENDOR_COMPLIANCE_API`. Analytics alone has no sessions; OTel alone has only instrumented sessions.
+
+No custom DataPrime dataset is used for Codex.
+
+## Key fields & dimensions
+
+**Analytics metrics** (`openai_analytics_codex_<name>`), labels `user_email`, `user_id`, `workspace_id` (id only, no name label), `date` (the UTC day, `YYYY-MM-DD`):
+- `credits`, `cost_usd`, `cost_available` (0/1 flag: workspace exposes cost), `uncached_text_input_tokens`, `cached_text_input_tokens`, `text_output_tokens`, `threads`, `turns`
+- `lines` (+ `change="added"|"removed"`; **no `model` label**)
+- per model, + `model`, `speed` (`fast` | `standard`): `model_credits`, `model_cost_usd`, `model_uncached_text_input_tokens`, `model_cached_text_input_tokens`, `model_text_output_tokens`
+- per client surface, + `client_id`: `client_credits`, `client_cost_usd`, `client_uncached_text_input_tokens`, `client_cached_text_input_tokens`, `client_text_output_tokens`
+- code review (labels `workspace_id` and `date` only): `pr_reviews`, `review_comments`, `review_comments_by_priority` (`priority="p0|p1|p2"`), `review_response_pr_reviews`, `review_response_comments`, `review_replies`, `review_reactions`, `review_reactions_by_type` (`reaction="upvote|downvote|other"`), `review_comments_engaged`, `review_comments_replied`, `review_comments_reacted`, `review_comments_reacted_by_type`
+
+**Compliance metrics** (cumulative running totals; the names end in `_total`) labels: `session_id` (= CLI `conversation.id`), `user_id`, `date`, `model`, `token_type` (`input` | `cached_input` | `output` | `reasoning_output`), `service_tier`, `reasoning_effort`, `client_id`. No workspace, application or subsystem label.
+
+**CLI logs**: read every attribute as `firstNonNull($d.logRecord.attributes['<k>'], $d.attributes['<k>'])` (two log shapes). Keys: `event.name` (`codex.sse_event`, `codex.tool_result`, `codex.turn_ttft`), `event.kind` (`response.completed`), `conversation.id`, `user.email`, `user.account_id` (ChatGPT workspace id), `model`, `input_token_count`, `output_token_count`, `cached_token_count`, `tool_name`, `success` (bool or string), `mcp_server` (empty for built-in tools). There is **no `turn.id`**: count completed responses for turns. Coralogix labels on logs are lowercase: `$l.applicationname`, `$l.subsystemname`.
+
+**Hook metrics** labels: `session_id`, `repository_name` (git remote). **No user label**: join to Compliance or CLI logs on `session_id` = `conversation.id`.
+
+## How to query
+
+- Analytics metrics are **daily gauges with a `date` label**, and the collector republishes recent days with the current timestamp (OpenAI fills threads, turns and lines days late). Never use `increase`/`rate`, and never read a bare `[<N>d]` window: it sums every day republished inside it, not the last N days. Pin the days and take the last value: `sum(last_over_time(M{<D>,<f>}[<L>]))`, run as an instant query at **now**. `<D>` = `date=~"<day>|<day>|…"` with the window's UTC days; `<L>` = from the first day to now plus about 26h (`9d` is safe for a 7-day window). Group `by (date)` for the daily series. Idle days have no series.
+- Compliance metrics are per-session running totals: `last_over_time(...[<N>d])` reads each session's total.
+- `<f>` below = optional matchers from `user_email`, `model`, `workspace_id`. Do not put `model` on `_lines`, `_threads`/`_turns` (no per-model split), or review metrics (workspace only), or the series vanish.
+- CLI logs: `<base>` below means
+  ```dataprime
+  source logs
+  | filter $d.resource.attributes['service.name']:string == 'codex_cli_rs' || $d.resource.attributes['service.name']:string == 'codex-app-server'
+  ```
+  and `<resp>` means `| filter firstNonNull($d.logRecord.attributes['event.name'], $d.attributes['event.name']) == 'codex.sse_event' | filter firstNonNull($d.logRecord.attributes['event.kind'], $d.attributes['event.kind']) == 'response.completed'`. In recipes `A('<k>')` abbreviates the `firstNonNull(...)` pair; expand it when you run the query. Filter users case-insensitively (`A('user.email'):string.toLowerCase()`).
+
+## Query recipes
+
+### Cost & credits (needs VENDOR_ANALYTICS_API)
+```promql
+sum(last_over_time(openai_analytics_codex_credits{<D>,<f>}[<L>]))
+sum(last_over_time(openai_analytics_codex_cost_usd{<D>,<f>}[<L>]))
 ```
+Credits consumed, and list cost (`cost_usd` is OpenAI's `estimated_cost_usd`: an estimate, not the billed price). Credits × $0.04 ($40 / 1,000 credits, any model) = value consumed, not an amount billed. OpenAI exposes no remaining-balance signal.
 
-Codex supports two log shapes. Use `firstNonNull($d.logRecord.attributes['<name>'], $d.attributes['<name>'])` to normalize across both.
-
-| Attribute | Description |
-|---|---|
-| `event.name` | Event type (e.g. `codex.sse_event`, `codex.tool_result`) |
-| `event.kind` | Event kind (e.g. `response.completed`) |
-| `conversation.id` | Conversation (session) identifier |
-| `user.email` | User email |
-| `model` | Model name |
-| `input_token_count` | Input tokens for a completed response |
-| `output_token_count` | Output tokens for a completed response |
-| `cached_token_count` | Cached tokens for a completed response |
-| `tool_name` | Tool name (on `codex.tool_result` events) |
-| `$l.applicationname` / `$l.subsystemname` | App/subsystem labels (lowercase for logs) |
-
-Completed response filter:
-
-```text
-| filter firstNonNull($d.logRecord.attributes['event.name'], $d.attributes['event.name']) == 'codex.sse_event'
-| filter firstNonNull($d.logRecord.attributes['event.kind'], $d.attributes['event.kind']) == 'response.completed'
+```promql
+max(last_over_time(openai_analytics_codex_cost_available{<D>}[<L>]))
 ```
+0 means the workspace hides member cost: report cost as not exposed, never $0. Decide by the presence of `cost_usd` series per workspace, not by this flag. Credits are reported either way.
 
----
+```promql
+sum by (workspace_id) (last_over_time(openai_analytics_codex_credits{<D>,<f>}[<L>]))
+count by (workspace_id) (count by (workspace_id, user_email) (last_over_time(openai_analytics_codex_credits{<D>,<f>}[<L>])))
+```
+Cost by workspace: credits (swap in `_cost_usd`, `_lines{change="added"}`) and active users per workspace.
 
-## Log Queries
+```promql
+sum by (date) (last_over_time(openai_analytics_codex_credits{<D>,<f>}[<L>]))
+sum by (client_id) (last_over_time(openai_analytics_codex_client_credits{<D>,<f>}[<L>]))
+```
+Credits per day (one row per `date`), and split by client surface (CLI, IDE, cloud, …). The per-client sum undercounts the day total. Show the remainder as "unattributed".
 
-### Token Totals
+```promql
+sum by (model, speed) (last_over_time(openai_analytics_codex_model_credits{<D>,<f>}[<L>]))
+```
+Credits per model and speed tier (swap `_model_cost_usd`).
 
-```bash
-cx logs 'filter $d.resource.attributes["service.name"]:string == "codex_cli_rs" || $d.resource.attributes["service.name"]:string == "codex-app-server"
-| filter firstNonNull($d.logRecord.attributes["event.name"], $d.attributes["event.name"]) == "codex.sse_event"
-| filter firstNonNull($d.logRecord.attributes["event.kind"], $d.attributes["event.kind"]) == "response.completed"
-| create input from firstNonNull($d.logRecord.attributes["input_token_count"], $d.attributes["input_token_count"])
-| create output from firstNonNull($d.logRecord.attributes["output_token_count"], $d.attributes["output_token_count"])
-| create cached from firstNonNull($d.logRecord.attributes["cached_token_count"], $d.attributes["cached_token_count"])
+Per-session cost (needs VENDOR_COMPLIANCE_API + VENDOR_ANALYTICS_API): only an estimate. Take Compliance session tokens (below) × a per-model $/token derived from `model_cost_usd / model tokens`. These estimates do not sum to the workspace total.
+
+### Tokens
+```promql
+sum(last_over_time(openai_analytics_codex_uncached_text_input_tokens{<D>,<f>}[<L>]))
+sum(last_over_time(openai_analytics_codex_cached_text_input_tokens{<D>,<f>}[<L>]))
+sum(last_over_time(openai_analytics_codex_text_output_tokens{<D>,<f>}[<L>]))
+```
+Workspace token totals (needs VENDOR_ANALYTICS_API). Total = uncached + cached + output. Cache hit rate = cached / (cached + uncached). Use the `_model_*` variants `by (model, speed)` per model, and `_client_*` `by (client_id)` per client.
+
+```promql
+max by (session_id, user_id, model, token_type, service_tier, reasoning_effort, client_id) (last_over_time(openai_compliance_codex_session_tokens_total[<N>d]))
+```
+Compliance tokens per session (needs VENDOR_COMPLIANCE_API). Group by **all** labels, then sum client-side (a mid-session tier/model change splits series). Here `input` already contains `cached_input`. Total = input + output + reasoning_output. Re-sum by `service_tier` / `reasoning_effort` for tokens by tier or effort. Reasoning share = reasoning_output / (output + reasoning_output).
+
+```dataprime
+<base> <resp>
+| create input from A('input_token_count') | create output from A('output_token_count') | create cached from A('cached_token_count')
 | aggregate sum(input:number) as totalInput, sum(output:number) as totalOutput, sum(cached:number) as totalCached
 | create totalTokens from totalInput + totalOutput
-| choose totalTokens, totalInput, totalOutput, totalCached' \
-  --start now-7d -o toon
 ```
+CLI-instrumented tokens only (needs NATIVE_OTLP). For a series use `groupby roundTime($m.timestamp, 1h) as Time aggregate ...`.
 
-```text
-source logs
-| filter $d.resource.attributes['service.name']:string == 'codex_cli_rs' || $d.resource.attributes['service.name']:string == 'codex-app-server'
-| filter firstNonNull($d.logRecord.attributes['event.name'], $d.attributes['event.name']) == 'codex.sse_event'
-| filter firstNonNull($d.logRecord.attributes['event.kind'], $d.attributes['event.kind']) == 'response.completed'
-| create input from firstNonNull($d.logRecord.attributes['input_token_count'], $d.attributes['input_token_count'])
-| create output from firstNonNull($d.logRecord.attributes['output_token_count'], $d.attributes['output_token_count'])
-| create cached from firstNonNull($d.logRecord.attributes['cached_token_count'], $d.attributes['cached_token_count'])
-| aggregate sum(input:number) as totalInput, sum(output:number) as totalOutput, sum(cached:number) as totalCached
-| create totalTokens from totalInput + totalOutput
-| choose totalTokens, totalInput, totalOutput, totalCached
+### Activity / work distribution
+```promql
+sum(last_over_time(openai_analytics_codex_threads{<D>,<f>}[<L>]))
+sum(last_over_time(openai_analytics_codex_turns{<D>,<f>}[<L>]))
 ```
+Threads and turns (needs VENDOR_ANALYTICS_API; whole workspace). Turns per thread = turns / threads. OpenAI fills threads and turns 1.5 to 2.5 days after the day ends, so the latest days read low.
 
-### Unique Sessions
-
-```bash
-cx logs 'filter $d.resource.attributes["service.name"]:string == "codex_cli_rs" || $d.resource.attributes["service.name"]:string == "codex-app-server"
-| filter firstNonNull($d.logRecord.attributes["event.name"], $d.attributes["event.name"]) == "codex.sse_event"
-| filter firstNonNull($d.logRecord.attributes["event.kind"], $d.attributes["event.kind"]) == "response.completed"
-| create conversation_id from firstNonNull($d.logRecord.attributes["conversation.id"], $d.attributes["conversation.id"])
-| filter conversation_id != null
-| aggregate distinct_count(conversation_id) as uniqueSessions
-| choose uniqueSessions' --start now-7d -o toon
+```promql
+sum by (client_id) (last_over_time(openai_analytics_codex_client_credits{<D>,<f>}[<L>]))
 ```
+Where work happens (client surface). `service_tier` / `reasoning_effort` / `client_id` on Compliance session tokens give the session-level split.
 
-```text
-source logs
-| filter $d.resource.attributes['service.name']:string == 'codex_cli_rs' || $d.resource.attributes['service.name']:string == 'codex-app-server'
-| filter firstNonNull($d.logRecord.attributes['event.name'], $d.attributes['event.name']) == 'codex.sse_event'
-| filter firstNonNull($d.logRecord.attributes['event.kind'], $d.attributes['event.kind']) == 'response.completed'
-| create conversation_id from firstNonNull($d.logRecord.attributes['conversation.id'], $d.attributes['conversation.id'])
-| filter conversation_id != null
-| aggregate distinct_count(conversation_id) as uniqueSessions
-| choose uniqueSessions
+```dataprime
+<base> <resp>
+| create conversation_id from A('conversation.id') | filter conversation_id != null
+| aggregate distinct_count(conversation_id) as conversations, count() as turns
 ```
+CLI conversations and turns (needs NATIVE_OTLP). Active time: group all CLI events by `conversation_id` with `max($m.timestamp)`/`min($m.timestamp)` (no `<resp>` filter), then `sum((end - start) / 1ms)`.
 
-### Top Users by Token Usage
-
-```text
-source logs
-| filter $d.resource.attributes['service.name']:string == 'codex_cli_rs' || $d.resource.attributes['service.name']:string == 'codex-app-server'
-| filter firstNonNull($d.logRecord.attributes['event.name'], $d.attributes['event.name']) == 'codex.sse_event'
-| filter firstNonNull($d.logRecord.attributes['event.kind'], $d.attributes['event.kind']) == 'response.completed'
-| create user from firstNonNull($d.logRecord.attributes['user.email'], $d.attributes['user.email'])
-| create input from firstNonNull($d.logRecord.attributes['input_token_count'], $d.attributes['input_token_count'])
-| create output from firstNonNull($d.logRecord.attributes['output_token_count'], $d.attributes['output_token_count'])
-| filter user != null
-| groupby user aggregate sum(input:number) as totalInput, sum(output:number) as totalOutput
-| create totalTokens from totalInput + totalOutput
-| sort by totalTokens desc
-| limit <N>
-| choose user as userEmail, totalTokens
-```
-
-### Sessions by Model
-
-```text
-source logs
-| filter $d.resource.attributes['service.name']:string == 'codex_cli_rs' || $d.resource.attributes['service.name']:string == 'codex-app-server'
-| filter firstNonNull($d.logRecord.attributes['event.name'], $d.attributes['event.name']) == 'codex.sse_event'
-| filter firstNonNull($d.logRecord.attributes['event.kind'], $d.attributes['event.kind']) == 'response.completed'
-| create model from firstNonNull($d.logRecord.attributes['model'], $d.attributes['model'])
-| create conversation_id from firstNonNull($d.logRecord.attributes['conversation.id'], $d.attributes['conversation.id'])
-| filter model != null && conversation_id != null
-| groupby model aggregate distinct_count(conversation_id) as sessions
-| sort by sessions desc
-| choose model, sessions
-```
-
-### Top Tools by Usage
-
-```text
-source logs
-| filter $d.resource.attributes['service.name']:string == 'codex_cli_rs' || $d.resource.attributes['service.name']:string == 'codex-app-server'
-| filter firstNonNull($d.logRecord.attributes['event.name'], $d.attributes['event.name']) == 'codex.tool_result'
-| create tool_name from firstNonNull($d.logRecord.attributes['tool_name'], $d.attributes['tool_name'])
-| countby tool_name into tool_count desc
-| limit <N>
-```
-
-### Total Session Runtime
-
-```text
-source logs
-| filter $d.resource.attributes['service.name']:string == 'codex_cli_rs' || $d.resource.attributes['service.name']:string == 'codex-app-server'
-| create conversation_id from firstNonNull($d.logRecord.attributes['conversation.id'], $d.attributes['conversation.id'])
-| filter conversation_id != null
-| groupby conversation_id aggregate max($m.timestamp) as session_end, min($m.timestamp) as session_start
-| create session_duration from (session_end - session_start) / 1ms
-| aggregate sum(session_duration) as total_ms
-| choose total_ms
-```
-
----
-
-## Span Queries (Latency Only)
-
-Use spans only for `run_turn` latency. Other metrics come from logs.
-
-```bash
-# Average run_turn latency over the last day
-cx spans 'filter $l.serviceName == "codex_cli_rs" || $l.serviceName == "codex-app-server"
-| filter $l.operationName == "run_turn"
-| create dur_ms from $m.duration:number / 1000
-| aggregate avg(dur_ms) as avg_ms' --start now-1d -o toon
-```
-
-```text
+```dataprime
 source spans
 | filter $l.serviceName == 'codex_cli_rs' || $l.serviceName == 'codex-app-server'
 | filter $l.operationName == 'run_turn'
 | create dur_ms from $m.duration:number / 1000
 | aggregate avg(dur_ms) as avg_ms
 ```
+Average turn latency (needs NATIVE_OTLP). Span filters use `tags['user.email']`, `tags['model']`, `$l.applicationName`.
+
+### Top users
+```promql
+sum by (user_email) (last_over_time(openai_analytics_codex_credits{<D>,<f>}[<L>]))
+```
+Users by credits (needs VENDOR_ANALYTICS_API; swap `_cost_usd`, token metrics, `_threads`, `_turns`). Sort, then take the top N.
+
+```promql
+count by (user_email) (last_over_time(openai_analytics_codex_credits{<D>,<f>}[<L>]) > 0)
+group by (user_email, model) (last_over_time(openai_analytics_codex_model_credits{<D>,<f>}[<L>]))
+```
+Active days per user (one `date` series per day with credits above 0), and models each user used.
+
+```dataprime
+<base> <resp>
+| create user from A('user.email') | filter user != null
+| create input from A('input_token_count') | create output from A('output_token_count')
+| groupby user aggregate sum(input:number) as totalInput, sum(output:number) as totalOutput
+| create totalTokens from totalInput + totalOutput | sort by totalTokens desc | limit <N>
+```
+CLI-instrumented users by tokens (needs NATIVE_OTLP).
+
+### Models
+```promql
+sum by (model, speed) (last_over_time(openai_analytics_codex_model_text_output_tokens{<D>,<f>}[<L>]))
+```
+Model usage (needs VENDOR_ANALYTICS_API; also `_model_credits`, `_model_cost_usd`, input variants).
+
+```dataprime
+<base> <resp>
+| create model from A('model') | create conversation_id from A('conversation.id')
+| filter model != null && conversation_id != null
+| groupby model aggregate distinct_count(conversation_id) as sessions
+```
+CLI sessions per model (needs NATIVE_OTLP). Use `count() as requestCount` and token sums for per-model request volume.
+
+### Threads / sessions
+```promql
+max by (session_id) (last_over_time(openai_compliance_codex_session_turns_total[<N>d]))
+max by (user_id, email) (last_over_time(openai_compliance_user_identity[<N>d]))
+```
+Turns per session (needs VENDOR_COMPLIANCE_API; whole workspace) and the `user_id` to email join for the session token query. The identity metric's label is `email`, not `user_email`. A session's last-active time is the timestamp of its last sample in a range query on `max by (session_id) (openai_compliance_codex_session_tokens_total)` (step 10m).
+
+```dataprime
+<base> <resp>
+| create conversation_id from A('conversation.id') | create user_email from A('user.email')
+| filter conversation_id != null && user_email != null
+| create input from A('input_token_count') | create output from A('output_token_count')
+| groupby conversation_id, user_email aggregate count() as turns, sum(input:number) as totalInput, sum(output:number) as totalOutput, min($m.timestamp) as startedNs, max($m.timestamp) as lastEventNs
+| sort by turns desc | limit <N>
+```
+Longest CLI threads (needs NATIVE_OTLP; turns = completed responses).
+
+Most expensive sessions: rank Compliance sessions by estimated cost (see Cost).
+
+### Tools (needs NATIVE_OTLP)
+```dataprime
+<base>
+| filter A('event.name') == 'codex.tool_result'
+| create tool_name from A('tool_name') | create conversation_id from A('conversation.id')
+| create mcp_server from A('mcp_server'):string
+| create succeeded from if(A('success'):string == 'true', 1, 0)
+| groupby tool_name, mcp_server aggregate count() as calls, sum(succeeded) as succeededCalls, distinct_count(conversation_id) as conversations, max($m.timestamp) as lastUsedNs
+| sort by calls desc
+```
+Tool calls, success rate, MCP versus built-in (non-empty `mcp_server` = MCP). Add `A('user.email')` to the groupby for per-user. Only calls that ran are logged, so a block or rejection rate is **not observable**.
+
+### Code impact (needs VENDOR_ANALYTICS_API)
+```promql
+sum(last_over_time(openai_analytics_codex_lines{change="added",<D>,<user/workspace>}[<L>]))
+sum by (user_email) (last_over_time(openai_analytics_codex_lines{change="removed",<D>}[<L>]))
+```
+Lines added/removed (no model filter). Lines per 1k credits = lines / credits × 1000 (low where attribution is sparse). Removed share = removed / (added + removed).
+
+### Repositories (needs CORALOGIX_HOOK; join needs VENDOR_COMPLIANCE_API or NATIVE_OTLP)
+```promql
+max by (session_id, repository_name) (last_over_time(codex_session_repo_info[<N>d]))
+max by (session_id, repository_name) (max_over_time(codex_session_commits[<N>d]))
+```
+Session to repo, plus commits (swap `codex_session_prs_opened`, `codex_session_lines_added`, `codex_session_lines_removed`; cumulative per session). To get users/tokens per repo, join `session_id` to Compliance session tokens (preferred) or CLI logs:
+
+```dataprime
+<base> <resp>
+| create conversation_id from A('conversation.id') | create user_email from A('user.email') | create model from A('model')
+| create input from A('input_token_count') | create output from A('output_token_count')
+| groupby conversation_id, user_email, model aggregate sum(input:number) as inputTokens, sum(output:number) as outputTokens
+```
+A session touching several repos splits its tokens evenly across them. Sessions without the hook have no repo.
+
+### Code review (needs VENDOR_ANALYTICS_API; workspace grain only)
+```promql
+sum(last_over_time(openai_analytics_codex_pr_reviews{<D>,workspace_id="<ws>"}[<L>]))
+sum(last_over_time(openai_analytics_codex_review_comments_by_priority{priority="p0",<D>}[<L>]))
+sum(last_over_time(openai_analytics_codex_review_comments_engaged{<D>}[<L>]))
+```
+PR reviews, comments by priority, and engagement (replies/reactions via the metrics listed above). Comments per review = comments / reviews. Engagement rate = engaged comments / comments.
+
+### Seats
+There is no seat or membership metric. The roster is the users with credits in the retention window (about 30 days), so a seat with no usage in that time is invisible.
+
+## Caveats
+- Prefer the Analytics plane for any "how much / who / which model" question: it covers every seat. CLI logs cover only exporter-configured developers. Say which plane a number came from.
+- Never present a $ figure as billed spend. Analytics `cost_usd` is a list-price estimate, and session/repo/OTel-derived $ are token × rate estimates.
+- Analytics data is daily (UTC) with ~30-day retention. Windows shorter than a day still read a whole day. Recent days are republished as OpenAI fills them, so always pin `date`.
+- `workspace_id` is an id only. Analytics has no application/subsystem dimension, and Compliance has none of workspace/app/subsystem.
+- Threads/turns have no per-model split. Don't divide model-filtered tokens by unfiltered threads.
+- A CLI log `user.email` may be absent on `codex.tool_result`, depending on exporter version.
+- Large CLI groupbys can hit the query's row limit. Totals summed from capped rows understate.

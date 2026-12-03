@@ -1,6 +1,6 @@
 ---
 name: cx-olly
-description: This skill should be used when the user asks to "chat with AI", "ask Olly", "ask the agent", "send message to AI", "continue a chat", "follow up on chat", "list chats", "find a chat ID", "show chat history", "rename a chat", "delete a chat", "share a chat", "stop a running Olly answer", "cancel a running answer", "which models does Olly support", "list Olly models", "schedule an Olly prompt", "Olly scheduled task", "run Olly every day", "watch a dashboard with Olly", "list scheduled tasks", "pause a scheduled task", "run a scheduled task now", "scheduled task run history", "get artifact", "download artifact", "list artifacts", "retrieve generated content", "AI-generated charts", "AI analysis", "conversational observability", "natural language query", "Olly rules", "list Olly rules", "add a rule for Olly", "team rules", "custom instructions for Olly", "Olly skills", "add a skill to Olly", "Olly team skills", or wants to interact with the Coralogix Observability Agent (Olly) using the cx CLI.
+description: This skill should be used when the user asks to "chat with AI", "ask Olly", "ask the agent", "send message to AI", "continue a chat", "follow up on chat", "list chats", "find a chat ID", "show chat history", "rename a chat", "delete a chat", "share a chat", "stop a running Olly answer", "cancel a running answer", "which models does Olly support", "list Olly models", "schedule an Olly prompt", "Olly scheduled task", "run Olly every day", "watch a dashboard with Olly", "list scheduled tasks", "pause a scheduled task", "run a scheduled task now", "scheduled task run history", "get artifact", "download artifact", "list artifacts", "retrieve generated content", "AI-generated charts", "AI analysis", "conversational observability", "natural language query", "Olly rules", "list Olly rules", "add a rule for Olly", "team rules", "custom instructions for Olly", "Olly skills", "upload a skill to Olly", "upload a SKILL.md to Olly", or wants to interact with the Coralogix Observability Agent (Olly) using the cx CLI.
 metadata:
   version: "0.1.0"
 ---
@@ -41,11 +41,13 @@ Use this skill to interact with Coralogix's Observability Agent (Olly) via the `
 | `cx olly rules update <rule-id> --rule <text>` | Replace a rule's text | `--team`, `--yes` |
 | `cx olly rules enable <rule-id>` / `disable <rule-id>` | Turn a rule on or off | `--team`, `--yes` |
 | `cx olly rules delete <rule-id>` | Delete a rule | `--team`, `--yes` |
-| `cx olly skills list` | List Olly's skills, with full content in `-o json` | `--team` |
+| `cx olly skills list` | List Olly's skills (table; read the reference before using `-o json`) | `--team` |
 | `cx olly skills create --name <name> --description <text> --content-file <path>` | Create a skill from a file | `--team`, `--yes` |
 | `cx olly skills update <skill-id>` | Change the name, description or content | `--name`, `--description`, `--content-file`, `--team`, `--yes` |
 | `cx olly skills enable <skill-id>` / `disable <skill-id>` | Turn a skill on or off | `--team`, `--yes` |
 | `cx olly skills delete <skill-id>` | Delete a skill | `--team`, `--yes` |
+
+**Before any `cx olly rules` or `cx olly skills` command, read [`references/olly-rules.md`](references/olly-rules.md) or [`references/olly-skills.md`](references/olly-skills.md) in full.** The rows above are not enough to run them correctly: for example, a `SKILL.md` must be uploaded without its frontmatter block, and `skills list -o json` must not be run bare.
 
 **Output format:** append `-o json` or `-o toon` for machine-readable output.
 

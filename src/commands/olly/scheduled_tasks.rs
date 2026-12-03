@@ -46,6 +46,13 @@ const CREATE_ONLY_FIELDS: [&str; 8] = [
     "metadata",
     "shared_options",
 ];
+/// What the API reads inside a task's nested objects. `get -o json` adds
+/// `dashboard_id` to `metadata`; the API works it out from the URL.
+const NESTED_FIELDS: [(&str, &[&str]); 3] = [
+    ("notification", &["type", "condition", "connector_ids"]),
+    ("metadata", &["dashboard_url", "dashboard_id"]),
+    ("shared_options", &["shared_type", "shared_entity_ids"]),
+];
 /// What a task from `get -o json` has that no request reads. A create file
 /// may keep these, so that a saved task can be created again.
 const READ_ONLY_FIELDS: [&str; 8] = [
@@ -97,8 +104,14 @@ pub struct ScheduleFlags {
 
 impl ScheduleFlags {
     fn into_schedule(self, enabled: bool) -> Result<TaskSchedule> {
+        let next_run_at = parse_timestamp_allowing_future(&self.start_at)?;
+        // The API refuses a past time on create but, for a repeating task,
+        // moves it to a later run on set-schedule without saying so.
+        if DateTime::parse_from_rfc3339(&next_run_at).is_ok_and(|time| time <= Utc::now()) {
+            bail!("--start-at must be in the future.");
+        }
         Ok(TaskSchedule {
-            next_run_at: Some(parse_timestamp_allowing_future(&self.start_at)?),
+            next_run_at: Some(next_run_at),
             interval_seconds: self.every,
             interval_months: self.monthly.then_some(1),
             enabled,
@@ -129,7 +142,7 @@ pub fn parse_start_at(input: &str) -> std::result::Result<String, String> {
         .map(|_| input.to_string())
         .map_err(|_| {
             "use 'now+1h', 'now+3d' or an ISO-8601 time with a timezone \
-             (for example '2026-12-01T09:00:00Z')"
+             (for example '2099-12-01T09:00:00Z')"
                 .to_string()
         })
 }
@@ -185,7 +198,7 @@ fn with_value(shared_type: &str) -> &str {
 /// Fail on the keys of a task file that the API would drop without an error,
 /// so a misspelled key cannot look like a change. `hint` says where those
 /// keys belong.
-fn reject_ignored_keys(ignored: &[&str], hint: &str) -> Result<()> {
+fn reject_ignored_keys(ignored: &[String], hint: &str) -> Result<()> {
     if ignored.is_empty() {
         return Ok(());
     }
@@ -197,14 +210,24 @@ fn reject_ignored_keys(ignored: &[&str], hint: &str) -> Result<()> {
 
 /// The keys of a task file that the API would drop without an error. `known`
 /// is every key the request reads; `silent` is keys to leave unmentioned.
-fn ignored_keys<'a>(body: &'a Value, known: &[&[&str]], silent: &[&str]) -> Vec<&'a str> {
-    let mut keys: Vec<&str> = body
+/// A key inside a nested object is named with its parent (`metadata.url`).
+fn ignored_keys(body: &Value, known: &[&[&str]], silent: &[&str]) -> Vec<String> {
+    let mut keys: Vec<String> = body
         .as_object()
         .into_iter()
         .flat_map(|object| object.keys())
         .map(String::as_str)
         .filter(|key| !silent.contains(key) && !known.iter().any(|keys| keys.contains(key)))
+        .map(str::to_string)
         .collect();
+    for (parent, fields) in NESTED_FIELDS {
+        let nested = body[parent].as_object().into_iter().flat_map(Map::keys);
+        keys.extend(
+            nested
+                .filter(|key| !fields.contains(&key.as_str()))
+                .map(|key| format!("{parent}.{key}")),
+        );
+    }
     keys.sort_unstable();
     keys
 }
@@ -894,7 +917,7 @@ mod tests {
     #[test]
     fn schedule_flags_become_the_api_schedule() {
         let flags = |every, monthly| ScheduleFlags {
-            start_at: "2026-12-01T09:00:00Z".to_string(),
+            start_at: "2099-12-01T09:00:00Z".to_string(),
             every,
             monthly,
         };
@@ -903,16 +926,30 @@ mod tests {
         };
         assert_eq!(
             json(flags(Some(21_600), false), true),
-            json!({"next_run_at": "2026-12-01T09:00:00.000Z", "interval_seconds": 21_600, "enabled": true})
+            json!({"next_run_at": "2099-12-01T09:00:00.000Z", "interval_seconds": 21_600, "enabled": true})
         );
         assert_eq!(
             json(flags(None, true), false),
-            json!({"next_run_at": "2026-12-01T09:00:00.000Z", "interval_months": 1, "enabled": false})
+            json!({"next_run_at": "2099-12-01T09:00:00.000Z", "interval_months": 1, "enabled": false})
         );
         assert_eq!(
             json(flags(None, false), true),
-            json!({"next_run_at": "2026-12-01T09:00:00.000Z", "enabled": true})
+            json!({"next_run_at": "2099-12-01T09:00:00.000Z", "enabled": true})
         );
+    }
+
+    #[test]
+    fn a_start_that_is_not_ahead_is_refused() {
+        let schedule = |start_at: &str| ScheduleFlags {
+            start_at: start_at.to_string(),
+            every: Some(86_400),
+            monthly: false,
+        };
+        for past in ["now-1h", "2020-01-01T00:00:00Z"] {
+            let error = schedule(past).into_schedule(true).unwrap_err();
+            assert_eq!(error.to_string(), "--start-at must be in the future.");
+        }
+        assert!(schedule("now+1h").into_schedule(true).is_ok());
     }
 
     #[test]
@@ -1056,7 +1093,10 @@ mod tests {
     fn ignored_keys_are_the_ones_no_request_reads() {
         let saved_task = json!({
             "id": "task-1", "title": "T", "future_runs": [], "owner": {}, "next_run_at": null,
-            "notifications": {}, "interval_second": 3600
+            "notifications": {}, "interval_second": 3600,
+            "metadata": {"dashboard_url": "u", "dashboard_id": "d"},
+            "shared_options": {"shared_typ": "private"},
+            "notification": {"type": "every_run", "connector_ids": [], "when": "x"}
         });
         assert_eq!(
             ignored_keys(
@@ -1064,7 +1104,12 @@ mod tests {
                 &[&UPDATE_FIELDS, &CREATE_ONLY_FIELDS],
                 &READ_ONLY_FIELDS
             ),
-            ["interval_second", "notifications"]
+            [
+                "interval_second",
+                "notification.when",
+                "notifications",
+                "shared_options.shared_typ"
+            ]
         );
         assert_eq!(
             ignored_keys(

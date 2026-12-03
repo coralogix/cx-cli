@@ -233,7 +233,7 @@ async fn create_from_file_sends_the_file_as_is() {
         "title": "Checkout watch",
         "prompt": "Check the dashboard",
         "model_choice": "gpt-5.2",
-        "next_run_at": "2026-12-01T09:00:00Z",
+        "next_run_at": "2099-12-01T09:00:00Z",
         "interval_months": 1,
         "kind": "watch_dashboard",
         "metadata": {"dashboard_url": "https://t.app.coralogix.com/#/dashboards/abc"},
@@ -284,7 +284,7 @@ async fn create_from_flags_builds_the_create_body() {
             "prompt": "Summarize new errors",
             "model_choice": "gpt-5.2",
             "reasoning_effort": "high",
-            "next_run_at": "2026-12-01T09:00:00.000Z",
+            "next_run_at": "2099-12-01T09:00:00.000Z",
             "interval_seconds": 21600,
             "enabled": true
         }),
@@ -292,7 +292,7 @@ async fn create_from_flags_builds_the_create_body() {
             "title": "Monthly cost",
             "prompt": "Summarize spend",
             "model_choice": "gpt-5.2",
-            "next_run_at": "2026-12-01T09:00:00.000Z",
+            "next_run_at": "2099-12-01T09:00:00.000Z",
             "interval_months": 1,
             "enabled": true
         }),
@@ -300,7 +300,7 @@ async fn create_from_flags_builds_the_create_body() {
             "title": "Deploy check",
             "prompt": "Did the deploy raise errors?",
             "model_choice": "gpt-5.2",
-            "next_run_at": "2026-12-01T09:00:00.000Z",
+            "next_run_at": "2099-12-01T09:00:00.000Z",
             "enabled": true
         }),
     ] {
@@ -313,7 +313,7 @@ async fn create_from_flags_builds_the_create_body() {
             .await;
     }
 
-    let common = ["--model", "gpt-5.2", "--start-at", "2026-12-01T09:00:00Z"];
+    let common = ["--model", "gpt-5.2", "--start-at", "2099-12-01T09:00:00Z"];
     for extra in [
         &[
             "--title",
@@ -503,7 +503,7 @@ async fn create_checks_its_input_before_any_request() {
         ),
         (&["--start-at", "tomorrow"], "ISO-8601 time with a timezone"),
         (
-            &["--start-at", "2026-12-01T09:00:00"],
+            &["--start-at", "2099-12-01T09:00:00"],
             "ISO-8601 time with a timezone",
         ),
         (
@@ -718,9 +718,9 @@ async fn set_schedule_replaces_the_schedule_and_turns_a_paused_task_on() {
         .mount(&server)
         .await;
     for body in [
-        json!({"next_run_at": "2026-12-01T09:00:00.000Z", "interval_seconds": 21600, "enabled": true}),
-        json!({"next_run_at": "2026-12-01T09:00:00.000Z", "interval_months": 1, "enabled": true}),
-        json!({"next_run_at": "2026-12-01T09:00:00.000Z", "enabled": true}),
+        json!({"next_run_at": "2099-12-01T09:00:00.000Z", "interval_seconds": 21600, "enabled": true}),
+        json!({"next_run_at": "2099-12-01T09:00:00.000Z", "interval_months": 1, "enabled": true}),
+        json!({"next_run_at": "2099-12-01T09:00:00.000Z", "enabled": true}),
     ] {
         Mock::given(method("PUT"))
             .and(path(SCHEDULE_1))
@@ -742,7 +742,7 @@ async fn set_schedule_replaces_the_schedule_and_turns_a_paused_task_on() {
                     "set-schedule",
                     "task-1",
                     "--start-at",
-                    "2026-12-01T09:00:00Z",
+                    "2099-12-01T09:00:00Z",
                     "--yes",
                 ],
             )

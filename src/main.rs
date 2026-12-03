@@ -1764,7 +1764,7 @@ Examples:
   cx olly scheduled-tasks list --shared
   cx olly scheduled-tasks list --dashboard <dashboard-id> -o json")]
     List {
-        /// Only tasks of this kind.
+        /// Only tasks of this kind. Cannot be combined with --dashboard.
         #[arg(long, value_parser = ["standard", "watch_dashboard"], conflicts_with = "dashboard")]
         kind: Option<String>,
 
@@ -1772,7 +1772,7 @@ Examples:
         #[arg(long)]
         shared: bool,
 
-        /// Only the tasks that watch this dashboard.
+        /// Only the tasks that watch this dashboard. Cannot be combined with --kind.
         #[arg(long, value_name = "ID", value_parser = commands::olly::parse_id)]
         dashboard: Option<String>,
     },
@@ -1925,7 +1925,8 @@ Examples:
     /// Change when a task runs [requires --yes].
     #[command(after_help = "\
 This replaces the whole schedule, so a one-off task's `future_runs` are
-cleared. Without --every or --monthly the task becomes a one-off. A disabled
+cleared. --start-at must be in the future and at most one month ahead.
+Without --every or --monthly the task becomes a one-off. A disabled
 task is turned on, as the API does; run `disable` afterwards to keep it
 paused.
 

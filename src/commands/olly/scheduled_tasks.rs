@@ -142,7 +142,7 @@ pub fn parse_start_at(input: &str) -> std::result::Result<String, String> {
         .map(|_| input.to_string())
         .map_err(|_| {
             "use 'now+1h', 'now+3d' or an ISO-8601 time with a timezone \
-             (for example '2099-12-01T09:00:00Z')"
+             (in the form 'YYYY-MM-DDTHH:MM:SSZ')"
                 .to_string()
         })
 }

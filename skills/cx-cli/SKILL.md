@@ -2,7 +2,7 @@
 name: cx-cli
 description: This skill should be used whenever the user runs any cx command, uses the cx CLI, Coralogix CLI, or mentions cx in the context of Coralogix observability. This skill provides cross-cutting concerns like update notifications that apply to all cx commands.
 metadata:
-  version: "0.3.0"
+  version: "0.3.1"
 ---
 
 # cx-cli
@@ -109,3 +109,43 @@ Keep it to one brief closing line. Don't repeat on later commands in the same se
 - For commands that query or manage Coralogix data, use `--http-timeout <SECONDS>` or `CX_HTTP_TIMEOUT=<SECONDS>` to set an API request deadline.
 - Use `--yes` to skip confirmation prompts in scripts
 - Use `--read-only` for safe exploration without risk of modifications
+
+## Credential Storage in Agent Sandboxes
+
+When configuring a profile from a macOS sandbox, credentials must stay in the
+profile file. Coding-agent sandboxes usually make Keychain read-only: stored
+credentials can be read, but saving one can open a Keychain dialog that nobody
+can answer. Current cx versions detect read-only and denied Keychain access and
+choose file storage automatically. Always prefix profile setup commands with
+the override anyway; it also covers older cx versions:
+
+```bash
+CX_CREDENTIAL_STORAGE=file cx profiles add ...
+```
+
+Never attempt to access or approve a macOS Keychain prompt from an agent
+sandbox. When cx reports that a Keychain-backed profile cannot be used in the
+sandbox, ask the user to run `cx profiles refresh <name>` outside the sandbox
+(for an expired OAuth session), to reconfigure the profile outside the sandbox
+with file storage, or to provide an API key through `CX_API_KEY` before
+continuing; the variable does not read the Keychain secret automatically.
+`CX_API_KEY` applies when cx selects the default profile. For an explicit
+`--profile` or `--label`, cx intentionally ignores the environment override,
+so pass it explicitly:
+
+```bash
+cx --profile <name> --api-key "$CX_API_KEY" ...
+```
+
+Do not use a single API-key override with multiple `--profile` or `--label`
+targets; cx rejects that ambiguous combination. Each selected profile must use
+file-backed credentials instead.
+
+`cx profiles refresh` cannot use an API-key override. For a Keychain-backed
+profile, run refresh outside the sandbox or reconfigure it with file storage
+outside the sandbox.
+
+Do not modify or reconfigure an existing profile from the sandbox when that
+profile stores credentials in Keychain. File-backed profiles and new profiles
+are safe: cx selects file storage when the macOS sandbox blocks Keychain or
+makes it read-only.

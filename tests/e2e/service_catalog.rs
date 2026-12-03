@@ -1552,3 +1552,246 @@ fn discover_group_and_filter_label(entity_type: &str) -> Option<String> {
 // by `service_catalog_insight_types_archive_unarchive`. Deployment insights are
 // excluded from every insights test: they need a recent deployment on the
 // test team and query metrics around each service's last change.
+
+/// `--owner` and `--language` narrow `insights` and `insight-drilldown` to the
+/// services an unfiltered `--breakdown` counts under that value, and the
+/// drilldown's own `--breakdown` lists only that value.
+#[test]
+#[ignore]
+fn service_catalog_insights_by_owner_and_language() {
+    if harness::require_creds("service_catalog_insights_by_owner_and_language").is_none() {
+        return;
+    }
+    for (dimension, flag) in [("owner", "--owner"), ("language", "--language")] {
+        let Some((insight_type, value, count)) = discover_breakdown_value(dimension) else {
+            eprintln!(
+                "[e2e] not covered: service-catalog insights {flag} - no unscoped setup insight \
+                 with a {dimension} breakdown on the test team"
+            );
+            continue;
+        };
+        let filtered = harness::run_ok_json(&[
+            "service-catalog",
+            "insights",
+            "service",
+            "--type",
+            &insight_type,
+            flag,
+            &value,
+            "-o",
+            "json",
+        ]);
+        let insight = filtered["perEntityType"][0]["insights"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|insight| insight["type"] == insight_type.as_str())
+            .unwrap_or_else(|| panic!("{flag} {value} keeps {insight_type}: {filtered}"));
+        assert_eq!(
+            affected_entity_count(insight),
+            count,
+            "{flag} {value}: {insight}"
+        );
+
+        let drilldown = drilldown_json(
+            &insight_type,
+            &[flag, &value, "--breakdown", dimension, "--page-size", "1"],
+        );
+        assert_eq!(drilldown["totalEntities"], count, "{flag} {value}");
+        let top_values = drilldown["insight"]["breakdowns"][0]["topValues"]
+            .as_array()
+            .unwrap_or_else(|| panic!("--breakdown {dimension}: {drilldown}"));
+        for top_value in top_values {
+            assert!(
+                top_value["value"]
+                    .as_str()
+                    .is_some_and(|v| v.eq_ignore_ascii_case(&value)),
+                "{flag} {value}: {top_value}"
+            );
+        }
+
+        let text = harness::run_ok_nonempty(&[
+            "service-catalog",
+            "insight-drilldown",
+            &insight_type,
+            "service",
+            flag,
+            &value,
+            "--breakdown",
+            dimension,
+            "--page-size",
+            "1",
+            "-o",
+            "text",
+        ]);
+        let text = String::from_utf8_lossy(&text);
+        assert!(text.contains("Breakdowns:"), "{text}");
+        assert!(
+            text.contains(&format!("{dimension} (1 value): {value} {count}/")),
+            "{text}"
+        );
+    }
+}
+
+/// `--owner`, `--language` and `--health` each keep a subset of the
+/// unfiltered `data` rows; adding `--source messaging-client-metrics` to the
+/// default spans source keeps every row.
+#[test]
+#[ignore]
+fn service_catalog_data_structured_filters() {
+    if harness::require_creds("service_catalog_data_structured_filters").is_none() {
+        return;
+    }
+    let schema = harness::run_ok_json(&["service-catalog", "schema", "service", "-o", "json"]);
+    let column = schema["columns"][0]["id"]
+        .as_str()
+        .expect("service has columns")
+        .to_string();
+    let service_names = |extra_args: &[&str]| -> Vec<String> {
+        let mut args = vec![
+            "service-catalog",
+            "data",
+            "service",
+            "--start",
+            "now-24h",
+            "--end",
+            "now",
+            "--column",
+            &column,
+        ];
+        args.extend_from_slice(extra_args);
+        args.extend_from_slice(&["-o", "json"]);
+        harness::run_ok_json(&args)["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["service_name"].as_str().map(String::from))
+            .collect()
+    };
+    let all = service_names(&[]);
+    if all.is_empty() {
+        eprintln!(
+            "[e2e] not covered: service-catalog data --owner/--language/--health - no services"
+        );
+        return;
+    }
+    let assert_subset = |flag: &str, names: &[String]| {
+        for name in names {
+            assert!(all.contains(name), "{flag} kept {name}, absent unfiltered");
+        }
+    };
+
+    for (dimension, flag) in [("owner", "--owner"), ("language", "--language")] {
+        let Some((_, value, _)) = discover_breakdown_value(dimension) else {
+            eprintln!(
+                "[e2e] not covered: service-catalog data {flag} - no {dimension} breakdown on \
+                 the test team"
+            );
+            continue;
+        };
+        assert_subset(flag, &service_names(&[flag, &value]));
+    }
+
+    let mut any_health = Vec::new();
+    for health in ["ok", "warning", "critical", "not-available", "unmonitored"] {
+        let filtered = service_names(&["--health", health]);
+        assert_subset(health, &filtered);
+        any_health.extend(filtered);
+    }
+    assert!(!any_health.is_empty(), "every service has a health status");
+
+    let with_client_metrics =
+        service_names(&["--source", "spans", "--source", "messaging-client-metrics"]);
+    for name in &all {
+        assert!(
+            with_client_metrics.contains(name),
+            "adding a source dropped {name}"
+        );
+    }
+}
+
+/// `--span-kind internal` counts a subset of the requests `--span-kind all`
+/// counts for the same service. Both read one fixed window that ended an hour
+/// ago: a moving `now` window, or rounding in the rate sums, could put `all`
+/// a hair below `internal` for a service whose spans are all internal.
+#[test]
+#[ignore]
+fn service_catalog_entity_data_span_kind() {
+    if harness::require_creds("service_catalog_entity_data_span_kind").is_none() {
+        return;
+    }
+    let Some(service) = discover_entity_id("service") else {
+        eprintln!("[e2e] not covered: service-catalog entity-data --span-kind - no services");
+        return;
+    };
+    let end = chrono::Utc::now() - chrono::Duration::hours(1);
+    let start = (end - chrono::Duration::hours(24)).to_rfc3339();
+    let end = end.to_rfc3339();
+    let total_requests = |span_kind: &str| -> f64 {
+        let v = harness::run_ok_json(&[
+            "service-catalog",
+            "entity-data",
+            "service",
+            &service,
+            "--start",
+            &start,
+            "--end",
+            &end,
+            "--column",
+            "totalRequests",
+            "--span-kind",
+            span_kind,
+            "-o",
+            "json",
+        ]);
+        v["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["totalRequests"].as_f64())
+            .sum()
+    };
+    let internal = total_requests("internal");
+    let all = total_requests("all");
+    if all == 0.0 {
+        eprintln!(
+            "[e2e] not covered: service-catalog entity-data --span-kind - {service} had no \
+             requests in the window"
+        );
+        return;
+    }
+    assert!(
+        internal <= all * (1.0 + 1e-9),
+        "internal {internal} > all {all} for {service}"
+    );
+}
+
+/// `(insight type, value, affected services)` for the value an unscoped setup
+/// insight of services counts most services under in its `dimension` breakdown.
+fn discover_breakdown_value(dimension: &str) -> Option<(String, String, i64)> {
+    let insights = harness::run_ok_json(&[
+        "service-catalog",
+        "insights",
+        "service",
+        "--exclude-category",
+        "deployment",
+        "--breakdown",
+        dimension,
+        "--breakdown-sort",
+        "count",
+        "-o",
+        "json",
+    ]);
+    insights["perEntityType"][0]["insights"]
+        .as_array()?
+        .iter()
+        .filter(|insight| first_unscoped_insight_type(&serde_json::json!([insight])).is_some())
+        .find_map(|insight| {
+            let top_value = &insight["breakdowns"][0]["topValues"][0];
+            Some((
+                insight["type"].as_str()?.to_string(),
+                top_value["value"].as_str()?.to_string(),
+                top_value["insightCount"].as_i64()?,
+            ))
+        })
+}

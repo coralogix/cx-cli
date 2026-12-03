@@ -31,11 +31,11 @@ usage, etc.) via the v2 Service Catalog API.
 | `cx service-catalog entity-types` | List entity types this account has data for | - |
 | `cx service-catalog schema <entity-type>` | Columns/labels schema for one entity type | - |
 | `cx service-catalog entities <entity-type>` | Known entities of one type (e.g. service names) | - |
-| `cx service-catalog data <entity-type>` | Aggregated column data across every entity of a type | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, `--aggregation`, `--sort-column`, `--sort-order`, `--page-size` (alias `--limit`), `--page-index`, `--name-search` |
-| `cx service-catalog entity-data <entity-type> <entity-id>` | Column data for one named entity (drilldown) | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, `--aggregation` |
-| `cx service-catalog insights <entity-type>...` | Insights over every entity of the given types, plus company-wide limits | `--filter`, `--type`, `--category`, `--exclude-type`, `--exclude-category`, `--archived`, `--breakdown`, `--top-values`, `--breakdown-sort` |
+| `cx service-catalog data <entity-type>` | Aggregated column data across every entity of a type | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, `--owner`, `--language`, `--health`, `--source`, `--span-kind`, `--aggregation`, `--sort-column`, `--sort-order`, `--page-size` (alias `--limit`), `--page-index`, `--name-search` |
+| `cx service-catalog entity-data <entity-type> <entity-id>` | Column data for one named entity (drilldown) | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, `--span-kind`, `--aggregation` |
+| `cx service-catalog insights <entity-type>...` | Insights over every entity of the given types, plus company-wide limits | `--filter`, `--owner`, `--language`, `--health`, `--type`, `--category`, `--exclude-type`, `--exclude-category`, `--archived`, `--breakdown`, `--top-values`, `--breakdown-sort` |
 | `cx service-catalog entity-insights <entity-type> <entity-id>` | Insights of one entity, with the environments each fired in | `--system` (databases), `--environment`, `--type`, `--category`, `--exclude-type`, `--exclude-category`, `--archived`, `--top-values`, `--breakdown-sort` |
-| `cx service-catalog insight-drilldown <insight-type> <entity-type>` | The entities behind one insight | `--scope`, `--filter`, `--environment-match`, `--sort`, `--sort-order`, `--page-size` (100 when omitted), `--page-index`, `--name-search` |
+| `cx service-catalog insight-drilldown <insight-type> <entity-type>` | The entities behind one insight | `--scope`, `--filter`, `--owner`, `--language`, `--health`, `--breakdown`, `--breakdown-sort`, `--environment-match`, `--sort`, `--sort-order`, `--page-size` (100 when omitted), `--page-index`, `--name-search` |
 | `cx service-catalog entity-insight-drilldown <insight-type> <entity-type> <entity-id>` | One entity's environments (or another `--dimension`) under one insight | `--scope`, `--dimension`, `--environment`, `--system` |
 | `cx service-catalog insight-types archive\|unarchive` | Archive or unarchive insight types for the whole company (write) | `--type` (required, repeatable), `--yes` |
 
@@ -52,6 +52,18 @@ usage, etc.) via the v2 Service Catalog API.
 - `--filter label=value1,value2` is repeatable **across distinct labels only**
   (filters AND together); combine multiple values for the same label with commas
   rather than repeating the flag — repeating a label is rejected client-side.
+- **Team, language and health** (`data`, `insights`, `insight-drilldown`):
+  `--owner <team id>` (as `insights --breakdown owner` lists it, e.g.
+  `teamAnemia`; case-insensitive; services and databases),
+  `--language <java|go|nodejs|python|...>` and
+  `--health <ok|warning|critical|not-available|unmonitored>` (services only:
+  the CLI rejects them unless `service` is among the entity types). Each is
+  repeatable and matches any of its values; flags AND together. On `data`
+  they need `--aggregation table`.
+- `data` also takes `--source <spans|messaging-client-metrics>` (services;
+  spans is the default), and `data` and `entity-data` take
+  `--span-kind <incoming|outgoing|internal|all|web>` (which span kinds the
+  metrics count).
 - `--aggregation` is `table` (default) or `timeseries`. **`--page-size`,
   `--page-index`, `--sort-column`, and `--sort-order` are `table` only**; the CLI
   rejects them with `timeseries`.
@@ -176,6 +188,10 @@ cx service-catalog insights service --category deployment
 # 2. Which services are behind one insight? Pass --scope when the insight shows one.
 cx service-catalog insight-drilldown latency-regression service --scope request-kind=server
 
+# One team's insights, and its services behind one, broken down by environment
+cx service-catalog insights service --owner teamAnemia --exclude-category deployment
+cx service-catalog insight-drilldown no-slo service --owner teamAnemia --breakdown environment
+
 # 3. Everything about one service, including which operations and dependencies regressed
 cx service-catalog entity-insights service <entity-id> --category deployment
 
@@ -197,7 +213,8 @@ cx service-catalog entity-insight-drilldown operation-regression service <entity
   insights compared (`275 of 2000 eligible changes compared`), then, with
   `--breakdown`, each insight's top values per dimension
   (`owner (19 values, 26 unattributed): team-a 6/9 (66.7%)`: affected of all
-  entities with that value; unattributed = affected entities with no value). An
+  entities with that value; unattributed = affected entities with no value).
+  `insight-drilldown --breakdown` prints the same section, with every value. An
   `insight-drilldown` page footer shows its rows within the total
   (`101-200 of 977 entities`); a page past the end names the last
   `--page-index`.

@@ -11,6 +11,7 @@ use crate::error::Result;
 const BASE_PATH: &str = "/v2/entities";
 
 pub const ENTITY_TYPE_PREFIX: &str = "ENTITY_TYPE_";
+pub const SERVICE_ENTITY_TYPE: &str = "ENTITY_TYPE_SERVICE";
 
 /// Full proto enum names accepted by the service-catalog v2 HTTP API, in the
 /// same order as `com.coralogix.catalog.v2.EntityType`. `ENTITY_TYPE_UNSPECIFIED`
@@ -18,7 +19,7 @@ pub const ENTITY_TYPE_PREFIX: &str = "ENTITY_TYPE_";
 /// entity type to query.
 const VALID_ENTITY_TYPES: &[&str] = &[
     "ENTITY_TYPE_TRANSACTION",
-    "ENTITY_TYPE_SERVICE",
+    SERVICE_ENTITY_TYPE,
     "ENTITY_TYPE_DATABASE",
     "ENTITY_TYPE_OPERATION",
     "ENTITY_TYPE_DATABASE_OPERATION",
@@ -216,6 +217,32 @@ pub struct ApmFilterInput {
     pub label_values: Vec<String>,
 }
 
+pub const SPAN_KIND_CATEGORY_PREFIX: &str = "SPAN_KIND_CATEGORY_";
+pub const SERVICE_SOURCE_PREFIX: &str = "SERVICE_SOURCE_";
+pub const EVALUATION_STATUS_PREFIX: &str = "EVALUATION_STATUS_";
+
+pub const VALID_SPAN_KIND_CATEGORIES: &[&str] = &[
+    "SPAN_KIND_CATEGORY_INCOMING",
+    "SPAN_KIND_CATEGORY_OUTGOING",
+    "SPAN_KIND_CATEGORY_INTERNAL",
+    "SPAN_KIND_CATEGORY_ALL",
+    "SPAN_KIND_CATEGORY_WEB",
+];
+
+pub const VALID_SERVICE_SOURCES: &[&str] = &[
+    "SERVICE_SOURCE_SPANS",
+    "SERVICE_SOURCE_MESSAGING_CLIENT_METRICS",
+];
+
+/// `com.coralogixapis.apm.health.v1.EvaluationStatus`, without `UNSPECIFIED`.
+pub const VALID_HEALTH_STATUSES: &[&str] = &[
+    "EVALUATION_STATUS_OK",
+    "EVALUATION_STATUS_WARNING",
+    "EVALUATION_STATUS_CRITICAL",
+    "EVALUATION_STATUS_NOT_AVAILABLE",
+    "EVALUATION_STATUS_UNMONITORED",
+];
+
 /// Parameters for [`ServiceCatalogApi::entities_data`] / [`ServiceCatalogApi::entity_data`].
 ///
 /// The paging, sorting and name-search fields only apply to `entities_data` (TABLE
@@ -226,6 +253,7 @@ pub struct DataParams<'p> {
     pub columns: &'p [String],
     pub group_by: &'p [String],
     pub filters: &'p [ApmFilterInput],
+    pub structured_filters: Option<&'p Value>,
     /// Full proto enum name, e.g. `DATA_AGGREGATION_TYPE_TABLE`.
     pub data_aggregation_type: &'p str,
     /// Sent as `pagination`; `page_index` is only sent with it.
@@ -262,6 +290,11 @@ fn build_data_body(params: &DataParams<'_>) -> Value {
         body["sortBy"] = json!([sort_key]);
     }
     insert_if_some(&mut body, "entityNameContains", params.name_search);
+    insert_if_some(
+        &mut body,
+        "structuredFilters",
+        params.structured_filters.cloned(),
+    );
     body
 }
 
@@ -382,6 +415,7 @@ pub struct EntitiesInsightsParams<'p> {
     /// Full proto enum names.
     pub entity_types: &'p [String],
     pub filters: &'p [ApmFilterInput],
+    pub structured_filters: Option<&'p Value>,
     pub selection: &'p InsightSelection,
     /// Full `INSIGHT_DIMENSION_*` names.
     pub breakdowns: &'p [String],
@@ -402,8 +436,12 @@ pub struct EntitiesInsightDrilldownParams<'p> {
     pub insight_type: &'p str,
     pub entity_type: &'p str,
     pub filters: &'p [ApmFilterInput],
+    pub structured_filters: Option<&'p Value>,
     pub scope: Option<&'p InsightScope>,
     pub environment_match: Option<&'p str>,
+    /// Full `INSIGHT_DIMENSION_*` names.
+    pub breakdowns: &'p [String],
+    pub breakdown_sort: Option<&'p str>,
     pub sort: Option<&'p str>,
     pub sort_order: Option<&'p str>,
     pub page_index: Option<i32>,
@@ -471,6 +509,11 @@ fn build_entities_insights_body(params: &EntitiesInsightsParams<'_>) -> Value {
         "filters": filters_to_json(params.filters),
         "breakdowns": params.breakdowns,
     });
+    insert_if_some(
+        &mut body,
+        "structuredFilters",
+        params.structured_filters.cloned(),
+    );
     insert_selection_and_breakdown_options(
         &mut body,
         params.selection,
@@ -499,9 +542,16 @@ fn build_entities_insight_drilldown_body(params: &EntitiesInsightDrilldownParams
         "type": params.insight_type,
         "entityType": params.entity_type,
         "filters": filters_to_json(params.filters),
+        "breakdowns": params.breakdowns,
     });
+    insert_if_some(
+        &mut body,
+        "structuredFilters",
+        params.structured_filters.cloned(),
+    );
     insert_scope(&mut body, params.scope);
     insert_if_some(&mut body, "environmentMatch", params.environment_match);
+    insert_if_some(&mut body, "breakdownSort", params.breakdown_sort);
     insert_if_some(&mut body, "sort", params.sort);
     insert_if_some(&mut body, "sortOrder", params.sort_order);
     insert_if_some(&mut body, "nameSearch", params.name_search);
@@ -845,6 +895,7 @@ mod tests {
             columns: &columns,
             group_by: &group_by,
             filters: &filters,
+            structured_filters: None,
             data_aggregation_type: "DATA_AGGREGATION_TYPE_TABLE",
             page_size: None,
             page_index: None,
@@ -857,13 +908,42 @@ mod tests {
         assert_eq!(body["timeRange"]["end"], 2000);
         assert_eq!(body["dataAggregationType"], "DATA_AGGREGATION_TYPE_TABLE");
         assert_eq!(body["columns"], json!([{ "columnId": "latency_p99" }]));
-        for absent in ["pagination", "sortBy", "entityNameContains"] {
+        for absent in [
+            "pagination",
+            "sortBy",
+            "entityNameContains",
+            "structuredFilters",
+            "limit",
+            "sortColumn",
+            "sortOrder",
+        ] {
             assert!(body.get(absent).is_none(), "{absent}");
         }
         assert!(
             body.get("entityType").is_none(),
             "entityType travels in the URL path, not the body"
         );
+    }
+
+    #[test]
+    fn build_data_body_sends_structured_filters_when_set() {
+        let structured_filters = json!({ "metadata": { "owners": ["teamAnemia"] } });
+        let columns = vec!["latency_p99".to_string()];
+        let body = build_data_body(&DataParams {
+            start: 1000,
+            end: 2000,
+            columns: &columns,
+            group_by: &[],
+            filters: &[],
+            structured_filters: Some(&structured_filters),
+            data_aggregation_type: "DATA_AGGREGATION_TYPE_TABLE",
+            page_size: None,
+            page_index: None,
+            sort_column: None,
+            sort_order: None,
+            name_search: None,
+        });
+        assert_eq!(body["structuredFilters"], structured_filters);
     }
 
     #[test]
@@ -880,6 +960,7 @@ mod tests {
             columns: &columns,
             group_by: &group_by,
             filters: &filters,
+            structured_filters: None,
             data_aggregation_type: "DATA_AGGREGATION_TYPE_TABLE",
             page_size: Some(10),
             page_index: Some(2),
@@ -979,6 +1060,7 @@ mod tests {
         let body = build_entities_insights_body(&EntitiesInsightsParams {
             entity_types: &entity_types,
             filters: &filters,
+            structured_filters: None,
             selection: &selection,
             breakdowns: &[],
             top_values_per_breakdown: None,
@@ -1036,8 +1118,11 @@ mod tests {
             insight_type: "INSIGHT_TYPE_LATENCY_REGRESSION",
             entity_type: "ENTITY_TYPE_SERVICE",
             filters: &[],
+            structured_filters: None,
             scope: Some(&scope),
             environment_match: None,
+            breakdowns: &[],
+            breakdown_sort: None,
             sort: Some("INSIGHT_DRILLDOWN_SORT_SEVERITY"),
             sort_order: None,
             page_index: None,
@@ -1050,6 +1135,7 @@ mod tests {
                 "type": "INSIGHT_TYPE_LATENCY_REGRESSION",
                 "entityType": "ENTITY_TYPE_SERVICE",
                 "filters": [],
+                "breakdowns": [],
                 "requestKind": { "kind": "REQUEST_KIND_SERVER" },
                 "sort": "INSIGHT_DRILLDOWN_SORT_SEVERITY",
                 "nameSearch": "check",
@@ -1064,8 +1150,11 @@ mod tests {
             insight_type: "INSIGHT_TYPE_NO_SLO",
             entity_type: "ENTITY_TYPE_SERVICE",
             filters: &[],
+            structured_filters: None,
             scope: None,
             environment_match: None,
+            breakdowns: &[],
+            breakdown_sort: None,
             sort: None,
             sort_order: None,
             page_index: Some(2),
@@ -1075,6 +1164,39 @@ mod tests {
         assert_eq!(
             body["pagination"],
             json!({ "pageSize": 100, "pageIndex": 2 })
+        );
+    }
+
+    #[test]
+    fn build_entities_insight_drilldown_body_sends_breakdowns_and_structured_filters() {
+        let structured_filters = json!({ "metadata": { "owners": ["teamAnemia"] } });
+        let breakdowns = vec!["INSIGHT_DIMENSION_ENVIRONMENT".to_string()];
+        let body = build_entities_insight_drilldown_body(&EntitiesInsightDrilldownParams {
+            insight_type: "INSIGHT_TYPE_NO_SLO",
+            entity_type: "ENTITY_TYPE_SERVICE",
+            filters: &[],
+            structured_filters: Some(&structured_filters),
+            scope: None,
+            environment_match: None,
+            breakdowns: &breakdowns,
+            breakdown_sort: Some("INSIGHT_BREAKDOWN_SORT_COUNT"),
+            sort: None,
+            sort_order: None,
+            page_index: None,
+            page_size: 100,
+            name_search: None,
+        });
+        assert_eq!(
+            body,
+            json!({
+                "type": "INSIGHT_TYPE_NO_SLO",
+                "entityType": "ENTITY_TYPE_SERVICE",
+                "filters": [],
+                "breakdowns": ["INSIGHT_DIMENSION_ENVIRONMENT"],
+                "breakdownSort": "INSIGHT_BREAKDOWN_SORT_COUNT",
+                "structuredFilters": { "metadata": { "owners": ["teamAnemia"] } },
+                "pagination": { "pageSize": 100 }
+            })
         );
     }
 

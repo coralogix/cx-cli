@@ -904,6 +904,7 @@ Examples:
   cx service-catalog entity-types
   cx service-catalog schema service
   cx service-catalog entities service
+  cx service-catalog facets service --facet cluster
   cx service-catalog data service --start now-1h --end now --column latency_p99
   cx service-catalog entity-data service checkout --start now-1h --end now --column latency_p99
   cx service-catalog insights service --category deployment
@@ -4428,6 +4429,31 @@ Examples:
         /// Entity type (see `schema` for accepted values).
         entity_type: String,
     },
+    /// Count the services or databases under each value of a facet
+    /// (environment, cluster, tenant, owner, ...), to list a dimension's
+    /// values before filtering by it.
+    ///
+    /// Each facet counts the entities that pass every other filter but its
+    /// own, as in the UI sidebar, except environment-type, namespace, cluster
+    /// and tenant: those are narrowed by --filter only, so they cannot be
+    /// combined with --owner, --language or --health. Without `--facet`:
+    /// environment, health, language and owner for services; environment,
+    /// system and owner for databases. environment-type, namespace, cluster,
+    /// tenant and related-service are returned only when named.
+    #[command(after_help = "\
+Examples:
+  cx service-catalog facets service
+  cx service-catalog facets service --facet cluster --facet tenant
+  cx service-catalog facets service --owner teamAnemia --facet environment
+  cx service-catalog facets service database --facet environment --filter k8s_cluster_name=eu-1
+  cx service-catalog facets service --facet namespace --search payments --top-values 50
+  cx service-catalog facets database --facet system --facet related-service --start now-24h
+
+Facets name the --filter labels they list: environment = deployment_environment_name,
+environment-type = deployment_environment_type, namespace = service_namespace,
+cluster = k8s_cluster_name, tenant = tenant_name; owner, language and health are --owner,
+--language and --health.")]
+    Facets(FacetsArgs),
     /// Get column data (RED metrics, health, resource saturation, dependencies)
     /// across every entity of one type.
     #[command(after_help = "\
@@ -4568,7 +4594,9 @@ struct ServiceCatalogDataArgs {
     group_by: Vec<String>,
 
     /// Filter as label=value1,value2; repeatable across different labels,
-    /// at most once per label. Multiple labels combine with AND.
+    /// at most once per label. Multiple labels combine with AND. `cx
+    /// service-catalog facets` lists the values of the environment,
+    /// environment type, cluster, namespace and tenant labels.
     #[arg(long = "filter")]
     filters: Vec<String>,
 
@@ -4655,13 +4683,14 @@ struct ServiceCatalogEntityDataArgs {
     aggregation: String,
 }
 
-/// `--filter` of `insights` and `insight-drilldown`, which accept a fixed
-/// label set rather than the `schema` labels.
+/// `--filter` of `insights`, `insight-drilldown` and `facets`, which accept a
+/// fixed label set rather than the `schema` labels.
 const INSIGHT_FILTER_HELP: &str = "Filter as label=value1,value2; repeatable across different \
 labels, at most once per label. Multiple labels combine with AND. Accepted labels: \
 deployment_environment_name, deployment_environment_type, k8s_cluster_name, service_name, \
 service.name, service_namespace, tenant_name; for databases also db_system, db.system, \
-db_name, db_namespace";
+db_name, db_namespace. `cx service-catalog facets` lists the values of the environment, \
+environment type, cluster, namespace and tenant labels";
 
 /// `--breakdown` of `insights` and `insight-drilldown`.
 const BREAKDOWN_HELP: &str = "Break each insight down by a dimension: environment, owner, \
@@ -4694,6 +4723,48 @@ struct InsightsArgs {
 
     #[arg(long, help = BREAKDOWN_SORT_HELP)]
     breakdown_sort: Option<String>,
+}
+
+#[derive(Args)]
+struct FacetsArgs {
+    /// Entity type(s): service or database (also accepts the full
+    /// ENTITY_TYPE_* proto name).
+    #[arg(required = true)]
+    entity_types: Vec<String>,
+
+    /// Facet to count: environment, environment-type, namespace, cluster,
+    /// tenant, owner, language, health (services), system or
+    /// related-service (databases); also accepts the full FACET_ID_* name.
+    /// Repeatable; the defaults when omitted.
+    #[arg(long = "facet")]
+    facets: Vec<String>,
+
+    #[arg(long = "filter", help = INSIGHT_FILTER_HELP)]
+    filters: Vec<String>,
+
+    #[command(flatten)]
+    population: commands::service_catalog::PopulationFilterArgs,
+
+    /// Start of the window read from the metrics: by the environment-type,
+    /// namespace, cluster, tenant and related-service facets, and by filters
+    /// on those labels or on a database's service_name. `now-1h`,
+    /// `now - 3d`, or ISO-8601. The other facets count the whole catalog.
+    #[arg(long, default_value = "now-1h")]
+    start: String,
+
+    /// End of that window.
+    #[arg(long, default_value = "now")]
+    end: String,
+
+    /// Only values containing this text, for each named environment-type,
+    /// namespace, cluster or tenant facet.
+    #[arg(long)]
+    search: Option<String>,
+
+    /// Values to return per environment-type, namespace, cluster or tenant
+    /// facet (1-100; 10 when omitted).
+    #[arg(long, value_parser = clap::value_parser!(i32).range(1..=100))]
+    top_values: Option<i32>,
 }
 
 #[derive(Args)]
@@ -7771,6 +7842,30 @@ async fn main() -> Result<()> {
                 ServiceCatalogCmd::Entities { entity_type } => {
                     commands::service_catalog::run_entities(&targets, &entity_type, output)
                         .await?;
+                }
+                ServiceCatalogCmd::Facets(FacetsArgs {
+                        entity_types,
+                        facets,
+                        filters,
+                        population,
+                        start,
+                        end,
+                        search,
+                        top_values,
+                }) => {
+                    commands::service_catalog::run_facets(
+                        &targets,
+                        &entity_types,
+                        &facets,
+                        &filters,
+                        &population,
+                        &start,
+                        &end,
+                        search.as_deref(),
+                        top_values,
+                        output,
+                    )
+                    .await?;
                 }
                 ServiceCatalogCmd::Data(ServiceCatalogDataArgs {
                         entity_type,

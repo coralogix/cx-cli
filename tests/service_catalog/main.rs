@@ -7,8 +7,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use coralogix_cli::commands::service_catalog::{
     normalize_insight_types, run_archive_insight_types, run_data, run_entities, run_entity_data,
-    run_entity_insight_drilldown, run_entity_insights, run_entity_types, run_insight_drilldown,
-    run_insights, run_schema, InsightSelectionInput, PopulationFilterArgs, TableControls,
+    run_entity_insight_drilldown, run_entity_insights, run_entity_types, run_facets,
+    run_insight_drilldown, run_insights, run_schema, InsightSelectionInput, PopulationFilterArgs,
+    TableControls,
 };
 use coralogix_cli::config::OutputFormat;
 
@@ -1462,6 +1463,45 @@ async fn entity_data_sends_the_span_kind() {
     .expect("run_entity_data should send the span kind");
 }
 
+/// Runs the `cx` binary against `server` with a throwaway profile, so the
+/// flags' wiring in `main.rs` and the printed output are covered too.
+fn run_cx(server: &MockServer, args: &[&str]) -> std::process::Output {
+    static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let home = std::env::temp_dir().join(format!(
+        "cx_service_catalog_cli_test_{}_{}",
+        std::process::id(),
+        RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let profiles_dir = home.join(".cx").join("profiles");
+    std::fs::create_dir_all(&profiles_dir).unwrap();
+    std::fs::write(
+        profiles_dir.join("default.toml"),
+        format!(
+            "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"test-key\"\nregion = \"{}\"\n",
+            server.uri()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        home.join(".cx").join("config.toml"),
+        "default_profile = \"default\"\n",
+    )
+    .unwrap();
+
+    let output = assert_cmd::Command::cargo_bin("cx")
+        .expect("cx binary should build")
+        .env("CX_HOME", &home)
+        .env("NO_COLOR", "1")
+        .env_remove("CX_API_KEY")
+        .env_remove("CX_REGION")
+        .env_remove("CX_PROFILE")
+        .args(args)
+        .output()
+        .expect("failed to run cx");
+    let _ = std::fs::remove_dir_all(&home);
+    output
+}
+
 /// Through the binary, so the flags' wiring in `main.rs` is covered too.
 #[tokio::test]
 async fn insight_drilldown_cli_prints_the_breakdowns_in_text() {
@@ -1504,34 +1544,9 @@ async fn insight_drilldown_cli_prints_the_breakdowns_in_text() {
         .mount(&server)
         .await;
 
-    let home = std::env::temp_dir().join(format!(
-        "cx_service_catalog_cli_test_{}",
-        std::process::id()
-    ));
-    let profiles_dir = home.join(".cx").join("profiles");
-    std::fs::create_dir_all(&profiles_dir).unwrap();
-    std::fs::write(
-        profiles_dir.join("default.toml"),
-        format!(
-            "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"test-key\"\nregion = \"{}\"\n",
-            server.uri()
-        ),
-    )
-    .unwrap();
-    std::fs::write(
-        home.join(".cx").join("config.toml"),
-        "default_profile = \"default\"\n",
-    )
-    .unwrap();
-
-    let output = assert_cmd::Command::cargo_bin("cx")
-        .expect("cx binary should build")
-        .env("CX_HOME", &home)
-        .env("NO_COLOR", "1")
-        .env_remove("CX_API_KEY")
-        .env_remove("CX_REGION")
-        .env_remove("CX_PROFILE")
-        .args([
+    let output = run_cx(
+        &server,
+        &[
             "service-catalog",
             "insight-drilldown",
             "no-logs",
@@ -1544,10 +1559,8 @@ async fn insight_drilldown_cli_prints_the_breakdowns_in_text() {
             "count",
             "-o",
             "text",
-        ])
-        .output()
-        .expect("failed to run cx");
-    let _ = std::fs::remove_dir_all(&home);
+        ],
+    );
     assert!(output.status.success(), "{output:?}");
 
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -1705,5 +1718,318 @@ fn insight_types_rejects_an_unknown_type() {
     assert!(
         err.to_string().contains("unknown --type 'no-such-type'"),
         "got: {err}"
+    );
+}
+
+// ── Facets ────────────────────────────────────────────────────────────────────
+
+const FACETS: &str = "/v2/entities/facets";
+
+fn facets_response() -> serde_json::Value {
+    json!({
+        "perType": [
+            {
+                "entityType": "ENTITY_TYPE_SERVICE",
+                "facets": [
+                    {
+                        "facetId": "FACET_ID_HEALTH",
+                        "values": [
+                            { "healthStatus": "EVALUATION_STATUS_CRITICAL", "entityCount": 2 },
+                            { "healthStatus": "EVALUATION_STATUS_OK", "entityCount": 9 }
+                        ]
+                    },
+                    {
+                        "facetId": "FACET_ID_CLUSTER",
+                        "values": [
+                            { "text": "eu-1", "entityCount": 7 },
+                            { "text": "us-1", "entityCount": 4 }
+                        ],
+                        "dimensionValuesPaging": { "hasMoreValues": true }
+                    }
+                ],
+                "unavailableFacets": ["FACET_ID_TENANT"]
+            },
+            {
+                "entityType": "ENTITY_TYPE_DATABASE",
+                "facets": [{
+                    "facetId": "FACET_ID_METADATA_OWNER",
+                    "values": [{ "text": "teamAnemia", "entityCount": 3 }],
+                    "unattributedCount": 5
+                }]
+            }
+        ],
+        "environmentAcrossTypes": {
+            "facetId": "FACET_ID_ENVIRONMENT",
+            "values": [{ "text": "prod", "entityCount": 14 }]
+        }
+    })
+}
+
+#[tokio::test]
+async fn facets_posts_the_expected_body() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path(FACETS))
+        .and(body_json(json!({
+            "entityTypes": ["ENTITY_TYPE_SERVICE"],
+            "filters": [{ "labelName": "k8s_cluster_name", "labelValues": ["eu-1", "us-1"] }],
+            "facets": ["FACET_ID_ENVIRONMENT", "FACET_ID_METADATA_OWNER"],
+            "timeRange": { "start": 1000, "end": 2000 },
+            "structuredFilters": team_anemia_filters_json()
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(facets_response()))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    run_facets(
+        &targets,
+        &["service".to_string()],
+        &[
+            "environment".to_string(),
+            "FACET_ID_METADATA_OWNER".to_string(),
+        ],
+        &["k8s_cluster_name=eu-1,us-1".to_string()],
+        &team_anemia_filters(),
+        "1970-01-01T00:16:40Z",
+        "1970-01-01T00:33:20Z",
+        None,
+        None,
+        OutputFormat::Json,
+    )
+    .await
+    .expect("run_facets should post the facets request");
+}
+
+#[tokio::test]
+async fn facets_tolerates_one_failing_profile() {
+    let server_ok = MockServer::start().await;
+    let server_err = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path(FACETS))
+        .respond_with(ResponseTemplate::new(200).set_body_json(facets_response()))
+        .expect(1)
+        .mount(&server_ok)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(FACETS))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount(&server_err)
+        .await;
+
+    let targets = vec![
+        common::test_target("ok", &server_ok.uri()),
+        common::test_target("err", &server_err.uri()),
+    ];
+    run_facets(
+        &targets,
+        &["service".to_string(), "database".to_string()],
+        &[],
+        &[],
+        &PopulationFilterArgs::default(),
+        "now-1h",
+        "now",
+        None,
+        None,
+        OutputFormat::Toon,
+    )
+    .await
+    .expect("one good profile should be enough");
+}
+
+#[tokio::test]
+async fn facets_rejects_bad_input_before_any_request() {
+    let server = MockServer::start().await;
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    let facets = |entity_types: &[&str], facets: &[&str], search: Option<&'static str>| {
+        let entity_types: Vec<String> = entity_types.iter().map(|t| t.to_string()).collect();
+        let facets: Vec<String> = facets.iter().map(|f| f.to_string()).collect();
+        let targets = &targets;
+        async move {
+            run_facets(
+                targets,
+                &entity_types,
+                &facets,
+                &[],
+                &PopulationFilterArgs::default(),
+                "now-1h",
+                "now",
+                search,
+                None,
+                OutputFormat::Json,
+            )
+            .await
+            .expect_err("should be rejected client-side")
+            .to_string()
+        }
+    };
+
+    let err = facets(&["k8s-pod"], &[], None).await;
+    assert!(
+        err.contains("unknown entity type for facets 'k8s-pod'; supported: service, database"),
+        "got: {err}"
+    );
+    let err = facets(&["service"], &["calling-service"], None).await;
+    assert!(
+        err.contains("unknown --facet 'calling-service'"),
+        "got: {err}"
+    );
+    let err = facets(&["service"], &["environment"], Some("prod")).await;
+    assert!(
+        err.contains("--search and --top-values apply to the dimension facets"),
+        "got: {err}"
+    );
+    let err = run_facets(
+        &targets,
+        &["service".to_string()],
+        &["owner".to_string(), "cluster".to_string()],
+        &[],
+        &team_anemia_filters(),
+        "now-1h",
+        "now",
+        None,
+        None,
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("dimension facets ignore the structured filters")
+    .to_string();
+    assert!(
+        err.contains(
+            "the dimension facets (environment-type, namespace, cluster, tenant) are narrowed \
+             by --filter only"
+        ),
+        "got: {err}"
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn facets_cli_prints_each_facet_in_text() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path(FACETS))
+        .and(body_json(json!({
+            "entityTypes": ["ENTITY_TYPE_SERVICE", "ENTITY_TYPE_DATABASE"],
+            "filters": [],
+            "facets": ["FACET_ID_HEALTH", "FACET_ID_CLUSTER", "FACET_ID_TENANT", "FACET_ID_METADATA_OWNER"],
+            "timeRange": { "start": 1000, "end": 2000 },
+            "valuesQueries": [
+                { "facetId": "FACET_ID_CLUSTER", "search": "u", "limit": 2 },
+                { "facetId": "FACET_ID_TENANT", "search": "u", "limit": 2 }
+            ]
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(facets_response()))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let output = run_cx(
+        &server,
+        &[
+            "service-catalog",
+            "facets",
+            "service",
+            "database",
+            "--facet",
+            "health",
+            "--facet",
+            "cluster",
+            "--facet",
+            "tenant",
+            "--facet",
+            "owner",
+            "--facet",
+            "FACET_ID_CLUSTER",
+            "--search",
+            "u",
+            "--top-values",
+            "2",
+            "--start",
+            "1970-01-01T00:16:40Z",
+            "--end",
+            "1970-01-01T00:33:20Z",
+            "-o",
+            "text",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        stdout,
+        "service\n\
+         \x20 health: critical (2), ok (9)\n\
+         \x20 cluster: eu-1 (7), us-1 (4); more values (raise --top-values or narrow with --search)\n\
+         \x20 unavailable: tenant\n\
+         database\n\
+         \x20 owner: teamAnemia (3); 5 unattributed\n\
+         across types environment: prod (14)\n"
+    );
+}
+
+#[tokio::test]
+async fn facets_cli_passes_the_response_through_in_json() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path(FACETS))
+        .and(body_json(json!({
+            "entityTypes": ["ENTITY_TYPE_SERVICE"],
+            "filters": [],
+            "facets": [],
+            "timeRange": { "start": 1000, "end": 2000 }
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(facets_response()))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let output = run_cx(
+        &server,
+        &[
+            "service-catalog",
+            "facets",
+            "service",
+            "--start",
+            "1970-01-01T00:16:40Z",
+            "--end",
+            "1970-01-01T00:33:20Z",
+            "-o",
+            "json",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let printed: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout should be JSON");
+    assert_eq!(printed, facets_response());
+}
+
+#[tokio::test]
+async fn facets_cli_prints_an_empty_response() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path(FACETS))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "perType": [{ "entityType": "ENTITY_TYPE_SERVICE" }]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let output = run_cx(
+        &server,
+        &["service-catalog", "facets", "service", "-o", "text"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "service\nNo facet values found.\n"
     );
 }

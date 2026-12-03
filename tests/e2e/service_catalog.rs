@@ -1795,3 +1795,160 @@ fn discover_breakdown_value(dimension: &str) -> Option<(String, String, i64)> {
             ))
         })
 }
+
+/// Language and owner are one value per service, so each facet's values plus
+/// its unattributed count add up to every service. `--language <value>` keeps
+/// that value's services: the owner facet then adds up to the value's count,
+/// and the language facet, which ignores its own filter, keeps the count.
+#[test]
+#[ignore]
+fn service_catalog_facets_add_up() {
+    if harness::require_creds("service_catalog_facets_add_up").is_none() {
+        return;
+    }
+    let facets = |extra_args: &[&str]| -> serde_json::Value {
+        let mut args = vec![
+            "service-catalog",
+            "facets",
+            "service",
+            "--facet",
+            "language",
+            "--facet",
+            "owner",
+        ];
+        args.extend_from_slice(extra_args);
+        args.extend_from_slice(&["-o", "json"]);
+        harness::run_ok_json(&args)
+    };
+    let all = facets(&[]);
+    let (Some(languages), Some(owners)) = (
+        facet_of(&all, "FACET_ID_LANGUAGE"),
+        facet_of(&all, "FACET_ID_METADATA_OWNER"),
+    ) else {
+        eprintln!(
+            "[e2e] not covered: service-catalog facets - language or owner facet unavailable: {all}"
+        );
+        return;
+    };
+    assert_eq!(facet_total(languages), facet_total(owners), "{all}");
+
+    let Some((language, count)) = top_facet_value(languages) else {
+        eprintln!("[e2e] not covered: service-catalog facets --language - no service has one");
+        return;
+    };
+    let filtered = facets(&["--language", &language]);
+    let filtered_owners = facet_of(&filtered, "FACET_ID_METADATA_OWNER")
+        .unwrap_or_else(|| panic!("owner facet answered unfiltered: {filtered}"));
+    assert_eq!(facet_total(filtered_owners), count, "--language {language}");
+    let filtered_languages = facet_of(&filtered, "FACET_ID_LANGUAGE").expect("language facet");
+    assert_eq!(
+        top_facet_value(filtered_languages),
+        top_facet_value(languages),
+        "--language {language} leaves the language facet as it was"
+    );
+}
+
+/// A dimension facet answers at most `--top-values` values, and filtering by
+/// its top value keeps at least one service, and fewer than all of them when
+/// the facet has a second value.
+#[test]
+#[ignore]
+fn service_catalog_dimension_facets_filter_services() {
+    if harness::require_creds("service_catalog_dimension_facets_filter_services").is_none() {
+        return;
+    }
+    let language_total = |extra_args: &[&str]| -> i64 {
+        let mut args = vec![
+            "service-catalog",
+            "facets",
+            "service",
+            "--facet",
+            "language",
+        ];
+        args.extend_from_slice(extra_args);
+        args.extend_from_slice(&["-o", "json"]);
+        let response = harness::run_ok_json(&args);
+        facet_of(&response, "FACET_ID_LANGUAGE")
+            .map(facet_total)
+            .unwrap_or_else(|| panic!("language facet: {response}"))
+    };
+    let all_services = language_total(&[]);
+    for (facet, facet_id, label) in [
+        ("cluster", "FACET_ID_CLUSTER", "k8s_cluster_name"),
+        ("namespace", "FACET_ID_NAMESPACE", "service_namespace"),
+        ("tenant", "FACET_ID_TENANT", "tenant_name"),
+        (
+            "environment-type",
+            "FACET_ID_ENVIRONMENT_TYPE",
+            "deployment_environment_type",
+        ),
+    ] {
+        let response = harness::run_ok_json(&[
+            "service-catalog",
+            "facets",
+            "service",
+            "--facet",
+            facet,
+            "--top-values",
+            "1",
+            "-o",
+            "json",
+        ]);
+        let Some(dimension) = facet_of(&response, facet_id) else {
+            eprintln!(
+                "[e2e] not covered: service-catalog facets --facet {facet} - not carried or \
+                 unavailable: {response}"
+            );
+            continue;
+        };
+        let values = dimension["values"].as_array().map_or(0, Vec::len);
+        assert!(values <= 1, "--top-values 1 answered {values}: {dimension}");
+        let Some((value, carriers)) = top_facet_value(dimension) else {
+            eprintln!("[e2e] not covered: service-catalog facets --facet {facet} - no values");
+            continue;
+        };
+        let filter = format!("{label}={value}");
+        let filtered = language_total(&["--filter", &filter]);
+        assert!(filtered >= 1, "--filter {filter} kept no service");
+        // A service can carry several values (one per cluster it runs in), so only a value
+        // that some services lack proves the filter narrows.
+        if carriers < all_services {
+            assert!(
+                filtered < all_services,
+                "--filter {filter} kept all {all_services} services though only {carriers} carry it"
+            );
+        }
+    }
+}
+
+fn facet_of<'v>(response: &'v serde_json::Value, facet_id: &str) -> Option<&'v serde_json::Value> {
+    response["perType"][0]["facets"]
+        .as_array()?
+        .iter()
+        .find(|facet| facet["facetId"] == facet_id)
+}
+
+/// Every entity the facet counted: its values plus the unattributed ones.
+fn facet_total(facet: &serde_json::Value) -> i64 {
+    let values: i64 = facet["values"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|value| value["entityCount"].as_i64())
+        .sum();
+    values + facet["unattributedCount"].as_i64().unwrap_or(0)
+}
+
+/// The value with the most entities, and their count.
+fn top_facet_value(facet: &serde_json::Value) -> Option<(String, i64)> {
+    facet["values"]
+        .as_array()?
+        .iter()
+        .filter_map(|value| {
+            Some((
+                value["text"].as_str()?.to_string(),
+                value["entityCount"].as_i64()?,
+            ))
+        })
+        .max_by_key(|(_, count)| *count)
+}

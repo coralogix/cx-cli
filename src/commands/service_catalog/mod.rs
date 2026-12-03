@@ -12,12 +12,14 @@ use api::{
     DataParams, EntitiesDataResult, EntitiesInsightDrilldownParams, EntitiesInsightsParams,
     EntityInsightDrilldownParams, EntityInsightsParams, EntityItem, EntityRef, EntityTypeInfo,
     EntityTypeMetadata, InsightScope, InsightSelection, ServiceCatalogApi, TableRow,
-    ENTITY_TYPE_PREFIX, ENVIRONMENT_MATCH_PREFIX, INSIGHT_ARCHIVE_FILTER_ALL,
-    INSIGHT_ARCHIVE_FILTER_ARCHIVED_ONLY, INSIGHT_BREAKDOWN_SORT_PREFIX, INSIGHT_CATEGORY_PREFIX,
-    INSIGHT_DIMENSION_PREFIX, INSIGHT_DRILLDOWN_SORT_PREFIX, INSIGHT_TYPE_PREFIX,
-    INSIGHT_UNCHECKED_REASON_PREFIX, REQUEST_KIND_PREFIX, VALID_ENVIRONMENT_MATCHES,
-    VALID_INSIGHT_BREAKDOWN_SORTS, VALID_INSIGHT_CATEGORIES, VALID_INSIGHT_DIMENSIONS,
-    VALID_INSIGHT_DRILLDOWN_SORTS, VALID_INSIGHT_TYPES, VALID_REQUEST_KINDS,
+    ENTITY_TYPE_PREFIX, ENVIRONMENT_MATCH_PREFIX, EVALUATION_STATUS_PREFIX,
+    INSIGHT_ARCHIVE_FILTER_ALL, INSIGHT_ARCHIVE_FILTER_ARCHIVED_ONLY,
+    INSIGHT_BREAKDOWN_SORT_PREFIX, INSIGHT_CATEGORY_PREFIX, INSIGHT_DIMENSION_PREFIX,
+    INSIGHT_DRILLDOWN_SORT_PREFIX, INSIGHT_TYPE_PREFIX, INSIGHT_UNCHECKED_REASON_PREFIX,
+    REQUEST_KIND_PREFIX, SERVICE_ENTITY_TYPE, SERVICE_SOURCE_PREFIX, SPAN_KIND_CATEGORY_PREFIX,
+    VALID_ENVIRONMENT_MATCHES, VALID_HEALTH_STATUSES, VALID_INSIGHT_BREAKDOWN_SORTS,
+    VALID_INSIGHT_CATEGORIES, VALID_INSIGHT_DIMENSIONS, VALID_INSIGHT_DRILLDOWN_SORTS,
+    VALID_INSIGHT_TYPES, VALID_REQUEST_KINDS, VALID_SERVICE_SOURCES, VALID_SPAN_KIND_CATEGORIES,
 };
 
 use crate::config::OutputFormat;
@@ -217,6 +219,103 @@ pub async fn run_entities(
     Ok(())
 }
 
+/// `--owner`, `--language` and `--health` of `data`, `insights` and `insight-drilldown`.
+#[derive(clap::Args, Debug, Default)]
+pub struct PopulationFilterArgs {
+    /// Owning team id, as `insights --breakdown owner` lists it, e.g.
+    /// `teamAnemia` (matched case-insensitively). Repeatable; matches any.
+    /// Services and databases only.
+    #[arg(long = "owner")]
+    pub owners: Vec<String>,
+
+    /// Service language, as `insights --breakdown language` lists it, e.g.
+    /// java, go, nodejs, python (matched case-insensitively). Repeatable;
+    /// matches any. Services only.
+    #[arg(long = "language")]
+    pub languages: Vec<String>,
+
+    /// Service health: ok, warning, critical, not-available, or unmonitored
+    /// (also accepts the full EVALUATION_STATUS_* name). Repeatable; matches
+    /// any. Services only.
+    #[arg(long = "health")]
+    pub health_statuses: Vec<String>,
+}
+
+/// Entity types that record an owner; the backend ignores `--owner` for others.
+const OWNED_ENTITY_TYPES: &[&str] = &[SERVICE_ENTITY_TYPE, "ENTITY_TYPE_DATABASE"];
+
+/// The request's `structuredFilters`, `None` when nothing is set. `sources`
+/// and `span_kind` are the raw `--source` / `--span-kind` values;
+/// `entity_types` are full proto names, and each filter needs an entity type
+/// it applies to among them, since the backend ignores it for the others.
+fn build_structured_filters(
+    population: &PopulationFilterArgs,
+    sources: &[String],
+    span_kind: Option<&str>,
+    entity_types: &[String],
+) -> Result<Option<Value>> {
+    let mut filters = serde_json::Map::new();
+    if let Some(span_kind) = span_kind {
+        filters.insert(
+            "spanKindCategory".to_string(),
+            json!(normalize_proto_enum(
+                span_kind,
+                SPAN_KIND_CATEGORY_PREFIX,
+                VALID_SPAN_KIND_CATEGORIES,
+                "--span-kind",
+            )?),
+        );
+    }
+    let mut service = serde_json::Map::new();
+    if !population.languages.is_empty() {
+        service.insert(
+            "languages".to_string(),
+            json!(trim_non_empty_values(&population.languages, "--language")?),
+        );
+    }
+    if !population.health_statuses.is_empty() {
+        service.insert(
+            "healthStatuses".to_string(),
+            json!(normalize_insight_enums(
+                &population.health_statuses,
+                EVALUATION_STATUS_PREFIX,
+                VALID_HEALTH_STATUSES,
+                "--health",
+            )?),
+        );
+    }
+    if !sources.is_empty() {
+        service.insert(
+            "sources".to_string(),
+            json!(normalize_insight_enums(
+                sources,
+                SERVICE_SOURCE_PREFIX,
+                VALID_SERVICE_SOURCES,
+                "--source",
+            )?),
+        );
+    }
+    if !service.is_empty() {
+        if !entity_types.iter().any(|t| t == SERVICE_ENTITY_TYPE) {
+            bail!("--language, --health and --source filter services only");
+        }
+        filters.insert("service".to_string(), Value::Object(service));
+    }
+    if !population.owners.is_empty() {
+        if !entity_types
+            .iter()
+            .any(|t| OWNED_ENTITY_TYPES.contains(&t.as_str()))
+        {
+            bail!("--owner filters services and databases only");
+        }
+        filters.insert(
+            "metadata".to_string(),
+            json!({ "owners": trim_non_empty_values(&population.owners, "--owner")? }),
+        );
+    }
+    Ok((!filters.is_empty()).then_some(Value::Object(filters)))
+}
+
 /// `cx service-catalog data <entity-type>` - column data across every entity of one type.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_data(
@@ -227,6 +326,9 @@ pub async fn run_data(
     columns: &[String],
     group_by: &[String],
     filters: &[String],
+    population: &PopulationFilterArgs,
+    sources: &[String],
+    span_kind: Option<&str>,
     aggregation: &str,
     limit: Option<i32>,
     sort_column: Option<&str>,
@@ -238,6 +340,12 @@ pub async fn run_data(
     let validated_columns = validate_columns(columns)?;
     let validated_group_by = validate_group_by(group_by)?;
     let validated_filters = parse_filters(filters)?;
+    let structured_filters = build_structured_filters(
+        population,
+        sources,
+        span_kind,
+        std::slice::from_ref(&normalized_entity_type),
+    )?;
     let aggregation_enum = parse_aggregation(aggregation)?;
     validate_table_controls_scope(aggregation_enum, limit, sort_column, sort_order)?;
     let sort_order_enum = sort_order.map(parse_sort_order).transpose()?;
@@ -248,6 +356,7 @@ pub async fn run_data(
     );
 
     let include_profile = targets.len() > 1;
+    let structured_filters = structured_filters.as_ref();
 
     let per_profile = fan_out(targets, |target| {
         let normalized_entity_type = normalized_entity_type.clone();
@@ -262,6 +371,7 @@ pub async fn run_data(
                 columns: &validated_columns,
                 group_by: &validated_group_by,
                 filters: &validated_filters,
+                structured_filters,
                 data_aggregation_type: aggregation_enum,
                 limit,
                 sort_column,
@@ -287,6 +397,7 @@ pub async fn run_entity_data(
     columns: &[String],
     group_by: &[String],
     filters: &[String],
+    span_kind: Option<&str>,
     aggregation: &str,
     output: OutputFormat,
 ) -> Result<()> {
@@ -296,6 +407,12 @@ pub async fn run_entity_data(
     let validated_columns = validate_columns(columns)?;
     let validated_group_by = validate_group_by(group_by)?;
     let validated_filters = parse_filters(filters)?;
+    let structured_filters = build_structured_filters(
+        &PopulationFilterArgs::default(),
+        &[],
+        span_kind,
+        std::slice::from_ref(&normalized_entity_type),
+    )?;
     let aggregation_enum = parse_aggregation(aggregation)?;
 
     eprintln!(
@@ -304,6 +421,7 @@ pub async fn run_entity_data(
     );
 
     let include_profile = targets.len() > 1;
+    let structured_filters = structured_filters.as_ref();
 
     let per_profile = fan_out(targets, |target| {
         let normalized_entity_type = normalized_entity_type.clone();
@@ -319,6 +437,7 @@ pub async fn run_entity_data(
                 columns: &validated_columns,
                 group_by: &validated_group_by,
                 filters: &validated_filters,
+                structured_filters,
                 data_aggregation_type: aggregation_enum,
                 limit: None,
                 sort_column: None,
@@ -351,6 +470,7 @@ pub async fn run_insights(
     targets: &[Arc<ExecutionTarget>],
     entity_types: &[String],
     filters: &[String],
+    population: &PopulationFilterArgs,
     selection: &InsightSelectionInput<'_>,
     breakdowns: &[String],
     top_values_per_breakdown: Option<i32>,
@@ -365,13 +485,10 @@ pub async fn run_insights(
         .map(|entity_type| normalize_entity_type(entity_type))
         .collect::<Result<Vec<_>>>()?;
     let validated_filters = parse_filters(filters)?;
+    let structured_filters =
+        build_structured_filters(population, &[], None, &normalized_entity_types)?;
     let normalized_selection = normalize_insight_selection(selection)?;
-    let normalized_breakdowns = normalize_insight_enums(
-        breakdowns,
-        INSIGHT_DIMENSION_PREFIX,
-        VALID_INSIGHT_DIMENSIONS,
-        "--breakdown",
-    )?;
+    let normalized_breakdowns = normalize_breakdowns(breakdowns)?;
     let breakdown_sort_enum = breakdown_sort.map(parse_breakdown_sort).transpose()?;
 
     eprintln!("{}", "Fetching insights...".dimmed());
@@ -379,6 +496,7 @@ pub async fn run_insights(
     let params = EntitiesInsightsParams {
         entity_types: &normalized_entity_types,
         filters: &validated_filters,
+        structured_filters: structured_filters.as_ref(),
         selection: &normalized_selection,
         breakdowns: &normalized_breakdowns,
         top_values_per_breakdown,
@@ -455,8 +573,11 @@ pub async fn run_insight_drilldown(
     insight_type: &str,
     entity_type: &str,
     filters: &[String],
+    population: &PopulationFilterArgs,
     scope: Option<&str>,
     environment_match: Option<&str>,
+    breakdowns: &[String],
+    breakdown_sort: Option<&str>,
     sort: Option<&str>,
     sort_order: Option<&str>,
     page_index: Option<i32>,
@@ -467,6 +588,14 @@ pub async fn run_insight_drilldown(
     let normalized_insight_type = normalize_insight_type(insight_type)?;
     let normalized_entity_type = normalize_entity_type(entity_type)?;
     let validated_filters = parse_filters(filters)?;
+    let structured_filters = build_structured_filters(
+        population,
+        &[],
+        None,
+        std::slice::from_ref(&normalized_entity_type),
+    )?;
+    let normalized_breakdowns = normalize_breakdowns(breakdowns)?;
+    let breakdown_sort_enum = breakdown_sort.map(parse_breakdown_sort).transpose()?;
     let parsed_scope = scope
         .map(|raw| parse_scope(raw, ENTITIES_DRILLDOWN_SCOPES))
         .transpose()?;
@@ -501,8 +630,11 @@ pub async fn run_insight_drilldown(
         insight_type: &normalized_insight_type,
         entity_type: &normalized_entity_type,
         filters: &validated_filters,
+        structured_filters: structured_filters.as_ref(),
         scope: parsed_scope.as_ref(),
         environment_match: environment_match_enum.as_deref(),
+        breakdowns: &normalized_breakdowns,
+        breakdown_sort: breakdown_sort_enum.as_deref(),
         sort: sort_enum.as_deref(),
         sort_order: sort_order_enum,
         page_index,
@@ -519,9 +651,11 @@ pub async fn run_insight_drilldown(
     .await;
 
     let results = report_errors_and_collect_successes(per_profile)?;
+    let short_entity_type = short_enum_name(&normalized_entity_type, ENTITY_TYPE_PREFIX);
     render_insight_results(results, targets.len() > 1, output, |response| {
         print_entities_insight_drilldown(
             response,
+            &short_entity_type,
             i64::from(page_index.unwrap_or(0)),
             i64::from(page_size),
         )
@@ -1080,6 +1214,15 @@ fn parse_archived(archived: &str) -> Result<Option<&'static str>> {
     }
 }
 
+fn normalize_breakdowns(breakdowns: &[String]) -> Result<Vec<String>> {
+    normalize_insight_enums(
+        breakdowns,
+        INSIGHT_DIMENSION_PREFIX,
+        VALID_INSIGHT_DIMENSIONS,
+        "--breakdown",
+    )
+}
+
 fn parse_breakdown_sort(breakdown_sort: &str) -> Result<String> {
     normalize_proto_enum(
         breakdown_sort,
@@ -1240,14 +1383,19 @@ fn print_entities_insights(response: &Value) {
     {
         println!("{}", line.dimmed());
     }
-    if !breakdown_lines.is_empty() {
-        println!();
-        println!("{}", "Breakdowns:".bold());
-        for line in breakdown_lines {
-            println!("{line}");
-        }
-    }
+    print_breakdowns(breakdown_lines);
     print_unchecked_insights(&["Entity Type", "Type", "Reason"], unchecked_rows);
+}
+
+fn print_breakdowns(lines: Vec<String>) {
+    if lines.is_empty() {
+        return;
+    }
+    println!();
+    println!("{}", "Breakdowns:".bold());
+    for line in lines {
+        println!("{line}");
+    }
 }
 
 /// The `--breakdown` top values under a heading naming the insight as the
@@ -1326,7 +1474,12 @@ fn print_entity_insights(response: &Value) {
     print_unchecked_insights(&["Type", "Reason"], unchecked_rows);
 }
 
-fn print_entities_insight_drilldown(response: &Value, page_index: i64, page_size: i64) {
+fn print_entities_insight_drilldown(
+    response: &Value,
+    entity_type: &str,
+    page_index: i64,
+    page_size: i64,
+) {
     print_drilldown_title(response);
     let entity_rows: Vec<Vec<String>> = json_array(response, "entities")
         .map(|entity| {
@@ -1367,6 +1520,9 @@ fn print_entities_insight_drilldown(response: &Value, page_index: i64, page_size
             "{}",
             format_page_range(page_index * page_size, shown, total).dimmed()
         );
+    }
+    if let Some(insight) = response.get("insight") {
+        print_breakdowns(format_insight_breakdowns(entity_type, insight));
     }
 }
 
@@ -2240,6 +2396,175 @@ mod tests {
         assert_eq!(
             unchecked_reason(&json!({ "reason": "INSIGHT_UNCHECKED_REASON_SOURCE_UNAVAILABLE" })),
             "source-unavailable"
+        );
+    }
+
+    // ── build_structured_filters ─────────────────────────────────────────────
+
+    fn strings(values: &[&str]) -> Vec<String> {
+        values.iter().map(|v| v.to_string()).collect()
+    }
+
+    fn service_types() -> Vec<String> {
+        strings(&[SERVICE_ENTITY_TYPE])
+    }
+
+    fn population_only(population: &PopulationFilterArgs) -> Result<Option<Value>> {
+        build_structured_filters(population, &[], None, &service_types())
+    }
+
+    #[test]
+    fn structured_filters_are_absent_when_nothing_is_set() {
+        assert_eq!(
+            population_only(&PopulationFilterArgs::default()).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn structured_filters_map_each_population_flag_to_its_field() {
+        let cases = [
+            (
+                PopulationFilterArgs {
+                    owners: strings(&[" teamAnemia ", "teamFalkor"]),
+                    ..PopulationFilterArgs::default()
+                },
+                json!({ "metadata": { "owners": ["teamAnemia", "teamFalkor"] } }),
+            ),
+            (
+                PopulationFilterArgs {
+                    languages: strings(&["go", "Java"]),
+                    ..PopulationFilterArgs::default()
+                },
+                json!({ "service": { "languages": ["go", "Java"] } }),
+            ),
+            (
+                PopulationFilterArgs {
+                    health_statuses: strings(&["not-available", "EVALUATION_STATUS_CRITICAL"]),
+                    ..PopulationFilterArgs::default()
+                },
+                json!({ "service": { "healthStatuses": [
+                    "EVALUATION_STATUS_NOT_AVAILABLE",
+                    "EVALUATION_STATUS_CRITICAL"
+                ] } }),
+            ),
+        ];
+        for (population, expected) in cases {
+            assert_eq!(population_only(&population).unwrap(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn structured_filters_map_source_and_span_kind() {
+        let population = PopulationFilterArgs::default();
+        assert_eq!(
+            build_structured_filters(
+                &population,
+                &strings(&["messaging-client-metrics"]),
+                None,
+                &service_types()
+            )
+            .unwrap(),
+            Some(json!({ "service": { "sources": ["SERVICE_SOURCE_MESSAGING_CLIENT_METRICS"] } }))
+        );
+        assert_eq!(
+            build_structured_filters(&population, &[], Some("web"), &service_types()).unwrap(),
+            Some(json!({ "spanKindCategory": "SPAN_KIND_CATEGORY_WEB" }))
+        );
+    }
+
+    #[test]
+    fn structured_filters_combine_every_filter() {
+        let population = PopulationFilterArgs {
+            owners: strings(&["teamAnemia"]),
+            languages: strings(&["nodejs"]),
+            health_statuses: strings(&["ok", "warning"]),
+        };
+        assert_eq!(
+            build_structured_filters(
+                &population,
+                &strings(&["spans", "messaging-client-metrics"]),
+                Some("incoming"),
+                &strings(&["ENTITY_TYPE_DATABASE", SERVICE_ENTITY_TYPE]),
+            )
+            .unwrap(),
+            Some(json!({
+                "spanKindCategory": "SPAN_KIND_CATEGORY_INCOMING",
+                "service": {
+                    "languages": ["nodejs"],
+                    "healthStatuses": ["EVALUATION_STATUS_OK", "EVALUATION_STATUS_WARNING"],
+                    "sources": ["SERVICE_SOURCE_SPANS", "SERVICE_SOURCE_MESSAGING_CLIENT_METRICS"]
+                },
+                "metadata": { "owners": ["teamAnemia"] }
+            }))
+        );
+    }
+
+    #[test]
+    fn structured_filters_reject_invalid_values_naming_the_flag() {
+        let population = PopulationFilterArgs::default();
+        let errors = [
+            (
+                population_only(&PopulationFilterArgs {
+                    health_statuses: strings(&["healthy"]),
+                    ..PopulationFilterArgs::default()
+                }),
+                "unknown --health 'healthy'; supported: ok, warning, critical, not-available, unmonitored",
+            ),
+            (
+                population_only(&PopulationFilterArgs {
+                    owners: strings(&[" "]),
+                    ..PopulationFilterArgs::default()
+                }),
+                "--owner values must not be empty",
+            ),
+            (
+                population_only(&PopulationFilterArgs {
+                    languages: strings(&[""]),
+                    ..PopulationFilterArgs::default()
+                }),
+                "--language values must not be empty",
+            ),
+            (
+                build_structured_filters(&population, &strings(&["logs"]), None, &service_types()),
+                "unknown --source 'logs'; supported: spans, messaging-client-metrics",
+            ),
+            (
+                build_structured_filters(&population, &[], Some("server"), &service_types()),
+                "unknown --span-kind 'server'; supported: incoming, outgoing, internal, all, web",
+            ),
+        ];
+        for (result, expected) in errors {
+            assert_eq!(result.unwrap_err().to_string(), expected);
+        }
+    }
+
+    #[test]
+    fn structured_filters_need_an_entity_type_each_filter_applies_to() {
+        let database = strings(&["ENTITY_TYPE_DATABASE"]);
+        let languages = PopulationFilterArgs {
+            languages: strings(&["go"]),
+            ..PopulationFilterArgs::default()
+        };
+        let err = build_structured_filters(&languages, &[], None, &database).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "--language, --health and --source filter services only"
+        );
+        let owner = PopulationFilterArgs {
+            owners: strings(&["teamAnemia"]),
+            ..PopulationFilterArgs::default()
+        };
+        assert!(
+            build_structured_filters(&owner, &[], Some("outgoing"), &database)
+                .unwrap()
+                .is_some()
+        );
+        let k8s_pod = strings(&["ENTITY_TYPE_K8S_POD"]);
+        let err = build_structured_filters(&owner, &[], None, &k8s_pod).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "--owner filters services and databases only"
         );
     }
 }

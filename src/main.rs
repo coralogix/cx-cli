@@ -4436,12 +4436,19 @@ Examples:
   cx service-catalog data k8s-pod --start now-1h --end now --column cpu_usage --column oom_killed
   cx service-catalog data service --start now-1h --end now --column latency_p99 \\
     --filter environment=prod --aggregation table --sort-column latency_p99 --sort-order desc --limit 10
-  cx service-catalog data service --start now-1h --end now --column latency_p99 --aggregation timeseries")]
+  cx service-catalog data service --start now-1h --end now --column latency_p99 --aggregation timeseries
+  cx service-catalog data service --start now-1h --end now --column p99 --owner teamAnemia
+  cx service-catalog data service --start now-1h --end now --column p99 --language go --health critical
+  cx service-catalog data service --start now-1h --end now --column totalRequests --span-kind internal
+
+--owner, --language, --health and a --source without spans need --aggregation table.")]
     Data(ServiceCatalogDataArgs),
     /// Get column data for exactly one named entity (drilldown).
     #[command(after_help = "\
 Examples:
-  cx service-catalog entity-data service checkout --start now-1h --end now --column latency_p99")]
+  cx service-catalog entity-data service checkout --start now-1h --end now --column latency_p99
+  cx service-catalog entity-data service checkout --start now-1h --end now --column totalRequests \\
+    --span-kind internal")]
     EntityData(ServiceCatalogEntityDataArgs),
     /// List insights over every entity of one or more types: setup gaps
     /// (missing spans, SLOs, profiling), catalog limits, and behavior changes
@@ -4461,6 +4468,8 @@ Examples:
     --exclude-category deployment
   cx service-catalog insights service --category deployment
   cx service-catalog insights service database --breakdown environment --top-values 5
+  cx service-catalog insights service --owner teamAnemia
+  cx service-catalog insights service --language go --health critical
   cx service-catalog insights service --archived include")]
     Insights(InsightsArgs),
     /// List the insights of one entity, with the environments each fired in.
@@ -4479,7 +4488,9 @@ Examples:
   cx service-catalog insight-drilldown no-slo service
   cx service-catalog insight-drilldown latency-regression service --scope request-kind=server
   cx service-catalog insight-drilldown missing-runtime-metrics service --scope language=java \\
-    --sort name --sort-order asc --page-size 20")]
+    --sort name --sort-order asc --page-size 20
+  cx service-catalog insight-drilldown no-slo service --owner teamAnemia
+  cx service-catalog insight-drilldown no-logs service --breakdown environment --breakdown owner")]
     InsightDrilldown(InsightDrilldownArgs),
     /// Show one entity's values of a dimension (environments by default)
     /// under one insight from `entity-insights`.
@@ -4525,6 +4536,11 @@ struct InsightTypesArgs {
     types: Vec<String>,
 }
 
+/// `--span-kind` of `data` and `entity-data`.
+const SPAN_KIND_HELP: &str = "Span kinds the metrics count: incoming (server, consumer), outgoing \
+(client, producer), internal, all, or web (server, client); also accepts the full \
+SPAN_KIND_CATEGORY_* name. Entity types without span kinds reject it";
+
 #[derive(Args)]
 struct ServiceCatalogDataArgs {
     /// Entity type (see `schema` for accepted values).
@@ -4551,6 +4567,18 @@ struct ServiceCatalogDataArgs {
     /// at most once per label. Multiple labels combine with AND.
     #[arg(long = "filter")]
     filters: Vec<String>,
+
+    #[command(flatten)]
+    population: commands::service_catalog::PopulationFilterArgs,
+
+    /// Where services are discovered: spans (the default) or
+    /// messaging-client-metrics (also accepts the full SERVICE_SOURCE_* name).
+    /// Repeatable. Services only.
+    #[arg(long = "source")]
+    sources: Vec<String>,
+
+    #[arg(long, help = SPAN_KIND_HELP)]
+    span_kind: Option<String>,
 
     /// Response shape: `table` (default) or `timeseries`.
     #[arg(long, default_value = "table")]
@@ -4599,6 +4627,9 @@ struct ServiceCatalogEntityDataArgs {
     #[arg(long = "filter")]
     filters: Vec<String>,
 
+    #[arg(long, help = SPAN_KIND_HELP)]
+    span_kind: Option<String>,
+
     /// Response shape: `table` (default) or `timeseries`.
     #[arg(long, default_value = "table")]
     aggregation: String,
@@ -4612,6 +4643,13 @@ deployment_environment_name, deployment_environment_type, k8s_cluster_name, serv
 service.name, service_namespace, tenant_name; for databases also db_system, db.system, \
 db_name, db_namespace";
 
+/// `--breakdown` of `insights` and `insight-drilldown`.
+const BREAKDOWN_HELP: &str = "Break each insight down by a dimension: environment, owner, \
+language, db-system, missing-compact-metric, or missing-runtime-metric. Repeatable";
+
+/// `--breakdown-sort` of `insights`, `entity-insights` and `insight-drilldown`.
+const BREAKDOWN_SORT_HELP: &str = "Order of breakdown values: `percentage` (default) or `count`";
+
 #[derive(Args)]
 struct InsightsArgs {
     /// Entity type(s) (see `schema` for accepted values).
@@ -4622,20 +4660,19 @@ struct InsightsArgs {
     filters: Vec<String>,
 
     #[command(flatten)]
+    population: commands::service_catalog::PopulationFilterArgs,
+
+    #[command(flatten)]
     selection: InsightSelectionArgs,
 
-    /// Break each insight down by a dimension: environment, owner,
-    /// language, db-system, missing-compact-metric, or
-    /// missing-runtime-metric. Repeatable.
-    #[arg(long = "breakdown")]
+    #[arg(long = "breakdown", help = BREAKDOWN_HELP)]
     breakdowns: Vec<String>,
 
     /// Values to return per breakdown (1-50).
     #[arg(long, value_parser = clap::value_parser!(i32).range(1..=50))]
     top_values: Option<i32>,
 
-    /// Order of breakdown values: `percentage` (default) or `count`.
-    #[arg(long)]
+    #[arg(long, help = BREAKDOWN_SORT_HELP)]
     breakdown_sort: Option<String>,
 }
 
@@ -4662,8 +4699,7 @@ struct EntityInsightsArgs {
     #[arg(long, value_parser = clap::value_parser!(i32).range(1..=50))]
     top_values: Option<i32>,
 
-    /// Order of breakdown values: `percentage` (default) or `count`.
-    #[arg(long)]
+    #[arg(long, help = BREAKDOWN_SORT_HELP)]
     breakdown_sort: Option<String>,
 }
 
@@ -4679,6 +4715,9 @@ struct InsightDrilldownArgs {
     #[arg(long = "filter", help = INSIGHT_FILTER_HELP)]
     filters: Vec<String>,
 
+    #[command(flatten)]
+    population: commands::service_catalog::PopulationFilterArgs,
+
     /// The insight's scope, as `insights` prints it: `language=<name>` or
     /// `request-kind=server|consumer`. Required for insights listed once
     /// per language or request kind.
@@ -4689,6 +4728,12 @@ struct InsightDrilldownArgs {
     /// `every` environment.
     #[arg(long)]
     environment_match: Option<String>,
+
+    #[arg(long = "breakdown", help = BREAKDOWN_HELP)]
+    breakdowns: Vec<String>,
+
+    #[arg(long, help = BREAKDOWN_SORT_HELP)]
+    breakdown_sort: Option<String>,
 
     /// Sort: percentage, affected-environments, name, or severity.
     #[arg(long)]
@@ -7714,6 +7759,9 @@ async fn main() -> Result<()> {
                         columns,
                         group_by,
                         filters,
+                        population,
+                        sources,
+                        span_kind,
                         aggregation,
                         limit,
                         sort_column,
@@ -7727,6 +7775,9 @@ async fn main() -> Result<()> {
                         &columns,
                         &group_by,
                         &filters,
+                        &population,
+                        &sources,
+                        span_kind.as_deref(),
                         &aggregation,
                         limit,
                         sort_column.as_deref(),
@@ -7743,6 +7794,7 @@ async fn main() -> Result<()> {
                         columns,
                         group_by,
                         filters,
+                        span_kind,
                         aggregation,
                 }) => {
                     commands::service_catalog::run_entity_data(
@@ -7754,6 +7806,7 @@ async fn main() -> Result<()> {
                         &columns,
                         &group_by,
                         &filters,
+                        span_kind.as_deref(),
                         &aggregation,
                         output,
                     )
@@ -7762,6 +7815,7 @@ async fn main() -> Result<()> {
                 ServiceCatalogCmd::Insights(InsightsArgs {
                         entity_types,
                         filters,
+                        population,
                         selection,
                         breakdowns,
                         top_values,
@@ -7771,6 +7825,7 @@ async fn main() -> Result<()> {
                         &targets,
                         &entity_types,
                         &filters,
+                        &population,
                         &selection.as_input(),
                         &breakdowns,
                         top_values,
@@ -7805,8 +7860,11 @@ async fn main() -> Result<()> {
                         insight_type,
                         entity_type,
                         filters,
+                        population,
                         scope,
                         environment_match,
+                        breakdowns,
+                        breakdown_sort,
                         sort,
                         sort_order,
                         page_index,
@@ -7818,8 +7876,11 @@ async fn main() -> Result<()> {
                         &insight_type,
                         &entity_type,
                         &filters,
+                        &population,
                         scope.as_deref(),
                         environment_match.as_deref(),
+                        &breakdowns,
+                        breakdown_sort.as_deref(),
                         sort.as_deref(),
                         sort_order.as_deref(),
                         page_index,

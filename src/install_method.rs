@@ -70,6 +70,15 @@ pub fn binary_upgrade_command(method: &InstallMethod) -> String {
     }
 }
 
+/// Return the one-liner that upgrades the `cx` binary for human display.
+pub fn binary_upgrade_display_command(method: &InstallMethod) -> String {
+    match method {
+        InstallMethod::Brew => "brew upgrade cx".to_string(),
+        InstallMethod::Curl => "curl -fsSL https://get.coralogix.dev/cli | sh".to_string(),
+        InstallMethod::Unknown => "see https://github.com/coralogix/cx-cli#install".to_string(),
+    }
+}
+
 /// Return the one-liner that refreshes agent skills from the cx-cli repo.
 ///
 /// Always passes `--global`: agents run cx without a terminal, where

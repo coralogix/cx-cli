@@ -319,7 +319,7 @@ checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 [[package]]
 name = "cli-otel"
 version = "0.2.0"
-source = "git+https://github.com/coralogix/coralogix-opentelemetry-rust?rev=43ce5ff7f14960ff3a1d30d76c3c81930cf55419#43ce5ff7f14960ff3a1d30d76c3c81930cf55419"
+source = "git+https://github.com/coralogix/coralogix-opentelemetry-rust?rev=1300d47d6d9040722abadff0d7907ac23c0d9d8c#1300d47d6d9040722abadff0d7907ac23c0d9d8c"
 dependencies = [
  "async-trait",
  "clap",

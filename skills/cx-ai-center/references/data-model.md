@@ -60,7 +60,7 @@ An **MCP server call** is a span the MCP server records for one request it serve
 
 - **Failed call** = `error.type` is set, or `otel.status_code == 'ERROR'`, or the JSON-RPC response code (`firstNonNull(rpc.response.status_code, rpc.status_code)`) is `-32602` (invalid params).
 - **Latency** = `$m.duration` (microseconds) of the server span: average or `percentile(<fraction>, $m.duration)`.
-- Group by `$l.serviceName` for servers, by server and `gen_ai.tool.name` for tools (the same tool name on two servers is two tools), by `mcp.method.name`, `mcp.client.name` or `enduser.id` for methods, clients and users.
+- Group by `$l.serviceName` for servers, by server and `gen_ai.tool.name` for tools (the same tool name on two servers is two tools), by `mcp.method.name`, `mcp.client.name` or `enduser.id` for methods, clients and users, keeping only the spans that carry the grouping attribute (`filter <attribute> != null`).
 
 ## Value types and casts
 

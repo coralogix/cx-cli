@@ -1695,6 +1695,8 @@ enum OllySkillsCmd {
     #[command(after_help = "\
 The table cuts long descriptions and leaves out the content; -o json has
 every field, including the full content.
+With -o toon, a list over the configured size limit is written to a temp
+file and the path is printed.
 
 Examples:
   cx olly skills list
@@ -8459,7 +8461,10 @@ async fn main() -> Result<()> {
                     let kind = scope.label();
                     match cmd {
                         OllySkillsCmd::List => {
-                            commands::olly::run_skills_list(&targets, scope, output).await?;
+                            commands::olly::run_skills_list(
+                                &targets, scope, output, max_direct, &temp_dir,
+                            )
+                            .await?;
                         }
                         OllySkillsCmd::Create {
                             name,

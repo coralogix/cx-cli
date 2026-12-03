@@ -467,3 +467,44 @@ async fn other_uuid_spellings_are_sent_in_the_hyphenated_form() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[tokio::test]
+async fn a_large_toon_list_spills_to_a_file_and_json_does_not() {
+    let (server, home) = server_with_profile().await;
+    let rows = json!([skill_row(ID, "Checkout runbook", true)]);
+    Mock::given(method("GET"))
+        .and(path(TEAM))
+        .respond_with(ResponseTemplate::new(200).set_body_json(rows.clone()))
+        .mount(&server)
+        .await;
+    let spill_dir = home.join("spill");
+    std::fs::create_dir_all(&spill_dir).unwrap();
+    std::fs::write(
+        home.join(".cx").join("config.toml"),
+        format!(
+            "default_profile = \"default\"\nmax_dataprime_direct_output_size = 100\ntemp_dir = {:?}\n",
+            spill_dir.to_str().unwrap()
+        ),
+    )
+    .unwrap();
+
+    let toon = stdout_of(cx(&home).args(["olly", "skills", "list", "--team", "-o", "toon"]));
+    assert!(toon.contains("1 team Olly skills are too large"), "{toon}");
+    assert!(toon.contains("Written to:"), "{toon}");
+    assert!(!toon.contains("Check the gateway"), "{toon}");
+    let spilled = std::fs::read_dir(&spill_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    let content: Value =
+        serde_json::from_str(&std::fs::read_to_string(spilled.path()).unwrap()).unwrap();
+    assert_eq!(content, rows);
+
+    // JSON is piped to jq, so it stays on stdout whatever its size.
+    let json_out = stdout_of(cx(&home).args(["olly", "skills", "list", "--team", "-o", "json"]));
+    assert_eq!(serde_json::from_str::<Value>(&json_out).unwrap(), rows);
+    // The table has no content, so it is never spilled.
+    let table = stdout_of(cx(&home).args(["olly", "skills", "list", "--team"]));
+    assert!(table.contains("Checkout runbook"), "{table}");
+}

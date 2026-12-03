@@ -15,6 +15,7 @@ use crate::config::OutputFormat;
 use crate::error::CxError;
 use crate::execution::ExecutionTarget;
 use crate::render;
+use crate::spill::{maybe_spill, SpillOutcome};
 
 // Olly's limits, counted in characters (`common/schemas/skills_schema.py`).
 const NAME_MAX_CHARS: usize = 64;
@@ -173,6 +174,8 @@ pub async fn run_skills_list(
     targets: &[Arc<ExecutionTarget>],
     scope: Scope,
     output: OutputFormat,
+    max_direct: Option<usize>,
+    temp_dir: &str,
 ) -> Result<()> {
     let api = single_api(targets)?;
     eprintln!(
@@ -186,7 +189,17 @@ pub async fn run_skills_list(
 
     match output {
         OutputFormat::Json => render::render_json(&skills)?,
-        OutputFormat::Toon => render::render_toon(&skills)?,
+        // Every skill carries its full content, so the list can pass 1 MB.
+        // TOON output goes to an agent's context, so it spills to a file over
+        // the size limit. JSON stays on stdout, where it is piped to `jq`.
+        OutputFormat::Toon => match maybe_spill(&skills, max_direct, temp_dir)? {
+            SpillOutcome::Spilled { path, count } => println!(
+                "{count} {} Olly skills are too large to print. Written to: {}",
+                scope.label(),
+                path.display()
+            ),
+            SpillOutcome::Direct(_) => render::render_toon(&skills)?,
+        },
         OutputFormat::Text => {
             if skills.is_empty() {
                 render::print_no_results(&format!("No {} Olly skills found.", scope.label()));

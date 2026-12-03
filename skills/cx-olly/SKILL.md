@@ -265,7 +265,10 @@ cx olly skills list -o json | jq -r '.[] | select(.name == "Checkout runbook") |
 
 There is no `skills get`. `list -o json` returns every skill with `id`, `name`, `description`, `content`, `enabled`, `created_at`, `scope` and `manual`. Team skills also have `updated_at`, `updated_by_display_name` and `extension_id`. The text table leaves the content out and cuts long descriptions.
 
-`list -o json` and `list -o toon` are not size-limited: they carry the full content of every skill (up to 40,960 characters each) in one response. Do not run them bare. To find a skill, use the text table. To read content, pipe `-o json` to `jq` with a `select` or a field list, as above.
+`list -o json` and `list -o toon` carry the full content of every skill (up to 40,960 characters each), so do not run them bare. To find a skill, use the text table. To read content, pipe `-o json` to `jq` with a `select` or a field list, as above.
+
+- `-o json` is never size-limited: all of it goes to stdout, which is why it is piped to `jq`.
+- `-o toon` over the configured size limit is written to a temp file. The command then prints `Written to: <path>` and no skills. The file holds the full list as JSON; read the part you need from it with `jq`.
 
 ### Create and change skills
 

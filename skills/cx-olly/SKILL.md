@@ -1,6 +1,6 @@
 ---
 name: cx-olly
-description: This skill should be used when the user asks to "chat with AI", "ask Olly", "ask the agent", "send message to AI", "continue a chat", "follow up on chat", "list chats", "find a chat ID", "show chat history", "rename a chat", "delete a chat", "share a chat", "stop a running Olly answer", "cancel a running answer", "which models does Olly support", "list Olly models", "get artifact", "download artifact", "list artifacts", "retrieve generated content", "AI-generated charts", "AI analysis", "conversational observability", "natural language query", "Olly rules", "list Olly rules", "add a rule for Olly", "team rules", "custom instructions for Olly", "Olly skills", "list Olly skills", "add a skill to Olly", "upload a SKILL.md to Olly", "Olly team skills", "enable or disable an Olly skill", or wants to interact with the Coralogix Observability Agent (Olly) using the cx CLI.
+description: This skill should be used when the user asks to "chat with AI", "ask Olly", "ask the agent", "send message to AI", "continue a chat", "follow up on chat", "list chats", "find a chat ID", "show chat history", "rename a chat", "delete a chat", "share a chat", "stop a running Olly answer", "cancel a running answer", "which models does Olly support", "list Olly models", "schedule an Olly prompt", "Olly scheduled task", "run Olly every day", "watch a dashboard with Olly", "list scheduled tasks", "pause a scheduled task", "run a scheduled task now", "scheduled task run history", "get artifact", "download artifact", "list artifacts", "retrieve generated content", "AI-generated charts", "AI analysis", "conversational observability", "natural language query", "Olly rules", "list Olly rules", "add a rule for Olly", "team rules", "custom instructions for Olly", "Olly skills", "list Olly skills", "add a skill to Olly", "upload a SKILL.md to Olly", "Olly team skills", "enable or disable an Olly skill", or wants to interact with the Coralogix Observability Agent (Olly) using the cx CLI.
 metadata:
   version: "0.1.0"
 ---
@@ -25,6 +25,16 @@ Use this skill to interact with Coralogix's Observability Agent (Olly) via the `
 | `cx olly models` | List the model IDs `ask --model` accepts | - |
 | `cx olly artifacts list` | List generated artifacts, newest first | `--chat-id`, `--type`, `--start`/`--end` (creation time), `--limit`, `--offset` |
 | `cx olly artifacts get <id>` | Get artifact content by ID | - |
+| `cx olly scheduled-tasks list` | List your scheduled tasks | `--kind`, `--shared`, `--dashboard` |
+| `cx olly scheduled-tasks get <task-id>` | Show one task | - |
+| `cx olly scheduled-tasks create` | Create a task from flags or a JSON file | `--title`, `--prompt`, `--model`, `--reasoning-effort`, `--start-at`, `--every`, `--monthly`, `--from-file`, `--yes` |
+| `cx olly scheduled-tasks update <task-id>` | Change title, prompt, model, reasoning effort or notification | `--title`, `--prompt`, `--model`, `--reasoning-effort`, `--from-file`, `--yes` |
+| `cx olly scheduled-tasks set-schedule <task-id>` | Change when it runs | `--start-at`, `--every`, `--monthly`, `--yes` |
+| `cx olly scheduled-tasks enable\|disable <task-id>` | Turn the schedule on or off | `--yes` |
+| `cx olly scheduled-tasks share <task-id>` | Change who can see the task | `--with`, `--entity-id`, `--yes` |
+| `cx olly scheduled-tasks delete <task-id>` | Delete the task | `--yes` |
+| `cx olly scheduled-tasks run <task-id>` | Run it now | `--yes` |
+| `cx olly scheduled-tasks runs <task-id>` | Show the run history, newest first | - |
 | `cx olly rules list` | List rules | `--team` |
 | `cx olly rules get <rule-id>` | Show one rule with its full text | `--team` |
 | `cx olly rules create --rule <text>` | Create a rule | `--team`, `--yes` |
@@ -152,7 +162,7 @@ cx olly chats delete <chat-id> --yes
 ```
 
 - `share --with` is `private` (only the owner), `org` (the whole organization) or `entities` (the IDs given with `--entity-id`, which is required for `entities` and rejected otherwise).
-- No `cx` command lists entity IDs. Use only IDs the user gives you; never pass a name or an email in their place. The API accepts any string and still reports success, so the success message does not prove the ID matched anyone. `--entity-id` replaces the chat's whole list, so pass everyone who should keep access.
+- An entity ID is a user's `user_id` (a UUID, not `user_account_id`) from `cx iam users search -o json`, run with the same profile as the `share` command. That command returns 300 users per page and ignores `--query`, so filter the output yourself: `cx iam users search -o json | jq '{rows: length, match: [.[] | select((.email // "" | ascii_downcase) == ("<email>" | ascii_downcase))]}'`. If `match` is empty and `rows` is 300, repeat with `--page-token 300`, then `600`, and so on. Match by email. If you only have a name, read every page before you decide (stop only when `rows` is under 300), because two users can share a name; if several match, ask which one. Never pass a name, an email or a team group's ID: the API matches the exact user ID, so a group ID gives no one access. The API accepts any string and still reports success, so the success message does not prove the ID matched anyone. `--entity-id` replaces the chat's whole list: to add or remove one person, read the current IDs from `shared_options.shared_entity_ids` in `cx olly chats get <chat-id> -o json` and pass the full new list. If no one is left on the list, use `--with private` instead.
 - `delete` also deletes the chat's interactions, artifacts and uploaded files. It cannot be undone.
 - Only the chat's owner can rename, share, delete or stop it. Anyone else gets a 404, the same answer as for a chat that does not exist. Report a 404 as "not found, or not your chat", never as "deleted".
 
@@ -214,6 +224,96 @@ The `artifacts get` command automatically:
 Output behavior:
 - **JSON content**: Displayed directly, or spilled to file if large
 - **Text content**: Saved to temp file (e.g., `/tmp/cx_results_artifact_<id>_<hash>.txt`)
+
+## Scheduled tasks
+
+A scheduled task is a prompt Olly runs on a schedule. It can watch a dashboard, and it can notify people about the result.
+
+**Scheduled tasks need a personal API key or a logged-in profile.** With a team API key (`cxtp_...`) every `scheduled-tasks` command stops before any request and asks for a personal key; switch profile with `-p` or ask the user for a personal key. Creating and running a task also needs AI consent to be on for the team. `create`, `update`, `set-schedule`, `enable` and `share` also need the `olly-scheduled-tasks:Manage` permission; `disable`, `delete` and `run` do not. A 403 with a personal key means AI consent is off or the user lacks that permission.
+
+Every command that changes something (`create`, `update`, `set-schedule`, `enable`, `disable`, `share`, `delete`, `run`) needs confirmation. As an agent, ask the user first, then re-run with `--yes`. `--read-only` blocks them.
+
+### Find and read tasks
+
+```bash
+cx olly scheduled-tasks list                           # tasks you own
+cx olly scheduled-tasks list --shared                  # tasks other users shared with you
+cx olly scheduled-tasks list --kind watch_dashboard
+cx olly scheduled-tasks list --dashboard <dashboard-id>
+cx olly scheduled-tasks get <task-id>
+cx olly scheduled-tasks get <task-id> -o json
+```
+
+`--kind` cannot be combined with `--dashboard`. A user can own a limited number of tasks; when `create` reports that the quota is reached, show the user their tasks (`list`) and ask which one to delete.
+
+### Create a task
+
+A plain task needs only flags. `--model` takes a model ID from `cx olly models`.
+
+```bash
+# Every day, first run in one hour
+cx olly scheduled-tasks create --title "Daily errors" --prompt "Summarize new errors in the last 24h" \
+    --model <model-id> --start-at now+1h --every 1d --yes
+# Once, tomorrow
+cx olly scheduled-tasks create --title "Deploy check" --prompt "Did the 09:00 deploy raise errors?" \
+    --model <model-id> --start-at now+1d --yes
+```
+
+- `--start-at` is `now+<duration>` (`now+1h`, `now+3d`) or an ISO-8601 time with a timezone. It must be in the future and at most one month ahead.
+- `--every` is a whole number of hours from `1h` to `1w` (`6h`, `1d`, `1w`). `--monthly` repeats every month. With neither, the task runs once.
+- `--reasoning-effort` is `none`, `minimal`, `low`, `medium` (default), `high` or `xhigh`.
+
+A task with a notification, a dashboard to watch, sharing, or more than one fixed run time (`future_runs`) needs `cx olly scheduled-tasks create --from-file task.json --yes` (`-` reads stdin). The file is the API's create body:
+
+```json
+{
+  "title": "Checkout dashboard watch", "prompt": "Check the checkout dashboard for anomalies",
+  "model_choice": "<model-id>", "reasoning_effort": "medium", "next_run_at": "<ISO-8601 time>",
+  "interval_seconds": 86400, "enabled": true, "kind": "watch_dashboard",
+  "metadata": {"dashboard_url": "https://<team>.app.coralogix.com/#/dashboards/<id>"},
+  "notification": {"type": "on_condition", "condition": "error rate above 5%", "connector_ids": ["<connector-id>"]},
+  "shared_options": {"shared_type": "entire_organization"}
+}
+```
+
+- Only `title`, `prompt`, `model_choice` and `next_run_at` (the first run, what `--start-at` sets) are required. A key the API does not read (a misspelled key, for example) fails the command before any request; the read-only keys of `get -o json` (`id`, `owner`, `last_run_at`, ...) are accepted.
+- `interval_seconds` is a whole number of hours from 3600 to 604800. Use `"interval_months": 1` instead for monthly. Leave both out for a one-off.
+- A one-off may add up to 5 more run times in `future_runs`: a list of times in order, the first 1 hour to 1 month after `next_run_at` and each next one 1 hour to 1 month after the one before. A recurring task cannot have them. Example: `"next_run_at": "<first time>", "future_runs": ["<second time>", "<third time>"]`, with no `interval_seconds`.
+- Times in a file are ISO-8601 with a timezone (`now+1h` works only in `--start-at`). Get the current time with `date -u +%Y-%m-%dT%H:%M:%SZ` before you write them.
+- `kind` is `standard` (default; no `metadata`) or `watch_dashboard` (needs `metadata.dashboard_url`).
+- `notification.type` is `every_run` (after every run), `olly_judges` (Olly decides whether the result is worth a notification) or `on_condition` (when `condition` is met; the only type that takes `condition`). `connector_ids` takes 1 to 5 email, Slack or Microsoft Teams connector IDs from `cx notifications connectors list`.
+- `shared_options.shared_type` is `private` (default), `entire_organization`, or `specific_entities` with `shared_entity_ids` (user IDs; see `chats share` above for where they come from).
+
+To copy a task, save it with `get -o json`, edit the file and create it again. Give it a new title. In a saved task `next_run_at` is the next run, not the first one: it is `null` when a one-off has finished and can be in the past when the task is disabled. Set it (and `future_runs`, if any) to times that are still ahead, and set `enabled` to `true` if the copy should run.
+
+### Change a task
+
+```bash
+cx olly scheduled-tasks update <task-id> --title "Daily error summary" --model <model-id> --reasoning-effort high --yes
+cx olly scheduled-tasks update <task-id> --from-file changes.json --yes   # e.g. {"notification": null}
+cx olly scheduled-tasks set-schedule <task-id> --start-at now+1h --every 6h --yes
+cx olly scheduled-tasks disable <task-id> --yes   # `enable` takes the same form
+cx olly scheduled-tasks share <task-id> --with org --yes
+cx olly scheduled-tasks delete <task-id> --yes
+```
+
+- `update` changes only the fields you pass. The notification can only be changed from a file; `"notification": null` stops notifications. An update file may hold `title`, `prompt`, `model_choice`, `reasoning_effort` and `notification`; any other key fails the command.
+- `set-schedule` replaces the whole schedule: without `--every` or `--monthly` the task becomes a one-off. It always clears `future_runs`, and no command can change them afterwards. Before `set-schedule` on a task that has them (`get` shows `Future runs`), tell the user they will be lost; to keep or change them, create the task again from a file and delete the old one. It also turns a disabled task on; run `disable` afterwards to keep it paused.
+- `enable` and `disable` keep the schedule, including `future_runs`. Run times that passed while the task was disabled are skipped, not run late: `enable` moves the task to its next run time that is still ahead and prints it as `Next run`. A one-off task with no run time left cannot be enabled; give it a new time with `set-schedule`, which also enables it.
+- `share --with` takes `private`, `org` or `entities` (with `--entity-id`). Entity IDs are user IDs, found the same way as for `chats share` above. `--entity-id` replaces the task's whole list: to add or remove one person, read the current IDs from `shared_options.shared_entity_ids` in `get -o json` (text output does not show them) and pass the full new list. If no one is left on the list, use `--with private` instead. Everyone the task is shared with can read the task, its run history and its run chats. A task whose prompt uses `/case-management` is shared with the whole organization when it is created, and `share --with private` or `entities` fails for it.
+- Only the owner can change, run, share or delete a task. For a task that is only shared with you, these commands fail and name the owner.
+- A title must be unique among your tasks, and one dashboard can have one watch task. A second one fails with "already exists".
+
+### Run a task and read the result
+
+```bash
+cx olly scheduled-tasks run <task-id> --yes     # starts a run in the background
+cx olly scheduled-tasks runs <task-id>          # status, times, error reason, chat ID, interaction ID
+cx olly chats get <chat-id>                     # read the run's answer
+cx olly ask "Summarize this run" --chat-id <chat-id>   # ask about the run in its chat (owner only; a shared task's run chat is read-only)
+```
+
+`run` returns as soon as the run starts and prints the `runs` command to follow it. A manual run sends the task's notifications like a scheduled run. In `runs`, the status is `pending`, `running`, `succeeded`, `failed` or `stopped`; a failed run has an error reason (`quota_exceeded`, `ai_consent_denied`, `permission_denied`, `timeout`, `general_error`, `notification_verdict_not_reported`). Check `runs` about every 30 seconds until the newest run is no longer `pending` or `running`, then read its chat. If it is still running after about 10 minutes, tell the user and stop polling. `runs -o json` also has `notification_verdict` and `notification_message`.
 
 ## Rules
 
@@ -388,6 +488,7 @@ cx olly ask "Perform root cause analysis for the outage on 2024-01-15" \
 - **Artifact IDs are in response text** - look for markdown links like `[Chart](https://...artifact_view/<id>)`
 - **Single-profile only** - `cx olly` does not support multi-profile queries
 - **Olly skills are not cx skills** - `cx olly skills` manages the skills Olly uses in chats; `cx skills install` installs the agent skills for coding agents
+- **Scheduled tasks need a personal API key** - a team API key is refused on every `cx olly scheduled-tasks` command
 - **Large artifacts auto-spill** - JSON content over the configured limit is saved to temp files
 - **Check source code before asking** - give Olly concrete context from the source code if available, such as which metric to start investigating from, before calling it
 - **Limit investigation scope** - guide Olly to the correct limited scope, for example limit to just logs or to specific time ranges

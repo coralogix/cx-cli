@@ -4434,12 +4434,12 @@ Examples:
 Examples:
   cx service-catalog data service --start now-1h --end now --column latency_p99 --column error_rate
   cx service-catalog data k8s-pod --start now-1h --end now --column cpu_usage --column oom_killed
-  cx service-catalog data service --start now-1h --end now --column latency_p99 \\
-    --filter environment=prod --sort-column latency_p99 --sort-order desc --page-size 10
-  cx service-catalog data service --start now-1h --end now --column latency_p99 \\
-    --sort-column latency_p99 --page-size 50 --page-index 1
-  cx service-catalog data operation --start now-1h --end now --column latency_p99 \\
-    --sort-column latency_p99 --page-size 20 --name-search checkout
+  cx service-catalog data service --start now-1h --end now --column p99 \\
+    --filter deployment_environment_name=prod --sort-column p99 --sort-order desc --page-size 10
+  cx service-catalog data service --start now-1h --end now --column p99 \\
+    --sort-column p99 --page-size 50 --page-index 1
+  cx service-catalog data operation --start now-1h --end now --column p99 \\
+    --sort-column p99 --page-size 20 --name-search checkout
   cx service-catalog data service --start now-1h --end now --column latency_p99 --aggregation timeseries
   cx service-catalog data service --start now-1h --end now --column p99 --owner teamAnemia
   cx service-catalog data service --start now-1h --end now --column p99 --language go --health critical

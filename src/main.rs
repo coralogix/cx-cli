@@ -4434,9 +4434,7 @@ Examples:
     /// values before filtering by it.
     ///
     /// Each facet counts the entities that pass every other filter but its
-    /// own, as in the UI sidebar, except environment-type, namespace, cluster
-    /// and tenant: those are narrowed by --filter only, so they cannot be
-    /// combined with --owner, --language or --health. Without `--facet`:
+    /// own, as in the UI sidebar. Without `--facet`:
     /// environment, health, language and owner for services; environment,
     /// system and owner for databases. environment-type, namespace, cluster,
     /// tenant and related-service are returned only when named.

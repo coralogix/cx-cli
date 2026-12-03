@@ -768,16 +768,6 @@ pub async fn run_facets(
              --facet environment-type, namespace, cluster or tenant"
         );
     }
-    let narrows_population = !population.owners.is_empty()
-        || !population.languages.is_empty()
-        || !population.health_statuses.is_empty();
-    // TODO: lift once ws-service-catalog #1735 (CX-64988) is deployed: it applies owner/language/health to the dimension facets.
-    if names_dimension_facet && narrows_population {
-        bail!(
-            "the dimension facets (environment-type, namespace, cluster, tenant) are narrowed \
-             by --filter only; ask for them without --owner/--language/--health"
-        );
-    }
     let validated_filters = parse_filters(filters)?;
     let structured_filters =
         build_structured_filters(population, &[], None, &normalized_entity_types)?;

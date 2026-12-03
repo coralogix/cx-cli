@@ -1,8 +1,9 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+use assert_cmd::Command;
 use rand::RngExt;
-use serde_json::json;
+use serde_json::{json, Value};
 use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -329,6 +330,110 @@ async fn delete_dashboard_folder_from_mock() {
 
 /// Path of the CheckDashboard endpoint, as called by `DashboardsApi::check`.
 const CHECK_PATH: &str = "/mgmt/openapi/5/dashboards/check/v1";
+
+#[tokio::test]
+async fn dashboard_commands_preserve_opt_in_color_overrides() {
+    let dashboards_path = "/mgmt/openapi/5/dashboards/dashboards/v1";
+    /// Removes the temporary `CX_HOME` directory when the test ends, even on a failed assertion.
+    struct TempHome(std::path::PathBuf);
+    impl Drop for TempHome {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let home =
+        TempHome(std::env::temp_dir().join(format!("cx-dashboard-test-{}", uuid::Uuid::new_v4())));
+    let home = &home.0;
+
+    for with_overrides in [false, true] {
+        let server = MockServer::start().await;
+        let mut dashboard = json!({
+            "id": "dash-001",
+            "name": "Results",
+            "layout": {"sections": [{"rows": [{"widgets": [{"definition": {
+                "lineChart": {"queryDefinitions": [{
+                    "id": "query-001",
+                    "query": {"metrics": {"promqlQuery": {"value": "vector(1)"}}}
+                }]}
+            }}]}]}]}
+        });
+        if with_overrides {
+            dashboard["colorOverrides"] = json!({
+                "Failure": {"preset": "SERIES_COLOR_RED_600"},
+                "failure": {"preset": "SERIES_COLOR_GREEN_600"}
+            });
+            let query = dashboard
+                .pointer_mut(
+                    "/layout/sections/0/rows/0/widgets/0/definition/lineChart/queryDefinitions/0",
+                )
+                .unwrap();
+            query["colorOverrides"] = json!({
+                "Failure": {"preset": "SERIES_COLOR_BLUE_500"},
+                "007": {"preset": "SERIES_COLOR_ORANGE_500"}
+            });
+        }
+
+        let get_response = json!({"dashboard": dashboard});
+        Mock::given(method("GET"))
+            .and(path(format!("{dashboards_path}/dash-001")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&get_response))
+            .expect(1)
+            .mount(&server)
+            .await;
+        for (verb, endpoint, response) in [
+            ("POST", CHECK_PATH, json!({"issues": []})),
+            ("POST", dashboards_path, json!({"dashboardId": "dash-002"})),
+            ("PUT", dashboards_path, json!({})),
+        ] {
+            Mock::given(method(verb))
+                .and(path(endpoint))
+                .respond_with(ResponseTemplate::new(200).set_body_json(response))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+
+        let cx = || {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_cx"));
+            command
+                .env("CX_HOME", home)
+                .env("CX_NO_UPDATE_NOTIFIER", "1")
+                .env_remove("CX_PROFILE")
+                .env_remove("CX_READ_ONLY")
+                .args([
+                    "--api-key",
+                    "test-api-key",
+                    "--region",
+                    &server.uri(),
+                    "--no-console-link",
+                    "-o",
+                    "json",
+                    "dashboards",
+                ]);
+            command
+        };
+
+        let get = cx().args(["get", "dash-001"]).assert().success();
+        let fetched: Value = serde_json::from_slice(&get.get_output().stdout).unwrap();
+        assert_eq!(fetched, get_response);
+
+        let mut new_dashboard = fetched["dashboard"].clone();
+        new_dashboard.as_object_mut().unwrap().remove("id");
+        for (subcommand, input, expected) in [
+            ("check", &fetched, &dashboard),
+            ("create", &new_dashboard, &new_dashboard),
+            ("replace", &fetched, &dashboard),
+        ] {
+            cx().args([subcommand, "--from-file", "-", "--yes"])
+                .write_stdin(input.to_string())
+                .assert()
+                .success();
+            let requests = server.received_requests().await.unwrap();
+            let body: Value = requests.last().unwrap().body_json().unwrap();
+            assert_eq!(&body["dashboard"], expected, "{subcommand} request");
+        }
+    }
+}
 
 /// Minimal valid dashboard JSON used for the `--from-file` check tests.
 /// `read_dashboard_body` requires a `layout` field, so include one.

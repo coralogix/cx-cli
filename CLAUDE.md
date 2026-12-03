@@ -24,7 +24,7 @@ Rust toolchain is pinned to **1.96.1** via `rust-toolchain.toml`.
 
 ## Command Hierarchy
 
-The CLI is organized into 29 commands grouped by domain. `cx --help` shows this layout:
+The CLI is organized into commands grouped by domain. `cx --help` shows this layout:
 
 ```
 Query:
@@ -61,6 +61,10 @@ Data Pipeline:
   e2m                Manage Events2Metrics definitions
   recording-rules    Manage Prometheus recording rule groups
 
+Fleet Management:
+  configuration-groups   Manage Fleet Manager configuration groups
+  configuration-overlays Manage Fleet Manager configuration overlays
+
 Cost & Storage:
   usage              View data usage and consumption metrics
   tco                Manage TCO policies and settings
@@ -91,7 +95,7 @@ Local:
 
 All use the Olly KB semantic-search-service API with gateway permission `legacy-archive-queries:Execute` (AAA id 40). See `olly-knowledge-base` `apps/semantic-search-service/AGENTS.md`.
 
-**`cx skills install`:** Installs the cx agent skills bundle by shelling out to the vercel-labs `skills` npx installer (`npx skills add coralogix/cx-cli/skills` — the `skills/` subdir, so the contributor-only dev skills under `.claude/skills/` are never installed for end users). By default it asks one question (global vs local scope, skipped by `--global`/`--local`), then runs fully non-interactively with agent auto-detection; `--agent <name>` overrides auto-detect, `--interactive` walks the installer's full flow. Installs are pinned to the running version's release tag (`coralogix/cx-cli/skills#vX.Y.Z`), with one retry from the default branch only when that tag is missing. The installer package itself is pinned too (`SKILLS_PACKAGE`, `skills@X.Y.Z`); bump it on purpose. A global install records its version and agents in `~/.cx/state.json`; after a cx upgrade, the update check (`src/update_check.rs`) starts the hidden `cx skills auto-refresh` in the background to repeat it (no console window on Windows, stopped after 5 minutes) (global cx skills with no record, from an older cx or plain `npx`, are refreshed too, with auto-detected agents) (opt out: `auto_update_skills = false` or `CX_NO_SKILLS_AUTO_UPDATE=1`). Requires Node.js/npx; the CLI is fully usable without skills. Logic lives in `src/commands/skills/mod.rs`.
+**`cx skills install`:** Installs the cx agent skills bundle by shelling out to the vercel-labs `skills` npx installer (`npx skills add coralogix/cx-cli/skills` — the `skills/` subdir, so the contributor-only dev skills under `.claude/skills/` are never installed for end users). By default it asks one question (global vs local scope, skipped by `--global`/`--local`), then runs fully non-interactively with agent auto-detection; `--agent <name>` overrides auto-detect, `--interactive` walks the installer's full flow. Installs are pinned to the running version's release tag (`coralogix/cx-cli/skills#vX.Y.Z`), with one retry from the default branch only when that tag is missing. The installer package itself is pinned too (`SKILLS_PACKAGE`, `skills@X.Y.Z`); bump it on purpose. A global install records its version and agents in `~/.cx/state.json`; after a cx upgrade, the update check (`src/update_check.rs`) starts the hidden `cx skills auto-refresh` in the background to repeat it (no console window on Windows, stopped after 5 minutes) (global cx skills with no record, from an older cx or plain `npx`, are refreshed too, with auto-detected agents) (opt out: `auto_update_skills = false` or `CX_NO_SKILLS_AUTO_UPDATE=1`). Requires Node.js/npx; without it the install fails with a message that recommends installing Node.js, then running the scoped `cx skills install` (coding agents use cx much better with the skills). Logic lives in `src/commands/skills/mod.rs`.
 
 **Agent discovery:** `cx schema` outputs the full command tree (commands, subcommands, flags, descriptions) as JSON. Agents should call `cx schema` to discover available commands rather than parsing help text.
 
@@ -154,7 +158,7 @@ Config lives in `~/.cx/`. Environment variables `CX_PROFILE`, `CX_API_KEY`, `CX_
 
 ### Skills
 
-`skills/` contains Claude Code skill plugins for AI-driven observability investigation. Ten skills cover all CLI commands: `cx-telemetry-querying` (logs, spans, metrics, RUM, DataPrime — gateway with pillar-specific reference files), `cx-alerts`, `cx-cases`, `cx-slos`, `cx-dashboards`, `cx-infra`, `cx-cost-optimization`, `cx-data-pipeline`, `cx-observability-setup`, and `cx-platform-admin`. Shared reference files (DataPrime syntax, PromQL guidelines, telemetry-pillar how-tos) live in `skills/shared/` and are distributed to consuming skills via `scripts/sync-shared-references.sh`.
+`skills/` contains Claude Code skill plugins for AI-driven observability investigation. The skills cover all CLI commands: `cx-telemetry-querying` (logs, spans, metrics, RUM, DataPrime — gateway with pillar-specific reference files), `cx-alerts`, `cx-cases`, `cx-slos`, `cx-dashboards`, `cx-infra`, `cx-cost-optimization`, `cx-data-pipeline`, `cx-observability-setup`, and `cx-platform-admin`. Shared reference files (DataPrime syntax, PromQL guidelines, telemetry-pillar how-tos) live in `skills/shared/` and are distributed to consuming skills via `scripts/sync-shared-references.sh`.
 
 ### Documentation
 
@@ -210,6 +214,8 @@ Which CLI commands have user-facing skills in `skills/`:
 | `cx webhooks` | `cx-observability-setup` | Covered |
 | `cx notifications` | `cx-observability-setup` | Covered |
 | `cx integrations` | `cx-observability-setup` | Covered |
+| `cx configuration-groups` | `cx-observability-setup` | Covered |
+| `cx configuration-overlays` | `cx-observability-setup` | Covered |
 | `cx schema` | `cx-telemetry-querying` | Covered (via gateway) |
 | `cx olly` | `cx-olly` | Covered |
 | `cx infra` | `cx-infra` | Covered |

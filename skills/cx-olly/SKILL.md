@@ -1,6 +1,6 @@
 ---
 name: cx-olly
-description: This skill should be used when the user asks to "chat with AI", "ask Olly", "ask the agent", "send message to AI", "continue a chat", "follow up on chat", "list chats", "find a chat ID", "show chat history", "rename a chat", "delete a chat", "share a chat", "stop Olly", "cancel a running answer", "which models does Olly support", "list Olly models", "get artifact", "download artifact", "list artifacts", "retrieve generated content", "AI-generated charts", "AI analysis", "conversational observability", "natural language query", "Olly rules", "list Olly rules", "add a rule for Olly", "team rules", "custom instructions for Olly", "Olly skills", "list Olly skills", "add a skill to Olly", "upload a SKILL.md to Olly", "Olly team skills", "enable or disable an Olly skill", or wants to interact with the Coralogix Observability Agent (Olly) using the cx CLI.
+description: This skill should be used when the user asks to "chat with AI", "ask Olly", "ask the agent", "send message to AI", "continue a chat", "follow up on chat", "list chats", "find a chat ID", "show chat history", "rename a chat", "delete a chat", "share a chat", "stop a running Olly answer", "cancel a running answer", "which models does Olly support", "list Olly models", "get artifact", "download artifact", "list artifacts", "retrieve generated content", "AI-generated charts", "AI analysis", "conversational observability", "natural language query", "Olly rules", "list Olly rules", "add a rule for Olly", "team rules", "custom instructions for Olly", "Olly skills", "list Olly skills", "add a skill to Olly", "upload a SKILL.md to Olly", "Olly team skills", "enable or disable an Olly skill", or wants to interact with the Coralogix Observability Agent (Olly) using the cx CLI.
 metadata:
   version: "0.1.0"
 ---
@@ -136,7 +136,9 @@ cx olly chats delete <chat-id> --yes
 ```
 
 - `share --with` is `private` (only the owner), `org` (the whole organization) or `entities` (the IDs given with `--entity-id`, which is required for `entities` and rejected otherwise).
-- `delete` also deletes the chat's interactions, artifacts and uploaded files. It cannot be undone. Only the chat's owner can delete it; anyone else gets a 404.
+- No `cx` command lists entity IDs. Use only IDs the user gives you; never pass a name or an email in their place. The API accepts any string and still reports success, so the success message does not prove the ID matched anyone. `--entity-id` replaces the chat's whole list, so pass everyone who should keep access.
+- `delete` also deletes the chat's interactions, artifacts and uploaded files. It cannot be undone.
+- Only the chat's owner can rename, share, delete or stop it. Anyone else gets a 404, the same answer as for a chat that does not exist. Report a 404 as "not found, or not your chat", never as "deleted".
 
 ### Stop a running answer
 
@@ -144,7 +146,15 @@ cx olly chats delete <chat-id> --yes
 cx olly chats stop <chat-id> <interaction-id>
 ```
 
-`stop` runs without a confirmation prompt (`--read-only` still blocks it). The interaction ID is in the output of `cx olly ask -o json` and under `interactions` in `cx olly chats get <chat-id> -o json`. If the answer has already finished, the command fails with the API's message (400).
+`stop` runs without a confirmation prompt (`--read-only` still blocks it).
+
+Killing a background `cx olly ask` does not stop Olly: the answer keeps running on the server. To stop it:
+
+1. Find the chat. Use the chat ID you passed with `--chat-id`; for a new chat, it is the newest one in `cx olly chats list`.
+2. Find the running interaction: the one with status `in_progress` under `interactions` in `cx olly chats get <chat-id> -o json`.
+3. Run `cx olly chats stop <chat-id> <interaction-id>`. Only after that, kill the background `ask` process.
+
+If the answer has already finished, the command fails with the API's message (400).
 
 ## Artifacts
 

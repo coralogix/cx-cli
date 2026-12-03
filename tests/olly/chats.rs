@@ -15,6 +15,8 @@ use super::{cli_temp_home, cli_write_profile, common, cx_olly};
 const CHATS: &str = "/api/v2/olly/v2/chats/";
 const CHAT_ID: &str = "3f2b8c1e-7a4d-4e9b-9c2a-1d5e6f7a8b9c";
 const MISSING_CHAT_ID: &str = "00000000-0000-0000-0000-000000000000";
+const RUNNING: &str = "11111111-1111-1111-1111-111111111111";
+const FINISHED: &str = "22222222-2222-2222-2222-222222222222";
 
 fn chat_row(id: &str, title: &str) -> Value {
     json!({
@@ -392,11 +394,15 @@ async fn chats_share_maps_with_to_the_api_shared_type() {
             "user-b",
         ],
     ] {
-        cx_olly(&home)
+        let out = cx_olly(&home)
             .args(["olly", "chats", "share", CHAT_ID, "--yes"])
             .args(extra)
             .assert()
             .success();
+        if extra[1] == "entities" {
+            let stderr = String::from_utf8_lossy(&out.get_output().stderr).into_owned();
+            assert!(stderr.contains("entities (team-a, user-b)"), "{stderr}");
+        }
     }
 }
 
@@ -440,17 +446,17 @@ async fn chats_stop_runs_without_confirmation_and_shows_the_api_400() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path(format!("{CHATS}{CHAT_ID}/stop")))
-        .and(body_json(json!({"interaction_id": "running"})))
+        .and(body_json(json!({"interaction_id": RUNNING})))
         .respond_with(ResponseTemplate::new(200))
         .expect(1)
         .mount(&server)
         .await;
     Mock::given(method("POST"))
         .and(path(format!("{CHATS}{CHAT_ID}/stop")))
-        .and(body_json(json!({"interaction_id": "finished"})))
+        .and(body_json(json!({"interaction_id": FINISHED})))
         .respond_with(
             ResponseTemplate::new(400)
-                .set_body_json(json!({"detail": "Interaction is not in progress"})),
+                .set_body_json(json!({"detail": "Interaction already completed"})),
         )
         .expect(1)
         .mount(&server)
@@ -461,17 +467,24 @@ async fn chats_stop_runs_without_confirmation_and_shows_the_api_400() {
     // No --yes, and agent mode on: `stop` must still go through.
     cx_olly(&home)
         .env("CX_AGENT_MODE", "1")
-        .args(["olly", "chats", "stop", CHAT_ID, "running"])
+        .args(["olly", "chats", "stop", CHAT_ID, RUNNING])
         .assert()
         .success();
 
     let stderr =
-        stderr_of_failure(cx_olly(&home).args(["olly", "chats", "stop", CHAT_ID, "finished"]));
+        stderr_of_failure(cx_olly(&home).args(["olly", "chats", "stop", CHAT_ID, FINISHED]));
     assert!(stderr.contains("400"), "{stderr}");
-    assert!(
-        stderr.contains("Interaction is not in progress"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("Interaction already completed"), "{stderr}");
+}
+
+#[test]
+fn chats_stop_rejects_an_interaction_id_that_is_not_a_uuid() {
+    let home = cli_temp_home();
+    // No server: the check must fail before any request.
+    cli_write_profile(&home, "http://127.0.0.1:9");
+    let stderr =
+        stderr_of_failure(cx_olly(&home).args(["olly", "chats", "stop", CHAT_ID, "running"]));
+    assert!(stderr.contains("not a valid ID"), "{stderr}");
 }
 
 #[tokio::test]
@@ -489,7 +502,7 @@ async fn read_only_blocks_every_chat_write() {
         &["rename", CHAT_ID, "New title"][..],
         &["delete", CHAT_ID],
         &["share", CHAT_ID, "--with", "org"],
-        &["stop", CHAT_ID, "interaction-1"],
+        &["stop", CHAT_ID, RUNNING],
     ] {
         let stderr = stderr_of_failure(
             cx_olly(&home)

@@ -85,7 +85,7 @@ To update a dashboard that already exists (instead of creating a new one), use t
    cp dashboard.json dashboard.orig.json
    ```
 
-2. Edit `dashboard.json` (change widgets, queries, filters, etc.). The `id` field must remain intact.
+2. Edit `dashboard.json` and keep its `id` field. Preserve existing `colorOverrides` except for the entries the user asked to change or remove. Use the [series color reference](widget-templates.md#opt-in-per-series-color-overrides) for the JSON shape and scope.
 
 3. Check the edited file, and diff it against the untouched copy:
 
@@ -101,6 +101,8 @@ To update a dashboard that already exists (instead of creating a new one), use t
    ```bash
    cx dashboards replace --from-file dashboard.json --yes
    ```
+
+5. If you changed series colors, run `cx dashboards get <dashboard-id> -o json` and confirm the requested entries at the dashboard, chart, or query scope you edited.
 
 This is a full replacement - the entire dashboard definition is overwritten, with no conflict check. The `id` field in the JSON determines which dashboard is updated. Do steps 1 to 4 in one go, and do not reuse a `dashboard.json` fetched earlier in the session. If time has passed since step 1, run `get` again into a fresh file, copy it to a fresh `dashboard.orig.json`, re-apply only the user's edits to that fresh JSON, run step 3 on it again, then run `replace`. Otherwise edits made in the meantime are silently lost.
 

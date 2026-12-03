@@ -827,6 +827,33 @@ pub fn is_reauth_required(err: &anyhow::Error) -> bool {
         .any(|cause| cause.downcast_ref::<ReauthRequired>().is_some())
 }
 
+/// The OS-store session needs new tokens, but the OS credential store cannot
+/// be written in this process.
+#[derive(Debug)]
+struct OsStoreRefreshBlocked {
+    profile_name: String,
+}
+
+impl std::fmt::Display for OsStoreRefreshBlocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "OAuth tokens for profile '{}' cannot be refreshed because the OS credential store \
+             is read-only",
+            self.profile_name
+        )
+    }
+}
+
+impl std::error::Error for OsStoreRefreshBlocked {}
+
+/// True when `err` means [`resolve_token`] skipped a refresh because the new
+/// tokens could not have been saved to the OS credential store.
+pub fn is_os_store_refresh_blocked(err: &anyhow::Error) -> bool {
+    err.chain()
+        .any(|cause| cause.downcast_ref::<OsStoreRefreshBlocked>().is_some())
+}
+
 /// Resolve a usable bearer token for an OAuth profile.
 ///
 /// Reads the cached access token from the chosen storage backend and returns it
@@ -841,12 +868,18 @@ pub fn is_reauth_required(err: &anyhow::Error) -> bool {
 /// When the session cannot be refreshed, the error satisfies
 /// [`is_reauth_required`]. Callers on an interactive terminal may run
 /// [`browser_login`] instead of surfacing it.
+///
+/// Without `os_store_writable`, an `OsStore` session that needs new tokens
+/// fails with [`is_os_store_refresh_blocked`] before contacting the IdP: a
+/// macOS sandbox that blocks Keychain writes can answer the write with a
+/// dialog that the user cannot respond to.
 pub async fn resolve_token(
     profile_name: &str,
     base_url: &str,
     client_id: &str,
     storage: CredentialStorage,
     file_tokens: Option<&StoredOAuthTokens>,
+    os_store_writable: bool,
 ) -> Result<TokenResolution> {
     let (cached_access, cached_expiry, cached_refresh) = match storage {
         CredentialStorage::OsStore => (
@@ -874,6 +907,15 @@ pub async fn resolve_token(
                 os_store_fallback_reason: None,
             });
         }
+    }
+
+    // A refresh and the browser sign-in that replaces a dead session both
+    // save new tokens to the store.
+    if storage == CredentialStorage::OsStore && !os_store_writable {
+        return Err(OsStoreRefreshBlocked {
+            profile_name: profile_name.to_string(),
+        }
+        .into());
     }
 
     let refresh_token =
@@ -1050,6 +1092,7 @@ mod tests {
             "client-id",
             CredentialStorage::File,
             None,
+            true,
         )
         .await
         .expect_err("missing file_tokens must error");
@@ -1097,6 +1140,7 @@ mod tests {
             "client-id",
             CredentialStorage::File,
             Some(&tokens),
+            true,
         )
         .await
         .expect("cached path must not hit the network");
@@ -1119,12 +1163,35 @@ mod tests {
             "client-id",
             CredentialStorage::File,
             Some(&tokens),
+            true,
         )
         .await
         .expect_err("expired access + no refresh token must error");
         let msg = format!("{err:#}");
         assert!(msg.contains("OAuth session expired"), "got: {msg}");
         assert!(is_reauth_required(&err));
+    }
+
+    #[tokio::test]
+    async fn resolve_token_file_mode_ignores_a_read_only_os_store() {
+        let tokens = StoredOAuthTokens {
+            access_token: "expired".to_string(),
+            refresh_token: None,
+            id_token: None,
+            expiry: Some(unix_now_secs() - 1),
+        };
+        let err = resolve_token(
+            "myprofile",
+            "https://example.invalid",
+            "client-id",
+            CredentialStorage::File,
+            Some(&tokens),
+            false,
+        )
+        .await
+        .expect_err("expired access + no refresh token must error");
+        assert!(is_reauth_required(&err), "got: {err:#}");
+        assert!(!is_os_store_refresh_blocked(&err), "got: {err:#}");
     }
 
     #[test]

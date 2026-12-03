@@ -659,9 +659,16 @@ fn skills_lifecycle(scope: &[&str]) {
     // team write. Personal writes check no permission, so there a 403 fails.
     let name = harness::unique_name("olly-skill");
     let content = "# cx e2e skill\n\nWhen asked about the cx e2e test, answer briefly.\n";
-    let file = std::env::temp_dir().join(format!("{name}.md"));
-    std::fs::write(&file, content).expect("write the skill content file");
-    let file = file.to_string_lossy().into_owned();
+    // Removed when the test ends, also when an assertion fails.
+    struct RemoveOnDrop(std::path::PathBuf);
+    impl Drop for RemoveOnDrop {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let content_file = RemoveOnDrop(std::env::temp_dir().join(format!("{name}.md")));
+    std::fs::write(&content_file.0, content).expect("write the skill content file");
+    let file = content_file.0.to_string_lossy().into_owned();
     let mut create = with_scope(&[
         "create",
         "--name",

@@ -3,6 +3,7 @@ name: cx-ai-center
 description: >
   Use this skill for any question or action about the user's AI/GenAI applications or agents —
   their behavior, prompts/responses, quality, hallucinations, guardrails, security, cost/tokens,
+  tool calls, interactions (distinct traces) of an application, MCP server calls,
   errors, evaluations/policies, model pricing, or configuration — including comparing or tracking
   agents over time. It covers both analyzing AI telemetry (GenAI spans) and managing AI Center
   config via the `cx ai-center` commands.

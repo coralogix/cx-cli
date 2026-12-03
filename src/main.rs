@@ -227,7 +227,7 @@ struct FieldValuesArgs {
   \x1b[1mproduct-analytics\x1b[0m  Query RUM product analytics: funnels, pathways, heatmaps, views, actions
 
 \x1b[1m\x1b[4mAI:\x1b[0m
-  \x1b[1mai-center\x1b[0m (risky)  Manage AI Center applications, evaluations, policies, and pricing
+  \x1b[1mai-center\x1b[0m (risky)  Manage AI Center applications, evaluations, policies, pricing, and insights
 
 \x1b[1m\x1b[4mDetect & Respond:\x1b[0m
   \x1b[1malerts\x1b[0m             Manage alert definitions and suppression rules
@@ -857,7 +857,7 @@ Examples:
         cmd: DataArchiveCmd,
     },
 
-    /// Manage AI Center (GenAI) applications, evaluations, policies, and pricing.
+    /// Manage AI Center (GenAI) applications, evaluations, policies, pricing, and insights.
     #[command(
         name = "ai-center",
         after_help = "\
@@ -866,7 +866,8 @@ Examples:
   cx ai-center evaluations list --application <app> --subsystem <sub>
   cx ai-center coverage
   cx ai-center custom-evaluations list
-  cx ai-center model-pricing get"
+  cx ai-center model-pricing get
+  cx ai-center insights --area code-agents"
     )]
     AiCenter {
         #[command(subcommand)]
@@ -3214,6 +3215,28 @@ Examples:
     ModelPricing {
         #[command(subcommand)]
         cmd: ModelPricingCmd,
+    },
+    /// Show the team's insights from the last daily run (read only).
+    #[command(after_help = "\
+Each insight has its rule ID, output fields, thresholds (with the org's overrides),
+hidden state and linked alert; computedAt is the latest daily run that produced them.
+Without --dashboard every dashboard of the area is read and merged by rule ID.
+
+Examples:
+  cx ai-center insights --area code-agents
+  cx ai-center insights --area code-agents --dashboard cursor --tab cost
+  cx ai-center insights --area ai-apps --dashboard mcp-overview -o json
+  cx ai-center insights --area code-agents-compliance")]
+    Insights {
+        /// The set of AI Center pages to read; each maps to one InsightsService Get method.
+        #[arg(long, value_enum)]
+        area: commands::ai_center::insights::InsightArea,
+        /// Only this dashboard of the area (default: every dashboard of the area).
+        #[arg(long, value_enum)]
+        dashboard: Option<commands::ai_center::insights::InsightDashboard>,
+        /// Only one tab's insights (default: every tab).
+        #[arg(long, value_enum)]
+        tab: Option<commands::ai_center::insights::InsightTab>,
     },
 }
 
@@ -7339,6 +7362,14 @@ async fn main() -> Result<()> {
                             .await?;
                     }
                 },
+                AiCenterCmd::Insights {
+                    area,
+                    dashboard,
+                    tab,
+                } => {
+                    commands::ai_center::run_insights(&targets, area, dashboard, tab, output)
+                        .await?;
+                }
             },
             Commands::Iam { cmd } => match cmd {
                 IamCmd::ApiKeys { cmd } => match cmd {

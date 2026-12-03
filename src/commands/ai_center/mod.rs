@@ -1,11 +1,13 @@
 //! `cx ai-center` — Coralogix AI Center (AI v3) configuration commands.
 //!
 //! Read/write access to the AI application inventory, configured evaluations/policies,
-//! coverage, custom evaluations, and model pricing — the configuration that is *not*
-//! in span telemetry. Telemetry (GenAI spans) is queried separately via `cx spans`.
+//! coverage, custom evaluations, model pricing and the daily-computed insights - the
+//! configuration that is *not* in span telemetry. Telemetry (GenAI spans) is queried
+//! separately via `cx spans`.
 //! See the `cx-ai-center` skill.
 
 pub mod api;
+pub mod insights;
 
 use std::sync::Arc;
 
@@ -18,6 +20,7 @@ use crate::config::OutputFormat;
 use crate::execution::{fan_out, report_errors_and_collect_successes, ExecutionTarget};
 use crate::render;
 use api::AiCenterApi;
+use insights::{InsightArea, InsightDashboard, InsightTab};
 
 // ── Shared helpers ──────────────────────────────────────────────────
 
@@ -773,4 +776,66 @@ pub async fn run_model_pricing_set(
     let all = collect_objects(per_profile, include_profile)?;
     eprintln!("{}", "Set model pricing.".green());
     emit_objects(&all, include_profile, output, "No result.")
+}
+
+// ── Insights ────────────────────────────────────────────────────────
+
+pub async fn run_insights(
+    targets: &[Arc<ExecutionTarget>],
+    area: InsightArea,
+    dashboard: Option<InsightDashboard>,
+    tab: Option<InsightTab>,
+    output: OutputFormat,
+) -> Result<()> {
+    let reqs = insights::build_requests(area, dashboard, tab);
+    eprintln!("{}", "Fetching AI Center insights...".dimmed());
+    let include_profile = targets.len() > 1;
+
+    let per_profile = fan_out(targets, |t| {
+        let reqs = reqs.clone();
+        async move { Ok(insights::get_insights(&t.client, area, &reqs).await?) }
+    })
+    .await;
+
+    let all = collect_objects(per_profile, include_profile)?;
+    if output != OutputFormat::Text {
+        return emit_objects(&all, include_profile, output, "No insights.");
+    }
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for val in &all {
+        let profile = col(val, "_profile").to_string();
+        let prefix = if include_profile {
+            format!("[{profile}] ")
+        } else {
+            String::new()
+        };
+        let computed = match val.get("computedAt").and_then(Value::as_str) {
+            Some(at) => format!("{prefix}Computed at {at}"),
+            None => format!("{prefix}Never computed"),
+        };
+        eprintln!("{}", computed.dimmed());
+        for item in val["insights"].as_array().into_iter().flatten() {
+            rows.push(vec![
+                profile.clone(),
+                col(item, "ruleId").to_string(),
+                col(&item["meta"], "tab")
+                    .trim_start_matches("INSIGHT_TAB_")
+                    .to_string(),
+                col(&item["meta"], "severity")
+                    .trim_start_matches("INSIGHT_SEVERITY_")
+                    .to_string(),
+                insights::output_summary(&item["output"]),
+                render::bool_display(Some(!item["hidden"].is_null())),
+                col(&item["alert"], "alertId").to_string(),
+            ]);
+        }
+    }
+    emit_table(
+        &all,
+        rows,
+        &["Rule", "Tab", "Severity", "Output", "Hidden", "Alert"],
+        include_profile,
+        output,
+        "No insights.",
+    )
 }

@@ -229,11 +229,36 @@ impl CxClient {
 
     /// Validate the HTTP status of a response and read the body as text.
     async fn checked_text(&self, resp: reqwest::Response) -> Result<String> {
-        let status = resp.status();
-        if status.is_success() {
+        if resp.status().is_success() {
             return Ok(resp.text().await?);
         }
+        Err(Self::status_error(resp).await)
+    }
 
+    /// POST one protobuf message to a gRPC-web route (`/<package.Service>/<Method>`) and
+    /// return the response message. For services the gateway serves only over gRPC.
+    pub async fn post_grpc_web(&self, path: &str, message: &[u8]) -> Result<Vec<u8>> {
+        let url = format!("{}{path}", self.endpoint);
+        let resp = self
+            .inner
+            .post(&url)
+            .header(header::CONTENT_TYPE, "application/grpc-web+proto")
+            .header(header::ACCEPT, "application/grpc-web+proto")
+            .header("x-grpc-web", "1")
+            .body(grpc_web_frame(message))
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            return Err(Self::status_error(resp).await);
+        }
+        let header_status = grpc_status_from_headers(resp.headers());
+        let body = resp.bytes().await?;
+        parse_grpc_web_response(header_status, &body)
+    }
+
+    /// Map a non-2xx HTTP response to a [`CxError`].
+    async fn status_error(resp: reqwest::Response) -> CxError {
+        let status = resp.status();
         let code = status.as_u16();
         let retry_after = resp
             .headers()
@@ -244,19 +269,19 @@ impl CxClient {
         let detail = extract_error_detail(&body);
 
         match status {
-            StatusCode::UNAUTHORIZED => Err(CxError::Auth(match detail {
+            StatusCode::UNAUTHORIZED => CxError::Auth(match detail {
                 Some(d) => format!("{d}. Run `cx profiles add` to update credentials."),
                 None => "Invalid or expired API key. Run `cx profiles add` to update credentials."
                     .into(),
-            })),
-            StatusCode::FORBIDDEN => Err(CxError::Permission(match detail {
+            }),
+            StatusCode::FORBIDDEN => CxError::Permission(match detail {
                 Some(d) => d,
                 None => {
                     "You do not have permission for this operation. Check your API key's scopes."
                         .into()
                 }
-            })),
-            StatusCode::TOO_MANY_REQUESTS => Err(CxError::Api {
+            }),
+            StatusCode::TOO_MANY_REQUESTS => CxError::Api {
                 status: code,
                 message: match (detail, retry_after) {
                     (Some(d), Some(secs)) => format!("{d}. Retry after {secs} seconds."),
@@ -266,12 +291,114 @@ impl CxClient {
                     }
                     (None, None) => "Rate limited by the API. Wait and retry.".into(),
                 },
-            }),
-            _ => Err(CxError::Api {
+            },
+            _ => CxError::Api {
                 status: code,
                 message: detail.unwrap_or(body),
-            }),
+            },
         }
+    }
+}
+
+/// Wrap one message in a gRPC-web data frame: flag byte 0, 4-byte big-endian length, message.
+fn grpc_web_frame(message: &[u8]) -> Vec<u8> {
+    let mut framed = Vec::with_capacity(5 + message.len());
+    framed.push(0);
+    framed.extend_from_slice(&(message.len() as u32).to_be_bytes());
+    framed.extend_from_slice(message);
+    framed
+}
+
+/// `grpc-status` / `grpc-message` sent as HTTP headers (a trailers-only response).
+fn grpc_status_from_headers(headers: &header::HeaderMap) -> Option<(u32, String)> {
+    let code = headers
+        .get("grpc-status")?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    let message = headers
+        .get("grpc-message")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    Some((code, message))
+}
+
+/// Split a gRPC-web response body into its message and status, and turn a non-OK status
+/// into an error. A status in the trailer frame wins over one in the HTTP headers.
+fn parse_grpc_web_response(header_status: Option<(u32, String)>, body: &[u8]) -> Result<Vec<u8>> {
+    let mut message: Option<Vec<u8>> = None;
+    let mut status = header_status;
+    let mut rest = body;
+    while !rest.is_empty() {
+        if rest.len() < 5 {
+            return Err(grpc_web_malformed("truncated frame header"));
+        }
+        let flags = rest[0];
+        let len = u32::from_be_bytes([rest[1], rest[2], rest[3], rest[4]]) as usize;
+        let payload = rest
+            .get(5..5 + len)
+            .ok_or_else(|| grpc_web_malformed("truncated frame"))?;
+        rest = &rest[5 + len..];
+        if flags & 0x80 != 0 {
+            let trailers = String::from_utf8_lossy(payload);
+            let mut code = None;
+            let mut text = String::new();
+            for line in trailers.lines() {
+                let Some((key, value)) = line.split_once(':') else {
+                    continue;
+                };
+                match key.trim().to_ascii_lowercase().as_str() {
+                    "grpc-status" => code = value.trim().parse().ok(),
+                    "grpc-message" => text = value.trim().to_string(),
+                    _ => {}
+                }
+            }
+            if let Some(code) = code {
+                status = Some((code, text));
+            }
+        } else if flags & 0x01 != 0 {
+            return Err(grpc_web_malformed("compressed frames are not supported"));
+        } else {
+            message = Some(payload.to_vec());
+        }
+    }
+    match status {
+        Some((0, _)) => Ok(message.unwrap_or_default()),
+        Some((code, text)) => Err(grpc_status_error(code, &text)),
+        None => message.ok_or_else(|| grpc_web_malformed("no message and no grpc-status")),
+    }
+}
+
+fn grpc_web_malformed(what: &str) -> CxError {
+    CxError::Api {
+        status: 502,
+        message: format!("Malformed gRPC-web response: {what}"),
+    }
+}
+
+/// Map a non-OK gRPC status to the error the HTTP equivalent would produce.
+fn grpc_status_error(code: u32, raw_message: &str) -> CxError {
+    let message = percent_encoding::percent_decode_str(raw_message)
+        .decode_utf8_lossy()
+        .into_owned();
+    let http_status = match code {
+        16 => return CxError::Auth(message),
+        7 => return CxError::Permission(message),
+        3 | 9 | 11 => 400,
+        5 => 404,
+        6 | 10 => 409,
+        8 => 429,
+        12 => 501,
+        14 => 503,
+        4 => 504,
+        _ => 500,
+    };
+    CxError::Api {
+        status: http_status,
+        message: format!("{message} (gRPC status {code})"),
     }
 }
 
@@ -308,7 +435,63 @@ pub(crate) fn extract_error_detail(body: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cli_user_agent, extract_error_detail, normalize_endpoint};
+    use super::{
+        cli_user_agent, extract_error_detail, grpc_web_frame, normalize_endpoint,
+        parse_grpc_web_response,
+    };
+    use crate::error::CxError;
+
+    fn trailer_frame(text: &str) -> Vec<u8> {
+        let mut frame = vec![0x80];
+        frame.extend_from_slice(&(text.len() as u32).to_be_bytes());
+        frame.extend_from_slice(text.as_bytes());
+        frame
+    }
+
+    #[test]
+    fn grpc_web_frame_prefixes_flag_and_length() {
+        assert_eq!(
+            grpc_web_frame(&[0x08, 0x03]),
+            vec![0, 0, 0, 0, 2, 0x08, 0x03]
+        );
+        assert_eq!(grpc_web_frame(&[]), vec![0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn grpc_web_response_returns_message_on_ok_trailer() {
+        let mut body = grpc_web_frame(&[0x0a, 0x01, 0x41]);
+        body.extend(trailer_frame("grpc-status:0\r\ngrpc-message:\r\n"));
+        assert_eq!(
+            parse_grpc_web_response(None, &body).unwrap(),
+            vec![0x0a, 0x01, 0x41]
+        );
+    }
+
+    #[test]
+    fn grpc_web_trailers_only_error_from_headers() {
+        let err = parse_grpc_web_response(Some((3, "bad%20dashboard".into())), &[]).unwrap_err();
+        match err {
+            CxError::Api { status, message } => {
+                assert_eq!(status, 400);
+                assert_eq!(message, "bad dashboard (gRPC status 3)");
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn grpc_web_trailer_frame_error_maps_permission() {
+        let body = trailer_frame("grpc-status: 7\r\ngrpc-message: denied\r\n");
+        let err = parse_grpc_web_response(Some((0, String::new())), &body).unwrap_err();
+        assert!(matches!(err, CxError::Permission(m) if m == "denied"));
+    }
+
+    #[test]
+    fn grpc_web_rejects_truncated_and_compressed_frames() {
+        assert!(parse_grpc_web_response(None, &[0, 0, 0, 0, 9, 1]).is_err());
+        assert!(parse_grpc_web_response(None, &[1, 0, 0, 0, 0]).is_err());
+        assert!(parse_grpc_web_response(None, &[]).is_err());
+    }
 
     #[test]
     fn user_agent_uses_detected_agent_environment_variable() {

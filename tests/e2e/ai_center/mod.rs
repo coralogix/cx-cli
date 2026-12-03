@@ -97,6 +97,52 @@ fn ai_center_custom_evaluations_list() {
     harness::assert_array(&v);
 }
 
+#[test]
+#[ignore]
+fn ai_center_insights() {
+    if harness::require_creds("ai_center_insights").is_none() {
+        return;
+    }
+    let args = [
+        "ai-center",
+        "insights",
+        "--area",
+        "code-agents",
+        "--dashboard",
+        "code-agents-overview",
+        "-o",
+        "json",
+    ];
+    let output = harness::run_raw(&args);
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // API-key access to the insights service depends on the key's AI Center permissions.
+        if stderr.contains("Permission denied") || stderr.contains("Authentication failed") {
+            eprintln!("[e2e] skipping ai_center_insights: key cannot read insights");
+            return;
+        }
+        panic!("`cx {}` failed: {stderr}", args.join(" "));
+    }
+    let v = harness::parse_json(&output.stdout).expect("insights output should be JSON");
+    harness::assert_object_with_keys(&v, &["insights", "computedAt"]);
+    harness::run_ok_nonempty(&[
+        "ai-center",
+        "insights",
+        "--area",
+        "code-agents",
+        "--dashboard",
+        "code-agents-overview",
+    ]);
+    harness::run_fail(&[
+        "ai-center",
+        "insights",
+        "--area",
+        "ai-apps",
+        "--dashboard",
+        "cursor",
+    ]);
+}
+
 // ── Write lifecycles (writable e2e team) ─────────────────────────────────────
 
 /// The API allows one evaluation per (application, subsystem, type, target):

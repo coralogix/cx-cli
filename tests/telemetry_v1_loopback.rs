@@ -36,6 +36,11 @@ async fn telemetry_v1_posts_single_span_to_loopback() {
     cx.env("CX_TELEMETRY", "1")
         .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", server.uri()))
         .env("CX_OTLP_API_KEY", "local-test-key")
+        .env(
+            "TRACEPARENT",
+            "00-64daa49b6edd4fdf5c29b2490cd5a75a-8de89fcb53607b2b-01",
+        )
+        .env("TRACESTATE", "vendor=value")
         .stdin(Stdio::null())
         .args(["--profile", "private-profile-sentinel", "schema"]);
 
@@ -52,7 +57,9 @@ async fn telemetry_v1_posts_single_span_to_loopback() {
     assert!(!request.headers.contains_key("authorization"));
     let trace = ExportTraceServiceRequest::decode(request.body.as_slice()).expect("OTLP trace");
     assert_eq!(trace.resource_spans.len(), 1);
-    let attrs = &trace.resource_spans[0].scope_spans[0].spans[0].attributes;
+    let span = &trace.resource_spans[0].scope_spans[0].spans[0];
+    assert!(span.parent_span_id.is_empty() || span.parent_span_id.iter().all(|byte| *byte == 0));
+    let attrs = &span.attributes;
     let value = |key: &str| {
         attrs
             .iter()

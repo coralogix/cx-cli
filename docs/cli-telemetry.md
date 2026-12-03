@@ -40,7 +40,7 @@ log to `/v1/logs` on the same origin. Other trace endpoint paths do not produce 
 logs. Logs include the safe command name and flag names, exit code, termination reason,
 and error category; they do not include argument values or the error message.
 
-`TRACEPARENT` and `TRACESTATE` are accepted as optional parent context inputs. Export
+Each command starts a new root trace, independently of inherited trace context. Export
 failures never change the command result or exit status.
 
 ## Attributes and privacy

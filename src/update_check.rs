@@ -144,7 +144,7 @@ pub fn maybe_print_notice(output: OutputFormat) {
 
     if let Some(latest) = state.latest_binary.as_deref() {
         if is_newer(latest, current) {
-            let upgrade = install_method::binary_upgrade_command(&install_method::detect());
+            let upgrade = install_method::binary_upgrade_command(&install_method::detect(), std::env::consts::OS);
 
             if plain {
                 print_plain_notice(latest, current, &upgrade, skills);
@@ -243,7 +243,7 @@ fn meta_block_for(
 ) -> Option<Value> {
     let binary_block = state.latest_binary.as_deref().and_then(|latest| {
         if is_newer(latest, current) {
-            let command = install_method::binary_upgrade_command(&install_method::detect());
+            let command = install_method::binary_upgrade_command(&install_method::detect(), std::env::consts::OS);
             Some(json!({ "current": current, "latest": latest, "command": command }))
         } else {
             None

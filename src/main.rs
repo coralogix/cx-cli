@@ -4443,14 +4443,14 @@ Examples:
   cx service-catalog facets service
   cx service-catalog facets service --facet cluster --facet tenant
   cx service-catalog facets service --owner teamAnemia --facet environment
-  cx service-catalog facets service database --facet environment --filter k8s_cluster_name=eu-1
+  cx service-catalog facets service database --facet environment --cluster eu-1
   cx service-catalog facets service --facet namespace --search payments --top-values 50
   cx service-catalog facets database --facet system --facet related-service --start now-24h
 
-Facets name the --filter labels they list: environment = deployment_environment_name,
-environment-type = deployment_environment_type, namespace = service_namespace,
-cluster = k8s_cluster_name, tenant = tenant_name; owner, language and health are --owner,
---language and --health.")]
+Each facet lists the values of the filter flag of the same name: `facets` and `data` take
+--environment, --environment-type, --namespace, --cluster, --tenant, --owner, --language and
+--health; `entity-data` takes the first five; `insights` and `insight-drilldown` take
+--environment, --owner, --language and --health.")]
     Facets(FacetsArgs),
     /// Get column data (RED metrics, health, resource saturation, dependencies)
     /// across every entity of one type.
@@ -4459,11 +4459,12 @@ Examples:
   cx service-catalog data service --start now-1h --end now --column latency_p99 --column error_rate
   cx service-catalog data k8s-pod --start now-1h --end now --column cpu_usage --column oom_killed
   cx service-catalog data service --start now-1h --end now --column p99 \\
-    --filter deployment_environment_name=prod --sort-column p99 --sort-order desc --page-size 10
+    --environment prod --sort-column p99 --sort-order desc --page-size 10
   cx service-catalog data service --start now-1h --end now --column p99 \\
     --sort-column p99 --page-size 50 --page-index 1
   cx service-catalog data operation --start now-1h --end now --column p99 \\
     --sort-column p99 --page-size 20 --name-search checkout
+  cx service-catalog data service --start now-1h --end now --column totalRequests --cluster eu-1,eu-2
   cx service-catalog data service --start now-1h --end now --column latency_p99 --aggregation timeseries
   cx service-catalog data service --start now-1h --end now --column p99 --owner teamAnemia
   cx service-catalog data service --start now-1h --end now --column p99 --language go --health critical
@@ -4476,7 +4477,8 @@ Examples:
 Examples:
   cx service-catalog entity-data service checkout --start now-1h --end now --column latency_p99
   cx service-catalog entity-data service checkout --start now-1h --end now --column totalRequests \\
-    --span-kind internal")]
+    --span-kind internal
+  cx service-catalog entity-data service checkout --start now-1h --end now --column p99 --namespace payments")]
     EntityData(ServiceCatalogEntityDataArgs),
     /// List insights over every entity of one or more types: setup gaps
     /// (missing spans, SLOs, profiling), catalog limits, and behavior changes
@@ -4492,8 +4494,7 @@ Examples:
     #[command(after_help = "\
 Examples:
   cx service-catalog insights service
-  cx service-catalog insights service --filter deployment_environment_name=prod \\
-    --exclude-category deployment
+  cx service-catalog insights service --environment prod --exclude-category deployment
   cx service-catalog insights service --category deployment
   cx service-catalog insights service database --breakdown environment --top-values 5
   cx service-catalog insights service --owner teamAnemia
@@ -4592,11 +4593,12 @@ struct ServiceCatalogDataArgs {
     group_by: Vec<String>,
 
     /// Filter as label=value1,value2; repeatable across different labels,
-    /// at most once per label. Multiple labels combine with AND. `cx
-    /// service-catalog facets` lists the values of the environment,
-    /// environment type, cluster, namespace and tenant labels.
+    /// at most once per label. Multiple labels combine with AND.
     #[arg(long = "filter")]
     filters: Vec<String>,
+
+    #[command(flatten)]
+    dimensions: commands::service_catalog::DimensionFilterArgs,
 
     #[command(flatten)]
     population: commands::service_catalog::PopulationFilterArgs,
@@ -4673,6 +4675,9 @@ struct ServiceCatalogEntityDataArgs {
     #[arg(long = "filter")]
     filters: Vec<String>,
 
+    #[command(flatten)]
+    dimensions: commands::service_catalog::DimensionFilterArgs,
+
     #[arg(long, help = SPAN_KIND_HELP)]
     span_kind: Option<String>,
 
@@ -4681,14 +4686,20 @@ struct ServiceCatalogEntityDataArgs {
     aggregation: String,
 }
 
-/// `--filter` of `insights`, `insight-drilldown` and `facets`, which accept a
-/// fixed label set rather than the `schema` labels.
+/// `--filter` of `insights` and `insight-drilldown`, which accept a fixed
+/// label set rather than the `schema` labels.
 const INSIGHT_FILTER_HELP: &str = "Filter as label=value1,value2; repeatable across different \
+labels, at most once per label. Multiple labels combine with AND. Accepted labels: \
+deployment_environment_name, service_name, service.name; for databases also db_system, \
+db.system, db_name, db_namespace. Insights do not narrow by cluster, namespace, tenant or \
+environment type";
+
+/// `--filter` of `facets`.
+const FACETS_FILTER_HELP: &str = "Filter as label=value1,value2; repeatable across different \
 labels, at most once per label. Multiple labels combine with AND. Accepted labels: \
 deployment_environment_name, deployment_environment_type, k8s_cluster_name, service_name, \
 service.name, service_namespace, tenant_name; for databases also db_system, db.system, \
-db_name, db_namespace. `cx service-catalog facets` lists the values of the environment, \
-environment type, cluster, namespace and tenant labels";
+db_name, db_namespace";
 
 /// `--breakdown` of `insights` and `insight-drilldown`.
 const BREAKDOWN_HELP: &str = "Break each insight down by a dimension: environment, owner, \
@@ -4705,6 +4716,9 @@ struct InsightsArgs {
 
     #[arg(long = "filter", help = INSIGHT_FILTER_HELP)]
     filters: Vec<String>,
+
+    #[command(flatten)]
+    environment: commands::service_catalog::EnvironmentFilterArgs,
 
     #[command(flatten)]
     population: commands::service_catalog::PopulationFilterArgs,
@@ -4737,8 +4751,11 @@ struct FacetsArgs {
     #[arg(long = "facet")]
     facets: Vec<String>,
 
-    #[arg(long = "filter", help = INSIGHT_FILTER_HELP)]
+    #[arg(long = "filter", help = FACETS_FILTER_HELP)]
     filters: Vec<String>,
+
+    #[command(flatten)]
+    dimensions: commands::service_catalog::DimensionFilterArgs,
 
     #[command(flatten)]
     population: commands::service_catalog::PopulationFilterArgs,
@@ -4803,6 +4820,9 @@ struct InsightDrilldownArgs {
 
     #[arg(long = "filter", help = INSIGHT_FILTER_HELP)]
     filters: Vec<String>,
+
+    #[command(flatten)]
+    environment: commands::service_catalog::EnvironmentFilterArgs,
 
     #[command(flatten)]
     population: commands::service_catalog::PopulationFilterArgs,
@@ -7845,6 +7865,7 @@ async fn main() -> Result<()> {
                         entity_types,
                         facets,
                         filters,
+                        dimensions,
                         population,
                         start,
                         end,
@@ -7855,7 +7876,7 @@ async fn main() -> Result<()> {
                         &targets,
                         &entity_types,
                         &facets,
-                        &filters,
+                        &dimensions.with_filters(&filters, &entity_types)?,
                         &population,
                         &start,
                         &end,
@@ -7872,6 +7893,7 @@ async fn main() -> Result<()> {
                         columns,
                         group_by,
                         filters,
+                        dimensions,
                         population,
                         sources,
                         span_kind,
@@ -7889,7 +7911,7 @@ async fn main() -> Result<()> {
                         &end,
                         &columns,
                         &group_by,
-                        &filters,
+                        &dimensions.with_filters(&filters, std::slice::from_ref(&entity_type))?,
                         &population,
                         &sources,
                         span_kind.as_deref(),
@@ -7913,6 +7935,7 @@ async fn main() -> Result<()> {
                         columns,
                         group_by,
                         filters,
+                        dimensions,
                         span_kind,
                         aggregation,
                 }) => {
@@ -7924,7 +7947,7 @@ async fn main() -> Result<()> {
                         &end,
                         &columns,
                         &group_by,
-                        &filters,
+                        &dimensions.with_filters(&filters, std::slice::from_ref(&entity_type))?,
                         span_kind.as_deref(),
                         &aggregation,
                         output,
@@ -7934,6 +7957,7 @@ async fn main() -> Result<()> {
                 ServiceCatalogCmd::Insights(InsightsArgs {
                         entity_types,
                         filters,
+                        environment,
                         population,
                         selection,
                         breakdowns,
@@ -7943,7 +7967,7 @@ async fn main() -> Result<()> {
                     commands::service_catalog::run_insights(
                         &targets,
                         &entity_types,
-                        &filters,
+                        &environment.with_filters(&filters)?,
                         &population,
                         &selection.as_input(),
                         &breakdowns,
@@ -7979,6 +8003,7 @@ async fn main() -> Result<()> {
                         insight_type,
                         entity_type,
                         filters,
+                        environment,
                         population,
                         scope,
                         environment_match,
@@ -7994,7 +8019,7 @@ async fn main() -> Result<()> {
                         &targets,
                         &insight_type,
                         &entity_type,
-                        &filters,
+                        &environment.with_filters(&filters)?,
                         &population,
                         scope.as_deref(),
                         environment_match.as_deref(),

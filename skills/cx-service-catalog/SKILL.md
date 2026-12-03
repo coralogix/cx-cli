@@ -32,12 +32,12 @@ usage, etc.) via the v2 Service Catalog API.
 | `cx service-catalog entity-types` | List entity types this account has data for | - |
 | `cx service-catalog schema <entity-type>` | Columns/labels schema for one entity type | - |
 | `cx service-catalog entities <entity-type>` | Known entities of one type (e.g. service names) | - |
-| `cx service-catalog facets <service\|database>...` | How many entities carry each value of a facet (environment, cluster, tenant, owner, ...) | `--facet` (repeatable), `--filter`, `--owner`, `--language`, `--health`, `--start`/`--end` (default `now-1h`/`now`), `--search`, `--top-values` |
-| `cx service-catalog data <entity-type>` | Aggregated column data across every entity of a type | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, `--owner`, `--language`, `--health`, `--source`, `--span-kind`, `--aggregation`, `--sort-column`, `--sort-order`, `--page-size` (alias `--limit`), `--page-index`, `--name-search` |
-| `cx service-catalog entity-data <entity-type> <entity-id>` | Column data for one named entity (drilldown) | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, `--span-kind`, `--aggregation` |
-| `cx service-catalog insights <entity-type>...` | Insights over every entity of the given types, plus company-wide limits | `--filter`, `--owner`, `--language`, `--health`, `--type`, `--category`, `--exclude-type`, `--exclude-category`, `--archived`, `--breakdown`, `--top-values`, `--breakdown-sort` |
+| `cx service-catalog facets <service\|database>...` | How many entities carry each value of a facet (environment, cluster, tenant, owner, ...) | `--facet` (repeatable), `--filter`, `--environment`, `--environment-type`, `--namespace`, `--cluster`, `--tenant`, `--owner`, `--language`, `--health`, `--start`/`--end` (default `now-1h`/`now`), `--search`, `--top-values` |
+| `cx service-catalog data <entity-type>` | Aggregated column data across every entity of a type | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, `--environment`, `--environment-type`, `--namespace`, `--cluster`, `--tenant`, `--owner`, `--language`, `--health`, `--source`, `--span-kind`, `--aggregation`, `--sort-column`, `--sort-order`, `--page-size` (alias `--limit`), `--page-index`, `--name-search` |
+| `cx service-catalog entity-data <entity-type> <entity-id>` | Column data for one named entity (drilldown) | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, `--environment`, `--environment-type`, `--namespace`, `--cluster`, `--tenant`, `--span-kind`, `--aggregation` |
+| `cx service-catalog insights <entity-type>...` | Insights over every entity of the given types, plus company-wide limits | `--filter`, `--environment`, `--owner`, `--language`, `--health`, `--type`, `--category`, `--exclude-type`, `--exclude-category`, `--archived`, `--breakdown`, `--top-values`, `--breakdown-sort` |
 | `cx service-catalog entity-insights <entity-type> <entity-id>` | Insights of one entity, with the environments each fired in | `--system` (databases), `--environment`, `--type`, `--category`, `--exclude-type`, `--exclude-category`, `--archived`, `--top-values`, `--breakdown-sort` |
-| `cx service-catalog insight-drilldown <insight-type> <entity-type>` | The entities behind one insight | `--scope`, `--filter`, `--owner`, `--language`, `--health`, `--breakdown`, `--breakdown-sort`, `--environment-match`, `--sort`, `--sort-order`, `--page-size` (100 when omitted), `--page-index`, `--name-search` |
+| `cx service-catalog insight-drilldown <insight-type> <entity-type>` | The entities behind one insight | `--scope`, `--filter`, `--environment`, `--owner`, `--language`, `--health`, `--breakdown`, `--breakdown-sort`, `--environment-match`, `--sort`, `--sort-order`, `--page-size` (100 when omitted), `--page-index`, `--name-search` |
 | `cx service-catalog entity-insight-drilldown <insight-type> <entity-type> <entity-id>` | One entity's environments (or another `--dimension`) under one insight | `--scope`, `--dimension`, `--environment`, `--system` |
 | `cx service-catalog insight-types archive\|unarchive` | Archive or unarchive insight types for the whole company (write) | `--type` (required, repeatable), `--yes` |
 
@@ -51,12 +51,13 @@ usage, etc.) via the v2 Service Catalog API.
   RFC3339 timestamps.
 - `--column` is **required** and repeatable — discover valid column ids with
   `cx service-catalog schema <entity-type>` first; the API rejects unknown ones.
-- **List the values of a dimension before filtering by it** with `facets`:
-  `--facet environment|environment-type|namespace|cluster|tenant` lists the
-  values of `deployment_environment_name`, `deployment_environment_type`,
-  `service_namespace`, `k8s_cluster_name` and `tenant_name`; `owner`,
-  `language` and `health` list the values `--owner`, `--language` and
-  `--health` take (`system` and `related-service` for databases). Without
+- **List the values of a dimension before filtering by it** with `facets`,
+  then pass a listed value to the flag of the same name:
+  `facets service --facet cluster` then `data service ... --cluster <value>`.
+  `--facet environment|environment-type|namespace|cluster|tenant|owner|language|health`
+  lists what `--environment`, `--environment-type`, `--namespace`,
+  `--cluster`, `--tenant`, `--owner`, `--language` and `--health` take
+  (`system` and `related-service` for databases). Without
   `--facet` the defaults: environment, health, language and owner for
   services; environment, system and owner for databases. Each facet counts
   the entities that pass every other filter but its own. environment-type,
@@ -69,6 +70,18 @@ usage, etc.) via the v2 Service Catalog API.
 - `--filter label=value1,value2` is repeatable **across distinct labels only**
   (filters AND together); combine multiple values for the same label with commas
   rather than repeating the flag — repeating a label is rejected client-side.
+- **Environment and dimensions**: `--environment` (deployment_environment_name)
+  on `data`, `entity-data`, `facets`, `insights` and `insight-drilldown`;
+  `--environment-type`, `--namespace`, `--cluster` and `--tenant`
+  (deployment_environment_type, service_namespace, k8s_cluster_name,
+  tenant_name) on `data`, `entity-data` and `facets` only: **insights do not
+  narrow by the dimensions**, so the CLI rejects them there, as a raw
+  `--filter`, too. Each flag is repeatable or comma-separated and matches any
+  of its values; giving the same label as a flag and as `--filter` is
+  rejected. On `data` and `entity-data` they apply to services, databases,
+  operations, database operations and transactions (pods carry none; JVMs
+  carry only the environment). Environment type, namespace and tenant are ignored when
+  the account's metrics do not carry the label (`facets` then lists none).
 - **Team, language and health** (`data`, `insights`, `insight-drilldown`, `facets`):
   `--owner <team id>` (as `insights --breakdown owner` lists it, e.g.
   `teamAnemia`; case-insensitive; services and databases),
@@ -203,12 +216,17 @@ exception: `language=` scopes (`missing-runtime-metrics`) are for
 `insight-drilldown` only; omit `--scope` for `entity-insight-drilldown`.
 
 ```bash
-# 1. What is wrong across services? (one environment: --filter deployment_environment_name=<env>)
+# 1. What is wrong across services? (one environment: --environment <env>)
 cx service-catalog insights service --exclude-category deployment
 cx service-catalog insights service --category deployment
 
 # 2. Which services are behind one insight? Pass --scope when the insight shows one.
 cx service-catalog insight-drilldown latency-regression service --scope request-kind=server
+
+# One environment's insights; the cluster's services and their latency
+cx service-catalog insights service --environment prod --exclude-category deployment
+cx service-catalog facets service --facet cluster
+cx service-catalog data service --start now-1h --end now --column p99 --cluster <cluster>
 
 # One team's insights, and its services behind one, broken down by environment
 cx service-catalog insights service --owner teamAnemia --exclude-category deployment
@@ -240,13 +258,12 @@ cx service-catalog entity-insight-drilldown operation-regression service <entity
   `insight-drilldown` page footer shows its rows within the total
   (`101-200 of 977 entities`); a page past the end names the last
   `--page-index`.
-- `--filter` on `insights`, `insight-drilldown` and `facets` accepts a fixed label set,
-  not the `schema` labels: `deployment_environment_name`,
-  `deployment_environment_type`, `k8s_cluster_name`, `service_name`,
-  `service.name`, `service_namespace`, `tenant_name`, and for `database` also
-  `db_system`, `db.system`, `db_name`, `db_namespace`. Any other label is a 400
-  that lists the accepted ones. Filter environments with
-  `--filter deployment_environment_name=<env>`, never `environment=`.
+- `--filter` on `insights` and `insight-drilldown` accepts a fixed label set,
+  not the `schema` labels: `deployment_environment_name`, `service_name`,
+  `service.name`, and for `database` also `db_system`, `db.system`, `db_name`,
+  `db_namespace` (`facets` also takes the four dimension labels). Any other
+  label is a 400 that lists the accepted ones. Filter environments with
+  `--environment <env>`, never `--filter environment=`.
 - **Unchecked insights** (`uncheckedInsights`, "Not checked" in text) mean a
   source could not be read, not that the entity is fine.
 - Databases are identified by name and system: pass `--system`.

@@ -1912,3 +1912,280 @@ async fn facets_cli_prints_an_empty_response() {
         "service\nNo facet values found.\n"
     );
 }
+
+// ── Environment and dimension flags ───────────────────────────────────────────
+
+const ISO_START: &str = "1970-01-01T00:16:40Z";
+const ISO_END: &str = "1970-01-01T00:33:20Z";
+
+/// Mounts one POST on `endpoint` expecting exactly `body`, runs `args`
+/// through the binary and checks it succeeded.
+async fn assert_cli_posts(
+    endpoint: &str,
+    body: serde_json::Value,
+    response: serde_json::Value,
+    args: &[&str],
+) {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(endpoint))
+        .and(body_json(body))
+        .respond_with(ResponseTemplate::new(200).set_body_json(response))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let output = run_cx(&server, args);
+    assert!(output.status.success(), "{args:?}: {output:?}");
+}
+
+fn dimension_filters_json() -> serde_json::Value {
+    json!([
+        { "labelName": "service_name", "labelValues": ["checkout"] },
+        { "labelName": "deployment_environment_name", "labelValues": ["prod", "staging"] },
+        { "labelName": "service_namespace", "labelValues": ["payments"] },
+        { "labelName": "k8s_cluster_name", "labelValues": ["eu-1", "eu-2"] }
+    ])
+}
+
+const DIMENSION_ARGS: &[&str] = &[
+    "--filter",
+    "service_name=checkout",
+    "--environment",
+    "prod,staging",
+    "--namespace",
+    "payments",
+    "--cluster",
+    "eu-1",
+    "--cluster",
+    "eu-2",
+];
+
+#[tokio::test]
+async fn data_cli_sends_the_dimension_flags_as_filters() {
+    let mut args = vec![
+        "service-catalog",
+        "data",
+        "service",
+        "--start",
+        ISO_START,
+        "--end",
+        ISO_END,
+        "--column",
+        "p99",
+        "-o",
+        "json",
+    ];
+    args.extend_from_slice(DIMENSION_ARGS);
+    assert_cli_posts(
+        &format!("{BASE}/ENTITY_TYPE_SERVICE/data"),
+        json!({
+            "timeRange": { "start": 1000, "end": 2000 },
+            "dataAggregationType": "DATA_AGGREGATION_TYPE_TABLE",
+            "columns": [{ "columnId": "p99" }],
+            "groupBy": [],
+            "filters": dimension_filters_json()
+        }),
+        json!({ "table": { "rows": [], "columns": [{ "id": "p99" }] } }),
+        &args,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn entity_data_cli_sends_the_dimension_flags_as_filters() {
+    let mut args = vec![
+        "service-catalog",
+        "entity-data",
+        "operation",
+        "GET /cart",
+        "--start",
+        ISO_START,
+        "--end",
+        ISO_END,
+        "--column",
+        "p99",
+        "--tenant",
+        "acme",
+        "--environment-type",
+        "production",
+    ];
+    args.extend_from_slice(&["-o", "json"]);
+    assert_cli_posts(
+        &format!("{BASE}/ENTITY_TYPE_OPERATION/data/entity/GET%20%2Fcart"),
+        json!({
+            "timeRange": { "start": 1000, "end": 2000 },
+            "dataAggregationType": "DATA_AGGREGATION_TYPE_TABLE",
+            "columns": [{ "columnId": "p99" }],
+            "groupBy": [],
+            "filters": [
+                { "labelName": "deployment_environment_type", "labelValues": ["production"] },
+                { "labelName": "tenant_name", "labelValues": ["acme"] }
+            ]
+        }),
+        json!({ "table": { "rows": [], "columns": [{ "id": "p99" }] } }),
+        &args,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn facets_cli_sends_the_dimension_flags_as_filters() {
+    let mut args = vec![
+        "service-catalog",
+        "facets",
+        "service",
+        "--facet",
+        "language",
+        "--start",
+        ISO_START,
+        "--end",
+        ISO_END,
+        "-o",
+        "json",
+    ];
+    args.extend_from_slice(DIMENSION_ARGS);
+    assert_cli_posts(
+        FACETS,
+        json!({
+            "entityTypes": ["ENTITY_TYPE_SERVICE"],
+            "filters": dimension_filters_json(),
+            "facets": ["FACET_ID_LANGUAGE"],
+            "timeRange": { "start": 1000, "end": 2000 }
+        }),
+        facets_response(),
+        &args,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn insights_cli_sends_the_environment_flag_as_a_filter() {
+    assert_cli_posts(
+        INSIGHTS,
+        json!({
+            "entityTypes": ["ENTITY_TYPE_SERVICE"],
+            "filters": [
+                { "labelName": "service_name", "labelValues": ["checkout"] },
+                { "labelName": "deployment_environment_name", "labelValues": ["prod", "staging"] }
+            ],
+            "breakdowns": [],
+            "types": [],
+            "categories": [],
+            "excludedTypes": [],
+            "excludedCategories": []
+        }),
+        entities_insights_body(),
+        &[
+            "service-catalog",
+            "insights",
+            "service",
+            "--filter",
+            "service_name=checkout",
+            "--environment",
+            "prod",
+            "--environment",
+            "staging",
+            "-o",
+            "json",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn insight_drilldown_cli_sends_the_environment_flag_as_a_filter() {
+    assert_cli_posts(
+        &format!("{INSIGHTS}/drilldown"),
+        json!({
+            "type": "INSIGHT_TYPE_NO_SLO",
+            "entityType": "ENTITY_TYPE_SERVICE",
+            "filters": [{ "labelName": "deployment_environment_name", "labelValues": ["prod"] }],
+            "breakdowns": [],
+            "pagination": { "pageSize": 100 }
+        }),
+        json!({ "totalEntities": 0 }),
+        &[
+            "service-catalog",
+            "insight-drilldown",
+            "no-slo",
+            "service",
+            "--environment",
+            "prod",
+            "-o",
+            "json",
+        ],
+    )
+    .await;
+}
+
+/// Insights take no dimension flag, and a raw dimension filter, which they
+/// would accept and ignore, is rejected before any request.
+#[tokio::test]
+async fn insights_reject_dimensions_before_any_request() {
+    let server = MockServer::start().await;
+    let output = run_cx(
+        &server,
+        &[
+            "service-catalog",
+            "insights",
+            "service",
+            "--cluster",
+            "eu-1",
+        ],
+    );
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("unexpected argument '--cluster'"),
+        "{output:?}"
+    );
+    let output = run_cx(
+        &server,
+        &[
+            "service-catalog",
+            "insight-drilldown",
+            "no-slo",
+            "service",
+            "--filter",
+            "k8s_cluster_name=eu-1",
+        ],
+    );
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("insights do not narrow by k8s_cluster_name"),
+        "{output:?}"
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn data_rejects_dimension_flags_on_pods_and_a_label_set_twice_before_any_request() {
+    let server = MockServer::start().await;
+    let window = ["--start", ISO_START, "--end", ISO_END, "--column", "cpu"];
+    let mut pods = vec!["service-catalog", "data", "k8s-pod", "--cluster", "eu-1"];
+    pods.extend_from_slice(&window);
+    let output = run_cx(&server, &pods);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("filter services, databases, operations"),
+        "{output:?}"
+    );
+    let mut twice = vec![
+        "service-catalog",
+        "data",
+        "service",
+        "--environment",
+        "prod",
+        "--filter",
+        "deployment_environment_name=dev",
+    ];
+    twice.extend_from_slice(&window);
+    let output = run_cx(&server, &twice);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("--filter label 'deployment_environment_name' given more than once"),
+        "{output:?}"
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 0);
+}

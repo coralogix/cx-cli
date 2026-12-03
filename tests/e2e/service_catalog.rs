@@ -1670,15 +1670,11 @@ fn service_catalog_dimension_facets_filter_services() {
             .unwrap_or_else(|| panic!("language facet: {response}"))
     };
     let all_services = language_total(&[]);
-    for (facet, facet_id, label) in [
-        ("cluster", "FACET_ID_CLUSTER", "k8s_cluster_name"),
-        ("namespace", "FACET_ID_NAMESPACE", "service_namespace"),
-        ("tenant", "FACET_ID_TENANT", "tenant_name"),
-        (
-            "environment-type",
-            "FACET_ID_ENVIRONMENT_TYPE",
-            "deployment_environment_type",
-        ),
+    for (facet, facet_id) in [
+        ("cluster", "FACET_ID_CLUSTER"),
+        ("namespace", "FACET_ID_NAMESPACE"),
+        ("tenant", "FACET_ID_TENANT"),
+        ("environment-type", "FACET_ID_ENVIRONMENT_TYPE"),
     ] {
         let response = harness::run_ok_json(&[
             "service-catalog",
@@ -1704,15 +1700,15 @@ fn service_catalog_dimension_facets_filter_services() {
             eprintln!("[e2e] not covered: service-catalog facets --facet {facet} - no values");
             continue;
         };
-        let filter = format!("{label}={value}");
-        let filtered = language_total(&["--filter", &filter]);
-        assert!(filtered >= 1, "--filter {filter} kept no service");
+        let filter = format!("--{facet} {value}");
+        let filtered = language_total(&[&format!("--{facet}"), &value]);
+        assert!(filtered >= 1, "{filter} kept no service");
         // A service can carry several values (one per cluster it runs in), so only a value
         // that some services lack proves the filter narrows.
         if carriers < all_services {
             assert!(
                 filtered < all_services,
-                "--filter {filter} kept all {all_services} services though only {carriers} carry it"
+                "{filter} kept all {all_services} services though only {carriers} carry it"
             );
         }
     }
@@ -1748,4 +1744,126 @@ fn top_facet_value(facet: &serde_json::Value) -> Option<(String, i64)> {
             ))
         })
         .max_by_key(|(_, count)| *count)
+}
+
+/// A value `facets` lists goes straight into the flag of the same name:
+/// `data --cluster <top cluster>` (and `--namespace`, `--environment`) keeps
+/// at least one row, and, when the unfiltered rows are not capped at one
+/// page, only unfiltered rows and fewer than all of them when not every
+/// service carries the value. `insights --environment` counts fewer entities
+/// than the unfiltered insights when fewer services carry the environment.
+/// The server's page size when `data` gets no `--limit` (MAX_TABLE_LIMIT).
+const MAX_TABLE_ROWS: usize = 200;
+
+#[test]
+#[ignore]
+fn service_catalog_data_dimension_flags_narrow() {
+    if harness::require_creds("service_catalog_data_dimension_flags_narrow").is_none() {
+        return;
+    }
+    let service_rows = |extra_args: &[&str]| -> Vec<String> {
+        let mut args = vec![
+            "service-catalog",
+            "data",
+            "service",
+            "--start",
+            "now-1h",
+            "--end",
+            "now",
+            "--column",
+            "totalRequests",
+        ];
+        args.extend_from_slice(extra_args);
+        args.extend_from_slice(&["-o", "json"]);
+        harness::run_ok_json(&args)["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["service_name"].as_str().map(String::from))
+            .collect()
+    };
+    let all = service_rows(&[]);
+    if all.is_empty() {
+        eprintln!(
+            "[e2e] not covered: service-catalog data --cluster - no services in the last hour"
+        );
+        return;
+    }
+    let mut covered = Vec::new();
+    for (facet, facet_id) in [
+        ("cluster", "FACET_ID_CLUSTER"),
+        ("namespace", "FACET_ID_NAMESPACE"),
+        ("environment", "FACET_ID_ENVIRONMENT"),
+    ] {
+        let response = harness::run_ok_json(&[
+            "service-catalog",
+            "facets",
+            "service",
+            "--facet",
+            facet,
+            "-o",
+            "json",
+        ]);
+        let Some((value, carriers)) = facet_of(&response, facet_id).and_then(top_facet_value)
+        else {
+            eprintln!("[e2e] not covered: service-catalog data --{facet} - no {facet} values");
+            continue;
+        };
+        let flag = format!("--{facet}");
+        let filtered = service_rows(&[&flag, &value]);
+        assert!(!filtered.is_empty(), "{flag} {value} kept no row");
+        if all.len() >= MAX_TABLE_ROWS {
+            eprintln!(
+                "[e2e] not covered: service-catalog data {flag} narrowing - the unfiltered \
+                 rows fill the {MAX_TABLE_ROWS}-row page"
+            );
+        } else {
+            for name in &filtered {
+                assert!(
+                    all.contains(name),
+                    "{flag} {value} kept {name}, absent unfiltered"
+                );
+            }
+            if carriers < all.len() as i64 {
+                assert!(
+                    filtered.len() < all.len(),
+                    "{flag} {value} kept all {} rows though {carriers} services carry it",
+                    all.len()
+                );
+            }
+        }
+        if facet == "environment" {
+            let no_slo_total = |extra_args: &[&str]| -> i64 {
+                let mut args = vec!["service-catalog", "insights", "service", "--type", "no-slo"];
+                args.extend_from_slice(extra_args);
+                args.extend_from_slice(&["-o", "json"]);
+                let response = harness::run_ok_json(&args);
+                response["perEntityType"][0]["insights"][0]["entities"]["totalEntities"]
+                    .as_i64()
+                    .unwrap_or_else(|| panic!("no-slo totalEntities: {response}"))
+            };
+            let unfiltered = no_slo_total(&[]);
+            let in_environment = no_slo_total(&[&flag, &value]);
+            if unfiltered == 0 {
+                eprintln!(
+                    "[e2e] not covered: service-catalog insights {flag} - no service lacks an SLO"
+                );
+            } else if carriers < unfiltered {
+                assert!(
+                    in_environment < unfiltered,
+                    "insights {flag} {value} counted all {unfiltered} entities though \
+                     {carriers} services carry it"
+                );
+            } else {
+                assert!(
+                    (1..=unfiltered).contains(&in_environment),
+                    "insights {flag} {value} counted {in_environment} of {unfiltered} entities"
+                );
+            }
+        }
+        covered.push(facet);
+    }
+    if covered.is_empty() {
+        eprintln!("[e2e] not covered: service-catalog data dimension flags - no facet values");
+    }
 }

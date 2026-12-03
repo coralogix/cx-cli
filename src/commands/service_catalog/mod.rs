@@ -243,6 +243,156 @@ pub struct PopulationFilterArgs {
     pub health_statuses: Vec<String>,
 }
 
+/// `--environment` of `insights` and `insight-drilldown`; also part of
+/// [`DimensionFilterArgs`].
+#[derive(clap::Args, Debug, Default)]
+pub struct EnvironmentFilterArgs {
+    /// Environment (the deployment_environment_name label), as `cx
+    /// service-catalog facets --facet environment` lists it. Repeatable or
+    /// comma-separated; matches any.
+    #[arg(long = "environment", value_delimiter = ',')]
+    pub environments: Vec<String>,
+}
+
+impl EnvironmentFilterArgs {
+    /// The raw `--filter` values with `--environment` added as one more.
+    pub fn with_filters(&self, filters: &[String]) -> Result<Vec<String>> {
+        let mut merged = filters.to_vec();
+        push_label_flag(
+            &mut merged,
+            "--environment",
+            ENVIRONMENT_LABEL,
+            &self.environments,
+        )?;
+        Ok(merged)
+    }
+}
+
+/// `--environment` and the catalog dimensions, on `data`, `entity-data` and
+/// `facets`. The insights do not narrow by the dimensions, so they take only
+/// [`EnvironmentFilterArgs`].
+#[derive(clap::Args, Debug, Default)]
+pub struct DimensionFilterArgs {
+    #[command(flatten)]
+    pub environment: EnvironmentFilterArgs,
+
+    /// Environment type (the deployment_environment_type label), as `cx
+    /// service-catalog facets --facet environment-type` lists it. Repeatable
+    /// or comma-separated; matches any. Ignored when the account's metrics do
+    /// not carry the label.
+    #[arg(long = "environment-type", value_delimiter = ',')]
+    pub environment_types: Vec<String>,
+
+    /// Namespace (the service_namespace label), as `cx service-catalog facets
+    /// --facet namespace` lists it. Repeatable or comma-separated; matches
+    /// any. Ignored when the account's metrics do not carry the label.
+    #[arg(long = "namespace", value_delimiter = ',')]
+    pub namespaces: Vec<String>,
+
+    /// Kubernetes cluster (the k8s_cluster_name label), as `cx
+    /// service-catalog facets --facet cluster` lists it. Repeatable or
+    /// comma-separated; matches any.
+    #[arg(long = "cluster", value_delimiter = ',')]
+    pub clusters: Vec<String>,
+
+    /// Tenant (the tenant_name label), as `cx service-catalog facets --facet
+    /// tenant` lists it. Repeatable or comma-separated; matches any. Ignored
+    /// when the account's metrics do not carry the label.
+    #[arg(long = "tenant", value_delimiter = ',')]
+    pub tenants: Vec<String>,
+}
+
+impl DimensionFilterArgs {
+    /// The raw `--filter` values with each set flag added as one more.
+    /// `entity_types` are as given on the command line.
+    pub fn with_filters(&self, filters: &[String], entity_types: &[String]) -> Result<Vec<String>> {
+        let dimensions = [
+            &self.environment_types,
+            &self.namespaces,
+            &self.clusters,
+            &self.tenants,
+        ];
+        let dimensions_set = dimensions.iter().any(|values| !values.is_empty());
+        let environment_set = !self.environment.environments.is_empty();
+        if dimensions_set || environment_set {
+            for entity_type in entity_types {
+                let entity_type = normalize_entity_type(entity_type)?;
+                if dimensions_set && !DIMENSIONED_ENTITY_TYPES.contains(&entity_type.as_str()) {
+                    bail!(
+                        "--environment-type, --namespace, --cluster and --tenant filter services, \
+                         databases, operations, database operations and transactions only"
+                    );
+                }
+                if environment_set && entity_type == K8S_POD_ENTITY_TYPE {
+                    bail!(
+                        "--environment does not filter k8s pods: their metrics carry no environment"
+                    );
+                }
+            }
+        }
+        let mut merged = self.environment.with_filters(filters)?;
+        for ((flag, label), values) in DIMENSION_FLAGS.iter().zip(dimensions) {
+            push_label_flag(&mut merged, flag, label, values)?;
+        }
+        Ok(merged)
+    }
+}
+
+const ENVIRONMENT_LABEL: &str = "deployment_environment_name";
+const K8S_POD_ENTITY_TYPE: &str = "ENTITY_TYPE_K8S_POD";
+
+/// The entity types whose metrics carry the catalog dimensions; k8s pods
+/// carry none, JVMs only the environment.
+const DIMENSIONED_ENTITY_TYPES: &[&str] = &[
+    SERVICE_ENTITY_TYPE,
+    "ENTITY_TYPE_DATABASE",
+    "ENTITY_TYPE_OPERATION",
+    "ENTITY_TYPE_DATABASE_OPERATION",
+    "ENTITY_TYPE_TRANSACTION",
+];
+
+/// The catalog dimension flags and their labels, in [`DimensionFilterArgs`]
+/// order. The insights accept the labels but do not narrow by them.
+const DIMENSION_FLAGS: [(&str, &str); 4] = [
+    ("--environment-type", "deployment_environment_type"),
+    ("--namespace", "service_namespace"),
+    ("--cluster", "k8s_cluster_name"),
+    ("--tenant", "tenant_name"),
+];
+
+/// Appends a set flag to `filters` as `label=v1,v2`, so `parse_filters` reads
+/// flags and `--filter` alike, and rejects a label given both ways as repeated.
+fn push_label_flag(
+    filters: &mut Vec<String>,
+    flag: &str,
+    label: &str,
+    values: &[String],
+) -> Result<()> {
+    if !values.is_empty() {
+        filters.push(format!(
+            "{label}={}",
+            trim_non_empty_values(values, flag)?.join(",")
+        ));
+    }
+    Ok(())
+}
+
+/// The insights accept the dimension labels but count every entity regardless.
+fn reject_dimension_filters(filters: &[ApmFilterInput]) -> Result<()> {
+    if let Some(filter) = filters.iter().find(|filter| {
+        DIMENSION_FLAGS
+            .iter()
+            .any(|(_, label)| *label == filter.label_name)
+    }) {
+        bail!(
+            "insights do not narrow by {}; filter them by deployment_environment_name, \
+             service_name or the database labels",
+            filter.label_name
+        );
+    }
+    Ok(())
+}
+
 /// Entity types that record an owner; the backend ignores `--owner` for others.
 const OWNED_ENTITY_TYPES: &[&str] = &[SERVICE_ENTITY_TYPE, "ENTITY_TYPE_DATABASE"];
 
@@ -487,6 +637,7 @@ pub async fn run_insights(
         .map(|entity_type| normalize_entity_type(entity_type))
         .collect::<Result<Vec<_>>>()?;
     let validated_filters = parse_filters(filters)?;
+    reject_dimension_filters(&validated_filters)?;
     let structured_filters =
         build_structured_filters(population, &[], None, &normalized_entity_types)?;
     let normalized_selection = normalize_insight_selection(selection)?;
@@ -590,6 +741,7 @@ pub async fn run_insight_drilldown(
     let normalized_insight_type = normalize_insight_type(insight_type)?;
     let normalized_entity_type = normalize_entity_type(entity_type)?;
     let validated_filters = parse_filters(filters)?;
+    reject_dimension_filters(&validated_filters)?;
     let structured_filters = build_structured_filters(
         population,
         &[],
@@ -2831,5 +2983,153 @@ mod tests {
 
         let facet = json!({ "facetId": "FACET_ID_LANGUAGE" });
         assert_eq!(format_facet(&facet), "language: -");
+    }
+
+    // ── environment and dimension flags ───────────────────────────────────────
+
+    fn label_filters_of(merged: &[String]) -> Vec<(String, Vec<String>)> {
+        parse_filters(merged)
+            .unwrap()
+            .into_iter()
+            .map(|filter| (filter.label_name, filter.label_values))
+            .collect()
+    }
+
+    #[test]
+    fn dimension_flags_add_nothing_when_unset() {
+        let filters = strings(&["service_name=checkout"]);
+        let merged = DimensionFilterArgs::default()
+            .with_filters(&filters, &strings(&["k8s-pod"]))
+            .unwrap();
+        assert_eq!(merged, filters);
+        assert_eq!(
+            EnvironmentFilterArgs::default()
+                .with_filters(&filters)
+                .unwrap(),
+            filters
+        );
+    }
+
+    #[test]
+    fn dimension_flags_become_one_filter_each_beside_the_raw_ones() {
+        let flags = DimensionFilterArgs {
+            environment: EnvironmentFilterArgs {
+                environments: strings(&["prod"]),
+            },
+            environment_types: strings(&["production"]),
+            namespaces: strings(&[" payments "]),
+            clusters: strings(&["eu-1", "eu-2"]),
+            tenants: strings(&["acme"]),
+        };
+        let merged = flags
+            .with_filters(&strings(&["service_name=checkout"]), &strings(&["service"]))
+            .unwrap();
+        assert_eq!(
+            label_filters_of(&merged),
+            vec![
+                ("service_name".to_string(), strings(&["checkout"])),
+                (
+                    "deployment_environment_name".to_string(),
+                    strings(&["prod"])
+                ),
+                (
+                    "deployment_environment_type".to_string(),
+                    strings(&["production"])
+                ),
+                ("service_namespace".to_string(), strings(&["payments"])),
+                ("k8s_cluster_name".to_string(), strings(&["eu-1", "eu-2"])),
+                ("tenant_name".to_string(), strings(&["acme"])),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_label_set_by_flag_and_filter_is_rejected() {
+        let flags = DimensionFilterArgs {
+            clusters: strings(&["eu-1"]),
+            ..DimensionFilterArgs::default()
+        };
+        let merged = flags
+            .with_filters(
+                &strings(&[" k8s_cluster_name =eu-2"]),
+                &strings(&["service"]),
+            )
+            .unwrap();
+        let err = parse_filters(&merged).unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with("--filter label 'k8s_cluster_name' given more than once"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn dimension_flags_reject_empty_values_and_entity_types_without_the_labels() {
+        let flags = DimensionFilterArgs {
+            tenants: strings(&["acme", " "]),
+            ..DimensionFilterArgs::default()
+        };
+        let err = flags.with_filters(&[], &strings(&["service"])).unwrap_err();
+        assert_eq!(err.to_string(), "--tenant values must not be empty");
+
+        let dimensioned = [
+            "service",
+            "database",
+            "operation",
+            "database-operation",
+            "transaction",
+        ];
+        let cluster = DimensionFilterArgs {
+            clusters: strings(&["eu-1"]),
+            ..DimensionFilterArgs::default()
+        };
+        for entity_type in ["k8s-pod", "jvm", "jvm-gc"] {
+            let err = cluster
+                .with_filters(&[], &strings(&[entity_type]))
+                .unwrap_err();
+            assert!(
+                err.to_string().contains("filter services, databases"),
+                "{err}"
+            );
+        }
+        for entity_type in dimensioned {
+            assert!(cluster.with_filters(&[], &strings(&[entity_type])).is_ok());
+        }
+
+        let environment = DimensionFilterArgs {
+            environment: EnvironmentFilterArgs {
+                environments: strings(&["prod"]),
+            },
+            ..DimensionFilterArgs::default()
+        };
+        let err = environment
+            .with_filters(&[], &strings(&["k8s-pod"]))
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with("--environment does not filter k8s pods"),
+            "{err}"
+        );
+        for entity_type in dimensioned.into_iter().chain(["jvm", "jvm-gc"]) {
+            assert!(
+                environment
+                    .with_filters(&[], &strings(&[entity_type]))
+                    .is_ok(),
+                "{entity_type}"
+            );
+        }
+    }
+
+    #[test]
+    fn insights_reject_the_dimension_labels() {
+        let filters = parse_filters(&strings(&["deployment_environment_name=prod"])).unwrap();
+        assert!(reject_dimension_filters(&filters).is_ok());
+        let filters = parse_filters(&strings(&["service_namespace=payments"])).unwrap();
+        let err = reject_dimension_filters(&filters).unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with("insights do not narrow by service_namespace"),
+            "{err}"
+        );
     }
 }

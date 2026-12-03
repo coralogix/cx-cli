@@ -61,7 +61,8 @@ usage, etc.) via the v2 Service Catalog API.
   repeatable and matches any of its values; flags AND together. On `data`
   they need `--aggregation table`.
 - `data` also takes `--source <spans|messaging-client-metrics>` (services;
-  spans is the default), and `data` and `entity-data` take
+  spans is the default; a `--source` without `spans` also needs
+  `--aggregation table`), and `data` and `entity-data` take
   `--span-kind <incoming|outgoing|internal|all|web>` (which span kinds the
   metrics count).
 - `--aggregation` is `table` (default behavior when combined with `--limit`/

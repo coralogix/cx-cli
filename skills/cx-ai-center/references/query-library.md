@@ -38,7 +38,7 @@ Step 1: get the capped distinct trace IDs (cheap, IDs only). Put the question's 
 ```dataprime
 source spans
 | filter $l.applicationName == '<APP>' && $l.subsystemName == '<SUB>'
-| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null || (tags['mcp.method.name']:string != null && tags['gen_ai.operation.name']:string != null)) && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))
+| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null) && tags['mcp.method.name']:string == null && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))
 | filter tags['gen_ai.input.messages'] != null || tags['gen_ai.output.messages'] != null || tags['gen_ai.prompt.0.role'] != null
 | distinct $d.traceID
 | limit 100
@@ -55,7 +55,7 @@ A template: keep, drop or add lines as the question needs (drop the app filter f
 ```dataprime
 source spans
 | filter $l.applicationName == '<APP>' && $l.subsystemName == '<SUB>'
-| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null || (tags['mcp.method.name']:string != null && tags['gen_ai.operation.name']:string != null)) && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))
+| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null) && tags['mcp.method.name']:string == null && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))
 | filter tags['gen_ai.input.messages'] != null   // spans that carry the conversation; no :string cast, so a structured value is kept
 | choose $m.timestamp as ts, toUnixTime($m.timestamp, 'milli') as ts_ms,
          $d.traceID as trace_id, $d.spanID as span_id,
@@ -77,7 +77,7 @@ For "the last 5 traces" and similar, use a **projection** (`choose` then `dedupe
 ```dataprime
 source spans
 | filter $l.applicationName == '<APP>' && $l.subsystemName == '<SUB>'
-| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null || (tags['mcp.method.name']:string != null && tags['gen_ai.operation.name']:string != null)) && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))
+| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null) && tags['mcp.method.name']:string == null && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))
 | choose toUnixTime($m.timestamp, 'milli') as ts_ms, $d.traceID as trace_id, $d.spanID as span_id,
          $l.applicationName as application, $l.subsystemName as subsystem,
          tags['gen_ai.request.model']:string as model
@@ -179,7 +179,7 @@ Reconstruct one agent run in order, with the agent, workflow and tool chain and 
 ```dataprime
 source spans
 | filter $d.traceID == '<TRACE_ID>'
-| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null || (tags['mcp.method.name']:string != null && tags['gen_ai.operation.name']:string != null)) && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))
+| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null) && tags['mcp.method.name']:string == null && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))
 | choose $m.timestamp as ts, $d.spanID as span_id, $d.parentId as parent_id, tags['gen_ai.operation.name']:string as step,
          tags['gen_ai.agent.name']:string as agent, tags['gen_ai.workflow.name']:string as workflow,
          tags['gen_ai.tool.name']:string as tool, tags['gen_ai.tool.call.arguments']:string as tool_args,

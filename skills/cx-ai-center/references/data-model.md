@@ -25,24 +25,29 @@ Before any `distinct_count` or `groupby` of these entities, even when `distinct_
 
 ## The GenAI filter (mandatory)
 
-Query `source spans` and apply the GenAI filter. It selects spans that name their GenAI provider (`gen_ai.system`, or `gen_ai.provider.name` in newer conventions), plus MCP server spans that declare a GenAI operation (an MCP server's `tools/call` span marked `execute_tool` is an AI span and a tool execution), and excludes coding-agent services, which are not AI applications. Any other span that carries only `gen_ai.operation.name` (for example a framework's tool or handoff span without a provider) is not an AI span and is not counted:
+Query `source spans` and apply the GenAI filter. It selects spans that name their GenAI provider (`gen_ai.system`, or `gen_ai.provider.name` in newer conventions) and excludes two kinds of spans that are not AI applications: MCP protocol spans (any span with `mcp.method.name`, even one marked `execute_tool`; MCP servers are their own entity, below) and coding-agent services. A span that carries only `gen_ai.operation.name` (for example a framework's tool or handoff span without a provider) is not counted either:
 
 ```dataprime
-| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null || (tags['mcp.method.name']:string != null && tags['gen_ai.operation.name']:string != null)) && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))
+| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null) && tags['mcp.method.name']:string == null && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))
 ```
 
-An **AI span** is a GenAI span or a guardrail span (one Guardrails SDK invocation). Metrics over AI spans use the GenAI **plus guardrails** filter:
+Two span sets are used:
+
+- **AI spans** = GenAI spans plus guardrail spans (one Guardrails SDK invocation each), the GenAI **plus guardrails** filter below. This is the default span set, used by the activity metrics.
+- **LLM spans** = GenAI spans only, the GenAI filter above. The span total next to security evaluation issues counts LLM spans.
+
+The GenAI plus guardrails filter:
 
 ```dataprime
-| filter ((tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null || (tags['mcp.method.name']:string != null && tags['gen_ai.operation.name']:string != null)) && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))) || tags['otel.library.name']:string == 'cx_guardrails.client'
+| filter ((tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null) && tags['mcp.method.name']:string == null && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))) || tags['otel.library.name']:string == 'cx_guardrails.client'
 ```
 
 **Why it is mandatory on every query.** AI Center is only about GenAI applications. `source spans` also holds ordinary APM spans (lambdas, databases, HTTP services). Without the GenAI filter you compute GenAI metrics over non-AI traffic and return wrong answers, for example a non-AI service topping "highest error rate", or inflated counts and cost. This includes org-wide "which app ...?" questions. The exceptions are **root cause** analysis, which pulls the whole trace including sibling non-GenAI spans (see playbooks.md), and **MCP server** questions, which use their own filter (MCP servers, below).
 
 ### Which filter for which metric
 
-- **GenAI plus guardrails filter:** the AI span count, errors and the error rate, time to response, guardrail actions, issues and the issue rate, security issues per user. Numerator and denominator always cover the same AI spans.
-- **GenAI filter:** cost, tokens, models (any breakdown by model, latency by model included), tool calls, sessions and reading conversations. Guardrail spans carry no model, token, cost or tool fields, so these numbers do not change; the smaller filter scans less.
+- **GenAI plus guardrails filter (AI spans):** the AI span count, errors and the error rate, time to response, guardrail actions, issues and the issue rate. Numerator and denominator always cover the same AI spans.
+- **GenAI filter (LLM spans):** security evaluation issues and the span total next to them (per day or per user), cost, tokens, models (any breakdown by model, latency by model included), tool calls, sessions and reading conversations. Guardrail spans carry no model, token, cost or tool fields, so these numbers do not change; the smaller filter scans less.
 - **Unique users:** either filter. Guardrail spans may carry the user, but their trace also holds the GenAI spans with it.
 
 ## MCP servers
@@ -85,7 +90,7 @@ An **MCP server call** is a span the MCP server records for one request it serve
 - **Unique users** = distinct values of the end-user expression (below); spans with no user are not counted. A user's activity ("most active users", "LLM calls per user") counts that user's GenAI spans of every operation, the same unit as the AI span count.
 - **Session / conversation** = one `gen_ai.conversation.id` where that tag is set; otherwise one value of the app's own conversation or session ID (above). Never merge two ID keys into one expression (`firstNonNull(conversation_id, other_id)`): report each key separately. An app with neither has no sessions; count traces instead and say so. A **turn** of an agent conversation is one `invoke_agent` span.
 - **LLM call** = a GenAI span that is not `invoke_agent` or `execute_tool` and either has `gen_ai.operation.name == 'chat'` or carries `gen_ai.output.messages` (current convention) or `gen_ai.completion.0.finish_reason` (indexed convention). A span with no operation name and neither of those tags is not an LLM call.
-- **Tool execution** = a span in the GenAI filter with `gen_ai.operation.name == 'execute_tool'`; the tool is its `gen_ai.tool.name`. Other MCP server spans (`mcp.method.name` without that operation) are calls served by an MCP server, not tool executions, even when they carry `gen_ai.tool.name`: never answer an app's tool question from `tools/call` spans.
+- **Tool execution** = a span in the GenAI filter with `gen_ai.operation.name == 'execute_tool'`; the tool is its `gen_ai.tool.name`. MCP server spans (`mcp.method.name`) are calls served by an MCP server, not tool executions of an AI app, even when they carry `gen_ai.tool.name` or `execute_tool`: never answer an app's tool question from `tools/call` spans.
 - **Requested tool calls** = the `tool_call` parts in the `gen_ai.output.messages` of an LLM call whose finish reason contains `tool` (one LLM call can request several), or, in the indexed convention, the `gen_ai.completion.0.tool_calls.<i>.function.name` entries. Count parts, not spans.
 - **Tool calls per trace** = the larger of the trace's tool executions and its requested tool calls, because an app may record either or both. A distribution "per interaction" includes the traces with 0; a statistic of "tool executions per trace" (p95, runaway traces) is over the traces that executed at least one tool.
 - **Tool usage share** per tool = interactions (traces) that used the tool / all interactions, over the GenAI filter, where the traces that used a tool are counted on both sides (traces that executed it, traces that requested it) and the larger of the two is taken. **Calls per interaction** = the average of the per-trace tool calls over all interactions.

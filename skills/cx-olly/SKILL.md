@@ -268,7 +268,8 @@ There is no `skills get`. `list -o json` returns every skill with `id`, `name`, 
 `list -o json` and `list -o toon` carry the full content of every skill (up to 40,960 characters each), so do not run them bare. To find a skill, use the text table. To read content, pipe `-o json` to `jq` with a `select` or a field list, as above.
 
 - `-o json` is never size-limited: all of it goes to stdout, which is why it is piped to `jq`.
-- `-o toon` over the configured size limit is written to a temp file. The command then prints `Written to: <path>` and no skills. The file holds the full list as JSON; read the part you need from it with `jq`.
+- `-o toon` is written to a temp file only when it is over the size limit, 100 KiB by default (`max_dataprime_direct_output_size`). Below the limit it prints the full content of every skill, so the rule above stays: the table to find a skill, `-o json | jq` to read one.
+- When `-o toon` does print `Written to: <path>` and no skills, the file is one JSON array, the same shape as `-o json`. Do not `cat` it; use the same filter on it: `jq -r '.[] | select(.name == "<name>") | .content' <path>`.
 
 ### Create and change skills
 

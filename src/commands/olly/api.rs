@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -9,6 +11,7 @@ use crate::error::Result;
 const CHATS_BASE: &str = "/api/v2/olly/v2/chats";
 const ARTIFACTS_BASE: &str = "/api/v2/olly/artifacts";
 const SCHEDULED_TASKS_BASE: &str = "/api/v2/olly/scheduled-tasks";
+const USER_FILES_BASE: &str = "/api/v2/olly/user-files";
 const INTERACTION_SOURCE_HEADER: (&str, &str) = ("interaction-source", "cli");
 
 // ── Request types ──────────────────────────────────────────────────────────────
@@ -309,6 +312,31 @@ pub struct ScheduledTaskRun {
     pub error_reason: Option<String>,
 }
 
+/// The attachment limits Olly currently enforces.
+#[derive(Debug, Deserialize)]
+pub struct UploadOptions {
+    pub allowed_content_types: Vec<String>,
+    /// Limit for one image or PDF.
+    pub max_file_size_bytes: u64,
+    /// Limit for one text file, and for all text files of one message together.
+    pub max_plaintext_total_size_bytes: u64,
+    pub max_files_per_message: usize,
+    pub plaintext_content_types: Vec<String>,
+}
+
+/// Where to upload one file: a form POST of `fields`, then the file.
+#[derive(Debug, Deserialize)]
+pub struct PresignedPost {
+    pub url: String,
+    pub fields: HashMap<String, String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UploadUrl {
+    pub user_file_id: String,
+    pub presigned_post: PresignedPost,
+}
+
 // ── API client ─────────────────────────────────────────────────────────────────
 
 /// Olly API client.
@@ -426,6 +454,7 @@ impl OllyApi {
         model_choice: &str,
         timeout_seconds: Option<u32>,
         agent_to_agent_mode: bool,
+        user_file_ids: &[String],
     ) -> Result<Interaction> {
         let path = format!("{CHATS_BASE}/{chat_id}/interactions/");
         let mut body = json!({
@@ -437,6 +466,9 @@ impl OllyApi {
         });
         if let Some(timeout) = timeout_seconds {
             body["timeout_seconds"] = json!(timeout);
+        }
+        if !user_file_ids.is_empty() {
+            body["user_file_ids"] = json!(user_file_ids);
         }
         self.client
             .post_with_headers(&path, None, &body, &[INTERACTION_SOURCE_HEADER])
@@ -450,6 +482,29 @@ impl OllyApi {
     ) -> Result<Interaction> {
         let path = format!("{CHATS_BASE}/{chat_id}/interactions/{interaction_id}");
         self.client.get(&path, &[]).await
+    }
+
+    // ── User files ─────────────────────────────────────────────────────────────
+
+    pub async fn upload_options(&self) -> Result<UploadOptions> {
+        self.client
+            .get(&format!("{USER_FILES_BASE}/upload-options"), &[])
+            .await
+    }
+
+    /// Register a file with Olly and get the storage URL to upload it to.
+    /// The URL expires after 5 minutes.
+    pub async fn create_upload_url(
+        &self,
+        file_name: &str,
+        content_type: &str,
+    ) -> Result<UploadUrl> {
+        self.client
+            .post(
+                &format!("{USER_FILES_BASE}/upload-url"),
+                &json!({ "file_name": file_name, "content_type": content_type }),
+            )
+            .await
     }
 
     // ── Artifacts ──────────────────────────────────────────────────────────────
@@ -881,6 +936,37 @@ mod tests {
         assert_eq!(chat.title, "");
         assert_eq!(chat.user_id.as_deref(), Some("user-456"));
         assert_eq!(chat.chat_type.as_deref(), Some("cli"));
+    }
+
+    #[test]
+    fn deserialize_upload_options() {
+        let options: UploadOptions = serde_json::from_value(json!({
+            "allowed_content_types": ["image/png", "text/csv"],
+            "max_file_size_bytes": 2097152,
+            "max_plaintext_total_size_bytes": 204800,
+            "max_files_per_message": 5,
+            "plaintext_content_types": ["text/csv"]
+        }))
+        .unwrap();
+        assert_eq!(options.max_file_size_bytes, 2097152);
+        assert_eq!(options.max_plaintext_total_size_bytes, 204800);
+        assert_eq!(options.max_files_per_message, 5);
+        assert_eq!(options.plaintext_content_types, ["text/csv"]);
+    }
+
+    #[test]
+    fn deserialize_upload_url() {
+        let upload: UploadUrl = serde_json::from_value(json!({
+            "user_file_id": "33333333-3333-4333-8333-333333333333",
+            "presigned_post": {
+                "url": "https://storage.example/bucket",
+                "fields": {"key": "team/file", "policy": "abc"}
+            }
+        }))
+        .unwrap();
+        assert_eq!(upload.user_file_id, "33333333-3333-4333-8333-333333333333");
+        assert_eq!(upload.presigned_post.url, "https://storage.example/bucket");
+        assert_eq!(upload.presigned_post.fields["key"], "team/file");
     }
 
     #[test]

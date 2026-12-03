@@ -2,6 +2,7 @@
 mod common;
 mod scheduled_tasks;
 
+mod ask_files;
 mod chats;
 mod rules;
 
@@ -166,6 +167,7 @@ async fn ask_creates_chat_and_sends_message() {
     run_ask(
         &targets,
         "What alerts fired today?",
+        &[],
         None,
         "gpt-5.2",
         Some(900),
@@ -207,6 +209,7 @@ async fn ask_continues_existing_chat() {
     run_ask(
         &targets,
         "Tell me more",
+        &[],
         Some("11111111-1111-4111-8111-111111111111"),
         "gpt-5.2",
         Some(900),
@@ -259,6 +262,7 @@ async fn ask_with_different_models() {
     run_ask(
         &targets,
         "Analyze this complex issue",
+        &[],
         None,
         "advanced",
         Some(900),
@@ -303,6 +307,7 @@ async fn ask_handles_cancelled_response() {
     run_ask(
         &targets,
         "Query that gets cancelled",
+        &[],
         None,
         "gpt-5.2",
         Some(900),
@@ -323,6 +328,7 @@ async fn ask_rejects_multi_profile() {
     let result = run_ask(
         &targets,
         "Hello",
+        &[],
         None,
         "gpt-5.2",
         Some(900),
@@ -377,6 +383,7 @@ async fn ask_sends_skill_interaction_mode() {
     run_ask(
         &targets,
         "Test message",
+        &[],
         None,
         "gpt-5.2",
         Some(900),
@@ -428,6 +435,7 @@ async fn ask_sends_agent_to_agent_mode_when_enabled() {
     run_ask(
         &targets,
         "Test message",
+        &[],
         None,
         "gpt-5.2",
         Some(900),
@@ -479,6 +487,7 @@ async fn ask_can_disable_agent_to_agent_mode() {
     run_ask(
         &targets,
         "Test message",
+        &[],
         None,
         "gpt-5.2",
         Some(900),

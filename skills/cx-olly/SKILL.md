@@ -15,7 +15,7 @@ Use this skill to interact with Coralogix's Observability Agent (Olly) via the `
 
 | Command | Purpose | Key flags |
 |---|---|---|
-| `cx olly ask "message"` | Send a message to the Observability Agent | `--chat-id`, `--model`, `--timeout`, `--agent-to-agent-mode` |
+| `cx olly ask "message"` | Send a message to the Observability Agent | `--chat-id`, `--model`, `--timeout`, `--file`, `--agent-to-agent-mode` |
 | `cx olly chats list` | List chats, most recently active first | `--type`, `--metadata`, `--limit`, `--offset` |
 | `cx olly chats get <chat-id>` | Show a chat with its messages | - |
 | `cx olly chats rename <chat-id> <title>` | Change the title | `--yes` |
@@ -92,6 +92,22 @@ cx olly ask "Deep analysis of last week's incidents" --timeout 1800 --agent-to-a
 `--http-timeout <SECONDS>` (or `CX_HTTP_TIMEOUT`) sets the HTTP request
 deadline for all CLI commands, including Olly. It is separate from the Olly
 response timeout.
+
+### Attaching files
+
+`--file <path>` attaches a file to the message. Repeat the flag for several files:
+
+```bash
+cx olly ask "What is wrong in this screenshot?" --file error.png --file requests.csv --agent-to-agent-mode
+```
+
+- **Types**, taken from the file extension: `.png`, `.jpg`, `.jpeg`, `.webp`, `.pdf`, `.json`, `.csv`, `.txt`, `.md`. For any other text file (a `.log`, a `.yaml`), copy it to a `.txt` file first.
+- **Limits**, at the time of writing: 5 files per message; 2 MB for each image or PDF; 200 KB for each text file, and 200 KB for all text files of one message together. The CLI reads the current limits from Olly and checks them before it uploads anything, so cut a large log down to the relevant lines first.
+- A file belongs to one message. To refer to it again in the same chat, just ask with `--chat-id`; do not attach it again unless it changed.
+- `--file` works with `--chat-id` and `--no-wait`.
+- Each file upload has its own 60 second limit. `--http-timeout` does not change it.
+- If a file is rejected, nothing is sent and no chat is created: fix the file and run the command again.
+- **API keys:** if the error says Olly refused the API key for file attachments, the region does not accept API keys for attachments yet. Tell the user to use a logged-in profile (`cx profiles add --oauth`).
 
 ### Agent-to-agent mode
 
@@ -233,7 +249,6 @@ A plain task needs only flags. `--model` takes a model ID from `cx olly models`.
 # Every day, first run in one hour
 cx olly scheduled-tasks create --title "Daily errors" --prompt "Summarize new errors in the last 24h" \
     --model <model-id> --start-at now+1h --every 1d --yes
-
 # Once, tomorrow
 cx olly scheduled-tasks create --title "Deploy check" --prompt "Did the 09:00 deploy raise errors?" \
     --model <model-id> --start-at now+1d --yes
@@ -243,30 +258,17 @@ cx olly scheduled-tasks create --title "Deploy check" --prompt "Did the 09:00 de
 - `--every` is a whole number of hours from `1h` to `1w` (`6h`, `1d`, `1w`). `--monthly` repeats every month. With neither, the task runs once.
 - `--reasoning-effort` is `none`, `minimal`, `low`, `medium` (default), `high` or `xhigh`.
 
-A task with a notification, a dashboard to watch, sharing, or more than one fixed run time (`future_runs`) needs `--from-file` (`-` reads stdin). The file is the API's create body:
+A task with a notification, a dashboard to watch, sharing, or more than one fixed run time (`future_runs`) needs `cx olly scheduled-tasks create --from-file task.json --yes` (`-` reads stdin). The file is the API's create body:
 
 ```json
 {
-  "title": "Checkout dashboard watch",
-  "prompt": "Check the checkout dashboard for anomalies",
-  "model_choice": "<model-id>",
-  "reasoning_effort": "medium",
-  "next_run_at": "<ISO-8601 time>",
-  "interval_seconds": 86400,
-  "enabled": true,
-  "kind": "watch_dashboard",
+  "title": "Checkout dashboard watch", "prompt": "Check the checkout dashboard for anomalies",
+  "model_choice": "<model-id>", "reasoning_effort": "medium", "next_run_at": "<ISO-8601 time>",
+  "interval_seconds": 86400, "enabled": true, "kind": "watch_dashboard",
   "metadata": {"dashboard_url": "https://<team>.app.coralogix.com/#/dashboards/<id>"},
-  "notification": {
-    "type": "on_condition",
-    "condition": "error rate above 5%",
-    "connector_ids": ["<connector-id>"]
-  },
+  "notification": {"type": "on_condition", "condition": "error rate above 5%", "connector_ids": ["<connector-id>"]},
   "shared_options": {"shared_type": "entire_organization"}
 }
-```
-
-```bash
-cx olly scheduled-tasks create --from-file task.json --yes
 ```
 
 - Only `title`, `prompt`, `model_choice` and `next_run_at` (the first run, what `--start-at` sets) are required. A key the API does not read (a misspelled key, for example) fails the command before any request; the read-only keys of `get -o json` (`id`, `owner`, `last_run_at`, ...) are accepted.
@@ -282,12 +284,10 @@ To copy a task, save it with `get -o json`, edit the file and create it again. G
 ### Change a task
 
 ```bash
-cx olly scheduled-tasks update <task-id> --title "Daily error summary" --yes
-cx olly scheduled-tasks update <task-id> --model <model-id> --reasoning-effort high --yes
+cx olly scheduled-tasks update <task-id> --title "Daily error summary" --model <model-id> --reasoning-effort high --yes
 cx olly scheduled-tasks update <task-id> --from-file changes.json --yes   # e.g. {"notification": null}
 cx olly scheduled-tasks set-schedule <task-id> --start-at now+1h --every 6h --yes
-cx olly scheduled-tasks disable <task-id> --yes
-cx olly scheduled-tasks enable <task-id> --yes
+cx olly scheduled-tasks disable <task-id> --yes   # `enable` takes the same form
 cx olly scheduled-tasks share <task-id> --with org --yes
 cx olly scheduled-tasks delete <task-id> --yes
 ```

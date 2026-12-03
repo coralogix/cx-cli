@@ -1017,6 +1017,7 @@ Examples:
   cx olly ask \"Show me error logs\" --chat-id <id>
   cx olly ask \"Analyze this metric\" --model claude-sonnet-4-5
   cx olly ask \"Investigate the checkout latency\" --no-wait
+  cx olly ask \"What is wrong in this screenshot?\" --file error.png
   cx olly interactions get <chat-id> <interaction-id>
   cx olly chats list
   cx olly chats get <chat-id>
@@ -1351,7 +1352,8 @@ Examples:
   cx olly ask \"Show me error logs\" --chat-id <uuid>
   cx olly ask \"Analyze this\" --model claude-sonnet-4-5
   cx olly ask \"Find error logs that start with 'Cart Not Found' in the last 6 hours\" --agent-to-agent-mode
-  cx olly ask \"Investigate the checkout latency\" --no-wait")]
+  cx olly ask \"Investigate the checkout latency\" --no-wait
+  cx olly ask \"What is wrong in this screenshot?\" --file error.png --file requests.csv")]
     Ask {
         /// The message to send to the assistant.
         message: String,
@@ -1367,6 +1369,12 @@ Examples:
         /// Maximum seconds to wait for an Olly response.
         #[arg(long, default_value_t = 900)]
         timeout: u32,
+
+        /// Attach a file to the message. Repeat the flag for several files.
+        /// Types: PNG, JPEG, WebP, PDF, JSON, CSV, plain text (.txt) and
+        /// Markdown (.md). Olly limits the number and size of files.
+        #[arg(long = "file", value_name = "PATH")]
+        files: Vec<std::path::PathBuf>,
 
         /// Return the chat and interaction IDs at once instead of waiting for
         /// the answer. Check on it with `cx olly interactions get`.
@@ -8410,12 +8418,14 @@ async fn main() -> Result<()> {
                     chat_id,
                     model,
                     timeout,
+                    files,
                     no_wait,
                     agent_to_agent_mode,
                 } => {
                     commands::olly::run_ask(
                         &targets,
                         &message,
+                        &files,
                         chat_id.as_deref(),
                         &model,
                         (!no_wait).then_some(timeout),

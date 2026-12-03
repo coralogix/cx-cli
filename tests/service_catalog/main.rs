@@ -1883,28 +1883,6 @@ async fn facets_rejects_bad_input_before_any_request() {
         err.contains("--search and --top-values apply to the dimension facets"),
         "got: {err}"
     );
-    let err = run_facets(
-        &targets,
-        &["service".to_string()],
-        &["owner".to_string(), "cluster".to_string()],
-        &[],
-        &team_anemia_filters(),
-        "now-1h",
-        "now",
-        None,
-        None,
-        OutputFormat::Json,
-    )
-    .await
-    .expect_err("dimension facets ignore the structured filters")
-    .to_string();
-    assert!(
-        err.contains(
-            "the dimension facets (environment-type, namespace, cluster, tenant) are narrowed \
-             by --filter only"
-        ),
-        "got: {err}"
-    );
     assert_eq!(server.received_requests().await.unwrap().len(), 0);
 }
 

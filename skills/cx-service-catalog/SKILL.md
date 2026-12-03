@@ -60,8 +60,7 @@ usage, etc.) via the v2 Service Catalog API.
   `--facet` the defaults: environment, health, language and owner for
   services; environment, system and owner for databases. Each facet counts
   the entities that pass every other filter but its own. environment-type,
-  namespace, cluster and tenant are narrowed by `--filter` only (the CLI
-  rejects them with `--owner`/`--language`/`--health`) and return the top 10
+  namespace, cluster and tenant return the top 10
   values in the `--start`/`--end` window (`--top-values` up to 100,
   `--search <text>` to narrow); one the entity type's metrics do not carry is
   left out, one that could not be read is listed as unavailable. Any other
@@ -83,6 +82,10 @@ usage, etc.) via the v2 Service Catalog API.
   `--aggregation table`), and `data` and `entity-data` take
   `--span-kind <incoming|outgoing|internal|all|web>` (which span kinds the
   metrics count).
+- With a dimension `--filter` (cluster, namespace, ...), `data` lists only the
+  entities that have a value for the requested column (`totalRequests` counts
+  server and consumer spans, so services with neither are left out); `facets`
+  counts every entity the filter matches.
 - `--aggregation` is `table` (default) or `timeseries`. **`--page-size`,
   `--page-index`, `--sort-column`, and `--sort-order` are `table` only**; the CLI
   rejects them with `timeseries`.

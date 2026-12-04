@@ -11,7 +11,7 @@ description: >
   "undo a context change". Not for unrelated code or local-machine
   troubleshooting, or for the agent's personal memory.
 metadata:
-  version: "0.3.1"
+  version: "0.3.2"
   internal: "true"
 ---
 
@@ -108,6 +108,10 @@ A lookup matches a subject exactly as a string, so the value has to be the same 
 
 - **Coralogix entities** have a fixed type and one ID: `alert` (definition UUID), `case` (UUID), `dataset` (`dataspace/dataset`), `dashboard`, `slo`. Get the ID from `cx`; never use a name. `cx` refuses a write whose value cannot be that ID and tells you how to find it.
 - **Anything else** is a free subject: `service:checkout`, `host:i-0abc1234def567890`, `ip:10.2.0.7`. Reuse a type the team already uses before coining one.
+
+Choosing subjects. A subject is how a later reader who starts from something else comes across this memory, and how memories can be related to each other afterwards. Prefer what another investigation is likely to start from or pass through: the alert definition, a service, a stable host or address. Something that exists once (a case, a pod, a short-lived address) finds little later; add it to trace the memory back, not in place of a lasting subject. Several subjects are normal; naming everything the investigation touched is not.
+
+Subjects age. An address or host can belong to something else later, so the body says what the subject was when this was observed, and a reader checks that before relying on it.
 
 ```bash
 cx context subjects        # types in use, and the Coralogix types with their ID form

@@ -26,6 +26,7 @@ const WRITE_VERBS: &[&str] = &[
     "reorder",
     "replace",
     "resolve",
+    "revert",
     "run",
     "set",
     "set-active",

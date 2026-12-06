@@ -36,7 +36,7 @@ Typical questions:
 4. Counters take increase(); vendor-API gauges use the read pattern the reference gives.
 5. Default to the last 7 days and say so. Vendor-API data lags about a day.
 6. Filter only on labels that exist on that metric: a matcher on a missing label silently returns nothing.
-7. Scope first: the agent(s), time range and filters (user, team/group, model, repository, application/subsystem). If the user names no agent, cover every integrated agent. Adapt the closest recipe from the reference whose integration exists, and keep each query scoped to what was asked. An empty result for an integrated source means no activity in the window; an empty result for a source that isn't integrated means no data, not zero.
+7. Scope first: the agent(s), time range and filters (user, team/group, model, repository, application/subsystem). If the user names no agent, cover every integrated agent. Build each query from the reference's metrics, read pattern and definitions for an integration that exists, scoped to what was asked. An empty result for an integrated source means no activity in the window; an empty result for a source that isn't integrated means no data, not zero.
 8. Answer: lead with the answer (number, ranking, trend), then break it down. State the data source, its integration, the time range and filters, and whether costs are billed or estimated. Use tables for breakdowns and rankings, and charts for trends when a visualization tool is available. Back every number with the query that produced it; never invent a field, metric or value. When data is missing, say what is available and propose the nearest supported question.
 
 ### Integration types
@@ -67,7 +67,7 @@ Only some integrations report what the organization is actually billed. Before g
 
 For example, if Claude Code has only `NATIVE_OTLP`, report its cost as "estimated at list price" and suggest connecting the Anthropic Analytics API for billed cost.
 
-Each reference has an **Integration types** section with the exact data each type provides, and tags every recipe with the integration it needs. Don't run a recipe whose integration is missing. Tell the user what that integration would add.
+Each reference has an **Integration types** section with the exact data each type provides, and says which integration each metric, field and definition needs. Don't query data whose integration is missing. Tell the user what that integration would add.
 
 ### Signals
 
@@ -82,7 +82,7 @@ The data is spread over metrics, logs, spans and a custom dataset. Which ones ex
 | **Custom dataset** | Claude Code session events from its OTel log export: prompts, responses, per-request cost and effort (`source ai.sessions.claude`, legacy name `ai_sessions_claude`) | DataPrime |
 | **Claude Code raw OTel datasets** | Per-request cost, session events and spans for ROI (`default/ai.raw.anthropic.claude_code.logs` and `.spans`; see roi.md) | DataPrime |
 
-**Counters and gauges need different PromQL.** OTel counters take `increase(...[<range>])`. Vendor-API gauges restate a daily value, so `increase` or `rate` over them gives wrong numbers. Cursor's gauges hold per-bucket values (15-minute or hourly), not a daily total. Use the read pattern the agent's reference gives (`max_over_time`, `last_over_time` or `sum_over_time`, often with `date` pinning).
+**Counters and gauges need different PromQL.** OTel counters take `increase(...[<range>])`. Vendor-API gauges restate a daily value, so `increase` or `rate` over them gives wrong numbers. Cursor's gauges hold per-bucket values (15-minute or hourly), not a daily total. Codex Compliance `openai_compliance_*_total` series are per-day counters written in two forms. Use the read pattern the agent's reference gives (`max_over_time`, `last_over_time` or `sum_over_time`, often with `date` pinning).
 
 ### Cross-agent rules
 
@@ -107,7 +107,7 @@ The data is spread over metrics, logs, spans and a custom dataset. Which ones ex
 
 ## Which file to read
 
-Each reference lists the exact metric, label and field names and recipes for the questions above.
+Each reference lists the exact metric, label and field names, how to read them, and the definitions and joins to build a query from.
 
 | Agent or question | Read |
 |---|---|
@@ -138,12 +138,12 @@ The CLI has no command that lists the connected integrations. To follow rule 1, 
 | `cx metrics search --name '<pattern>'`, `cx metrics get-labels <metric>` | Confirm a metric and its labels before you filter on them (rules 3 and 6) |
 
 - **Time window.** `cx spans`, `cx logs`, `cx dataprime query` and `cx metrics query-range` default to the last hour. Always pass `--start` and `--end` (relative such as `now-7d`, or ISO 8601 such as `2026-11-01T00:00:00Z`) to match rule 5 or the user's period.
-- **`$p.timeRange`.** `cx dataprime query` and `cx spans` set `$p.timeRange.startTime` and `$p.timeRange.endTime` from `--start` and `--end`. Run the roi.md recipes unchanged with the question's period as `--start` and `--end`.
+- **`$p.timeRange`.** `cx dataprime query` and `cx spans` set `$p.timeRange.startTime` and `$p.timeRange.endTime` from `--start` and `--end`. Run the roi.md building blocks unchanged with the question's period as `--start` and `--end`.
 - **Row limits.** `cx spans` returns at most 200 rows and `cx dataprime query` at most 100 unless you pass `--limit <n>`. Raise it for full rankings, or end the query with `limit <n>`.
 - **Storage tier.** Queries read the profile's default tier (archive unless set). If a dataset returns nothing and the profile reads `frequent`, retry with `--tier archive`.
 - **Output.** `-o json` for exact values, `-o toon` for compact output to reason over.
 - **Team.** `-p <profile>` picks the Coralogix team; repeat it to fan out across teams.
-- **Shell quoting.** A PromQL query or a DataPrime query with no string literal goes in single quotes, so the shell leaves `$l`, `$d`, `$m` and `$p` alone. A DataPrime query with `'...'` literals goes in double quotes with each sigil escaped (`\$l`, `\$d`, `\$m`, `\$p`), for example `cx spans "source spans | filter \$l.serviceName == 'cursor-agent' | aggregate count() as spans" --start now-7d --end now`. For a multi-line recipe, pass it through a quoted heredoc:
+- **Shell quoting.** A PromQL query or a DataPrime query with no string literal goes in single quotes, so the shell leaves `$l`, `$d`, `$m` and `$p` alone. A DataPrime query with `'...'` literals goes in double quotes with each sigil escaped (`\$l`, `\$d`, `\$m`, `\$p`), for example `cx spans "source spans | filter \$l.serviceName == 'cursor-agent' | aggregate count() as spans" --start now-7d --end now`. For a multi-line query, pass it through a quoted heredoc:
 
 ```bash
 cx dataprime query "$(cat <<'EOF'
@@ -154,7 +154,7 @@ EOF
 )" --start 2026-11-01T00:00:00Z --end 2026-11-08T00:00:00Z -o json
 ```
 
-- **Compile warnings.** Many recipes read a field from two possible paths with `firstNonNull(...)`. A `keypath does not exist` warning on one of them is expected; an empty result with a warning on every field means the window has no data.
+- **Compile warnings.** Many queries read a field from two possible paths with `firstNonNull(...)`. A `keypath does not exist` warning on one of them is expected; an empty result with a warning on every field means the window has no data.
 - **Insights.** For insights ('anything I should look at?'), run the insights command, `cx ai-center insights --area code_agents`; it returns the product's daily-computed insights for the team.
 - **Query syntax.** This skill ships `references/promql-guidelines.md`, `references/metrics-querying.md`, `references/dataprime-reference.md`, `references/logs-querying.md` and `references/spans-querying.md` for PromQL and DataPrime syntax.
 

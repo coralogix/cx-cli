@@ -1,6 +1,6 @@
 # GitHub Copilot
 
-A team can have one or both integration types below. Check which integrations are connected first and read the `GITHUB_COPILOT` entry: its integration types tell you which data exists. Treat an integration that could not be verified as unknown and probe it (the `VENDOR_GITHUB_APP` probe is `count(max_over_time(github_copilot_org_daily_active_users[10d]))`). `NATIVE_OTLP` is marked automatically when spans arrive with `service.name` `github-copilot`. Spans exported under a renamed service (`OTEL_SERVICE_NAME`) are not marked, so only when the user says Copilot telemetry uses a custom service name, run the span `BASE` query below to check.
+A team can have one or both integration types below. Check which integrations are connected first and read the `GITHUB_COPILOT` entry: its integration types tell you which data exists. Treat an integration that could not be verified as unknown and probe it (the `VENDOR_GITHUB_APP` probe is `count(max_over_time(github_copilot_org_daily_active_users[10d]))`). `NATIVE_OTLP` is marked automatically when spans arrive with `service.name` `github-copilot`. Spans exported under a renamed service (`OTEL_SERVICE_NAME`) are not marked, so only when the user says Copilot telemetry uses a custom service name, run a count over the span base filter below to check.
 
 ## Integration types
 
@@ -30,9 +30,37 @@ When `VENDOR_GITHUB_APP` is connected, cost and usage come from its metrics (net
 
 No logs and no custom DataPrime datasets are used. The old `copilot_cli_session_repo_info` gauge and `copilot_cli.*` prompt logs have been replaced by native span attributes.
 
-## Key fields and labels
+## GitHub App metrics (`VENDOR_GITHUB_APP`)
 
-**Span fields** (all on `invoke_agent` unless noted):
+Labels: `organization`, `user_login`, `user_email`, `user_name`, `sku`, `unit_type`, `ide`, `feature`, `language`, `model`, `phase`, `team_slug`. Only the `*_by_model_feature` metrics carry `model`, so adding a `model` matcher to other metrics returns no series. Add `{organization="<org>"}` only when the user asks for one org.
+
+| Family | Metrics | Read with |
+|---|---|---|
+| Billing (USD, by `sku`, `unit_type`) | `github_copilot_billing_net_amount` (post-discount, billed), `_gross_amount`, `_discount_amount`; quantities `_net_quantity`, `_gross_quantity`, `_discount_quantity`; `_price_per_unit` | `sum_over_time` (amounts and quantities) |
+| Interactions (org and per user) | `github_copilot_{org,user}_user_initiated_interaction_count`, with `_by_feature`, `_by_ide`, `_by_model_feature` variants | `sum_over_time` |
+| Code generation and acceptance | `github_copilot_{org,user}_code_generation_activity_count`, `_code_acceptance_activity_count`, with `_by_feature`, `_by_ide`, `_by_language_feature` (and generation `_by_model_feature`) variants | `sum_over_time` |
+| Lines of code | `github_copilot_{org,user}_loc_added_sum`, `_loc_deleted_sum`, `_loc_suggested_to_add_sum`, `_loc_suggested_to_delete_sum`, with `_by_feature`, `_by_ide`, `_by_language_feature`, `_by_model_feature` variants | `sum_over_time` |
+| Pull requests (org) | `github_copilot_org_pull_requests_created`, `_reviewed`, `_merged`, `_created_by_copilot`, `_reviewed_by_copilot`, `_merged_created_by_copilot`, `_merged_reviewed_by_copilot`, `_copilot_suggestions`, `_copilot_applied_suggestions` | `sum_over_time` |
+| PR merge time (org) | `github_copilot_org_pull_requests_median_minutes_to_merge` (and `_copilot_reviewed`): a daily median per organization, minutes | `max_over_time`, per org |
+| CLI (org and per user) | `github_copilot_{org,user}_cli_session_count`, `_cli_request_count`, `_cli_prompt_count`, `_cli_prompt_tokens_sum`, `_cli_output_tokens_sum`; `_cli_avg_tokens_per_request` (an average) | `sum_over_time` (counts), never sum the average |
+| Active users (org) | `github_copilot_org_daily_active_users`, `_weekly_active_users`, `_monthly_active_users`, `_daily_active_cli_users`, `_daily_active_copilot_cloud_agent_users`, `_daily_active_copilot_code_review_users`, `_monthly_active_chat_users`, `_monthly_active_agent_users` | `max_over_time` (point-in-time gauges) |
+| Seats | `github_copilot_user_team_membership` (roster: `team_slug` × `user_login`) | `max_over_time` |
+
+**Query shape.** These are daily gauges. Never use `increase()` on them. Run totals as an instant query with the whole window as the range (minimum `1d`); for trends, run the plain gauge as a range query at a step of at least `1d`:
+
+```promql
+sum by (<labels>) (sum_over_time(github_copilot_<metric>{<matchers>}[<range>]))
+```
+
+## Spans (`NATIVE_OTLP`)
+
+Base filter for sums (`BASE`):
+```
+source spans
+| filter $l.serviceName == 'github-copilot' || tags['otel.scope.name'] == 'github.copilot'
+| filter tags['gen_ai.operation.name'] == 'invoke_agent'
+```
+For tools use `execute_tool` and for LLM calls `chat` in the second filter. Fields (all on `invoke_agent` unless noted; numbers are stored as strings, cast with `:number`):
 - User: `$d.process.tags['user.email']`, the real email resource attribute, present on every span. Do **not** use `tags['enduser.pseudo.id']`. It is a per-install hash, so several people on one machine collapse into one ID.
 - Session: `tags['gen_ai.conversation.id']`
 - Model: `tags['gen_ai.request.model']` (invoke_agent), `tags['gen_ai.response.model']` (chat)
@@ -40,188 +68,24 @@ No logs and no custom DataPrime datasets are used. The old `copilot_cli_session_
 - Cost units: `tags['github.copilot.cost']` (a premium-request count, not USD, and 0 on current CLI builds) and `tags['github.copilot.nano_aiu']` (divide by 1e9 to get AI Units)
 - Repo/org: `tags['github.copilot.git.repository']`, `tags['github.copilot.github.org']`
 - Transcript: `tags['gen_ai.input.messages']`, `tags['gen_ai.output.messages']` (only present when `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`)
-- Tool: `tags['gen_ai.tool.name']` (execute_tool)
+- Tool: `tags['gen_ai.tool.name']` (execute_tool). Do not filter `execute_tool` spans by `user.email` unless a sample shows the attribute is present.
 - Duration: `$m.duration` is in µs, so divide by 1000 for ms. `$m.timestamp` is in ns.
 - Filters: `$l.applicationName`, `$l.subsystemName`
 
-**GitHub App metric labels (`VENDOR_GITHUB_APP`):** `organization`, `user_login`, `user_email`, `user_name`, `sku`, `unit_type`, `ide`, `feature`, `language`, `model`, `phase`, `team_slug`. Only the `*_by_model_feature` metrics carry `model`, so adding a `model` matcher to other metrics returns no series. Add `{organization="<org>"}` only when the user asks for one org.
+## Definitions
 
-**GitHub App query shape:** these are daily gauges. Use `sum_over_time(m[<range>])` for counts and amounts, and `max_over_time(m[<range>])` for point-in-time gauges such as active users and median minutes to merge. Never use `increase()` on them. Run totals as an instant query with the whole window as the range (minimum `1d`). For trends, run the plain gauge as a range query at a step of at least `1d`.
-
-## Query recipes
-
-The span recipes are DataPrime. `BASE` stands for:
-```
-source spans
-| filter $l.serviceName == 'github-copilot' || tags['otel.scope.name'] == 'github.copilot'
-| filter tags['gen_ai.operation.name'] == 'invoke_agent'
-```
-To filter a user, add `| filter $d.process.tags['user.email'] == '<email>'`. To filter a model, use `tags['gen_ai.request.model']`.
-
-### Cost / billing breakdown
-Billed USD (needs `VENDOR_GITHUB_APP`): this is the only source of dollars. Run each of these as an instant query:
-```promql
-sum(sum_over_time(github_copilot_billing_net_amount[30d]))
-sum(sum_over_time(github_copilot_billing_gross_amount[30d]))
-sum(sum_over_time(github_copilot_billing_discount_amount[30d]))
-sum by (sku) (sum_over_time(github_copilot_billing_net_amount[30d]))
-sum by (sku) (sum_over_time(github_copilot_billing_net_quantity[30d]))
-```
-For a trend, run `sum(github_copilot_billing_net_amount) or vector(0)` as a range query with a step of at least 1d.
-
-Span cost (needs `NATIVE_OTLP`) is in AI Units (AIU), not USD. Here it is by model:
-```
-BASE
-| create model from tags['gen_ai.request.model']
-| filter model != null
-| create cost from tags['github.copilot.nano_aiu']:number / 1000000000
-| groupby model aggregate sum(cost) as totalAiu
-| sort by totalAiu desc
-```
-The legacy span cost uses the same query with `create cost from tags['github.copilot.cost']:number`. It counts premium requests and usually reads 0. For the over-time version, use `groupby roundTime($m.timestamp, 1d) as Time aggregate sum(cost) as cost`.
-
-### Tokens breakdown (needs `NATIVE_OTLP`)
-```
-BASE
-| create input from tags['gen_ai.usage.input_tokens']:number
-| create output from tags['gen_ai.usage.output_tokens']:number
-| create cacheRead from tags['gen_ai.usage.cache_read.input_tokens']:number
-| aggregate sum(input) as inputTokens, sum(output) as outputTokens, sum(cacheRead) as cacheReadTokens
-| create totalTokens from inputTokens + outputTokens
-```
-Cache hit rate is `cacheRead / (cacheRead + input)`. For a time series, group by `roundTime($m.timestamp, 1d)`. `VENDOR_GITHUB_APP` equivalent (CLI only):
-```promql
-sum(sum_over_time(github_copilot_org_cli_prompt_tokens_sum[30d]))
-sum(sum_over_time(github_copilot_org_cli_output_tokens_sum[30d]))
-```
-
-### Work-type / activity distribution (needs `VENDOR_GITHUB_APP`)
-```promql
-topk(<N>, sum by (feature) (sum_over_time(github_copilot_org_user_initiated_interaction_count_by_feature[30d])))
-topk(<N>, sum by (ide) (sum_over_time(github_copilot_org_user_initiated_interaction_count_by_ide[30d])))
-topk(<N>, sum by (language) (sum_over_time(github_copilot_org_loc_added_sum_by_language_feature[30d])))
-sum(sum_over_time(github_copilot_org_user_initiated_interaction_count[30d]))
-sum(sum_over_time(github_copilot_org_cli_request_count[30d]))
-```
-These count feature use (for example chat, completions, agent mode, or the CLI), IDE use, and language. For span-only tenants, use the tool distribution below.
-
-### Top users
-From spans (needs `NATIVE_OTLP`), keyed by email:
-```
-BASE
-| create user from $d.process.tags['user.email']
-| filter user != null
-| create cost from tags['github.copilot.nano_aiu']:number / 1000000000
-| create input from tags['gen_ai.usage.input_tokens']:number
-| create output from tags['gen_ai.usage.output_tokens']:number
-| create conversation_id from tags['gen_ai.conversation.id']
-| groupby user aggregate sum(cost) as aiu, sum(input) as inputTokens, sum(output) as outputTokens, approx_count_distinct(conversation_id) as sessions
-| create totalTokens from inputTokens + outputTokens
-| sort by totalTokens desc | limit <N>
-```
-From the GitHub App metrics (needs `VENDOR_GITHUB_APP`), keyed by `user_login`. Here are interactions per user:
-```promql
-topk(<N>, sum by (user_login, user_email, user_name) (sum_over_time(github_copilot_user_user_initiated_interaction_count[30d])))
-```
-Other per-user metrics work the same way: `github_copilot_user_cli_session_count`, `github_copilot_user_cli_prompt_tokens_sum`, `github_copilot_user_cli_output_tokens_sum`, `github_copilot_user_loc_added_sum`, `github_copilot_user_code_acceptance_activity_count`, and `github_copilot_user_code_generation_activity_count`. Show each user as `user_email` when that label is set, otherwise as `<user_login> (<user_name>)`.
-
-### Top repositories (needs `NATIVE_OTLP`)
-```
-BASE
-| create repo from tags['github.copilot.git.repository']
-| create inp from tags['gen_ai.usage.input_tokens']:number
-| create out from tags['gen_ai.usage.output_tokens']:number
-| filter repo != null
-| groupby repo aggregate sum(inp) as inputTokens, sum(out) as outputTokens
-| create tokens from inputTokens + outputTokens
-| sort by tokens desc
-```
-To rank repos by cost, add `create cost from tags['github.copilot.nano_aiu']:number / 1000000000` and `sum(cost)`. Each span carries both its repo and its usage, so no apportioning is needed. `tags['github.copilot.github.org']` gives the GitHub org.
-
-### Models (spans need `NATIVE_OTLP`)
-```
-BASE
-| create model from tags['gen_ai.request.model']
-| create conversation_id from tags['gen_ai.conversation.id']
-| create input from tags['gen_ai.usage.input_tokens']:number
-| create output from tags['gen_ai.usage.output_tokens']:number
-| filter model != null
-| groupby model aggregate sum(input) as totalInput, sum(output) as totalOutput, approx_count_distinct(conversation_id) as sessions
-| create totalTokens from totalInput + totalOutput
-| sort by totalTokens desc
-```
-`VENDOR_GITHUB_APP`, by interactions (the only GitHub App metric with a `model` label):
-```promql
-topk(<N>, sum by (model) (sum_over_time(github_copilot_org_user_initiated_interaction_count_by_model_feature[30d])))
-```
-
-### Sessions (needs `NATIVE_OTLP`)
-Count:
-```
-BASE
-| create conversation_id from tags['gen_ai.conversation.id']
-| filter conversation_id != null
-| aggregate approx_count_distinct(conversation_id) as totalSessions
-```
-For a CLI session count from `VENDOR_GITHUB_APP`, use `sum(sum_over_time(github_copilot_org_cli_session_count[30d]))`. For session detail (message count, models, start), use `chat` spans:
-```
-source spans
-| filter $l.serviceName == 'github-copilot' || tags['otel.scope.name'] == 'github.copilot'
-| filter tags['gen_ai.operation.name'] == 'chat'
-| create sessionId from tags['gen_ai.conversation.id']
-| create model from tags['gen_ai.response.model']
-| create ts_ms from $m.timestamp:number / 1000000
-| filter sessionId != null
-| groupby sessionId aggregate count() as messageCount, collect(model) as models, min(ts_ms) as startTimeMs
-```
-Join this to tokens, cost, repo, and user per session by grouping `BASE` on `tags['gen_ai.conversation.id']`. For the transcript of one session, use `BASE | filter tags['gen_ai.conversation.id'] == '<id>' | create input from tags['gen_ai.input.messages'] | create output from tags['gen_ai.output.messages'] | create ts from $m.timestamp:number / 1000 | sort by ts asc | choose input, output, ts`. For time spent in LLM calls, use `chat` spans: `create dur_ms from $m.duration:number / 1000 | aggregate sum(dur_ms), avg(dur_ms), count()`.
-
-### Tools (needs `NATIVE_OTLP`)
-```
-source spans
-| filter $l.serviceName == 'github-copilot' || tags['otel.scope.name'] == 'github.copilot'
-| filter tags['gen_ai.operation.name'] == 'execute_tool'
-| create tool_name from tags['gen_ai.tool.name']
-| filter tool_name != null
-| countby tool_name into tool_count desc
-| limit <N>
-```
-Do not filter `execute_tool` spans by `user.email` unless a sample shows the attribute is present.
-
-### Code impact (needs `VENDOR_GITHUB_APP`)
-```promql
-sum(sum_over_time(github_copilot_org_loc_added_sum_by_language_feature[30d]))
-sum(sum_over_time(github_copilot_org_loc_deleted_sum_by_language_feature[30d]))
-sum(sum_over_time(github_copilot_org_loc_suggested_to_add_sum[30d]))
-sum(sum_over_time(github_copilot_org_code_generation_activity_count[30d]))
-sum(sum_over_time(github_copilot_org_code_acceptance_activity_count[30d]))
-sum(sum_over_time(github_copilot_org_pull_requests_created[30d]))          # also _reviewed, _merged,
-sum(sum_over_time(github_copilot_org_pull_requests_created_by_copilot[30d])) # _reviewed_by_copilot
-sum(sum_over_time(github_copilot_org_pull_requests_copilot_applied_suggestions[30d]))
-  / sum(sum_over_time(github_copilot_org_pull_requests_copilot_suggestions[30d]))
-max by (organization) (max_over_time(github_copilot_org_pull_requests_median_minutes_to_merge[30d]))
-```
-Acceptance rate = `code_acceptance_activity_count` ÷ `code_generation_activity_count`. Median minutes to merge is a daily median per organization: `max_over_time` gives each org's slowest day, and for the trend run `github_copilot_org_pull_requests_median_minutes_to_merge` as a range query per `organization`. Medians cannot be summed or averaged across orgs or days; report them per org.
-
-### Seats and adoption (needs `VENDOR_GITHUB_APP`)
-Active users are point-in-time gauges, so aggregate them with `max_over_time`. This gives each org's peak day in the window, summed across orgs. Call it peak daily (or weekly/monthly) active users, never distinct users in the window:
-```promql
-sum(max_over_time(github_copilot_org_daily_active_users[30d]))   # also _weekly_, _monthly_active_users
-sum(max_over_time(github_copilot_org_daily_active_cli_users[30d]))
-sum(max_over_time(github_copilot_org_daily_active_copilot_cloud_agent_users[30d]))
-sum(max_over_time(github_copilot_org_daily_active_copilot_code_review_users[30d]))
-```
-Distinct users active in the window (any interaction, per user, across orgs):
-```promql
-count(sum by (user_login) (sum_over_time(github_copilot_user_user_initiated_interaction_count[30d])) > 0)
-```
-Seat roster and activity:
-```promql
-max_over_time(github_copilot_user_team_membership[30d])                 # roster: team_slug × user_login
-sum by (user_login) (sum_over_time(github_copilot_user_user_initiated_interaction_count[7d]))
-max by (user_login, user_email) (max_over_time(github_copilot_user_user_initiated_interaction_count{user_email!=""}[30d]))
-```
-Idle seats: roster logins with no interactions in the window; a login missing from the activity data counts as 0. Seat price = `net_amount` ÷ `net_quantity` over the seat SKUs (`sku` matching `seat|licen|business|enterprise`). Idle seats × seat price is an estimate of unused spend.
+- **Billed cost**: `github_copilot_billing_net_amount` (USD, post-discount), the only source of dollars; by `sku` for the split. Gross and discount are the pre-discount amount and the discount.
+- **Span cost**: AI Units = sum of `github.copilot.nano_aiu` ÷ 1e9 over `invoke_agent`. Premium requests = sum of `github.copilot.cost`. Two separate units, neither is USD.
+- **Tokens** (spans): input, output and cache read summed over `invoke_agent`; total tokens = input + output. Cache hit rate = cacheRead ÷ (cacheRead + input). GitHub App tokens (`_cli_prompt_tokens_sum`, `_cli_output_tokens_sum`) cover the CLI only.
+- **Session**: one `gen_ai.conversation.id`. Message count, models and start time of a session come from its `chat` spans; its tokens, cost, repo and user from its `invoke_agent` spans. Time in LLM calls = the `chat` span durations. GitHub App `_cli_session_count` is a CLI count with no id.
+- **Repository**: each `invoke_agent` span carries both its repo and its usage, so per-repo tokens and AI Units need no apportioning.
+- **Acceptance rate** = `code_acceptance_activity_count` ÷ `code_generation_activity_count`. PR suggestion apply rate = `pull_requests_copilot_applied_suggestions` ÷ `pull_requests_copilot_suggestions`.
+- **Lines**: `loc_added_sum` are lines accepted into the editor; `loc_suggested_to_add_sum` are lines suggested.
+- **Median minutes to merge**: a daily median per organization. `max_over_time` gives each org's slowest day; for the trend run it as a range query per `organization`. Medians cannot be summed or averaged across orgs or days; report them per org.
+- **Active users**: the org gauges, aggregated with `max_over_time`, give each org's peak day in the window, summed across orgs. Call it peak daily (or weekly/monthly) active users, never distinct users in the window. Distinct users active in the window = users with `github_copilot_user_user_initiated_interaction_count` above 0 (summed per `user_login`, across orgs).
+- **Seats and idle seats**: the roster is `github_copilot_user_team_membership`. Idle seats = roster logins with no interactions in the window; a login missing from the activity data counts as 0. Seat price = `net_amount` ÷ `net_quantity` over the seat SKUs (`sku` matching `seat|licen|business|enterprise`). Idle seats × seat price is an estimate of unused spend.
+- **Users**: show each GitHub App user as `user_email` when that label is set, otherwise as `<user_login> (<user_name>)`.
+- **Work type**: no classification. The nearest proxies are interactions by `feature` (chat, completions, agent mode, the CLI), by `ide`, lines by `language`, and for span-only teams the tool distribution.
 
 ## Caveats
 

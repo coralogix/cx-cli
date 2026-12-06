@@ -9,7 +9,7 @@ Read the plan from `cursor_integration_info{plan}` (`team` or `enterprise`); the
 - **Team plan**: exactly one team key and never an org key. It gets members, member spend, daily usage, usage events, audit logs and team directory groups. It has **no** Analytics API (`cursor_user_*`, conversations, DAU, models, MCP, client versions), no AI Code Tracking (commits, repositories), no Bugbot, no `/teams/groups` (daily spend, billing groups, billing cycle), no model access and no repo blocklist. Team series carry no `team_name` or `organization`.
 - **Enterprise plan**: one or more team keys (one per team) plus a required org key. It gets everything above plus the Enterprise-only families, when Cursor serves them to the key; a refused family has no series, which means not available, not zero. The org key adds the organization APIs: `/organizations/pooled-usage` (pooled budget), `/organizations/spend` (contract spend per member), `/organizations/members` (members, roles and team membership) and `/organizations/groups` (organization directory groups). An Enterprise integration with no org key was saved before the org key became required; it still gets every team-key family.
 
-Most recipes below are **Enterprise only**; each section says so. With several teams, every team series has `team_id` (and `team_name` when the org key resolves it): sum across teams for the organization, or group `by (team_id, team_name)` per team.
+Most families below are **Enterprise only**; each one says so. With several teams, every team series has `team_id` (and `team_name` when the org key resolves it): sum across teams for the organization, or group `by (team_id, team_name)` per team.
 
 ## Integration types
 
@@ -18,14 +18,14 @@ Most recipes below are **Enterprise only**; each section says so. With several t
 | `VENDOR_TEAM_API`, Team plan | One Cursor team admin key | Usage events (cost, tokens, models, conversations), member spend and limits for the cycle, roster, daily usage (activity flag, requests, accepted lines, tab), audit counters, team directory groups | **Billed**: `cursor_event_cost_usd` per event, cycle-to-date gross spend and overage | No analytics, work types, DAU, commits, repositories, Bugbot, billing groups, daily spend, model access or org budget; per-repo cost is impossible |
 | `VENDOR_TEAM_API`, Enterprise plan | One Cursor team admin key per team | Everything on the Team plan, plus analytics (messages per model, agent and tab lines, MCP, skills, commands, Plan and Ask mode, conversation insights and work types, DAU, client versions), AI Code Tracking (commits, committed lines by AI surface, per repository and branch), Bugbot, billing groups and daily spend, model access, repo blocklist | **Billed**: the same, `cursor_event_cost_usd` per event (`cursor_member_daily_spend_usd` is only a cross-check). **Estimated**: per-repository and directory-group splits | No pooled org budget without the org key; no conversation-to-repository link |
 | `VENDOR_ORG_API` (Enterprise only) | Cursor organization admin key, covering all teams | Pooled usage (and limit and remaining when a pool exists), per-team budget limits (when set), contract dates, contract spend per member, organization members and roles, team membership, organization directory groups. It also adds `organization` and `team_name` to every team series | **Billed**: `cursor_org_pooled_usage_usd` (contract-period running total), `cursor_org_member_contract_spend_usd` | Contract-level only, ignores the time window; no per-event, per-model or activity data of its own |
-| `CORALOGIX_HOOK` (any plan) | Coralogix Cursor hook on developer machines | Spans (`$l.serviceName == 'cursor-agent'`): prompts and responses, tool, shell and MCP calls, file reads and edits, subagents, sessions, compaction, errors (fields under Hook recipes) | **None**: no cost and no usage tokens | No spend, usage tokens, Bugbot, seats or commits; covers only machines with the hook; marked automatically when `cursor-agent` spans arrive |
+| `CORALOGIX_HOOK` (any plan) | Coralogix Cursor hook on developer machines | Spans (`$l.serviceName == 'cursor-agent'`): prompts and responses, tool, shell and MCP calls, file reads and edits, subagents, sessions, compaction, errors (fields under Hook spans) | **None**: no cost and no usage tokens | No spend, usage tokens, Bugbot, seats or commits; covers only machines with the hook; marked automatically when `cursor-agent` spans arrive |
 
 A type that could not be verified because its probe failed: treat it as unknown and still try its queries.
 
 ### Answering by integration
 
 - **Hook only**: say plainly that Cursor cost and token data are not available; offer sessions, users, models, tools and lines from spans. Never report `cursor.prompt_length` as tokens.
-- **Team plan**: answer cost, users, models, tokens, sessions, daily activity and limits (see "Team plan recipes"). Say that analytics, work types, commits, repositories, Bugbot and billing groups need Cursor Enterprise.
+- **Team plan**: answer cost, users, models, tokens, sessions, daily activity and limits (see "Team plan"). Say that analytics, work types, commits, repositories, Bugbot and billing groups need Cursor Enterprise.
 - **Enterprise, team keys only (legacy)**: spend is for the keyed team(s) only, split by `team_id`. There is no pooled or contract budget; suggest integrating a Cursor organization admin key.
 - **Enterprise with the org key**: full picture. Use `cursor_event_cost_usd` for a window and `cursor_org_*` for the contract budget.
 - **Cloud agents** (Enterprise): DAU is `cursor_active_users_cloud_agent`. For cloud agent cost, filter the team key's events on `is_cloud_agent="true"` (every plan).
@@ -130,183 +130,75 @@ Also available: team-level `cursor_agent_*` (no `email`), `cursor_bugbot_prs_rev
 
 **Audit counters** (every plan, hourly; labels `user_email, ip_address, date`, except `cursor_member_added_total`, which has no `user_email`, and `cursor_mcp_config_events_total`, which has no `ip_address`): `cursor_audit_events_total{event_type}` (all events), `cursor_login_attempts_total{success, login_type}`, `cursor_logout_total`, `cursor_member_added_total`, `cursor_member_removed_total`, `cursor_role_changes_total{old_role, new_role}`, `cursor_team_api_key_events_total`, `cursor_user_api_key_events_total`, `cursor_service_account_key_events_total`, `cursor_service_account_events_total`, `cursor_org_api_key_events_total`, `cursor_spend_limit_changes_total`, `cursor_privacy_mode_changes_total`, `cursor_team_settings_changes_total{setting_name}`, `cursor_team_rule_events_total`, `cursor_team_hook_events_total`, `cursor_team_command_events_total`, `cursor_mcp_config_events_total`, `cursor_cloud_agent_setting_changes_total`.
 
-## Query recipes (metrics, PromQL)
+## Definitions and building blocks
 
-`<f>` stands for optional matchers such as `email="a@b.com"`. `<D>` stands for the window's dates, for example `date=~"2026-10-14|…|2026-10-20"`. Date-labeled reads run at now with lookback `<L>`, for example `9d`.
+`<f>` stands for optional matchers such as `email="a@b.com"`. `<D>` stands for the window's dates, for example `date=~"2026-10-14|…|2026-10-20"`; date-labeled reads run at now with lookback `<L>`, for example `9d`. Every metric is read by its grain (see Metric rules):
+
+```promql
+sum by (<labels>) (sum_over_time(cursor_event_cost_usd{<f>}[<window>]))
+sum by (<labels>) (last_over_time(<date-labeled metric>{<D>,<f>}[<L>]))
+```
 
 ### Cost and spend (every plan unless tagged)
 
-```promql
-sum(sum_over_time(cursor_event_cost_usd{service_account=~"|none",<f>}[7d]))
-```
-
-Member spend in the window, service accounts excluded: the default window cost. Group by `email` for top spenders. On Enterprise, `sum(last_over_time(cursor_member_daily_spend_usd{<D>,<f>}[<L>]))` is the billed daily spend (group by `group_name` for billing groups); it runs a few percent above event cost.
-
-```promql
-sum by (model) (sum_over_time(cursor_event_cost_usd{<f>}[7d]))
-sum by (service_account) (sum_over_time(cursor_event_cost_usd[7d]))
-```
-
-Event cost by model. Swap `model` for `email`, `kind`, `max_mode` or `conversation_id`. The second row is service-account spend; human events carry no `service_account` label, so drop the row with no label.
-
-```promql
-sum(last_over_time(cursor_member_spend_gross_usd[26h]))
-sum(last_over_time(cursor_member_spend_overage_usd[26h]))
-sum(last_over_time(cursor_member_effective_limit_usd[26h]))
-```
-
-Cycle-to-date gross spend, overage and limit. Add `by (email)` for per-member values. The cycle start is `cursor_billing_cycle_start_seconds` (Enterprise, with `cursor_billing_cycle_end_seconds`), otherwise `cursor_subscription_cycle_start_seconds` (epoch seconds). When a member has no limit (usual on Team plans), report `cursor_member_total_percent_used` (and `_auto_` / `_api_`, 0-100) instead.
-
-**Cost by group**: for billing groups (Enterprise) use `cursor_member_daily_spend_usd` by `group_name`; it is dated, so members who moved or left are attributed to the group they were in that day (`is_former="true"`). Joining `cursor_event_cost_usd` to `cursor_group_member_info` or `cursor_directory_group_member_info` by `email` uses **current** membership: a member who moved is counted entirely in their current group, members who left or are in no group drop out, and a member in several groups counts in each. Label such splits as based on current membership. Directory groups are SSO groups with their own ids; the email join is the only way to cost them.
-
-**Org pooled budget (org key)**: `cursor_org_pool_enabled`; when it is 1, also `cursor_org_pool_limit_usd` and `cursor_org_pool_remaining_usd`. `cursor_org_pooled_usage_usd` (a running total for the contract period, by `team_id`), `cursor_org_team_budget_limit_usd` (only when a team budget is set), `cursor_org_contract_start_seconds` and `cursor_org_contract_end_seconds`. Per-member contract spend: `cursor_org_member_contract_spend_usd` by `email, team_id`. Read each with `sum(last_over_time(M[26h]))` at now; they ignore the time window.
-
-**Cost per repository** (Enterprise) is an *estimate*, an allocation, not metered: billing events carry no repo. For each member, take window `cursor_event_cost_usd` by `email` and split it across repos in proportion to that member's `cursor_ai_code_total_lines_added_total` by `email, repo_name`. Members with no committed lines are left out. A Team plan has no per-repository cost at all.
-
-**Bugbot cost** (Enterprise): Bugbot events carry `service_account="bugbot"` and no `email`. Usage-based Bugbot is billed as token-based events (`billing_mode="true"`) with real cost in `cursor_event_cost_usd`; seat-based Bugbot events read $0 and the cost is in `cursor_bugbot_review_cost_usd`. Per UTC day, use the events if any `cursor_events_total{service_account="bugbot",billing_mode="true"}` exists that day, otherwise `cursor_bugbot_review_cost_usd`. Never add both.
+- **Window cost** (the default): `cursor_event_cost_usd{service_account=~"|none"}`, member spend with service accounts excluded. Human events carry no `service_account` label. Group by `email`, `model`, `kind`, `max_mode` or `conversation_id` for those splits.
+- **Service-account spend**: `cursor_event_cost_usd` by `service_account`, dropping the row with no label (that row is people). Report it separately, never as a person's usage.
+- **Billed daily spend** (Enterprise): `cursor_member_daily_spend_usd`, date-labeled; group by `group_name` for billing groups. It runs a few percent above event cost.
+- **Cycle-to-date**: `cursor_member_spend_gross_usd`, `_overage_usd` and `cursor_member_effective_limit_usd` (snapshots, `sum(last_over_time(M[26h]))`; add `by (email)` per member). The cycle start is `cursor_billing_cycle_start_seconds` (Enterprise, with `cursor_billing_cycle_end_seconds`), otherwise `cursor_subscription_cycle_start_seconds` (epoch seconds). When a member has no limit (usual on Team plans), report `cursor_member_total_percent_used` (and `_auto_` / `_api_`, 0-100) instead.
+- **Cost by group**: for billing groups (Enterprise) use `cursor_member_daily_spend_usd` by `group_name`; it is dated, so members who moved or left are attributed to the group they were in that day (`is_former="true"`). Joining `cursor_event_cost_usd` to `cursor_group_member_info` or `cursor_directory_group_member_info` by `email` uses **current** membership: a member who moved is counted entirely in their current group, members who left or are in no group drop out, and a member in several groups counts in each. Label such splits as based on current membership. Directory groups are SSO groups with their own ids; the email join is the only way to cost them.
+- **Org pooled budget (org key)**: `cursor_org_pool_enabled`; when it is 1, also `cursor_org_pool_limit_usd` and `cursor_org_pool_remaining_usd`. `cursor_org_pooled_usage_usd` (a running total for the contract period, by `team_id`), `cursor_org_team_budget_limit_usd` (only when a team budget is set), `cursor_org_contract_start_seconds` and `cursor_org_contract_end_seconds`. Per-member contract spend: `cursor_org_member_contract_spend_usd` by `email, team_id`. Read each with `sum(last_over_time(M[26h]))` at now; they ignore the time window.
+- **Cost per repository** (Enterprise) is an *estimate*, an allocation, not metered: billing events carry no repo. For each member, take window `cursor_event_cost_usd` by `email` and split it across repos in proportion to that member's `cursor_ai_code_total_lines_added_total` by `email, repo_name`. Members with no committed lines are left out. A Team plan has no per-repository cost at all.
+- **Bugbot cost** (Enterprise): Bugbot events carry `service_account="bugbot"` and no `email`. Usage-based Bugbot is billed as token-based events (`billing_mode="true"`) with real cost in `cursor_event_cost_usd`; seat-based Bugbot events read $0 and the cost is in `cursor_bugbot_review_cost_usd`. Per UTC day, use the events if any `cursor_events_total{service_account="bugbot",billing_mode="true"}` exists that day, otherwise `cursor_bugbot_review_cost_usd`. Never add both.
 
 ### Tokens (every plan)
 
-```promql
-sum by (token_type) (sum_over_time(cursor_event_tokens_total{<f>}[7d]))
-sum by (model, token_type) (sum_over_time(cursor_event_tokens_total{<f>}[7d]))
-sum by (email) (sum_over_time(cursor_event_tokens_total{<f>}[7d]))
-```
+`cursor_event_tokens_total` by `token_type` (`input`, `output`, `cache_read`, `cache_write`), `model` or `email`; for trends a range query of `sum(sum_over_time(...[1h]))` at step `1h`. Cache hit rate = `cache_read` ÷ (`input` + `cache_read` + `cache_write`).
 
-Use `sum(sum_over_time(...[1h]))` as a range query (step `1h`) for trends. Cache hit rate = `cache_read` / (`input` + `cache_read` + `cache_write`).
-
-### Team plan recipes
+### Team plan
 
 On a Team plan only usage events, spend, members, daily usage, audit and team directory groups exist. Use:
 
-- Cost, models, users per model, tokens, sessions: `cursor_event_*` and `cursor_events_total` by `model`, `email` or `conversation_id` (the cost, token, model row 2 and session recipes work as written).
+- Cost, models, users per model, tokens, sessions: `cursor_event_*` and `cursor_events_total` by `model`, `email` or `conversation_id`.
 - Messages: `cursor_requests_total` by `surface`; call them requests.
 - Accepted agent lines: `cursor_accepted_lines_added_total` + `cursor_accepted_lines_deleted_total`.
 - Agent acceptance rate: `cursor_accepts_total / cursor_applies_total`. Tab acceptance rate: `cursor_tab_accepts_total / cursor_tab_suggestions_total`.
-- Client versions: `count by (client_version) (max by (email, client_version) (last_over_time(cursor_member_active{<D>}[<L>])) > 0)`.
-- Limits and cycle: `cursor_member_*_percent_used`, `cursor_subscription_cycle_start_seconds`.
+- Client versions and limits: `cursor_member_active` (`client_version`), `cursor_member_*_percent_used`, `cursor_subscription_cycle_start_seconds`.
 
 ### Work types, intents, and modes (Enterprise)
 
-```promql
-sum by (value) (sum_over_time(cursor_user_conversation_total{dimension="workTypes",<f>}[7d]))
-```
+- `cursor_user_conversation_total{dimension="workTypes"}` by `value` is the work-type split (bug, KTLO or new feature). Use `dimension="intents"`, `"categories"`, `"complexity"` or `"guidanceLevels"` for the other breakdowns. **Always pin `dimension`**: values such as `low` and `high` appear in several dimensions.
+- **Total conversations** = the sum over `dimension="intents"`. Each conversation is counted once per dimension, so never sum across dimensions. The dimensions cover different subsets (for example `workTypes` classifies far fewer conversations than `intents`), so compute each dimension's shares against its own total.
+- The per-user metrics cover current members only; with no user or group filter, `cursor_conversation_total{dimension, value}` (no `email`) covers everyone.
+- Subcategories: `cursor_user_conversation_subcategory_snapshot` by `subcategory` (per `mode`). Plan mode and Ask mode usage: `cursor_user_plan_usage_total`, `cursor_user_ask_mode_usage_total` by `model`.
+- **Work nature from branches**: `cursor_commits_total` by `branch_name`. Bucket each branch by its prefix before the first `/`: `feat`/`feature` → feat; `fix`/`bugfix`/`bug` → fix; `hotfix`; `chore`; `refactor`; anything else → other.
 
-Work-type split: bug, KTLO or new feature. Use `dimension="intents"`, `"categories"`, `"complexity"` or `"guidanceLevels"` for the other breakdowns. **Always pin `dimension`**: values such as `low` and `high` appear in several dimensions.
+### Users, models and sessions
 
-```promql
-sum(sum_over_time(cursor_user_conversation_total{dimension="intents"}[7d]))
-```
-
-Total conversations. Each conversation is counted once per dimension, so scope to `intents` to avoid counting it several times. The dimensions cover different subsets (for example `workTypes` classifies far fewer conversations than `intents`), so compute each dimension's shares against its own total. The per-user metrics cover current members only; with no user or group filter, `cursor_conversation_total{dimension, value}` (no `email`) covers everyone.
-
-```promql
-sum by (subcategory) (sum_over_time(cursor_user_conversation_subcategory_snapshot[7d]))
-sum by (model) (last_over_time(cursor_user_plan_usage_total{<D>}[<L>]))
-sum by (model) (last_over_time(cursor_user_ask_mode_usage_total{<D>}[<L>]))
-```
-
-Subcategories, Plan mode usage and Ask mode usage.
-
-**Work nature from branches**: `sum by (branch_name) (last_over_time(cursor_commits_total{<D>}[<L>]))`. Bucket each branch by its prefix before the first `/`: `feat`/`feature` → feat; `fix`/`bugfix`/`bug` → fix; `hotfix`; `chore`; `refactor`; anything else → other.
-
-### Top users
-
-```promql
-topk(<N>, sum by (email) (sum_over_time(cursor_event_cost_usd{service_account=~"|none"}[7d])))
-topk(<N>, sum by (email) (last_over_time(cursor_member_daily_spend_usd{<D>}[<L>])))
-sum by (email) (last_over_time(cursor_commits_total{<D>}[<L>]))
-sum by (email) (last_over_time(cursor_user_lines_total{source="agent",outcome="accepted",<D>}[<L>]))
-```
-
-The rows are member cost (every plan), billed daily spend, commits and accepted agent lines (rows 2-4 Enterprise). A missing `email` bucket is Bugbot or service-account usage, not a person. Get names and roles from `last_over_time(cursor_member_info[26h])`.
-
-### Top repositories (Enterprise)
-
-```promql
-topk(<N>, sum by (repo_name) (last_over_time(cursor_ai_code_total_lines_added_total{<D>}[<L>])))
-sum by (repo_name) (last_over_time(cursor_commits_total{<D>}[<L>]))
-sum by (repo_name) (last_over_time(cursor_ai_code_lines_total{direction="added",surface=~"tab|composer",<D>}[<L>]))
-```
-
-The rows are lines added, commits and AI-authored lines per repo.
-
-### Models
-
-```promql
-sum by (model) (last_over_time(cursor_user_model_messages_total{<D>,<f>}[<L>]))
-count by (model) ((sum by (model, email) (sum_over_time(cursor_events_total[7d]))) > 0)
-```
-
-Messages per model (Enterprise), then distinct users per model (every plan). Model cost, tokens and requests are covered by the `cursor_event_*` metrics grouped `by (model)`. Committed AI lines per model (Enterprise): `sum by (model) (last_over_time(cursor_ai_code_commit_range_lines_total{<D>}[<L>]))`.
-
-### Sessions (conversations, every plan)
-
-```promql
-topk(<N>, sum by (conversation_id, email) (sum_over_time(cursor_event_cost_usd[7d])))
-```
-
-Most expensive conversations. Join the same shape on `cursor_event_tokens_total`, `cursor_event_request_units_total` and `cursor_events_total`, and use `count by (conversation_id, model)` to list the models in each conversation. Ignore `conversation_id="null"` (and an empty id): it is one bucket of events not tied to a chat, such as Bugbot reviews, not a conversation.
-
-### Tools, MCP, skills, and commands (Enterprise)
-
-```promql
-sum by (mcp_server_name) (last_over_time(cursor_user_mcp_usage_total{<D>}[<L>]))
-sum by (tool_name) (last_over_time(cursor_user_mcp_usage_total{<D>}[<L>]))
-sum by (skill_name) (last_over_time(cursor_user_skill_usage_total{<D>}[<L>]))
-sum by (command_name) (last_over_time(cursor_user_command_usage_total{<D>}[<L>]))
-```
-
-Hook usage has no metric; only audit config events exist.
+- **Users**: a missing `email` bucket is Bugbot or service-account usage, not a person. Get names and roles from `last_over_time(cursor_member_info[26h])`.
+- **Distinct users per model** (every plan): models with event count above 0 per `(model, email)`, counted per model. Messages per model (Enterprise): `cursor_user_model_messages_total`. Committed AI lines per model (Enterprise): `cursor_ai_code_commit_range_lines_total`.
+- **Conversation (session)**: one `conversation_id` on the event metrics (every plan). Ignore `conversation_id="null"` (and an empty id): it is one bucket of events not tied to a chat, such as Bugbot reviews, not a conversation. List a conversation's models with `count by (conversation_id, model)`.
+- **MCP, skills, commands** (Enterprise): `cursor_user_mcp_usage_total` by `mcp_server_name` or `tool_name`, `cursor_user_skill_usage_total` by `skill_name`, `cursor_user_command_usage_total` by `command_name`. Hook usage has no metric; only audit config events exist.
 
 ### Code impact
 
-```promql
-sum by (surface) (last_over_time(cursor_ai_code_lines_total{<D>}[<L>]))
-```
-
-Enterprise. AI share of committed lines = (`tab` + `composer`) / all surfaces, with added and deleted lines both counted (Cursor's own definition; add `direction="added"` for added lines only). Keep `unattributed` in the denominator; never count it as AI, and never compute AI as total minus `non_ai`.
-
-```promql
-sum(last_over_time(cursor_user_lines_total{source="agent",outcome="accepted",<D>}[<L>]))
-sum(last_over_time(cursor_tab_accepts_total{<D>}[<L>])) / sum(last_over_time(cursor_tab_suggestions_total{<D>}[<L>]))
-sum(last_over_time(cursor_accepted_lines_added_total{<D>}[<L>]))
-sum(last_over_time(cursor_commits_total{<D>}[<L>]))
-```
-
-The rows are accepted agent lines (Enterprise), tab acceptance rate (every plan), accepted lines added (every plan) and commits (Enterprise). For the agent diff acceptance rate, divide `cursor_user_agent_diffs_accepted_total` by `cursor_user_agent_diffs_suggested_total` (Enterprise); on a Team plan see "Team plan recipes".
-
-```promql
-sum by (file_extension) (last_over_time(cursor_ai_change_file_lines_added_total{change_source=~"composer|COMPOSER",<D>}[<L>]))
-```
-
-Agent lines by language (Enterprise).
+- **AI share of committed lines** (Enterprise): (`tab` + `composer`) ÷ all `surface` values of `cursor_ai_code_lines_total`, with added and deleted lines both counted (Cursor's own definition; add `direction="added"` for added lines only). Keep `unattributed` in the denominator; never count it as AI, and never compute AI as total minus `non_ai`.
+- **Accepted agent lines**: `cursor_user_lines_total{source="agent",outcome="accepted"}` (Enterprise); `cursor_accepted_lines_added_total` (every plan).
+- **Acceptance**: tab = `cursor_tab_accepts_total` ÷ `cursor_tab_suggestions_total` (every plan). Agent diffs = `cursor_user_agent_diffs_accepted_total` ÷ `cursor_user_agent_diffs_suggested_total` (Enterprise); on a Team plan see "Team plan".
+- **Commits**: `cursor_commits_total` (Enterprise), by `email`, `repo_name` or `branch_name`. Lines added per repo: `cursor_ai_code_total_lines_added_total`; AI-authored lines per repo: `cursor_ai_code_lines_total{direction="added",surface=~"tab|composer"}`.
+- **Agent lines by language** (Enterprise): `cursor_ai_change_file_lines_added_total{change_source=~"composer|COMPOSER"}` by `file_extension`.
 
 ### Adoption and active users
 
-```promql
-max(sum by (date) (last_over_time(cursor_active_users_total{<D>}[<L>])))
-```
-
-Peak DAU in the window (Enterprise). Never sum days. Also available: `_cli`, `_bugbot` and `_cloud_agent`.
-
-```promql
-count((max by (email) (last_over_time(cursor_member_active{<D>}[<L>]))) > 0)
-```
-
-Active members in the window, from Cursor's daily-usage flag (every plan). For a cross-agent active-user count, count a member as active if the flag is set **or** they have any usage events **or** member cost above 0. Idle seats = roster members (`cursor_member_info`, `is_removed!="true"`) with no `cursor_member_active > 0` over 30 days.
-
-```promql
-count by (client_version) (max by (email, client_version) (last_over_time(cursor_member_active{<D>}[<L>])) > 0)
-```
-
-Distinct members per client version in the window (every plan). `cursor_client_version_users` is users per version per day (Enterprise): read one day at a time and never sum days.
+- **Peak DAU** (Enterprise): the max over days of `cursor_active_users_total` summed by `date`. Never sum days. Also `_cli`, `_bugbot` and `_cloud_agent`.
+- **Active members** in the window (every plan): members whose `cursor_member_active` flag, reduced with `max by (email)`, is above 0. For a cross-agent active-user count, count a member as active if the flag is set **or** they have any usage events **or** member cost above 0.
+- **Idle seats** = roster members (`cursor_member_info`, `is_removed!="true"`) with no `cursor_member_active > 0` over 30 days.
+- **Client versions**: distinct members per version = `count by (client_version) (max by (email, client_version) (last_over_time(cursor_member_active{<D>}[<L>])) > 0)` (every plan). `cursor_client_version_users` is users per version per day (Enterprise): read one day at a time and never sum days.
 
 ### Bugbot (Enterprise)
 
 Reviews: `cursor_bugbot_reviews_total` (where `dry_run="true"` means unpublished). Issues: `cursor_bugbot_issues_total{state="found"|"resolved"}` by `severity` or `repo_name`. All are date-labeled. PR-level Bugbot totals: `cursor_bugbot_prs_reviewed`, `cursor_bugbot_pr_reviews_total` and `cursor_bugbot_issues_snapshot{state}`. For cost see "Bugbot cost" above.
 
-## Hook recipes (spans, DataPrime; `CORALOGIX_HOOK`)
+## Hook spans (DataPrime; `CORALOGIX_HOOK`)
 
 Every query starts with `source spans | filter $l.serviceName == 'cursor-agent'`. Each hook event is one span, named `cursor.<event>` in `$l.operationName`. Fields on every span: `tags['cursor.conversation_id']` (session), `tags['cursor.generation_id']`, `tags['cursor.user_email']`, `tags['cursor.cursor_version']`, `tags['gen_ai.request.model']` (skip `'unknown'`), `$l.applicationName`, `$l.subsystemName`. Per event:
 
@@ -326,39 +218,10 @@ Every query starts with `source spans | filter $l.serviceName == 'cursor-agent'`
 
 `cursor.prompt` and `cursor.text` are `[MASKED]` by default; the hook sends the text (up to 4,000 characters) only when `CURSOR_MASK_PROMPTS=false`. A field is present only when Cursor sends it: `cursor.cwd`, `cursor.git_branch` and `cursor.thinking_ms` are often missing, so check with `count(tags['<field>'])` before relying on one. There are no cost fields. The only token field is `gen_ai.usage.input_tokens` on `cursor.preCompact`, which is the context size at compaction, not usage.
 
-```dataprime
-source spans | filter $l.serviceName == 'cursor-agent' | filter tags['cursor.conversation_id'] != null
-| aggregate distinct_count(tags['cursor.conversation_id']) as totalSessions, distinct_count(tags['cursor.user_email']) as uniqueUsers
-```
-
-```dataprime
-source spans | filter $l.serviceName == 'cursor-agent' | filter $l.operationName == 'cursor.afterFileEdit'
-| create user from tags['cursor.user_email'] | create linesAdded from tags['cursor.lines_added']:number
-| create linesDeleted from tags['cursor.lines_deleted']:number
-| groupby user aggregate sum(linesAdded) as totalLinesAdded, sum(linesDeleted) as totalLinesRemoved
-| sort by totalLinesAdded desc | limit <N>
-```
-
-```dataprime
-source spans | filter $l.serviceName == 'cursor-agent' | filter tags['gen_ai.request.model'] != null && tags['gen_ai.request.model'] != 'unknown'
-| create model from tags['gen_ai.request.model']
-| groupby model aggregate count() as spanCount, distinct_count(tags['cursor.conversation_id']) as sessions | sort by spanCount desc
-```
-
-```dataprime
-source spans | filter $l.serviceName == 'cursor-agent' | filter tags['gen_ai.tool.name'] != null
-| groupby tags['gen_ai.tool.name'] as toolName aggregate count() as callCount | sort by callCount desc | limit <N>
-```
-
-Pre-tool, post-tool and the MCP before/after spans all carry `gen_ai.tool.name`, so `callCount` overcounts: about 2x, more with MCP, and `CURSOR_OMIT_PRE_TOOL_USE_SPANS=true` drops only the pre-tool spans. For real counts, filter to `$l.operationName` in `cursor.postToolUse` and `cursor.postToolUseFailure` before the `groupby`. One MCP call gives 4 named spans: `preToolUse` and `postToolUse` as `MCP:<tool>`, and `beforeMCPExecution` and `afterMCPExecution` as `<tool>`.
-
-```dataprime
-source spans | filter $l.serviceName == 'cursor-agent' | filter tags['cursor.conversation_id'] != null
-| groupby tags['cursor.conversation_id'] as conversationId aggregate min($m.timestamp) as firstTs, max($m.timestamp) as lastTs
-| create durationMs from (lastTs - firstTs):number / 1000000 | aggregate sum(durationMs) as totalRuntimeMs
-```
-
-Total runtime is the time from the first to the last span of each conversation inside the window. It is wall-clock time and includes idle gaps (one conversation can span days), so say so when you report it. To scope to one user, add `| filter tags['cursor.user_email'] == '<email>'` right after the first filter, before any `groupby` or `aggregate`.
+- **Session** = a distinct `cursor.conversation_id`; **user** = `cursor.user_email`; **model** = `gen_ai.request.model` without `'unknown'`.
+- **Lines** = `cursor.lines_added` and `cursor.lines_deleted` (cast `:number`) on `cursor.afterFileEdit` spans.
+- **Tool calls**: pre-tool, post-tool and the MCP before/after spans all carry `gen_ai.tool.name`, so counting every span with a tool name overcounts: about 2x, more with MCP, and `CURSOR_OMIT_PRE_TOOL_USE_SPANS=true` drops only the pre-tool spans. Count only `$l.operationName` in `cursor.postToolUse` and `cursor.postToolUseFailure`. One MCP call gives 4 named spans: `preToolUse` and `postToolUse` as `MCP:<tool>`, and `beforeMCPExecution` and `afterMCPExecution` as `<tool>`.
+- **Runtime** = per conversation, the last minus the first span timestamp inside the window (`$m.timestamp` in ns), summed. It is wall-clock time and includes idle gaps (one conversation can span days), so say so when you report it. Scope a user with a filter on `tags['cursor.user_email']` before any `groupby` or `aggregate`.
 
 ## Caveats
 

@@ -74,6 +74,8 @@ pub struct UpdateUsersStatusesResponse {
 // --- API ---
 
 const USERS_BASE: &str = "/mgmt/openapi/5/aaa/teams/v2";
+/// The search endpoint rejects larger pages with a 400.
+pub const MAX_PAGE_SIZE: u32 = 300;
 
 pub struct UsersApi<'a> {
     client: &'a CxClient,
@@ -84,12 +86,6 @@ impl<'a> UsersApi<'a> {
         Self { client }
     }
 
-    /// Search users in a team.
-    pub async fn search(&self, team_id: &str) -> Result<SearchUsersResponse> {
-        let path = format!("{USERS_BASE}/{team_id}/search");
-        self.client.get(&path, &[]).await
-    }
-
     /// Search users with query parameters.
     pub async fn search_with_params(
         &self,
@@ -98,6 +94,30 @@ impl<'a> UsersApi<'a> {
     ) -> Result<SearchUsersResponse> {
         let path = format!("{USERS_BASE}/{team_id}/search");
         self.client.get(&path, params).await
+    }
+
+    /// Search users across every page, following `nextPageToken` until the
+    /// server omits it (it does on the last page).
+    pub async fn search_all(&self, team_id: &str, params: &[(&str, &str)]) -> Result<Vec<User>> {
+        let mut users = Vec::new();
+        let mut page_token: Option<i64> = None;
+        loop {
+            let token = page_token.map(|t| t.to_string());
+            let mut page_params = params.to_vec();
+            if let Some(ref token) = token {
+                page_params.push(("pageToken", token.as_str()));
+            }
+            let resp = self.search_with_params(team_id, &page_params).await?;
+            let page_len = resp.users.len();
+            users.extend(resp.users);
+            // Stop on an empty page, or when the server hands back the token we
+            // just sent (it ignored pageToken), so we never loop forever.
+            match resp.next_page_token {
+                Some(next) if page_len > 0 && Some(next) != page_token => page_token = Some(next),
+                _ => break,
+            }
+        }
+        Ok(users)
     }
 
     /// Get a single user by account ID.

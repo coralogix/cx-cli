@@ -36,10 +36,10 @@ Labels: `organization`, `user_login`, `user_email`, `user_name`, `sku`, `unit_ty
 
 | Family | Metrics | Read with |
 |---|---|---|
-| Billing (USD, by `sku`, `unit_type`) | `github_copilot_billing_net_amount` (post-discount, billed), `_gross_amount`, `_discount_amount`; quantities `_net_quantity`, `_gross_quantity`, `_discount_quantity`; `_price_per_unit` | `sum_over_time` (amounts and quantities) |
+| Billing (USD, by `sku`, `unit_type`) | `github_copilot_billing_net_amount` (post-discount, billed), `_gross_amount`, `_discount_amount`; quantities `_net_quantity`, `_gross_quantity`, `_discount_quantity`; `_price_per_unit` (a price, never summed) | `sum_over_time` (amounts and quantities) |
 | Interactions (org and per user) | `github_copilot_{org,user}_user_initiated_interaction_count`, with `_by_feature`, `_by_ide`, `_by_model_feature` variants | `sum_over_time` |
 | Code generation and acceptance | `github_copilot_{org,user}_code_generation_activity_count`, `_code_acceptance_activity_count`, with `_by_feature`, `_by_ide`, `_by_language_feature` (and generation `_by_model_feature`) variants | `sum_over_time` |
-| Lines of code | `github_copilot_{org,user}_loc_added_sum`, `_loc_deleted_sum`, `_loc_suggested_to_add_sum`, `_loc_suggested_to_delete_sum`, with `_by_feature`, `_by_ide`, `_by_language_feature`, `_by_model_feature` variants | `sum_over_time` |
+| Lines of code | `github_copilot_{org,user}_loc_added_sum`, `_loc_deleted_sum`, `_loc_suggested_to_add_sum`, `_loc_suggested_to_delete_sum`, with `_by_feature`, `_by_ide`, `_by_language_feature` variants (`_loc_added_sum` also `_by_model_feature`) | `sum_over_time` |
 | Pull requests (org) | `github_copilot_org_pull_requests_created`, `_reviewed`, `_merged`, `_created_by_copilot`, `_reviewed_by_copilot`, `_merged_created_by_copilot`, `_merged_reviewed_by_copilot`, `_copilot_suggestions`, `_copilot_applied_suggestions` | `sum_over_time` |
 | PR merge time (org) | `github_copilot_org_pull_requests_median_minutes_to_merge` (and `_copilot_reviewed`): a daily median per organization, minutes | `max_over_time`, per org |
 | CLI (org and per user) | `github_copilot_{org,user}_cli_session_count`, `_cli_request_count`, `_cli_prompt_count`, `_cli_prompt_tokens_sum`, `_cli_output_tokens_sum`; `_cli_avg_tokens_per_request` (an average) | `sum_over_time` (counts), never sum the average |

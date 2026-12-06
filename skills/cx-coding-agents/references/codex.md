@@ -56,7 +56,7 @@ sum by (<labels>) (last_over_time(openai_analytics_codex_<name>{<D>,<f>}[<L>]))
 
 `cx_application_name` and `cx_subsystem_name` on these series name the integration, not a developer's app.
 
-**How to read.** The `*_total` series are per-day counters (the day is on `date`) that the collector writes in one of two forms per series: separate per-event points between 0s, or a running total that only grows within the day. Pin `date` as for Analytics (`<D>`, `<L>`) and pick the form per series. A session that spans several days has one series per day, so sum them; never take `max` or `last_over_time` over a whole window, which keeps only one day.
+**How to read.** The `*_total` series are per-day counters (the day is on `date`) that the collector writes in one of two forms per series: separate per-event points between 0s, or a running total that only grows within the day. Never use `increase` or `rate` on them. Pin `date` as for Analytics (`<D>`, `<L>`) and pick the form per series. A session that spans several days has one series per day, so sum them; never take `max` or `last_over_time` over a whole window, which keeps only one day.
 
 Token counters (`*_tokens_total`):
 
@@ -86,15 +86,15 @@ Read every log attribute as `firstNonNull($d.logRecord.attributes['<k>'], $d.att
 | `input_token_count`, `output_token_count`, `cached_token_count` | Tokens of one response (numbers stored as strings: cast with `:number`) |
 | `tool_name`, `success` (bool or string), `mcp_server` | On `codex.tool_result`; `mcp_server` is empty for built-in tools |
 
-Base filter (`A('<k>')` below abbreviates the `firstNonNull(...)` pair; expand it when you run the query):
+Base filter:
 
 ```dataprime
 source logs
 | filter $d.resource.attributes['service.name']:string == 'codex_cli_rs' || $d.resource.attributes['service.name']:string == 'codex-app-server'
-| filter A('event.name') == 'codex.sse_event' && A('event.kind') == 'response.completed'
+| filter firstNonNull($d.logRecord.attributes['event.name'], $d.attributes['event.name']) == 'codex.sse_event' && firstNonNull($d.logRecord.attributes['event.kind'], $d.attributes['event.kind']) == 'response.completed'
 ```
 
-The second filter keeps completed responses: use it for tokens, turns and models; drop it for tool results and active time. Coralogix labels on logs are lowercase: `$l.applicationname`, `$l.subsystemname`. Filter users case-insensitively (`A('user.email'):string.toLowerCase()`).
+The second filter keeps completed responses: use it for tokens, turns and models; drop it for tool results and active time. Coralogix labels on logs are lowercase: `$l.applicationname`, `$l.subsystemname`. Filter users case-insensitively (`firstNonNull($d.logRecord.attributes['user.email'], $d.attributes['user.email']):string.toLowerCase()`).
 
 Spans: `source spans | filter $l.serviceName == 'codex_cli_rs' || $l.serviceName == 'codex-app-server'`, operation `run_turn` = one turn; `$m.duration` is in microseconds (÷ 1000 for ms). Span filters use `tags['user.email']`, `tags['model']`, `$l.applicationName`.
 

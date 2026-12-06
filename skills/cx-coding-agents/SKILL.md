@@ -33,7 +33,7 @@ Typical questions:
 1. Check which integrations are connected first. Integration types decide what data exists; a product that is not integrated has no data, not zero. If nothing is integrated, say Code Agents is not set up. If the question needs data the connected integrations don't provide, say so and name the integration that would provide it, instead of reporting zero.
 2. Cost fidelity: say for every cost whether it is billed or an estimate. Never add different units (billed USD, list-price estimates, Codex credits, Copilot AI units).
 3. Read the reference for every agent in the question before writing a query. Never guess a metric, label or field name.
-4. Counters take increase(); vendor-API gauges use the read pattern the reference gives.
+4. OTel counters take increase(); vendor-API series (daily gauges and the Codex Compliance per-day counters) use the read pattern the reference gives.
 5. Default to the last 7 days and say so. Vendor-API data lags about a day.
 6. Filter only on labels that exist on that metric: a matcher on a missing label silently returns nothing.
 7. Scope first: the agent(s), time range and filters (user, team/group, model, repository, application/subsystem). If the user names no agent, cover every integrated agent. Build each query from the reference's metrics, read pattern and definitions for an integration that exists, scoped to what was asked. An empty result for an integrated source means no activity in the window; an empty result for a source that isn't integrated means no data, not zero.

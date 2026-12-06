@@ -1,4 +1,4 @@
-# ROI: cost and delivery by ticket, epic and developer
+# ROI — cost and delivery by ticket, epic and developer
 
 Use this reference for questions that connect AI spend to delivered work: spend per ticket, epic, initiative or project; delivery (merged PRs) per developer or team; spend against delivery; why a piece of work cost a lot or took long; AI versus no-AI time to merge.
 
@@ -190,7 +190,7 @@ In the expressions below, "in the period" means `>= toUnixTime($p.timeRange.star
 - **Merged PR in the period**: `pr.state == 'merged'` and `pr.merged_at` in the period. Opened in the period: `pr.created_at` in the period. Time to merge = `merged_at - created_at` (ms); open to first review = `first_review_at - created_at`.
 - **Merged PRs per developer** (from their AI sessions): ATTRIBUTED_REQUESTS + JOIN_PRS, rolled up to one row per (`user_email`, `repo_name`, `pr.pr_key`) first, then counted per developer. Say both limits: a PR that several developers worked on counts for each of them, and a PR counts only when it has Claude Code requests inside the period.
 - **All merged PRs, with or without AI**: the deduped `pr` rows alone, keyed by GitHub `author_login`, not email; bots dropped (rule 7). An AI PR has `arrayLength(code_agents) > 0`.
-- **Cost per merged PR**: the linked cost of the merged PRs ÷ the number of distinct merged PRs (`concat(repo_name, '#', pr.pr_key:string)`). Cost on PRs not merged yet is unmerged cost: report it apart from the ratio. A team or developer with fewer than 3 merged PRs gives a noisy ratio (a rule of thumb): list them apart, ranked by unmerged cost.
+- **Team efficiency** (cost per merged PR of a team): the cost of the team's merged PRs ÷ its distinct merged PRs (`concat(repo_name, '#', pr.pr_key:string)`). Cost on PRs not merged yet is unmerged cost: report it apart from the ratio. Rank only teams with at least 3 merged PRs (fewer gives a noisy ratio; a rule of thumb) and list the others apart, by unmerged cost.
 - **AI versus no-AI speed**: median time to merge of merged PRs in the period that list `<AGENT>` in `code_agents`, against PRs with `code_agents` null or empty, bots dropped, only in repositories where `<AGENT>` merged at least one PR in the period. `<AGENT>` is a value of `code_agents` in the `pr` rows (e.g. `claude-code`); read the values from the data when unsure.
 - **Cost by PR**: ATTRIBUTED_REQUESTS + JOIN_PRS grouped by `repo_name`, `pr.pr_key`, `pr.state`.
 
@@ -198,7 +198,7 @@ In the expressions below, "in the period" means `>= toUnixTime($p.timeRange.star
 
 - **Total cost** of a user: every `claude_code.api_request` in the period, from the logs dataset directly (not only linked sessions).
 - **Linked cost**: the user's ATTRIBUTED_REQUESTS cost. Join PRs with a **left** join here, so linked spend on branches without a PR still counts.
-- **Linked share** = linked cost ÷ total cost. A user is **measured** when the share is at least 0.5; rank measured users by linked cost, each with merged PRs in the period and cost per merged PR (null = 0 merged PRs). List the others apart as not measured, with their share (null when they have no linked session).
+- **Linked share** = linked cost ÷ total cost. A user is **measured** when the share is at least 0.5; rank measured users by linked cost, each with merged PRs in the period and cost per merged PR = all linked cost ÷ merged PRs (null = 0 merged PRs; no minimum). List the others apart as not measured, with their share (null when they have no linked session).
 
 ### Why X cost so much
 

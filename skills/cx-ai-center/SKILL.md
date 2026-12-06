@@ -35,7 +35,8 @@ Two sources, matched to the question:
 6. **Resolve the exact (`applicationName`, `subsystemName`) pair** with `cx ai-center applications list` before scoping a query.
 7. **Answer only what is asked.** Compose a minimal, scoped query, ground every number in a query or command result, cite the `traceID` of every interaction you reference, and show names, not UUIDs. For a breakdown ("each model", "per application", "which users"), the answer table has exactly one row per value of the grouping dimension in scope (a row whose measured value is empty or 0 stays, shown empty or 0): **every** such row however many there are (never an "other" row, "and N more", a top-N cut the question did not ask for, or rows left only in a file), and **no** row outside the scope (a null or `unknown` value the definition drops, an evaluator of another class than the one asked). Write every value in full in its own row or cell (no patterns, ranges or shared "base set" shorthand). Mention anything left out in one sentence after the table, never as a row.
 8. **Confirm before writes.** Describe the operation, get the user's approval, then run it with `--yes` (see Destructive Operation Safety).
-9. **One row per X.** When asked for each X, show one row per X, including zero-value rows; never summarize or fold them.
+9. **One row per X (output contract).** When asked for each X, the answer table has exactly one row per X in scope, including X with a zero value; never summarize, group or fold rows into a sentence.
+   Example: asked for each app, with apps A, B and C where C has 0, the answer table has three rows, A, B and C, with C showing 0.
 
 ## Which file to read
 

@@ -50,7 +50,7 @@ Step 2: paste the returned IDs into `| filter ['<TRACE_ID_1>','<TRACE_ID_2>'].ar
 
 ### List interactions with their messages
 
-A template: keep, drop or add lines as the question needs (drop the app filter for an org-wide question). `ts_ms`, `trace_id`, `span_id`, `application` and `subsystem` identify each interaction for citing or linking it.
+A template: keep, drop or add lines as the question needs (drop the app filter for an org-wide question). `ts_ms`, `trace_id`, `span_id`, `application` and `subsystem` identify each interaction for citing it.
 
 ```dataprime
 source spans

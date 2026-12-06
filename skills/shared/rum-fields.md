@@ -153,8 +153,8 @@ Top-level error grouping fields:
 |-------|-------------|
 | `traceId`, `spanId` | Distributed tracing correlation |
 | `screenshot_context.id`, `screenshotId` | Screenshot references |
-| `log_context.message` | Console log message |
-| `custom_log_context.message` | Custom log message (`custom-log` errors) |
+| `log_context.message` | Log message, from console capture or `CoralogixRum.log()` (event type `log`) |
+| `log_context.data` | Data object passed to `CoralogixRum.log()` |
 | `longtask_context.id`, `name`, `duration` | Long task details |
 | `custom_measurement_context.name`, `value` | Custom metrics |
 | `browser_sdk.version` | Browser SDK version |

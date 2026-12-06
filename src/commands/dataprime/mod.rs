@@ -243,6 +243,27 @@ pub fn run_help(name: &str, output: OutputFormat) -> Result<()> {
 
 // ── DataPrime query execution ────────────────────────────────────────────────
 
+/// Returns the query from the argument or from `--query-file` (`-` reads stdin).
+pub fn resolve_query(query: Option<String>, query_file: Option<&str>) -> Result<String> {
+    let text = match (query, query_file) {
+        (Some(query), _) => return Ok(query),
+        (None, Some("-")) => {
+            let mut buf = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)
+                .context("failed to read the query from stdin")?;
+            buf
+        }
+        (None, Some(path)) => std::fs::read_to_string(path)
+            .with_context(|| format!("failed to read query file {path}"))?,
+        (None, None) => anyhow::bail!("pass a DataPrime query or --query-file"),
+    };
+    let text = text.trim();
+    if text.is_empty() {
+        anyhow::bail!("the query file is empty");
+    }
+    Ok(text.to_string())
+}
+
 /// Options shared by logs, spans, and raw DataPrime queries.
 #[derive(clap::Args, Clone, Copy, Debug, Default)]
 pub struct QueryOptions {
@@ -556,6 +577,24 @@ fn render_extended_toon(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn query_file_keeps_dollar_keypaths_verbatim() {
+        let path = std::env::temp_dir().join(format!("cx-query-{}.dp", std::process::id()));
+        std::fs::write(&path, "filter $d.page_context.host == 'x'\n| limit 1\n").unwrap();
+        let query = resolve_query(None, path.to_str()).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(query, "filter $d.page_context.host == 'x'\n| limit 1");
+    }
+
+    #[test]
+    fn empty_query_file_is_rejected() {
+        let path = std::env::temp_dir().join(format!("cx-query-empty-{}.dp", std::process::id()));
+        std::fs::write(&path, "  \n").unwrap();
+        let err = resolve_query(None, path.to_str()).unwrap_err();
+        std::fs::remove_file(&path).unwrap();
+        assert!(err.to_string().contains("empty"));
+    }
 
     #[test]
     fn truncate_short_string() {

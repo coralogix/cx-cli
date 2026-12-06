@@ -545,7 +545,12 @@ RUM (frontend) data: query cx dataprime query --source rum.events '<query>' firs
 Legacy cx_rum logs are only a fallback when rum.events has no data.")]
     Logs {
         /// DataPrime query string. e.g. 'filter $m.severity == ERROR'
-        query: String,
+        #[arg(required_unless_present = "query_file")]
+        query: Option<String>,
+
+        /// Read the query from this file (`-` reads stdin), so `$d`, `$l` and `$m` need no shell escaping.
+        #[arg(long, value_name = "PATH", conflicts_with = "query")]
+        query_file: Option<String>,
 
         /// Start time in ISO 8601 or relative format. e.g. "2024-01-01T00:00:00Z" or "now-1h"
         #[arg(long, default_value = "now-1h")]
@@ -583,7 +588,12 @@ Examples:
   cx spans 'filter $m.duration > 1000000' --tier archive -o json")]
     Spans {
         /// DataPrime query string. 'source spans' is automatically prepended if not present.
-        query: String,
+        #[arg(required_unless_present = "query_file")]
+        query: Option<String>,
+
+        /// Read the query from this file (`-` reads stdin), so `$d`, `$l` and `$m` need no shell escaping.
+        #[arg(long, value_name = "PATH", conflicts_with = "query")]
+        query_file: Option<String>,
 
         /// Start time in ISO 8601 or relative format. e.g. "2024-01-01T00:00:00Z" or "now-1h"
         #[arg(long, default_value = "now-1h")]
@@ -1309,11 +1319,17 @@ Examples:
   cx dataprime query 'source logs | filter $m.severity == \"ERROR\"'
   cx dataprime query --source logs 'filter $m.severity == ERROR'
   cx dataprime query --source spans 'filter $m.duration > 1000000' --start now-6h
-  cx dataprime query 'source logs | groupby $l.subsystemname aggregate count()' --limit 50")]
+  cx dataprime query 'source logs | groupby $l.subsystemname aggregate count()' --limit 50
+  cx dataprime query --source rum.events --query-file query.dp --start now-7d")]
     Query {
         /// DataPrime query string. Include a `source` command in the query
         /// or use --source to set the default source.
-        query: String,
+        #[arg(required_unless_present = "query_file")]
+        query: Option<String>,
+
+        /// Read the query from this file (`-` reads stdin), so `$d`, `$l` and `$m` need no shell escaping.
+        #[arg(long, value_name = "PATH", conflicts_with = "query")]
+        query_file: Option<String>,
 
         /// Default source for the query (e.g. "logs", "spans"). Equivalent to
         /// starting the query with `source <value>`. Ignored if the query
@@ -6361,6 +6377,7 @@ async fn main() -> Result<()> {
                 }
                 DataprimeCmd::Query {
                     query,
+                    query_file,
                     source,
                     start,
                     end,
@@ -6368,6 +6385,7 @@ async fn main() -> Result<()> {
                     tier,
                     query_options,
                 } => {
+                    let query = commands::dataprime::resolve_query(query, query_file.as_deref())?;
                     commands::dataprime::run_query(
                         &targets,
                         &query,
@@ -6388,12 +6406,14 @@ async fn main() -> Result<()> {
 
             Commands::Logs {
                 query,
+                query_file,
                 start,
                 end,
                 limit,
                 tier,
                 query_options,
             } => {
+                let query = commands::dataprime::resolve_query(query, query_file.as_deref())?;
                 commands::logs::run(
                     &targets,
                     &query,
@@ -6440,12 +6460,14 @@ async fn main() -> Result<()> {
 
             Commands::Spans {
                 query,
+                query_file,
                 start,
                 end,
                 limit,
                 tier,
                 query_options,
             } => {
+                let query = commands::dataprime::resolve_query(query, query_file.as_deref())?;
                 commands::spans::run(
                     &targets,
                     &query,

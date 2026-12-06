@@ -26,6 +26,8 @@ cx dataprime query --source rum.events "<dataprime_query>"
 
 DataPrime string literals take **single quotes** (`== 'error'`); double-quoted literals fail with a compilation error. So wrap the query in double quotes and escape every `$` as `\$` so the shell leaves `$d` alone. A query with no string literals can use outer single quotes instead.
 
+For multi-line queries, write the query to a file and pass `--query-file <path>`: the file is read verbatim, so `$d` needs no escaping.
+
 ### Options
 
 | Flag | Default | Description |
@@ -34,6 +36,7 @@ DataPrime string literals take **single quotes** (`== 'error'`); double-quoted l
 | `--start` | `now-1h` | Start time (ISO 8601 or relative, e.g. `now-7d`) |
 | `--end` | `now` | End time |
 | `--limit` | `100` | Maximum number of results |
+| `--query-file` | none | Read the query from a file (`-` reads stdin), so `$d`, `$l` and `$m` need no shell escaping |
 | `--tier` | profile's `default_tier`, else `archive` | Storage tier: `frequent` or `archive` |
 | `-o, --output` | `text` | Output format: `text`, `json`, or `toon` |
 | `--strict-fields-validation` / `--no-strict-fields-validation` | off (or `strict_fields_validation` in `~/.cx/config.toml`) | Reject queries that reference fields missing from the schema, instead of running them with a warning |

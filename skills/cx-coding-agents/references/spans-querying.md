@@ -29,6 +29,7 @@ The `source spans` is automatically injected - do not include it in the query.
 | `--start` | `now-1h` | Start time (ISO 8601 or relative, e.g. `now-6h`) |
 | `--end` | `now` | End time |
 | `--limit` | `200` | Maximum number of results |
+| `--query-file` | none | Read the query from a file (`-` reads stdin), so `$d`, `$l` and `$m` need no shell escaping |
 | `--tier` | `frequent` | Storage tier: `frequent` (hot/recent) or `archive` (cold/historical) |
 | `-o, --output` | `text` | Output format: `text`, `json`, or `toon` |
 | `--strict-fields-validation` / `--no-strict-fields-validation` | off (or `strict_fields_validation` in `~/.cx/config.toml`) | Reject queries that reference fields missing from the schema, instead of running them with a warning |

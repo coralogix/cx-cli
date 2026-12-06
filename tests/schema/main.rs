@@ -21,7 +21,7 @@ fn schema_outputs_valid_json_with_expected_commands() {
     let commands = schema["commands"]
         .as_array()
         .expect("commands should be an array");
-    assert_eq!(commands.len(), 37, "expected 37 top-level commands");
+    assert_eq!(commands.len(), 39, "expected 39 top-level commands");
 
     let names: Vec<&str> = commands
         .iter()
@@ -38,6 +38,8 @@ fn schema_outputs_valid_json_with_expected_commands() {
     assert!(names.contains(&"enrichments"), "missing enrichments");
     assert!(names.contains(&"integrations"), "missing integrations");
     assert!(names.contains(&"parsing-rules"), "missing parsing-rules");
+    assert!(names.contains(&"configuration-groups"));
+    assert!(names.contains(&"configuration-overlays"));
     assert!(names.contains(&"tco"), "missing tco");
     assert!(names.contains(&"usage"), "missing usage");
     assert!(names.contains(&"archive"), "missing archive");
@@ -86,6 +88,20 @@ fn schema_outputs_valid_json_with_expected_commands() {
         .collect();
     assert!(alert_subs.contains(&"list"));
     assert!(alert_subs.contains(&"suppression-rules"));
+
+    for command_name in ["configuration-groups", "configuration-overlays"] {
+        let command = commands
+            .iter()
+            .find(|command| command["name"] == command_name)
+            .unwrap();
+        let subcommands: Vec<&str> = command["subcommands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|subcommand| subcommand["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(subcommands, ["list", "get", "create", "update", "archive"]);
+    }
 
     // Verify iam subcommands
     let iam = commands.iter().find(|c| c["name"] == "iam").unwrap();
@@ -257,4 +273,18 @@ fn dashboard_file_help_preserves_input_contract_and_opt_in_guidance() {
     let help = String::from_utf8(help.stdout).unwrap();
     assert!(help.contains("SERIES_COLOR_RED_600"));
     assert!(help.contains("cx-dashboards skill"));
+}
+
+#[test]
+fn root_help_lists_fleet_management_commands() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_cx"))
+        .arg("--help")
+        .output()
+        .expect("failed to run cx --help");
+
+    assert!(output.status.success(), "cx --help failed");
+    let help = String::from_utf8_lossy(&output.stdout);
+    assert!(help.contains("Fleet Management:"), "help: {help}");
+    assert!(help.contains("configuration-groups"), "help: {help}");
+    assert!(help.contains("configuration-overlays"), "help: {help}");
 }

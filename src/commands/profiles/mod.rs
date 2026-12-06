@@ -125,14 +125,17 @@ fn os_store_offered_on(platform: OsStorePlatform) -> bool {
 }
 
 /// Storage choices for the setup prompt. `file` is listed first. `os-store` is
-/// appended only when [`os_store_offered_on`] is true. The highlighted default
-/// is [`default_credential_storage`]: `os-store` on macOS and Windows, `file`
-/// elsewhere.
+/// appended only when [`os_store_offered_on`] is true. A sandbox that blocks
+/// Keychain writes gets only `file`, so setup never opens the OS credential store.
 /// `managed` (an IT policy requires the OS store) leaves only `os-store`.
 fn credential_storage_options_for(
     platform: OsStorePlatform,
     managed: bool,
+    keychain_sandboxed: bool,
 ) -> Vec<(&'static str, CredentialStorage)> {
+    if keychain_sandboxed {
+        return vec![("file", CredentialStorage::File)];
+    }
     if managed {
         return vec![("os-store (encrypted)", CredentialStorage::OsStore)];
     }
@@ -146,7 +149,14 @@ fn credential_storage_options_for(
 /// Where a newly created profile stores its secret when the user accepts the
 /// default. Existing profiles are not rewritten: an omitted `credential_storage`
 /// key still deserializes as `file`.
-fn default_credential_storage(platform: OsStorePlatform, managed: bool) -> CredentialStorage {
+fn default_credential_storage(
+    platform: OsStorePlatform,
+    managed: bool,
+    keychain_sandboxed: bool,
+) -> CredentialStorage {
+    if keychain_sandboxed {
+        return CredentialStorage::File;
+    }
     if managed {
         return CredentialStorage::OsStore;
     }
@@ -198,9 +208,13 @@ fn invalid_credential_storage_override_warning(value: Option<&str>) -> Option<St
     })
 }
 
-fn credential_storage_cursor(platform: OsStorePlatform, managed: bool) -> usize {
-    let preferred = default_credential_storage(platform, managed);
-    credential_storage_options_for(platform, managed)
+fn credential_storage_cursor(
+    platform: OsStorePlatform,
+    managed: bool,
+    keychain_sandboxed: bool,
+) -> usize {
+    let preferred = default_credential_storage(platform, managed, keychain_sandboxed);
+    credential_storage_options_for(platform, managed, keychain_sandboxed)
         .iter()
         .position(|(_, storage)| *storage == preferred)
         .unwrap_or(0)
@@ -246,7 +260,11 @@ fn select_credential_storage(
     prompt: &str,
     help_message: &str,
     managed: bool,
+    keychain_sandboxed: bool,
 ) -> Result<CredentialStorage> {
+    if keychain_sandboxed {
+        return Ok(CredentialStorage::File);
+    }
     // A managed policy mandates OS-backed storage, so there is no choice to
     // present. Skipping the picker also keeps policy-controlled setup fully
     // non-interactive after authentication.
@@ -257,9 +275,9 @@ fn select_credential_storage(
         return Ok(storage);
     }
     let platform = current_os_store_platform();
-    let options = credential_storage_options_for(platform, managed);
+    let options = credential_storage_options_for(platform, managed, keychain_sandboxed);
     let labels: Vec<&str> = options.iter().map(|(label, _)| *label).collect();
-    let cursor = credential_storage_cursor(platform, managed);
+    let cursor = credential_storage_cursor(platform, managed, keychain_sandboxed);
     let chosen = Select::new(prompt, labels)
         .with_help_message(help_message)
         .with_starting_cursor(cursor)
@@ -290,6 +308,28 @@ fn delete_os_store_secrets_if_recorded(name: &str) {
     if recorded_credential_storage(name) == Some(CredentialStorage::OsStore) {
         keyring_store::delete_profile(name);
     }
+}
+
+/// Do not replace or delete a profile if that would leave its Keychain secrets
+/// behind in a sandbox that cannot remove them.
+fn refuse_os_store_profile_in_keychain_sandbox(name: &str, action: &str) -> Result<()> {
+    if os_store_profile_action_is_blocked(
+        recorded_credential_storage(name),
+        crate::safety::is_macos_keychain_sandboxed(),
+    ) {
+        anyhow::bail!(
+            "Profile '{name}' stores credentials in the macOS Keychain and cannot be {action} \
+             in this sandbox. Reconfigure or delete it outside the sandbox."
+        );
+    }
+    Ok(())
+}
+
+fn os_store_profile_action_is_blocked(
+    credential_storage: Option<CredentialStorage>,
+    keychain_sandboxed: bool,
+) -> bool {
+    keychain_sandboxed && credential_storage == Some(CredentialStorage::OsStore)
 }
 
 /// Persist to the OS credential store when possible; otherwise fall back to file.
@@ -691,9 +731,11 @@ pub struct AddArgs {
     /// a new profile).
     /// Credential storage is still asked. On macOS the prompt preselects
     /// `os-store`; elsewhere it preselects `file`. A non-interactive run uses
-    /// that same default, and a failed Keychain write falls back to the
-    /// profile file. Used by `cx init`'s guided flow; `cx profiles add` leaves
-    /// it `false` and keeps its full prompt set.
+    /// that same default, except a macOS sandbox that blocks Keychain writes
+    /// selects `file` without prompting.
+    /// A failed Keychain write falls back to the profile file. Used by `cx
+    /// init`'s guided flow; `cx profiles add` leaves it `false` and keeps its
+    /// full prompt set.
     pub quick: bool,
     /// `--label` values, already collected by clap but not yet normalized.
     /// `None` means the flag was omitted: keep the profile's existing labels.
@@ -773,6 +815,13 @@ pub async fn run_add(args: AddArgs) -> Result<()> {
     } = args;
     let oauth = oauth || signup;
     let managed = crate::managed_policy::requires_os_store()?;
+    let keychain_sandboxed = crate::safety::is_macos_keychain_sandboxed();
+    if managed && keychain_sandboxed {
+        anyhow::bail!(
+            "Your organization's policy requires the OS credential store, which is not \
+             accessed in this macOS sandbox. Configure this profile outside the sandbox."
+        );
+    }
     reject_file_storage_override(
         managed,
         std::env::var("CX_CREDENTIAL_STORAGE").ok().as_deref(),
@@ -821,6 +870,7 @@ pub async fn run_add(args: AddArgs) -> Result<()> {
     // Reconfiguring a profile replaces its authentication details but must not
     // silently weaken its local write-safety setting.
     let existing_read_only = load_profile(&name).ok().map(|profile| profile.read_only);
+    refuse_os_store_profile_in_keychain_sandbox(&name, "reconfigured")?;
 
     if profile_file(&name)?.exists() && !force {
         if interactive {
@@ -844,12 +894,20 @@ pub async fn run_add(args: AddArgs) -> Result<()> {
         // browser login. A terminal is not required: the approval happens in
         // the browser, the login URL is printed for the user (or an agent) to
         // open, and the remaining questions fall back to defaults.
-        configure_oauth(&name, region_choice, interactive, signup, managed).await?
+        configure_oauth(
+            &name,
+            region_choice,
+            interactive,
+            signup,
+            managed,
+            keychain_sandboxed,
+        )
+        .await?
     } else if !interactive {
-        build_profile_non_interactive(&name, api_key, region_choice, managed)?
+        build_profile_non_interactive(&name, api_key, region_choice, managed, keychain_sandboxed)?
     } else if api_key.is_some() {
         // An API key was supplied, so the auth-method question is answered.
-        configure_api_key(&name, api_key, region_choice, managed)?
+        configure_api_key(&name, api_key, region_choice, managed, keychain_sandboxed)?
     } else {
         let auth_choice = Select::new("Authentication method:", AUTH_METHODS.to_vec())
             .with_starting_cursor(0) // OAuth is the default
@@ -861,9 +919,17 @@ pub async fn run_add(args: AddArgs) -> Result<()> {
             .prompt()?;
 
         if auth_choice.starts_with("OAuth") {
-            configure_oauth(&name, region_choice, interactive, signup, managed).await?
+            configure_oauth(
+                &name,
+                region_choice,
+                interactive,
+                signup,
+                managed,
+                keychain_sandboxed,
+            )
+            .await?
         } else {
-            configure_api_key(&name, None, region_choice, managed)?
+            configure_api_key(&name, None, region_choice, managed, keychain_sandboxed)?
         }
     };
 
@@ -989,6 +1055,7 @@ pub fn run_delete(profile_name: String, force: bool) -> Result<()> {
     if !path.exists() {
         anyhow::bail!("Profile '{profile_name}' not found.");
     }
+    refuse_os_store_profile_in_keychain_sandbox(&profile_name, "deleted")?;
 
     // Warn if deleting the default profile.
     let global_config = load_config().unwrap_or_default();
@@ -1039,12 +1106,24 @@ pub fn run_delete(profile_name: String, force: bool) -> Result<()> {
 /// backed throughout; file-backed profiles are deliberately skipped.
 #[cfg(target_os = "macos")]
 pub fn run_migrate() -> Result<()> {
+    reject_keychain_migration_in_sandbox(crate::safety::is_macos_keychain_sandboxed())?;
     let profiles = list_profile_names()?.into_iter().map(|name| {
         let profile = load_profile(&name);
         (name, profile)
     });
     let summary = run_migrate_with(profiles, recreate_os_store_secrets);
     migration_result(summary)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn reject_keychain_migration_in_sandbox(keychain_sandboxed: bool) -> Result<()> {
+    if keychain_sandboxed {
+        anyhow::bail!(
+            "`cx profiles migrate` cannot run in this macOS sandbox because it must access \
+             Keychain. Run it outside the sandbox."
+        );
+    }
+    Ok(())
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -1409,6 +1488,7 @@ fn build_profile_non_interactive(
     api_key: Option<String>,
     region_choice: Option<RegionChoice>,
     managed: bool,
+    keychain_sandboxed: bool,
 ) -> Result<(Profile, &'static str)> {
     let mut missing = Vec::new();
     if region_choice.is_none() {
@@ -1429,18 +1509,21 @@ fn build_profile_non_interactive(
 
     // Drop OS-store secrets only when this profile's file says they are there.
     delete_os_store_secrets_if_recorded(name);
-    let (credential_storage, api_key, storage_desc) =
-        match default_credential_storage(current_os_store_platform(), managed) {
-            CredentialStorage::OsStore => os_store_or_file_fallback(
-                name,
-                keyring_store::store_secret(name, "api_key", &api_key),
-                api_key,
-                "OS credential store",
-                "profile file",
-                managed,
-            )?,
-            CredentialStorage::File => (CredentialStorage::File, Some(api_key), "profile file"),
-        };
+    let (credential_storage, api_key, storage_desc) = match default_credential_storage(
+        current_os_store_platform(),
+        managed,
+        keychain_sandboxed,
+    ) {
+        CredentialStorage::OsStore => os_store_or_file_fallback(
+            name,
+            keyring_store::store_secret(name, "api_key", &api_key),
+            api_key,
+            "OS credential store",
+            "profile file",
+            managed,
+        )?,
+        CredentialStorage::File => (CredentialStorage::File, Some(api_key), "profile file"),
+    };
     let profile = Profile {
         auth: AuthKind::ApiKey,
         credential_storage,
@@ -1470,6 +1553,7 @@ async fn configure_oauth(
     interactive: bool,
     signup: bool,
     managed: bool,
+    keychain_sandboxed: bool,
 ) -> Result<(Profile, &'static str)> {
     // Region / environment selection: the --url/--region flags when supplied,
     // otherwise the searchable list (URL derivation, BYOC). The browser login
@@ -1528,11 +1612,12 @@ async fn configure_oauth(
     let tokens = oauth::browser_login(&base_url, &client_id, login).await?;
     println!("Login successful!");
 
-    // Interactive runs (including `cx init`) ask. macOS preselects the Keychain;
-    // other platforms preselect the profile file. A non-interactive run uses
-    // that same default. If the OS store is selected but unavailable (common
-    // on Linux without Secret Service, or a Keychain write that fails), we
-    // fall back to file.
+    // Interactive runs (including `cx init`) ask unless Keychain writes are
+    // blocked. macOS preselects the Keychain; other platforms preselect the
+    // profile file. A sandbox that blocks Keychain writes and non-interactive
+    // runs use their respective defaults.
+    // If the OS store is selected but unavailable (common on Linux without
+    // Secret Service, or a Keychain write that fails), we fall back to file.
     let credential_storage = if interactive {
         let help_message =
             credential_storage_help_message("stores tokens in the profile config (0600 perms).");
@@ -1540,9 +1625,10 @@ async fn configure_oauth(
             "Where should OAuth tokens be stored?",
             &help_message,
             managed,
+            keychain_sandboxed,
         )?
     } else {
-        default_credential_storage(current_os_store_platform(), managed)
+        default_credential_storage(current_os_store_platform(), managed, keychain_sandboxed)
     };
 
     // For custom environments, explicitly store the base URL so that token
@@ -1606,6 +1692,7 @@ fn configure_api_key(
     api_key: Option<String>,
     region_choice: Option<RegionChoice>,
     managed: bool,
+    keychain_sandboxed: bool,
 ) -> Result<(Profile, &'static str)> {
     let api_key = match api_key {
         Some(key) => key,
@@ -1641,12 +1728,17 @@ fn configure_api_key(
     };
 
     // Reached only on a terminal, including `cx init`. macOS preselects the
-    // Keychain; other platforms preselect the profile file. If the OS store is
-    // chosen but unavailable, fall back to file.
+    // Keychain; other platforms preselect the profile file. A sandbox that
+    // blocks Keychain writes skips the picker and uses file storage. If the OS
+    // store is chosen but unavailable, fall back to file.
     let help_message =
         credential_storage_help_message("stores credentials in the profile config (0600 perms).");
-    let credential_storage =
-        select_credential_storage("Where should API keys be stored?", &help_message, managed)?;
+    let credential_storage = select_credential_storage(
+        "Where should API keys be stored?",
+        &help_message,
+        managed,
+        keychain_sandboxed,
+    )?;
 
     let (credential_storage, api_key, storage_desc) = match credential_storage {
         CredentialStorage::OsStore => os_store_or_file_fallback(
@@ -2037,6 +2129,16 @@ mod tests {
     }
 
     #[test]
+    fn migration_is_rejected_before_keychain_access_in_a_sandbox() {
+        assert!(reject_keychain_migration_in_sandbox(false).is_ok());
+        let err = reject_keychain_migration_in_sandbox(true).unwrap_err();
+        assert!(
+            err.to_string().contains("outside the sandbox"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
     fn secret_read_falls_back_when_target_does_not_find_the_item() {
         let result = read_secret_with_fallback("api_key", Ok(None), || {
             Ok(Some("from-alternate".to_string()))
@@ -2178,9 +2280,26 @@ mod tests {
     }
 
     #[test]
+    fn keychain_sandbox_blocks_destructive_actions_for_os_store_profiles() {
+        assert!(os_store_profile_action_is_blocked(
+            Some(CredentialStorage::OsStore),
+            true
+        ));
+        assert!(!os_store_profile_action_is_blocked(
+            Some(CredentialStorage::File),
+            true
+        ));
+        assert!(!os_store_profile_action_is_blocked(None, true));
+        assert!(!os_store_profile_action_is_blocked(
+            Some(CredentialStorage::OsStore),
+            false
+        ));
+    }
+
+    #[test]
     fn credential_storage_lists_file_first() {
         let platform = current_os_store_platform();
-        let options = credential_storage_options_for(platform, false);
+        let options = credential_storage_options_for(platform, false, false);
         assert_eq!(options[0].1, CredentialStorage::File);
         if os_store_offered_on(platform) {
             assert_eq!(options.len(), 2);
@@ -2188,6 +2307,34 @@ mod tests {
         } else {
             assert_eq!(options.len(), 1);
         }
+    }
+
+    #[test]
+    fn keychain_sandbox_only_offers_and_defaults_to_file_storage() {
+        for platform in [
+            OsStorePlatform::Macos {
+                apple_signed: false,
+            },
+            OsStorePlatform::Macos { apple_signed: true },
+            OsStorePlatform::Windows,
+            OsStorePlatform::Other,
+            OsStorePlatform::LinuxMusl,
+        ] {
+            assert_eq!(
+                credential_storage_options_for(platform, false, true),
+                vec![("file", CredentialStorage::File)]
+            );
+            assert_eq!(
+                default_credential_storage(platform, false, true),
+                CredentialStorage::File
+            );
+            assert_eq!(credential_storage_cursor(platform, false, true), 0);
+        }
+        assert_eq!(
+            select_credential_storage("ignored", "ignored", false, true)
+                .expect("Keychain-blocked sandbox should not prompt"),
+            CredentialStorage::File
+        );
     }
 
     #[test]
@@ -2226,21 +2373,21 @@ mod tests {
             OsStorePlatform::Other,
             OsStorePlatform::LinuxMusl,
         ] {
-            let options = credential_storage_options_for(platform, true);
+            let options = credential_storage_options_for(platform, true, false);
             assert_eq!(options.len(), 1);
             assert_eq!(options[0].1, CredentialStorage::OsStore);
             assert_eq!(
-                default_credential_storage(platform, true),
+                default_credential_storage(platform, true, false),
                 CredentialStorage::OsStore
             );
-            assert_eq!(credential_storage_cursor(platform, true), 0);
+            assert_eq!(credential_storage_cursor(platform, true, false), 0);
         }
     }
 
     #[test]
     fn managed_policy_skips_credential_storage_picker() {
         assert_eq!(
-            select_credential_storage("ignored", "ignored", true)
+            select_credential_storage("ignored", "ignored", true, false)
                 .expect("managed policy should not prompt"),
             CredentialStorage::OsStore
         );
@@ -2264,11 +2411,11 @@ mod tests {
         for apple_signed in [false, true] {
             let platform = OsStorePlatform::Macos { apple_signed };
             assert_eq!(
-                default_credential_storage(platform, false),
+                default_credential_storage(platform, false, false),
                 CredentialStorage::OsStore
             );
-            let options = credential_storage_options_for(platform, false);
-            let cursor = credential_storage_cursor(platform, false);
+            let options = credential_storage_options_for(platform, false, false);
+            let cursor = credential_storage_cursor(platform, false, false);
             assert_eq!(options[cursor].1, CredentialStorage::OsStore);
         }
     }
@@ -2277,11 +2424,11 @@ mod tests {
     fn windows_defaults_to_os_store() {
         let platform = OsStorePlatform::Windows;
         assert_eq!(
-            default_credential_storage(platform, false),
+            default_credential_storage(platform, false, false),
             CredentialStorage::OsStore
         );
-        let options = credential_storage_options_for(platform, false);
-        let cursor = credential_storage_cursor(platform, false);
+        let options = credential_storage_options_for(platform, false, false);
+        let cursor = credential_storage_cursor(platform, false, false);
         assert_eq!(options[cursor].1, CredentialStorage::OsStore);
     }
 
@@ -2289,11 +2436,11 @@ mod tests {
     fn unix_defaults_to_file() {
         for platform in [OsStorePlatform::Other, OsStorePlatform::LinuxMusl] {
             assert_eq!(
-                default_credential_storage(platform, false),
+                default_credential_storage(platform, false, false),
                 CredentialStorage::File
             );
-            let options = credential_storage_options_for(platform, false);
-            let cursor = credential_storage_cursor(platform, false);
+            let options = credential_storage_options_for(platform, false, false);
+            let cursor = credential_storage_cursor(platform, false, false);
             assert_eq!(options[cursor].1, CredentialStorage::File);
         }
     }

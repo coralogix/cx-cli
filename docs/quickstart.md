@@ -89,6 +89,12 @@ What it asks you:
 > credential-storage policy](configuration.md#managed-credential-storage-policy)
 > for Jamf, Group Policy, and Intune deployment.
 
+> **Managed read-only access:** IT can require read-only mode on managed macOS
+> and Windows devices. This blocks all remote write operations regardless of
+> user configuration. See [Managed read-only
+> policy](configuration.md#managed-read-only-policy) for the Jamf, Group
+> Policy, and Intune configuration.
+
 Everything else is defaulted rather than asked: profile name `default`, no
 label, and `json` as the profile's default output format
 (pass `-o text` for a run you want to read by eye, or set `default_output_format`
@@ -261,6 +267,13 @@ Commands are grouped by domain. Run `cx --help` for the full organized listing, 
 | `cx e2m` | Manage Events2Metrics definitions |
 | `cx recording-rules` | Manage Prometheus recording rule groups |
 
+**Fleet Management**
+
+| Command | Purpose |
+|---|---|
+| `cx configuration-groups` | Manage Fleet Manager configuration groups, including their collector families and agent selectors |
+| `cx configuration-overlays` | Manage Fleet Manager collector configuration overlays, targets, and schedules |
+
 **Cost & Storage**
 
 | Command | Purpose |
@@ -287,7 +300,7 @@ Commands are grouped by domain. Run `cx --help` for the full organized listing, 
 | Command | Purpose |
 |---|---|
 | `cx schema` | Output the full command tree as JSON for agent consumption |
-| `cx olly` | Interact with the Olly AI assistant: `ask`, `interactions`, `chats`, `models`, `artifacts`, `rules` |
+| `cx olly` | Interact with the Olly AI assistant: `ask`, `interactions`, `chats`, `models`, `scheduled-tasks`, `artifacts`, `rules` |
 
 **Local**
 

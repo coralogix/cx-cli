@@ -4,7 +4,9 @@ description: |
   Use this skill when the user asks about AI Center Coding Agents data, wants to
   reproduce or extend the Coding Agents dashboards, or asks questions about usage,
   cost, tokens, sessions, tools, code impact, users, models, spans, or logs for
-  Claude Code, Codex, Cursor, Gemini CLI, or Copilot CLI.
+  Claude Code, Codex, Cursor, Gemini CLI, or Copilot CLI used as developers' coding tools.
+  Not for an AI application's own spans, even one whose app or subsystem is named after
+  a coding tool such as claude-code-daemon (use cx-ai-center).
 metadata:
   version: "1.0.0"
   internal: true

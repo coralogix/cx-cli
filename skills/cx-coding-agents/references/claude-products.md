@@ -64,7 +64,7 @@ There is **no work-type / task-category dimension** in this data. For "distribut
 
 ## How to read (every `anthropic_*` metric)
 
-These metrics are **restated daily gauges**, not counters. Always collapse them with `max_over_time`, then `sum`. Never use `increase`/`rate`, because that multiplies values by the sample count. Use window `W` = the selected range with a **minimum of `1d`** (a shorter window lands between samples). Run it as an instant query at the window end. For trends, use a range query with **`step=1d`** and `[1d]` inside the selector. Put a label in a matcher only if the metric carries it, because a missing label returns an empty vector. For period-over-period change, evaluate the same query at the end of the previous equal window.
+These metrics are **restated daily gauges**, not counters. Always collapse them with `max_over_time`, then `sum`. Never use `increase`/`rate`, because that multiplies values by the sample count. Use window `W` = the selected range with a **minimum of `1d`** (a shorter window lands between samples). Run it as an instant query at the window end. Every `anthropic_analytics_*` and `anthropic_org_*` series carries a `date` label, so per-day values come from the same instant query with `sum by (date, <labels>)`, keeping only the window's dates. In a range query the point at T holds the day ending at T, that is day T - 1d. Put a label in a matcher only if the metric carries it, because a missing label returns an empty vector. Keep every label inside `max_over_time`: never collapse series with an inner `max by (...)` before the `sum`, because series that differ on any label are separate values (only the org-level gauges below take a peak). For period-over-period change, evaluate the same query at the end of the previous equal window.
 
 ```promql
 sum by (<labels>) (max_over_time(<metric>{<matchers>}[W]))
@@ -87,6 +87,7 @@ Do not filter seats by `product`/`model`/`user_email`.
 - **Seats in use** ≈ monthly active users for all products. Seat utilization = MAU (all products) ÷ seats assigned. Stickiness = WAU ÷ MAU (all products). Never sum per-product active users: the same users show up in several products. Adoption rate: `max` of `anthropic_analytics_adoption_rate` over the window.
 - **Last active day** of a user: the latest day with `anthropic_analytics_user_requests` above 0 (range query, step `1d`). Seat holders with no activity at all don't appear.
 - **Tool rejection rate** = rejected ÷ (accepted + rejected) on `anthropic_analytics_user_tool_decisions`.
+- **Users and sessions of a skill or connector** over a window: `anthropic_analytics_skill_users`, `_skill_sessions`, `anthropic_analytics_connector_users` and `_connector_sessions` hold one day's distinct count per day, and the production figure is their sum over the window's days (the read pattern above). Answer with that one number and say a person active on several days counts once per day; no window-distinct count exists.
 - **Skills**: `anthropic_analytics_skill_cost{amount_type="list"}` is cost and `{amount_type="overage"}` is overage spend; read each basis separately. Connector calls split by `call_type`. A skills or connectors listing has one row per name that appears in any of the skill or connector metrics. Never put `user_email` or `model` in these matchers.
 - **Repositories and per-session data**: the API has none. Repos come from `claude_code_session_repo_info` joined to Claude Code OTel; per-session cost, including the most expensive sessions, comes from Claude Code OTel and is a list-price estimate (claude-code.md).
 
@@ -95,10 +96,11 @@ Do not filter seats by `product`/`model`/`user_email`.
 When both exist, the same users and sessions show up on both sides. Apply these rules:
 
 - **Cost**: total cost is API actual cost only. Claude Code OTel cost (`claude_code_cost_usage_USD_total`) for a model or a user the API does not report is a list-price estimate: report it on its own line, never add it to the actual total.
+- **List cost per model**: the API `amount_type="list"` cost of the model (names normalized). A model with no API row takes the OTel cost of the users the API does not report (`user_email!~"<api emails>"`); never add both for one model.
 - **Tokens: choose one.** If Claude Code OTel reports any tokens for the window, report OTel tokens only (`claude_code_token_usage_tokens_total`) and use the API only as a fallback. Never add the two.
 - **Sessions: union.** API sessions with `product="claude_code"` plus OTel sessions (distinct `session_id`, claude-code.md) from users the API doesn't know (`user_email!~"<api emails>"`), summed per day.
-- **Users: union.** API users plus OTel users with `user_email!~"<api emails>"`. OTel-only users get a list cost from `claude_code_cost_usage_USD_total` but no actual (billed) cost. OTel has a single org-wide figure per user, so never stamp it on each of a multi-org user's API rows.
-- **Code impact**: API commits, lines and PRs cover every seated user and take precedence. Use OTel numbers only where the API reports 0.
+- **Users: union.** API users plus OTel users with `user_email!~"<api emails>"`. The OTel users are every `user_email` with cost, tokens or sessions in the window on the OTel metrics (the union of the three reads). OTel-only users get a list cost from `claude_code_cost_usage_USD_total` but no actual (billed) cost. OTel has a single org-wide figure per user, so never stamp it on each of a multi-org user's API rows.
+- **Code impact per user** (commits, lines added and removed, PRs): the user's API value; where it is 0, their OTel value; plus the OTel-only users with their OTel values. Rank on these merged values.
 - The exclusion regex `user_email!~"a|b|…"` holds about 200 emails in practice; users past it are double-counted.
 - **Filter compatibility**: `organization`/`product`/`group`/`source`/`user_email` exist only on the API side. When a question is scoped by one of these, answer from the API only. `cx_application_name`/`cx_subsystem_name` exist only in OTel, so scope those answers to OTel only. `model` works on both sides once normalized.
 

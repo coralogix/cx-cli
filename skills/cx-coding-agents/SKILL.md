@@ -60,7 +60,7 @@ Only some integrations report what the organization is actually billed. Before g
 |---|---|---|---|
 | Claude Code / claude.ai | `VENDOR_ANALYTICS_API` (actual post-discount cost; Enterprise plans) | `NATIVE_OTLP`: public list price × tokens, excluding seat and plan pricing | `CORALOGIX_HOOK`; `VENDOR_ADMIN_API` and `VENDOR_COMPLIANCE_API` only prove an integration exists |
 | Codex | none | `VENDOR_ANALYTICS_API`: credits are the real usage unit; `cost_usd` is OpenAI's own list-price estimate. Per-session/repo $ from `VENDOR_COMPLIANCE_API` tokens is derived | `NATIVE_OTLP`, `CORALOGIX_HOOK` |
-| Cursor | `VENDOR_TEAM_API` per-event cost (seat-based Bugbot events read $0), and billing-group spend from `cursor_member_daily_spend_usd` (Enterprise); `VENDOR_ORG_API` for pooled org budget | per-repository and directory-group splits (Enterprise only) | `CORALOGIX_HOOK` (no cost and no tokens) |
+| Cursor | `VENDOR_TEAM_API` per-event cost (seat-based Bugbot events read $0; also the base of cost by group), and dated daily spend per member and billing group from `cursor_member_daily_spend_usd` (Enterprise); `VENDOR_ORG_API` for pooled org budget | per-repository and directory-group splits (Enterprise only) | `CORALOGIX_HOOK` (no cost and no tokens) |
 | GitHub Copilot | `VENDOR_GITHUB_APP` billing (USD) | none | `NATIVE_OTLP` reports AI units / premium requests, not USD |
 | OpenAI API Platform | `API_PLATFORM` (`VENDOR_ADMIN_API`): charged spend by project and line item | per-API-key and per-user cost (tokens × list price; the Costs API can't group by key) | `API_PLATFORM_COMPLIANCE` (keys and governance only) |
 | Gemini CLI | none | tokens × a public list rate, computed by you | `NATIVE_OTLP` (`gemini_cli_*` metrics have no cost field) |
@@ -79,10 +79,9 @@ The data is spread over metrics, logs, spans and a custom dataset. Which ones ex
 | **Vendor-API metrics** (daily gauges) | `anthropic_*`, `openai_analytics_codex_*`, `openai_compliance_*`, `openai_administration_*`, `cursor_*`, `github_copilot_*` | PromQL |
 | **Logs** | Codex CLI OTel events (`service.name` `codex_cli_rs` / `codex-app-server`) | DataPrime |
 | **Spans** | GitHub Copilot CLI, the Cursor hook (`cursor-agent`), Codex turn latency | DataPrime |
-| **Custom dataset** | Claude Code session events from its OTel log export: prompts, responses, per-request cost and effort (`source ai.sessions.claude`, legacy name `ai_sessions_claude`) | DataPrime |
-| **Claude Code raw OTel datasets** | Per-request cost, session events and spans for ROI (`default/ai.raw.anthropic.claude_code.logs` and `.spans`; see roi.md) | DataPrime |
+| **Claude Code OTel datasets** | Session events from its OTel log export: per-request cost, tokens and effort, prompts, responses (`default/ai.raw.anthropic.claude_code.logs`; events before 2026-11-10 in `ai.sessions.claude`, legacy name `ai_sessions_claude`), and spans for ROI (`default/ai.raw.anthropic.claude_code.spans`); see claude-code.md and roi.md | DataPrime |
 
-**Counters and gauges need different PromQL.** OTel counters take `increase(...[<range>])`. Vendor-API gauges restate a daily value, so `increase` or `rate` over them gives wrong numbers. Cursor's gauges hold per-bucket values (15-minute or hourly), not a daily total. Codex Compliance `openai_compliance_*_total` series are per-day counters written in two forms. Use the read pattern the agent's reference gives (`max_over_time`, `last_over_time` or `sum_over_time`, often with `date` pinning).
+**Counters and gauges need different PromQL.** OTel counters take `increase(...[<range>])`. Vendor-API gauges restate a daily value, so `increase` or `rate` over them gives wrong numbers. Cursor's gauges hold per-bucket values (15-minute or hourly), not a daily total. Codex Compliance `openai_compliance_*_total` series are per-day counters written in two forms. Use the read pattern the agent's reference gives (`max_over_time`, `last_over_time` or `sum_over_time`, often with `date` pinning). In a range query the point at T covers the step ending at T: key a daily or hourly row by T minus the step, or by the `date` label where the metric has one, and take a first-activity time as the first non-empty bucket inside the window.
 
 ### Cross-agent rules
 
@@ -137,6 +136,7 @@ The CLI has no command that lists the connected integrations. To follow rule 1, 
 | `cx logs '<DataPrime>' --start now-7d --end now` | Logs, for example the Codex CLI events |
 | `cx metrics search --name '<pattern>'`, `cx metrics get-labels <metric>` | Confirm a metric and its labels before you filter on them (rules 3 and 6) |
 
+- **Long queries.** A ROI join, a per-session read or a query over a busy team can take several minutes. Run it in the foreground with a long command timeout and wait for the result; never move it to the background and answer before it returns.
 - **Time window.** `cx spans`, `cx logs`, `cx dataprime query` and `cx metrics query-range` default to the last hour. Always pass `--start` and `--end` (relative such as `now-7d`, or ISO 8601 such as `2026-11-01T00:00:00Z`) to match rule 5 or the user's period.
 - **`$p.timeRange`.** `cx dataprime query` and `cx spans` set `$p.timeRange.startTime` and `$p.timeRange.endTime` from `--start` and `--end`. Run the roi.md building blocks unchanged with the question's period as `--start` and `--end`.
 - **Row limits.** `cx spans` returns at most 200 rows and `cx dataprime query` at most 100 unless you pass `--limit <n>`. Raise it for full rankings, or end the query with `limit <n>`.

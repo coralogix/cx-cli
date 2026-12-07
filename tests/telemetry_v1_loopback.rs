@@ -106,12 +106,8 @@ async fn telemetry_v1_skips_export_when_do_not_track() {
         .arg("schema");
 
     let output = cx.output().expect("run cx");
-    assert!(
-        output.status.success(),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success());
+    assert!(!home.path().join(".cx/installation-id").exists());
 }
 
 #[tokio::test]
@@ -169,6 +165,7 @@ async fn telemetry_v1_skips_export_when_explicitly_disabled() {
         .output()
         .expect("run cx");
     assert!(output.status.success());
+    assert!(!home.path().join(".cx/installation-id").exists());
 }
 
 #[tokio::test]
@@ -240,4 +237,126 @@ async fn telemetry_classifies_help_version_and_invalid_arguments() {
             assert!(error.is_none(), "{argument} should not be an error");
         }
     }
+}
+
+#[tokio::test]
+async fn installation_identity_connects_runs_and_failure_logs() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(5)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/logs"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let home = TempDir::new().unwrap();
+    std::fs::create_dir_all(home.path().join(".cx")).unwrap();
+    std::fs::write(home.path().join(".cx/install-method"), "curl").unwrap();
+    let endpoint = format!("{}/v1/traces", server.uri());
+    let mut children = Vec::new();
+    for _ in 0..4 {
+        children.push(
+            base_command(&home)
+                .env("CX_OTLP_ENDPOINT", &endpoint)
+                .env("CX_OTLP_API_KEY", "private-key-sentinel")
+                .args(["--profile", "private-argument-sentinel", "schema"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+    }
+    for mut child in children {
+        assert!(child.wait().unwrap().success());
+    }
+    let result = base_command(&home)
+        .env("CX_OTLP_ENDPOINT", &endpoint)
+        .arg("--invalid-option-sentinel")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let requests = server.received_requests().await.unwrap();
+    let mut identities = Vec::new();
+    let mut log_identity = None;
+    for request in &requests {
+        assert!(!request.headers.contains_key("authorization"));
+        let resources = if request.url.path() == "/v1/traces" {
+            let trace = ExportTraceServiceRequest::decode(request.body.as_slice()).unwrap();
+            assert!(!format!("{trace:?}").contains("private-argument-sentinel"));
+            assert!(!format!("{trace:?}").contains("private-key-sentinel"));
+            trace.resource_spans[0]
+                .resource
+                .as_ref()
+                .unwrap()
+                .attributes
+                .clone()
+        } else {
+            let logs = ExportLogsServiceRequest::decode(request.body.as_slice()).unwrap();
+            assert!(!format!("{logs:?}").contains("invalid-option-sentinel"));
+            logs.resource_logs[0]
+                .resource
+                .as_ref()
+                .unwrap()
+                .attributes
+                .clone()
+        };
+        let field = |key: &str| {
+            resources
+                .iter()
+                .find(|kv| kv.key == key)
+                .and_then(|kv| kv.value.as_ref())
+                .and_then(|v| v.value.as_ref())
+                .and_then(|v| {
+                    if let Value::StringValue(value) = v {
+                        Some(value.clone())
+                    } else {
+                        None
+                    }
+                })
+        };
+        let id = field("app.installation.id").expect("installation ID");
+        assert!(uuid::Uuid::parse_str(&id).is_ok());
+        assert_eq!(field("cli.installation.method").as_deref(), Some("curl"));
+        if request.url.path() == "/v1/traces" {
+            identities.push(id);
+        } else {
+            log_identity = Some(id);
+        }
+    }
+    assert_eq!(identities.len(), 5);
+    assert!(identities.iter().all(|id| id == &identities[0]));
+    assert_eq!(log_identity.as_deref(), Some(identities[0].as_str()));
+}
+
+#[tokio::test]
+async fn unwritable_identity_is_omitted_from_export() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let home = TempDir::new().unwrap();
+    std::fs::create_dir_all(home.path().join(".cx/installation-id")).unwrap();
+    let result = base_command(&home)
+        .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", server.uri()))
+        .arg("schema")
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let requests = server.received_requests().await.unwrap();
+    let trace = ExportTraceServiceRequest::decode(requests[0].body.as_slice()).unwrap();
+    let attrs = &trace.resource_spans[0]
+        .resource
+        .as_ref()
+        .unwrap()
+        .attributes;
+    assert!(!attrs.iter().any(|kv| kv.key == "app.installation.id"));
+    assert!(attrs.iter().any(|kv| kv.key == "cli.installation.method"));
 }

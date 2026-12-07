@@ -125,9 +125,11 @@ pub fn record_skills_unknown_noticed(version: &str) {
 
 /// Returns the stable random identifier for this local CLI installation.
 ///
-/// The value is generated only when missing and persisted best-effort in the
-/// existing `~/.cx/state.json` cache file.
+/// Uses the shared durable ID when available; the legacy fallback is best-effort.
 pub fn installation_id() -> String {
+    if let Some(id) = telemetry_installation_id() {
+        return id;
+    }
     let mut state = VersionCheckCache::load();
     let was_missing = state.installation_id.is_none();
     let installation_id = state.ensure_installation_id();
@@ -137,9 +139,125 @@ pub fn installation_id() -> String {
     installation_id
 }
 
+/// Return a durable telemetry identifier, reusing the historical installation ID.
+/// If publication or reading fails, omit the identifier rather than emit a transient one.
+pub fn telemetry_installation_id() -> Option<String> {
+    let dir = crate::config::config_dir().ok()?;
+    telemetry_installation_id_in(&dir)
+}
+
+fn telemetry_installation_id_in(dir: &std::path::Path) -> Option<String> {
+    use std::io::Write;
+    let destination = dir.join("installation-id");
+    let read_id = || -> Option<String> {
+        let contents = std::fs::read_to_string(&destination).ok()?;
+        Uuid::parse_str(contents.trim())
+            .ok()
+            .map(|id| id.to_string())
+    };
+    if destination.exists() {
+        return read_id();
+    }
+    std::fs::create_dir_all(dir).ok()?;
+    let existing = match std::fs::read_to_string(dir.join("state.json")) {
+        Ok(contents) => {
+            let state: VersionCheckCache = serde_json::from_str(&contents).ok()?;
+            match state.installation_id {
+                Some(id) => Some(Uuid::parse_str(&id).ok()?),
+                None => None,
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return None,
+    };
+    let candidate = existing.unwrap_or_else(Uuid::new_v4).to_string();
+    let temp_path = dir.join(format!(".installation-id-{}.tmp", Uuid::new_v4()));
+    let result = (|| -> std::io::Result<()> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temp_path)?;
+        file.write_all(candidate.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        match std::fs::hard_link(&temp_path, &destination) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+            Err(error) => Err(error),
+        }
+    })();
+    let _ = std::fs::remove_file(&temp_path);
+    result.ok()?;
+    read_id()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn telemetry_identity_reuses_existing_installation_and_survives_state_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4().to_string();
+        std::fs::write(
+            dir.path().join("state.json"),
+            format!(r#"{{"installation_id":"{id}"}}"#),
+        )
+        .unwrap();
+        assert_eq!(
+            telemetry_installation_id_in(dir.path()).as_deref(),
+            Some(id.as_str())
+        );
+        std::fs::write(dir.path().join("state.json"), "{}").unwrap();
+        assert_eq!(
+            telemetry_installation_id_in(dir.path()).as_deref(),
+            Some(id.as_str())
+        );
+        let other = tempfile::tempdir().unwrap();
+        assert_ne!(telemetry_installation_id_in(other.path()).unwrap(), id);
+    }
+
+    #[test]
+    fn telemetry_identity_is_shared_by_concurrent_first_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(16));
+        let threads: Vec<_> = (0..16)
+            .map(|_| {
+                let path = dir.path().to_owned();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    telemetry_installation_id_in(&path).unwrap()
+                })
+            })
+            .collect();
+        let ids: Vec<_> = threads
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .collect();
+        assert!(ids.iter().all(|id| id == &ids[0]));
+        assert_eq!(
+            telemetry_installation_id_in(dir.path()).as_deref(),
+            Some(ids[0].as_str())
+        );
+    }
+
+    #[test]
+    fn telemetry_identity_is_omitted_when_persistence_is_impossible() {
+        let dir = tempfile::tempdir().unwrap();
+        let invalid_dir = dir.path().join("not-a-directory");
+        std::fs::write(&invalid_dir, "file").unwrap();
+        assert!(telemetry_installation_id_in(&invalid_dir).is_none());
+        std::fs::write(dir.path().join("state.json"), "not valid JSON").unwrap();
+        assert!(telemetry_installation_id_in(dir.path()).is_none());
+        std::fs::remove_file(dir.path().join("state.json")).unwrap();
+        std::fs::create_dir(dir.path().join("installation-id")).unwrap();
+        assert!(telemetry_installation_id_in(dir.path()).is_none());
+    }
 
     #[test]
     fn default_state_check_is_stale() {

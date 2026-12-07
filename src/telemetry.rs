@@ -16,6 +16,21 @@ where
         .with_telemetry_enabled(true)
         .with_coralogix_application("cx-cli", "usage")
         .with_command_failure_logs(true);
+    let config = if config.is_enabled() {
+        let method = match crate::install_method::detect() {
+            crate::install_method::InstallMethod::Brew => "brew",
+            crate::install_method::InstallMethod::Curl => "curl",
+            crate::install_method::InstallMethod::Unknown => "unknown",
+        };
+        let config = config.with_installation_method(method);
+        if let Some(id) = crate::version_cache::telemetry_installation_id() {
+            config.with_installation_id(id)
+        } else {
+            config
+        }
+    } else {
+        config
+    };
     let session = CommandSession::start(config);
     let matches = match session.parse(build_command()) {
         Ok(matches) => matches,

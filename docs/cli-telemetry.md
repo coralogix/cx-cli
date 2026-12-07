@@ -53,6 +53,13 @@ The shared library records a detected coding agent with both
 It also records the canonical subcommand path as `cli.command`, flag names as `cli.flags`,
 and whether stdin is a terminal as `process.interactive`.
 
+When telemetry is enabled, cx sends a random persistent `app.installation.id` to connect
+commands from the same configuration home, and `cli.installation.method` (`brew`, `curl`,
+or `unknown`). The ID is stored in `~/.cx/installation-id` (or under `CX_HOME`), reuses the
+existing cx installation ID when available, and is omitted if it cannot be persisted. Removing
+this file may reset the telemetry ID; cx reuses the historical ID if it is still available.
+These resource fields accompany both spans and failure logs.
+
 No raw command argument values, profile names, query text, request/response bodies, or
 credentials are exported.
 

@@ -21,7 +21,7 @@ metadata:
 
 Unreleased experiment with no stable contract. `cx context` is not listed in `cx --help` or `cx schema` yet, but it runs as shown here; nothing has to be set. If `cx context get` fails as an unknown command, or answers that agent context is not available in this environment, carry on with the task without it and say so.
 
-Agent context is on for a team only when Coralogix has enabled it for that team and the team has turned it on. If a command answers that it is not enabled for this team, carry on without it and tell the user what the message says: either Coralogix support has to enable it, or the team can. `cx context settings get` shows both. The team's own switch (`cx context settings update --enabled true`) works only once Coralogix has enabled the feature, and it switches it for the whole team, so use it only when the user asks.
+Agent context is on for a team only when Coralogix has enabled it for that team and the team has turned it on. If a command answers that it is not enabled for this team, carry on without it and tell the user what the message says: either Coralogix support has to enable it, or the team can. `cx context settings get` shows both. The team's own switch (`cx context settings update --enabled true`) works only once Coralogix has enabled the feature, and it switches it for the whole team: run it, with `--yes`, only when the user asks for exactly that.
 
 ## What team context is
 

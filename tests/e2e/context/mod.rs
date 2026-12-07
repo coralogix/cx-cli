@@ -7,6 +7,8 @@ const REQUIRED: &str = "CX_E2E_CONTEXT_REQUIRED";
 const NOT_AVAILABLE: &str = "Agent context is not available in this environment.";
 /// The start of both messages for a team that has the feature off.
 const DISABLED: &str = "Agent context is not enabled for this team";
+/// The service in this environment predates the settings routes.
+const NO_SETTINGS: &str = "Agent context settings are not available in this environment";
 const FORMATS: [&str; 3] = ["text", "json", "toon"];
 
 #[derive(Debug, PartialEq)]
@@ -133,8 +135,13 @@ fn context_settings_get() {
         .output()
         .expect("cx should run");
     let stderr = String::from_utf8_lossy(&out.stderr);
-    if stderr.contains(NOT_AVAILABLE) {
-        eprintln!("[e2e] skipping context_settings_get: no agent context route here");
+    if stderr.contains(NOT_AVAILABLE) || stderr.contains(NO_SETTINGS) {
+        let required = std::env::var(REQUIRED).is_ok_and(|v| v == "1");
+        assert!(
+            !required,
+            "{REQUIRED}=1 but there is no settings route:\n{stderr}"
+        );
+        eprintln!("[e2e] skipping context_settings_get: no settings route here");
         return;
     }
     assert!(out.status.success(), "{stderr}");

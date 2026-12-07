@@ -6689,7 +6689,7 @@ async fn run(matches: clap::ArgMatches) -> Result<()> {
                 // would dump the anyhow config-resolution chain (with a second,
                 // contradicting `cx profiles add` instruction) after the
                 // guidance. The two lines above are the entire first-run story.
-                std::process::exit(1);
+                return Err(telemetry::ReportedFailure::Configuration.into());
             }
             // The error already names the fix (for example `cx profiles add
             // <name>`). Exit here instead of returning it: propagating it
@@ -6698,7 +6698,7 @@ async fn run(matches: clap::ArgMatches) -> Result<()> {
             // specific instruction already in the error. `{:?}` keeps a
             // single copy of the cause chain (parse errors, and so on).
             eprintln!("Configuration error: {error:?}");
-            std::process::exit(1);
+            return Err(telemetry::ReportedFailure::Configuration.into());
         }
     };
 

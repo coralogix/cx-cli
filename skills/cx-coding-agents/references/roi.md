@@ -10,7 +10,7 @@ Use this reference for questions that connect AI spend to delivered work: spend 
 | `default/ai.raw.anthropic.claude_code.logs` | Claude Code OTel logs. Each `claude_code.api_request` event is one LLM request: `session.id`, `user.email`, `model`, `cost_usd`, tokens, `effort`, `query_source`. The other events tell what the session did: `tool_result`, `tool_decision`, `subagent_completed`, `compaction`, `api_error`, `user_prompt`, `hook_execution_complete`, `skill_activated`, `mcp_server_connection`, … |
 | `default/ai.raw.anthropic.claude_code.spans` | Claude Code OTel spans, only when the enhanced telemetry beta is on. They hold the time: `claude_code.interaction` (one user turn), `claude_code.llm_request`, `claude_code.tool`, `claude_code.tool.execution`, `claude_code.tool.blocked_on_user` (the wait for a permission answer) |
 
-These two are Claude Code's raw OTel datasets. The session logs dataset in claude-code.md is another dataset; for ROI, use the two above.
+These two are Claude Code's raw OTel datasets, the same logs dataset as in claude-code.md.
 
 | `entity` | Key fields |
 |---|---|

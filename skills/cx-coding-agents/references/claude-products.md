@@ -32,7 +32,7 @@ Check which integrations are connected first. Read both the `CLAUDE_CODE` and `C
 | Metrics (API, per entity) | `anthropic_analytics_skill_{users,invocations,sessions,cost}`, `anthropic_analytics_connector_{users,calls,sessions}` | Skill and connector adoption |
 | Presence probes | `anthropic_admin_api_key_usage` (`VENDOR_ADMIN_API`), `anthropic_compliance_org_users_total` (`VENDOR_COMPLIANCE_API`) | Only show that an Admin or Compliance key is connected |
 | OTel metrics (`NATIVE_OTLP`; repos need `CORALOGIX_HOOK`) | `claude_code_*` | Live Claude Code telemetry: sessions, repos, per-session data, `organization_id` (see `claude-code.md`) |
-| OTel logs (`NATIVE_OTLP`) | `source ai.sessions.claude` (legacy `ai_sessions_claude`) | Per-event Claude Code session log (`cost_usd`, `effort`, prompts) |
+| OTel logs (`NATIVE_OTLP`) | `source default/ai.raw.anthropic.claude_code.logs` (events before 2026-11-10 in `ai.sessions.claude`) | Per-event Claude Code session log (`cost_usd`, `effort`, prompts) |
 
 Prefer the connected-integrations list. Manual checks: `count(count_over_time(anthropic_analytics_cost[30d]))` (empty means no Analytics key). OTel check: `count(count_over_time(claude_code_session_count_total[30d]))`.
 

@@ -124,6 +124,32 @@ fn context_history() {
     run_all_formats("context_history", &["context", "history"]);
 }
 
+/// Runs wherever the service is routed, a team that has not enabled the feature included.
+#[test]
+#[ignore]
+fn context_settings_get() {
+    if harness::require_creds("context_settings_get").is_none() {
+        return;
+    }
+    let out = harness::cx()
+        .env(FLAG, "1")
+        .args(["context", "settings", "get", "-o", "json"])
+        .output()
+        .expect("cx should run");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if stderr.contains(NOT_AVAILABLE) || stderr.contains(NO_ROUTE) {
+        eprintln!("[e2e] skipping context_settings_get: no agent context route here");
+        return;
+    }
+    assert!(out.status.success(), "{stderr}");
+    let settings: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("settings as JSON");
+    assert!(settings["enabled"].is_boolean(), "{settings}");
+    for field in ["updated_at", "updated_by"] {
+        assert!(settings.get(field).is_some(), "{field} missing: {settings}");
+    }
+}
+
 // Writes (`create`, `update`, `delete`, `revert` for memories and
 // instructions) are deliberately uncovered: they change shared team state
 // and have no paired-undo plan.

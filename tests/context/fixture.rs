@@ -44,12 +44,17 @@ impl Home {
     }
 
     pub fn write_profile(&self, name: &str, base_url: &str) {
+        self.write_profile_with(name, base_url, "");
+    }
+
+    /// `extra` is appended to the profile's TOML.
+    pub fn write_profile_with(&self, name: &str, base_url: &str, extra: &str) {
         let profiles = self.0.join(".cx").join("profiles");
         std::fs::create_dir_all(&profiles).unwrap();
         std::fs::write(
             profiles.join(format!("{name}.toml")),
             format!(
-                "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"test\"\nregion = \"{base_url}\"\n"
+                "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"test\"\nregion = \"{base_url}\"\n{extra}"
             ),
         )
         .unwrap();

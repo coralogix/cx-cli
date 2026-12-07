@@ -2,7 +2,7 @@ use serde_json::json;
 use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use crate::fixture::{request_count, run, stderr, stdout, Home};
+use crate::fixture::{cx, request_count, run, stderr, stdout, Home};
 
 const SETTINGS_PATH: &str = "/mgmt/api/v1/agent-context/settings";
 
@@ -113,5 +113,51 @@ async fn settings_update_needs_a_value() {
         let output = run(&home, &server, "text", args);
         assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
     }
+    assert_eq!(request_count(&server).await, 0);
+}
+
+#[tokio::test]
+async fn a_label_over_a_read_only_and_a_writable_profile_sends_nothing() {
+    let server = MockServer::start().await;
+    let home = Home::new();
+    home.write_profile_with(
+        "staging",
+        &server.uri(),
+        "read_only = true\nlabels = [\"all\"]\n",
+    );
+    home.write_profile_with("prod", &server.uri(), "labels = [\"all\"]\n");
+    let output = cx(&home, false)
+        .args(["--label", "all", "--yes", "-o", "text"])
+        .args(["context", "settings", "update", "--enabled", "false"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        stderr(&output).contains("cx context does not support multi-profile"),
+        "{output:?}"
+    );
+    assert_eq!(request_count(&server).await, 0);
+}
+
+#[tokio::test]
+async fn settings_update_is_blocked_in_read_only_mode() {
+    let server = MockServer::start().await;
+    let home = Home::new();
+    let output = run(
+        &home,
+        &server,
+        "text",
+        &[
+            "--read-only",
+            "--yes",
+            "context",
+            "settings",
+            "update",
+            "--enabled",
+            "true",
+        ],
+    );
+    assert_ne!(output.status.code(), Some(0), "{output:?}");
+    assert!(stderr(&output).contains("read-only"), "{output:?}");
     assert_eq!(request_count(&server).await, 0);
 }

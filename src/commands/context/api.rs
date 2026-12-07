@@ -279,7 +279,7 @@ pub const NO_SETTINGS: &str =
     "Agent context settings are not available in this environment: the service there does not have them yet.";
 /// What the gateway answers for a path no service is routed to.
 const NO_ROUTE: &str = "no healthy upstream";
-pub const DISABLED: &str = "Agent context is not enabled for this team. Ask a team admin to enable it (cx context settings update --enabled true).";
+pub const DISABLED: &str = "Agent context is disabled for this team. Ask a team admin to enable it (cx context settings update --enabled true).";
 pub const NOT_AVAILABLE_FOR_TEAM: &str = "Agent context is not available for this team. Contact Coralogix support if you expected it to be.";
 
 pub fn revision_conflict_message(kind: Kind, id: &str, current: u64, expected: u64) -> String {

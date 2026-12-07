@@ -11,7 +11,7 @@ description: >
   "undo a context change". Not for unrelated code or local-machine
   troubleshooting, or for the agent's personal memory.
 metadata:
-  version: "0.3.5"
+  version: "0.3.6"
   internal: "true"
 ---
 
@@ -21,7 +21,7 @@ metadata:
 
 Unreleased experiment with no stable contract. `cx context` is not listed in `cx --help` or `cx schema` yet, but it runs as shown here; nothing has to be set. If `cx context get` fails as an unknown command, or answers that agent context is not available in this environment, carry on with the task without it and say so.
 
-Agent context is off for a team until someone turns it on. If a command answers that it is not enabled for this team, or not available for it, carry on without it and tell the user what the message says. `cx context settings get` shows whether it is on. Turning it on (`cx context settings update --enabled true`) switches it for the whole team: run it, with `--yes`, only when the user asks for exactly that.
+Agent context is off for a team until someone turns it on. If a command answers that it is disabled for this team, or not available for it, carry on without it and tell the user what the message says. `cx context settings get` shows whether it is on. Turning it on (`cx context settings update --enabled true`) switches it for the whole team: run it, with `--yes`, only when the user asks for exactly that.
 
 ## What team context is
 

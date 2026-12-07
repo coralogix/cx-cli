@@ -347,7 +347,7 @@ async fn a_team_with_the_feature_off_is_told_to_ask_an_admin() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(
         stderr(&output)
-            .contains("Agent context is not enabled for this team. Ask a team admin to enable it (cx context settings update --enabled true)."),
+            .contains("Agent context is disabled for this team. Ask a team admin to enable it (cx context settings update --enabled true)."),
         "{output:?}"
     );
     assert!(!stderr(&output).contains("Permission denied"), "{output:?}");

@@ -1153,6 +1153,12 @@ enum ContextCmd {
     /// List the subject types in use and the Coralogix types with their ID form.
     Subjects,
 
+    /// Show or change whether agent context is on for the team.
+    Settings {
+        #[command(subcommand)]
+        cmd: ContextSettingsCmd,
+    },
+
     /// Search, read and change memories.
     Memories {
         #[command(subcommand)]
@@ -1163,6 +1169,17 @@ enum ContextCmd {
     Instructions {
         #[command(subcommand)]
         cmd: ContextEntryCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum ContextSettingsCmd {
+    /// Show whether agent context is enabled for the team.
+    Get,
+    /// Turn agent context on or off for the whole team [requires --yes].
+    Update {
+        #[arg(long, required = true, action = clap::ArgAction::Set, help = "true to enable, false to disable")]
+        enabled: bool,
     },
 }
 
@@ -9046,6 +9063,20 @@ async fn main() -> Result<()> {
                     ContextCmd::Subjects => {
                         commands::context::run_subjects(&targets, output).await?;
                     }
+                    ContextCmd::Settings { cmd } => match cmd {
+                        ContextSettingsCmd::Get => {
+                            commands::context::run_settings_get(&targets, output).await?;
+                        }
+                        ContextSettingsCmd::Update { enabled } => {
+                            commands::context::run_settings_update(
+                                &targets,
+                                enabled,
+                                confirmation,
+                                output,
+                            )
+                            .await?;
+                        }
+                    },
                 }
             }
         } // end match cli.command

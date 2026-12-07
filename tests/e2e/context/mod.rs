@@ -5,6 +5,7 @@ use crate::harness;
 const FLAG: &str = "CX_FEATURE_FLAG_AGENT_CONTEXT";
 const REQUIRED: &str = "CX_E2E_CONTEXT_REQUIRED";
 const NOT_AVAILABLE: &str = "Agent context is not available in this environment.";
+const DISABLED: &str = "Agent context is not enabled for this team.";
 /// What the gateway answers for a path no service is routed to.
 const NO_ROUTE: &str = "(503): no healthy upstream";
 const FORMATS: [&str; 3] = ["text", "json", "toon"];
@@ -19,7 +20,10 @@ enum Probe {
 fn decide(success: bool, stderr: &str, required: bool) -> Probe {
     if success {
         Probe::Available
-    } else if !stderr.contains(NOT_AVAILABLE) && !stderr.contains(NO_ROUTE) {
+    } else if ![NOT_AVAILABLE, DISABLED, NO_ROUTE]
+        .iter()
+        .any(|reason| stderr.contains(reason))
+    {
         Probe::Fail(format!(
             "availability probe `cx context get` failed:\n{stderr}"
         ))
@@ -136,6 +140,13 @@ fn probe_not_available_skips() {
         decide(false, &format!("Error: {NOT_AVAILABLE}"), false),
         Probe::Skip
     );
+}
+
+#[test]
+fn probe_disabled_team_skips_unless_required() {
+    let stderr = format!("Error: {DISABLED} Ask a team admin to enable it.");
+    assert_eq!(decide(false, &stderr, false), Probe::Skip);
+    assert!(matches!(decide(false, &stderr, true), Probe::Fail(_)));
 }
 
 #[test]

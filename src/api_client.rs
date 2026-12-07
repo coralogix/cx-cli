@@ -228,7 +228,9 @@ impl CxClient {
     }
 
     /// Sends a request and returns the status and raw body for a 2xx and for
-    /// every failure except 401, 403 and 429, which keep `checked_text`'s errors.
+    /// every failure except 401 and 429, which keep `checked_text`'s errors. A 403
+    /// is returned too, so the caller can read a refusal the service explains;
+    /// [`forbidden`] turns any other one into the usual error.
     pub async fn send_with_status(
         &self,
         method: Method,
@@ -245,7 +247,7 @@ impl CxClient {
         let status = resp.status();
         if matches!(
             status,
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
+            StatusCode::UNAUTHORIZED | StatusCode::TOO_MANY_REQUESTS
         ) {
             return Err(failure(resp).await);
         }
@@ -279,12 +281,7 @@ async fn failure(resp: reqwest::Response) -> CxError {
                 "Invalid or expired API key. Run `cx profiles add` to update credentials.".into()
             }
         }),
-        StatusCode::FORBIDDEN => CxError::Permission(match detail {
-            Some(d) => d,
-            None => {
-                "You do not have permission for this operation. Check your API key's scopes.".into()
-            }
-        }),
+        StatusCode::FORBIDDEN => forbidden(&body),
         StatusCode::TOO_MANY_REQUESTS => CxError::Api {
             status: code,
             message: match (detail, retry_after) {
@@ -301,6 +298,13 @@ async fn failure(resp: reqwest::Response) -> CxError {
             message: detail.unwrap_or(body),
         },
     }
+}
+
+/// The error for a 403 with this body.
+pub(crate) fn forbidden(body: &str) -> CxError {
+    CxError::Permission(extract_error_detail(body).unwrap_or_else(|| {
+        "You do not have permission for this operation. Check your API key's scopes.".into()
+    }))
 }
 
 /// Normalize a base endpoint so URL joining always produces a single `/`.
@@ -509,7 +513,7 @@ mod send_with_status_tests {
             "<html>404 Not Found</html>",
             "",
         ];
-        for status in [400, 404, 409, 500, 502] {
+        for status in [400, 403, 404, 409, 500, 502] {
             for body in bodies {
                 let (_s, client) = serve(ResponseTemplate::new(status).set_body_string(body)).await;
                 assert_eq!(send(&client).await.unwrap(), (status, body.into()));
@@ -522,8 +526,6 @@ mod send_with_status_tests {
         let templates = [
             ResponseTemplate::new(401).set_body_string(r#"{"message":"token expired"}"#),
             ResponseTemplate::new(401).set_body_string("unauthorized"),
-            ResponseTemplate::new(403).set_body_string(r#"{"message":"missing scope"}"#),
-            ResponseTemplate::new(403).set_body_string("forbidden"),
             ResponseTemplate::new(429)
                 .insert_header("retry-after", "7")
                 .set_body_string(r#"{"message":"slow down"}"#),
@@ -537,6 +539,17 @@ mod send_with_status_tests {
             let want = existing(&client).await;
             assert_eq!(got.to_string(), want.to_string());
             assert_eq!(std::mem::discriminant(&got), std::mem::discriminant(&want));
+        }
+    }
+
+    #[tokio::test]
+    async fn forbidden_matches_existing_methods() {
+        for body in [r#"{"message":"missing scope"}"#, "forbidden"] {
+            let (_s, client) = serve(ResponseTemplate::new(403).set_body_string(body)).await;
+            let got = super::forbidden(&send(&client).await.unwrap().1);
+            let want = existing(&client).await;
+            assert_eq!(got.to_string(), want.to_string());
+            assert!(matches!(got, CxError::Permission(_)));
         }
     }
 

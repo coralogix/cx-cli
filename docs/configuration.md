@@ -333,8 +333,10 @@ instead of falling back to file storage.
 
 ### Managed read-only policy
 
-`RequireReadOnly` blocks every remote write operation, regardless of a user's
-`read_only = false` setting.
+`RequireReadOnly` enables [client-side read-only mode](#read-only-mode) in `cx`
+on managed macOS and Windows devices. A user's `read_only = false` setting does
+not override it. The policy does not change the credential's permissions or
+restrict requests from other clients.
 
 | Platform | Policy location | Value |
 |---|---|---|
@@ -468,7 +470,7 @@ show the normal first-use approval prompt.
 | `default_output_format` | `"text"` | Output format when `-o` is not provided (`text`, `json`, `toon`; `agents` accepted as a deprecated alias) |
 | `max_dataprime_direct_output_size` | `102400` (100 KiB) | Max byte size for non-aggregated DataPrime results in `toon` mode before spilling to a temp file. Set to `-1` to disable |
 | `temp_dir` | `"/tmp/"` (OS temp dir on Windows) | Directory for spilled result files |
-| `read_only` | `false` | Block all write operations globally (equivalent to always passing `--read-only`) |
+| `read_only` | `false` | Enable client-side read-only mode for all `cx` invocations (equivalent to always passing `--read-only`) |
 | `strict_fields_validation` | `false` | Reject `cx logs`, `cx spans`, and `cx dataprime query` queries that reference fields missing from the schema (equivalent to always passing `--strict-fields-validation`; `--no-strict-fields-validation` overrides it). Off, such queries run and print a `compileWarning` on stderr |
 | `no_console_link` | `false` | Suppress "View in Coralogix" console links globally (equivalent to always passing `--no-console-link`) |
 | `auto_update_skills` | `true` | After a cx upgrade, refresh the global cx agent skills in the background, pinned to the new version. Only for global cx skills that are older than the new version (installed with `cx skills install --global`, an older cx, or `npx` directly), and only when `npx` is on `PATH`. `CX_NO_SKILLS_AUTO_UPDATE=1` also turns it off. |
@@ -664,9 +666,18 @@ Gateway metrics can use these existing values to identify CLI traffic.
 
 ## Read-only mode
 
-Read-only mode blocks all write operations (create, update, delete, enable, disable, etc.) while allowing reads (list, get, query, search). This is useful for giving agents or automation safe, query-only access to your Coralogix data.
+Read-only mode is a client-side check. `cx` blocks write commands such as
+`create`, `update`, and `delete` before sending the request. Read commands
+such as `list`, `get`, and `query` still work if the credential permits them.
+This helps prevent accidental writes from agents and automation.
 
-There are three ways to enable it, listed from narrowest to broadest scope:
+This check does not change the credential's permissions. Another client can
+still write if it uses the same credential and that credential permits writes.
+For server-side enforcement, use a credential limited to read permissions,
+such as an OAuth token from a custom client with
+[Read-only access](https://coralogix.com/docs/user-guides/account-management/user-management/oauth-clients/#access-permissions).
+
+Enable the CLI check at any of these scopes:
 
 | Method | Scope | Example |
 |---|---|---|

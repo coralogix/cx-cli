@@ -809,11 +809,16 @@ pub async fn run_insights(
         } else {
             String::new()
         };
-        let computed = match val.get("computedAt").and_then(Value::as_str) {
-            Some(at) => format!("{prefix}Computed at {at}"),
-            None => format!("{prefix}Never computed"),
-        };
-        eprintln!("{}", computed.dimmed());
+        let runs: Vec<String> = val["computedAt"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(d, at)| format!("{d} {}", at.as_str().unwrap_or("never computed")))
+            .collect();
+        eprintln!(
+            "{}",
+            format!("{prefix}Computed at: {}", runs.join(", ")).dimmed()
+        );
         for item in val["insights"].as_array().into_iter().flatten() {
             rows.push(vec![
                 profile.clone(),

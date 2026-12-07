@@ -2954,8 +2954,10 @@ Examples:
     /// Show the team's insights from the last daily run (read only).
     #[command(after_help = "\
 Each insight has its rule ID, output fields, thresholds (with the org's overrides)
-and linked alert; computedAt is the latest daily run that produced them. Insights the
-org hid or held back with its own threshold are left out, as in the UI.
+and linked alert; computedAt gives each dashboard's last daily run (null if never
+computed). Insights the org hid or held back with its own threshold are left out, as in
+the UI. ai-app-drilldown returns every app's drilldown insights; each output item names
+its application and subsystem.
 Without --dashboard every dashboard of the area is read and merged by rule ID.
 
 Examples:

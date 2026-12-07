@@ -17,7 +17,8 @@ const SERVICE: &str = "/com.coralogixapis.ai.v3.InsightsService";
 pub enum InsightArea {
     /// AI Apps overview and the MCP dashboards.
     AiApps,
-    /// One AI application's drilldown.
+    /// The AI app drilldown insights of every app in the team; each output item names its
+    /// application and subsystem.
     AiAppDrilldown,
     /// Code Agents overview and the per-agent dashboards.
     CodeAgents,
@@ -274,7 +275,10 @@ pub async fn get_insights(
         }
     });
     let responses = futures::future::try_join_all(calls).await?;
-    Ok(response_json(&merge_responses(responses)))
+    let computed_at = computed_at_json(reqs, &responses);
+    let mut out = response_json(&merge_responses(responses));
+    out["computedAt"] = computed_at;
+    Ok(out)
 }
 
 /// Name the dashboard in a failed call's error, since one area makes several calls.
@@ -296,7 +300,7 @@ fn for_dashboard(err: CxError, dashboard: i32) -> CxError {
 
 /// Concatenate the responses, dropping rule IDs an earlier response already returned (the
 /// Code Agents overview repeats agent dashboards' insights) and insights the org hid or held
-/// back with its own threshold, as the UI does; `computed_at` is the latest run.
+/// back with its own threshold, as the UI does.
 pub fn merge_responses(responses: Vec<GetInsightsResponse>) -> GetInsightsResponse {
     let mut merged = GetInsightsResponse::default();
     let mut seen = std::collections::HashSet::new();
@@ -311,16 +315,39 @@ pub fn merge_responses(responses: Vec<GetInsightsResponse>) -> GetInsightsRespon
                 merged.insights.push(insight);
             }
         }
-        merged.computed_at = match (merged.computed_at, resp.computed_at) {
-            (Some(a), Some(b)) => Some(if (b.seconds, b.nanos) > (a.seconds, a.nanos) {
-                b
-            } else {
-                a
-            }),
-            (a, b) => a.or(b),
-        };
     }
     merged
+}
+
+/// Each dashboard's last daily run, keyed by its `--dashboard` value; null if never computed.
+pub fn computed_at_json(reqs: &[GetInsightsRequest], responses: &[GetInsightsResponse]) -> Value {
+    Value::Object(
+        reqs.iter()
+            .zip(responses)
+            .map(|(req, resp)| {
+                (
+                    dashboard_flag(req.dashboard),
+                    resp.computed_at
+                        .as_ref()
+                        .map_or(Value::Null, timestamp_json),
+                )
+            })
+            .collect(),
+    )
+}
+
+fn dashboard_flag(dashboard: i32) -> String {
+    usize::try_from(dashboard)
+        .ok()
+        .and_then(|i| DASHBOARD_NAMES.get(i))
+        .map_or_else(
+            || dashboard.to_string(),
+            |name| {
+                name.trim_start_matches("INSIGHT_DASHBOARD_")
+                    .to_lowercase()
+                    .replace('_', "-")
+            },
+        )
 }
 
 // ── Protojson-style rendering (camelCase, enum names, RFC 3339). The fields the
@@ -526,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_dedupes_rule_ids_and_keeps_latest_computed_at() {
+    fn merge_dedupes_rule_ids() {
         let insight = |rule: &str, dashboard| Insight {
             rule_id: rule.into(),
             dashboard,
@@ -555,8 +582,30 @@ mod tests {
         // A rule repeated within one response is kept; one an earlier response had is dropped.
         assert_eq!(rules, vec!["cursor.a", "codex.b", "cursor.c", "cursor.c"]);
         assert_eq!(merged.insights[0].dashboard, 3);
-        assert_eq!(merged.computed_at, at(20));
-        assert_eq!(merge_responses(vec![]).computed_at, None);
+    }
+
+    #[test]
+    fn computed_at_is_per_dashboard_and_null_when_never_computed() {
+        let reqs = build_requests(InsightArea::AiApps, None, None);
+        let responses = vec![
+            GetInsightsResponse {
+                computed_at: Some(prost_types::Timestamp {
+                    seconds: 60,
+                    nanos: 0,
+                }),
+                ..Default::default()
+            },
+            GetInsightsResponse::default(),
+            GetInsightsResponse::default(),
+        ];
+        assert_eq!(
+            computed_at_json(&reqs, &responses),
+            json!({
+                "ai-apps-overview": "1970-01-01T00:01:00Z",
+                "mcp-overview": null,
+                "mcp-server": null
+            })
+        );
     }
 
     #[test]

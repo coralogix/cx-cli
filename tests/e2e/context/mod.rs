@@ -6,7 +6,7 @@ const FLAG: &str = "CX_FEATURE_FLAG_AGENT_CONTEXT";
 const REQUIRED: &str = "CX_E2E_CONTEXT_REQUIRED";
 const NOT_AVAILABLE: &str = "Agent context is not available in this environment.";
 /// What the two messages for a team without the feature start with.
-const DISABLED: &str = "Agent context is not enabled for this team";
+const DISABLED: &str = "Agent context is disabled for this team";
 const NOT_AVAILABLE_FOR_TEAM: &str = "Agent context is not available for this team";
 /// The service in this environment predates the settings routes.
 const NO_SETTINGS: &str = "Agent context settings are not available in this environment";

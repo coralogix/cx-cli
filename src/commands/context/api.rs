@@ -54,6 +54,8 @@ pub struct Author {
 #[derive(Debug, Clone, Deserialize)]
 pub struct TeamSettings {
     pub enabled: bool,
+    pub coralogix_enabled: bool,
+    pub team_enabled: bool,
     pub updated_at: Option<String>,
     pub updated_by: Option<Author>,
 }
@@ -272,7 +274,9 @@ struct ServiceError {
 pub const NOT_AVAILABLE: &str = "Agent context is not available in this environment.";
 /// What the gateway answers for a path no service is routed to.
 const NO_ROUTE: &str = "no healthy upstream";
-pub const DISABLED: &str = "Agent context is not enabled for this team. Ask a team admin to enable it (cx context settings update --enabled true).";
+pub const DISABLED_BY_TEAM: &str = "Agent context is not enabled for this team. Ask a team admin to enable it (cx context settings update --enabled true).";
+pub const DISABLED_BY_CORALOGIX: &str =
+    "Agent context is not enabled for this team by Coralogix. Ask Coralogix support to enable it.";
 
 pub fn revision_conflict_message(kind: Kind, id: &str, current: u64, expected: u64) -> String {
     format!(
@@ -295,7 +299,8 @@ pub fn decode_failure(status: u16, body: &str, scope: ErrorScope<'_>) -> anyhow:
     let decoded = serde_json::from_str::<ServiceError>(body);
     if status == 403 {
         return match decoded {
-            Ok(err) if err.code == "feature_disabled" => anyhow!(DISABLED),
+            Ok(err) if err.code == "disabled_by_team" => anyhow!(DISABLED_BY_TEAM),
+            Ok(err) if err.code == "disabled_by_coralogix" => anyhow!(DISABLED_BY_CORALOGIX),
             _ => forbidden(body).into(),
         };
     }
@@ -430,7 +435,7 @@ pub async fn settings(client: &CxClient) -> Result<Reply<TeamSettings>> {
 
 pub async fn update_settings(client: &CxClient, enabled: bool) -> Result<Reply<TeamSettings>> {
     let path = format!("{BASE}/settings");
-    let body = serde_json::json!({ "enabled": enabled });
+    let body = serde_json::json!({ "team_enabled": enabled });
     call(
         client,
         Method::PUT,
@@ -869,11 +874,18 @@ mod tests {
     }
 
     #[test]
-    fn a_disabled_team_is_told_to_ask_an_admin() {
-        let body =
-            r#"{"code":"feature_disabled","message":"agent context is disabled for this team"}"#;
-        assert_eq!(msg(403, body, ErrorScope::default()), DISABLED);
-        assert_eq!(msg(403, body, with_id(Kind::Memory, Some(1))), DISABLED);
+    fn a_disabled_team_is_told_whom_to_ask() {
+        let by_team = r#"{"code":"disabled_by_team","message":"disabled for this team"}"#;
+        assert_eq!(msg(403, by_team, ErrorScope::default()), DISABLED_BY_TEAM);
+        assert_eq!(
+            msg(403, by_team, with_id(Kind::Memory, Some(1))),
+            DISABLED_BY_TEAM
+        );
+        let by_coralogix = r#"{"code":"disabled_by_coralogix","message":"not enabled"}"#;
+        assert_eq!(
+            msg(403, by_coralogix, ErrorScope::default()),
+            DISABLED_BY_CORALOGIX
+        );
     }
 
     #[test]

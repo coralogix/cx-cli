@@ -5,7 +5,8 @@ use crate::harness;
 const FLAG: &str = "CX_FEATURE_FLAG_AGENT_CONTEXT";
 const REQUIRED: &str = "CX_E2E_CONTEXT_REQUIRED";
 const NOT_AVAILABLE: &str = "Agent context is not available in this environment.";
-const DISABLED: &str = "Agent context is not enabled for this team.";
+/// The start of both messages for a team that has the feature off.
+const DISABLED: &str = "Agent context is not enabled for this team";
 const FORMATS: [&str; 3] = ["text", "json", "toon"];
 
 #[derive(Debug, PartialEq)]
@@ -139,7 +140,9 @@ fn context_settings_get() {
     assert!(out.status.success(), "{stderr}");
     let settings: serde_json::Value =
         serde_json::from_slice(&out.stdout).expect("settings as JSON");
-    assert!(settings["enabled"].is_boolean(), "{settings}");
+    for field in ["enabled", "coralogix_enabled", "team_enabled"] {
+        assert!(settings[field].is_boolean(), "{field}: {settings}");
+    }
     for field in ["updated_at", "updated_by"] {
         assert!(settings.get(field).is_some(), "{field} missing: {settings}");
     }
@@ -165,9 +168,14 @@ fn probe_not_available_skips() {
 
 #[test]
 fn probe_disabled_team_skips_unless_required() {
-    let stderr = format!("Error: {DISABLED} Ask a team admin to enable it.");
-    assert_eq!(decide(false, &stderr, false), Probe::Skip);
-    assert!(matches!(decide(false, &stderr, true), Probe::Fail(_)));
+    for rest in [
+        ". Ask a team admin to enable it.",
+        " by Coralogix. Ask Coralogix support to enable it.",
+    ] {
+        let stderr = format!("Error: {DISABLED}{rest}");
+        assert_eq!(decide(false, &stderr, false), Probe::Skip);
+        assert!(matches!(decide(false, &stderr, true), Probe::Fail(_)));
+    }
 }
 
 #[test]

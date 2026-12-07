@@ -360,3 +360,43 @@ async fn unwritable_identity_is_omitted_from_export() {
     assert!(!attrs.iter().any(|kv| kv.key == "app.installation.id"));
     assert!(attrs.iter().any(|kv| kv.key == "cli.installation.method"));
 }
+
+#[tokio::test]
+async fn missing_profile_error_exports_failure_telemetry() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/logs"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let home = TempDir::new().unwrap();
+    let output = base_command(&home)
+        .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", server.uri()))
+        .args(["alerts", "list"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("No Coralogix profile is configured."));
+    let requests = server.received_requests().await.unwrap();
+    let trace = requests
+        .iter()
+        .find(|r| r.url.path() == "/v1/traces")
+        .unwrap();
+    let trace = ExportTraceServiceRequest::decode(trace.body.as_slice()).unwrap();
+    let span = &trace.resource_spans[0].scope_spans[0].spans[0];
+    assert!(span
+        .attributes
+        .iter()
+        .any(|kv| kv.key == "process.exit.code"
+            && matches!(
+                kv.value.as_ref().and_then(|v| v.value.as_ref()),
+                Some(Value::IntValue(1))
+            )));
+}

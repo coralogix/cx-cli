@@ -321,10 +321,25 @@ async fn unstructured_404_is_not_available() {
 }
 
 #[tokio::test]
-async fn a_disabled_team_is_told_to_ask_an_admin() {
+async fn a_team_disabled_by_coralogix_is_told_to_ask_support() {
     let output = failing(
         403,
-        r#"{"code":"feature_disabled","message":"agent context is disabled for this team"}"#,
+        r#"{"code":"disabled_by_coralogix","message":"not enabled for this team by Coralogix"}"#,
+    )
+    .await;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        stderr(&output).contains("Agent context is not enabled for this team by Coralogix. Ask Coralogix support to enable it."),
+        "{output:?}"
+    );
+    assert!(!stderr(&output).contains("Permission denied"), "{output:?}");
+}
+
+#[tokio::test]
+async fn a_team_disabled_by_itself_is_told_to_ask_an_admin() {
+    let output = failing(
+        403,
+        r#"{"code":"disabled_by_team","message":"agent context is disabled for this team"}"#,
     )
     .await;
     assert_eq!(output.status.code(), Some(1), "{output:?}");

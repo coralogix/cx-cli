@@ -347,6 +347,16 @@ async fn any_other_403_is_a_permission_error() {
 }
 
 #[tokio::test]
+async fn an_unrouted_gateway_path_is_not_available() {
+    let output = failing(503, "no healthy upstream").await;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        stderr(&output).contains("Agent context is not available in this environment."),
+        "{output:?}"
+    );
+}
+
+#[tokio::test]
 async fn gateway_failure_is_generic() {
     let output = failing(502, "<html>Bad Gateway</html>").await;
     assert_eq!(output.status.code(), Some(1), "{output:?}");

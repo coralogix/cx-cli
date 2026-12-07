@@ -270,6 +270,8 @@ struct ServiceError {
 }
 
 pub const NOT_AVAILABLE: &str = "Agent context is not available in this environment.";
+/// What the gateway answers for a path no service is routed to.
+const NO_ROUTE: &str = "no healthy upstream";
 pub const DISABLED: &str = "Agent context is not enabled for this team. Ask a team admin to enable it (cx context settings update --enabled true).";
 
 pub fn revision_conflict_message(kind: Kind, id: &str, current: u64, expected: u64) -> String {
@@ -298,7 +300,7 @@ pub fn decode_failure(status: u16, body: &str, scope: ErrorScope<'_>) -> anyhow:
         };
     }
     let Ok(err) = decoded else {
-        if status == 404 {
+        if status == 404 || (status == 503 && body.contains(NO_ROUTE)) {
             return anyhow!(NOT_AVAILABLE);
         }
         return CxError::Api {
@@ -856,6 +858,14 @@ mod tests {
             NOT_AVAILABLE
         );
         assert_eq!(msg(404, "", ErrorScope::default()), NOT_AVAILABLE);
+    }
+
+    #[test]
+    fn an_unrouted_gateway_path_is_not_available() {
+        assert_eq!(
+            msg(503, "no healthy upstream", ErrorScope::default()),
+            NOT_AVAILABLE
+        );
     }
 
     #[test]

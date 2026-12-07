@@ -6,8 +6,6 @@ const FLAG: &str = "CX_FEATURE_FLAG_AGENT_CONTEXT";
 const REQUIRED: &str = "CX_E2E_CONTEXT_REQUIRED";
 const NOT_AVAILABLE: &str = "Agent context is not available in this environment.";
 const DISABLED: &str = "Agent context is not enabled for this team.";
-/// What the gateway answers for a path no service is routed to.
-const NO_ROUTE: &str = "(503): no healthy upstream";
 const FORMATS: [&str; 3] = ["text", "json", "toon"];
 
 #[derive(Debug, PartialEq)]
@@ -20,10 +18,7 @@ enum Probe {
 fn decide(success: bool, stderr: &str, required: bool) -> Probe {
     if success {
         Probe::Available
-    } else if ![NOT_AVAILABLE, DISABLED, NO_ROUTE]
-        .iter()
-        .any(|reason| stderr.contains(reason))
-    {
+    } else if !stderr.contains(NOT_AVAILABLE) && !stderr.contains(DISABLED) {
         Probe::Fail(format!(
             "availability probe `cx context get` failed:\n{stderr}"
         ))
@@ -137,7 +132,7 @@ fn context_settings_get() {
         .output()
         .expect("cx should run");
     let stderr = String::from_utf8_lossy(&out.stderr);
-    if stderr.contains(NOT_AVAILABLE) || stderr.contains(NO_ROUTE) {
+    if stderr.contains(NOT_AVAILABLE) {
         eprintln!("[e2e] skipping context_settings_get: no agent context route here");
         return;
     }
@@ -173,13 +168,6 @@ fn probe_disabled_team_skips_unless_required() {
     let stderr = format!("Error: {DISABLED} Ask a team admin to enable it.");
     assert_eq!(decide(false, &stderr, false), Probe::Skip);
     assert!(matches!(decide(false, &stderr, true), Probe::Fail(_)));
-}
-
-#[test]
-fn probe_unrouted_path_skips_unless_required() {
-    let stderr = "Error: API request failed (503): no healthy upstream";
-    assert_eq!(decide(false, stderr, false), Probe::Skip);
-    assert!(matches!(decide(false, stderr, true), Probe::Fail(_)));
 }
 
 #[test]

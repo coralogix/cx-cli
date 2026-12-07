@@ -33,7 +33,15 @@ async fn settings_get_text_json_toon() {
                 let value: serde_json::Value = serde_json::from_str(&out).unwrap();
                 assert_eq!(value, response);
             }
-            _ => assert!(out.contains("enabled: false"), "{out}"),
+            _ => {
+                for line in [
+                    "enabled: false",
+                    "coralogix_enabled: true",
+                    "team_enabled: false",
+                ] {
+                    assert!(out.lines().any(|l| l.trim() == line), "{line}: {out}");
+                }
+            }
         }
     }
 }
@@ -219,4 +227,23 @@ async fn settings_update_refused_by_coralogix_says_so() {
         "{output:?}"
     );
     assert!(stdout(&output).is_empty());
+}
+
+#[tokio::test]
+async fn a_service_without_settings_routes_is_reported_as_such() {
+    let server = MockServer::start().await;
+    Mock::given(path(SETTINGS_PATH))
+        .respond_with(
+            ResponseTemplate::new(404)
+                .set_body_json(json!({ "code": "not_found", "message": "no such route" })),
+        )
+        .mount(&server)
+        .await;
+    let home = Home::new();
+    let output = run(&home, &server, "text", &["context", "settings", "get"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        stderr(&output).contains("Agent context settings are not available in this environment"),
+        "{output:?}"
+    );
 }

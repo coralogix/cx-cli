@@ -46,6 +46,15 @@ pub fn render_settings(settings: &TeamSettings) -> String {
     lines.join("\n")
 }
 
+/// An overriding API key belongs to a team the profile name does not identify.
+fn team_of(target: &ExecutionTarget) -> String {
+    if target.cfg.credentials_overridden {
+        "the API key given with --api-key or CX_API_KEY".to_string()
+    } else {
+        format!("profile '{}'", target.profile_name)
+    }
+}
+
 pub async fn run_settings_get(
     targets: &[Arc<ExecutionTarget>],
     output: OutputFormat,
@@ -72,8 +81,8 @@ pub async fn run_settings_update(
     let action = if enabled { "on" } else { "off" };
     confirm_destructive(
         &format!(
-            "Turn agent context {action} for the whole team of profile '{}'?",
-            target.profile_name
+            "Turn agent context {action} for the whole team of {}?",
+            team_of(target)
         ),
         confirmation.yes,
         confirmation.agent_mode,

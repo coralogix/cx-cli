@@ -256,6 +256,8 @@ pub struct Reply<T> {
 /// What a failure is about, for the messages that name the entry.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ErrorScope<'a> {
+    /// The call is to the settings routes.
+    pub settings: bool,
     pub kind: Option<Kind>,
     pub id: Option<&'a str>,
     pub expected_revision: Option<u64>,
@@ -272,6 +274,9 @@ struct ServiceError {
 }
 
 pub const NOT_AVAILABLE: &str = "Agent context is not available in this environment.";
+/// A service from before the settings routes answers them with its own `not_found`.
+pub const NO_SETTINGS: &str =
+    "Agent context settings are not available in this environment: the service there does not have them yet.";
 /// What the gateway answers for a path no service is routed to.
 const NO_ROUTE: &str = "no healthy upstream";
 pub const DISABLED_BY_TEAM: &str = "Agent context is not enabled for this team. Ask a team admin to enable it (cx context settings update --enabled true).";
@@ -298,14 +303,16 @@ pub fn deleted_message(kind: Kind, id: &str) -> String {
 pub fn decode_failure(status: u16, body: &str, scope: ErrorScope<'_>) -> anyhow::Error {
     let decoded = serde_json::from_str::<ServiceError>(body);
     if status == 403 {
-        return match decoded {
-            Ok(err) if err.code == "disabled_by_team" => anyhow!(DISABLED_BY_TEAM),
-            Ok(err) if err.code == "disabled_by_coralogix" => anyhow!(DISABLED_BY_CORALOGIX),
+        let code = serde_json::from_str::<Value>(body).ok();
+        let code = code.as_ref().and_then(|v| v["code"].as_str());
+        return match code {
+            Some("disabled_by_team") => anyhow!(DISABLED_BY_TEAM),
+            Some("disabled_by_coralogix") => anyhow!(DISABLED_BY_CORALOGIX),
             _ => forbidden(body).into(),
         };
     }
     let Ok(err) = decoded else {
-        if status == 404 || (status == 503 && body.contains(NO_ROUTE)) {
+        if status == 404 || (status == 503 && body.trim() == NO_ROUTE) {
             return anyhow!(NOT_AVAILABLE);
         }
         return CxError::Api {
@@ -318,6 +325,9 @@ pub fn decode_failure(status: u16, body: &str, scope: ErrorScope<'_>) -> anyhow:
         Some(field) => format!("{field}: {}", err.message),
         None => err.message.clone(),
     };
+    if scope.settings && err.code == "not_found" {
+        return anyhow!(NO_SETTINGS);
+    }
     let message = match (err.code.as_str(), scope.kind, scope.id) {
         ("revision_conflict", Some(kind), Some(id)) => {
             match (err.current_revision, scope.expected_revision) {
@@ -370,6 +380,7 @@ async fn call<T: DeserializeOwned>(
 
 fn kind_scope(kind: Kind) -> ErrorScope<'static> {
     ErrorScope {
+        settings: false,
         kind: Some(kind),
         ..ErrorScope::default()
     }
@@ -377,6 +388,7 @@ fn kind_scope(kind: Kind) -> ErrorScope<'static> {
 
 fn entry_scope(kind: Kind, id: &str, expected_revision: Option<u64>) -> ErrorScope<'_> {
     ErrorScope {
+        settings: false,
         kind: Some(kind),
         id: Some(id),
         expected_revision,
@@ -428,23 +440,22 @@ pub async fn team_history(
     .await
 }
 
+const SETTINGS_SCOPE: ErrorScope<'static> = ErrorScope {
+    settings: true,
+    kind: None,
+    id: None,
+    expected_revision: None,
+};
+
 pub async fn settings(client: &CxClient) -> Result<Reply<TeamSettings>> {
     let path = format!("{BASE}/settings");
-    call(client, Method::GET, &path, &[], None, ErrorScope::default()).await
+    call(client, Method::GET, &path, &[], None, SETTINGS_SCOPE).await
 }
 
 pub async fn update_settings(client: &CxClient, enabled: bool) -> Result<Reply<TeamSettings>> {
     let path = format!("{BASE}/settings");
     let body = serde_json::json!({ "team_enabled": enabled });
-    call(
-        client,
-        Method::PUT,
-        &path,
-        &[],
-        Some(body),
-        ErrorScope::default(),
-    )
-    .await
+    call(client, Method::PUT, &path, &[], Some(body), SETTINGS_SCOPE).await
 }
 
 pub async fn subject_types(client: &CxClient) -> Result<Reply<SubjectTypes>> {
@@ -759,6 +770,7 @@ mod tests {
 
     fn with_id(kind: Kind, expected: Option<u64>) -> ErrorScope<'static> {
         ErrorScope {
+            settings: false,
             kind: Some(kind),
             id: Some(ID),
             expected_revision: expected,
@@ -871,6 +883,14 @@ mod tests {
             msg(503, "no healthy upstream", ErrorScope::default()),
             NOT_AVAILABLE
         );
+        assert_eq!(
+            msg(
+                503,
+                r#"{"message":"no healthy upstream during rollout; retry shortly"}"#,
+                ErrorScope::default()
+            ),
+            "API request failed (503): no healthy upstream during rollout; retry shortly"
+        );
     }
 
     #[test]
@@ -881,7 +901,7 @@ mod tests {
             msg(403, by_team, with_id(Kind::Memory, Some(1))),
             DISABLED_BY_TEAM
         );
-        let by_coralogix = r#"{"code":"disabled_by_coralogix","message":"not enabled"}"#;
+        let by_coralogix = r#"{"code":"disabled_by_coralogix"}"#;
         assert_eq!(
             msg(403, by_coralogix, ErrorScope::default()),
             DISABLED_BY_CORALOGIX

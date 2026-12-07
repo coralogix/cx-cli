@@ -5,6 +5,8 @@ description: |
   reproduce or extend the Coding Agents dashboards, or asks questions about usage,
   cost, tokens, sessions, tools, code impact, users, models, spans, or logs for
   Claude Code, Codex, Cursor, Gemini CLI, or Copilot CLI used as developers' coding tools.
+  Also covers Claude.ai chat usage, Cursor Bugbot (PR review findings, coverage), and
+  spend and merged PRs per Jira ticket, epic or project (ROI).
   Not for an AI application's own spans, even one whose app or subsystem is named after
   a coding tool (use cx-ai-center).
 metadata:

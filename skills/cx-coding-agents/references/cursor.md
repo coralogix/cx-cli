@@ -168,7 +168,7 @@ On a Team plan only usage events, spend, members, daily usage, audit and team di
 
 - `cursor_user_conversation_total{dimension="workTypes"}` by `value` is the work-type split (bug, KTLO or new feature). Use `dimension="intents"`, `"categories"`, `"complexity"` or `"guidanceLevels"` for the other breakdowns. **Always pin `dimension`**: values such as `low` and `high` appear in several dimensions.
 - **Total conversations** = the sum over `dimension="intents"`. Each conversation is counted once per dimension, so never sum across dimensions. The dimensions cover different subsets (for example `workTypes` classifies far fewer conversations than `intents`), so compute each dimension's shares against its own total.
-- The per-user metrics cover current members only; with no user or group filter, `cursor_conversation_total{dimension, value}` (no `email`) covers everyone.
+- **Conversation counts and splits** = the per-user series summed over members: `cursor_user_conversation_total` (and `cursor_user_conversation_snapshot` for the `categories` mix), `sum_over_time` by `value`. They cover current members only. `cursor_conversation_total{dimension, value}` (no `email`) is the team-wide total and also counts members who left, so it can read slightly higher: name it as the other figure in one line.
 - Subcategories: `cursor_user_conversation_subcategory_snapshot` by `subcategory` (per `mode`). Plan mode and Ask mode usage: `cursor_user_plan_usage_total`, `cursor_user_ask_mode_usage_total` by `model`.
 - **Work nature from branches**: `cursor_commits_total` by `branch_name`. Bucket each branch by its prefix before the first `/`: `feat`/`feature` → feat; `fix`/`bugfix`/`bug` → fix; `hotfix`; `chore`; `refactor`; anything else → other.
 
@@ -184,7 +184,7 @@ On a Team plan only usage events, spend, members, daily usage, audit and team di
 - **AI share of committed lines** (Enterprise): (`tab` + `composer`) ÷ all `surface` values of `cursor_ai_code_lines_total`, with added and deleted lines both counted (Cursor's own definition; add `direction="added"` for added lines only). Keep `unattributed` in the denominator; never count it as AI, and never compute AI as total minus `non_ai`.
 - **Accepted agent lines**: `cursor_user_lines_total{source="agent",outcome="accepted"}` (Enterprise); `cursor_accepted_lines_added_total` (every plan).
 - **Acceptance**: tab = `cursor_tab_accepts_total` ÷ `cursor_tab_suggestions_total` (every plan). Agent diffs = `cursor_user_agent_diffs_accepted_total` ÷ `cursor_user_agent_diffs_suggested_total` (Enterprise); on a Team plan see "Team plan".
-- **Commits**: `cursor_commits_total` (Enterprise), by `email`, `repo_name` or `branch_name`. Lines added per repo: `cursor_ai_code_total_lines_added_total`; AI-authored lines per repo: `cursor_ai_code_lines_total{direction="added",surface=~"tab|composer"}`.
+- **Commits**: `cursor_commits_total` (Enterprise), by `email`, `repo_name` or `branch_name`. Lines added per repo: `cursor_ai_code_total_lines_added_total`; AI-authored lines per repo: `cursor_ai_code_lines_total{direction="added",surface=~"tab|composer"}`. In a per-repo list, keep the series with no `repo_name` as one `unknown` row (lines or commits without a repo label) and rank it like any repo; never filter it out with `repo_name!=""`.
 - **Agent lines by language** (Enterprise): `cursor_ai_change_file_lines_added_total{change_source=~"composer|COMPOSER"}` by `file_extension`.
 
 ### Adoption and active users

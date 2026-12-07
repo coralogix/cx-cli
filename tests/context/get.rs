@@ -321,6 +321,32 @@ async fn unstructured_404_is_not_available() {
 }
 
 #[tokio::test]
+async fn a_disabled_team_is_told_to_ask_an_admin() {
+    let output = failing(
+        403,
+        r#"{"code":"feature_disabled","message":"agent context is disabled for this team"}"#,
+    )
+    .await;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        stderr(&output)
+            .contains("Agent context is not enabled for this team. Ask a team admin to enable it (cx context settings update --enabled true)."),
+        "{output:?}"
+    );
+    assert!(!stderr(&output).contains("Permission denied"), "{output:?}");
+    assert!(stdout(&output).is_empty());
+}
+
+#[tokio::test]
+async fn any_other_403_is_a_permission_error() {
+    let output = failing(403, r#"{"message":"missing scope"}"#).await;
+    assert!(
+        stderr(&output).contains("Permission denied: missing scope"),
+        "{output:?}"
+    );
+}
+
+#[tokio::test]
 async fn gateway_failure_is_generic() {
     let output = failing(502, "<html>Bad Gateway</html>").await;
     assert_eq!(output.status.code(), Some(1), "{output:?}");

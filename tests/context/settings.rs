@@ -1,0 +1,117 @@
+use serde_json::json;
+use wiremock::matchers::{body_json, method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use crate::fixture::{request_count, run, stderr, stdout, Home};
+
+const SETTINGS_PATH: &str = "/mgmt/api/v1/agent-context/settings";
+
+#[tokio::test]
+async fn settings_get_text_json_toon() {
+    let response = json!({ "enabled": false, "updated_at": null, "updated_by": null });
+    for format in ["text", "json", "toon"] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(SETTINGS_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let home = Home::new();
+        let output = run(&home, &server, format, &["context", "settings", "get"]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let out = stdout(&output);
+        match format {
+            "text" => {
+                assert!(out.contains("Agent context is not enabled for this team."));
+                assert!(out.contains("cx context settings update --enabled true"));
+            }
+            "json" => {
+                let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+                assert_eq!(value, response);
+            }
+            _ => assert!(out.contains("enabled: false"), "{out}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn settings_update_sends_the_value_and_prints_the_result() {
+    for enabled in [true, false] {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path(SETTINGS_PATH))
+            .and(body_json(json!({ "enabled": enabled })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "enabled": enabled,
+                "updated_at": "2026-12-07T10:11:12.345Z",
+                "updated_by": { "user_id": "u-1", "name": "Dana", "credential": "user_token" },
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let home = Home::new();
+        let value = enabled.to_string();
+        let output = run(
+            &home,
+            &server,
+            "text",
+            &[
+                "--yes",
+                "context",
+                "settings",
+                "update",
+                "--enabled",
+                &value,
+            ],
+        );
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let out = stdout(&output);
+        let state = if enabled {
+            "is enabled"
+        } else {
+            "is not enabled"
+        };
+        assert!(out.contains(state), "{out}");
+        assert!(
+            out.contains("Last changed 2026-12-07T10:11:12.345Z by Dana."),
+            "{out}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn settings_update_without_yes_sends_nothing() {
+    let server = MockServer::start().await;
+    let home = Home::new();
+    let output = run(
+        &home,
+        &server,
+        "text",
+        &["context", "settings", "update", "--enabled", "true"],
+    );
+    assert_ne!(output.status.code(), Some(0), "{output:?}");
+    assert!(stderr(&output).contains("--yes"), "{output:?}");
+    assert_eq!(request_count(&server).await, 0);
+}
+
+#[tokio::test]
+async fn settings_update_needs_a_value() {
+    let server = MockServer::start().await;
+    let home = Home::new();
+    for args in [
+        &["--yes", "context", "settings", "update"][..],
+        &[
+            "--yes",
+            "context",
+            "settings",
+            "update",
+            "--enabled",
+            "maybe",
+        ][..],
+    ] {
+        let output = run(&home, &server, "text", args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+    }
+    assert_eq!(request_count(&server).await, 0);
+}

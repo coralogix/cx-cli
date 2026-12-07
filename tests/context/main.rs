@@ -5,6 +5,7 @@ mod entries;
 mod fixture;
 mod get;
 mod history;
+mod settings;
 mod subjects;
 mod update;
 

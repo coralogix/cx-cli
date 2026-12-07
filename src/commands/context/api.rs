@@ -5,7 +5,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::api_client::{extract_error_detail, CxClient};
+use crate::api_client::{extract_error_detail, forbidden, CxClient};
 use crate::error::CxError;
 
 const BASE: &str = "/mgmt/api/v1/agent-context";
@@ -49,6 +49,13 @@ pub struct Author {
     pub user_id: Option<String>,
     pub name: Option<String>,
     pub credential: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TeamSettings {
+    pub enabled: bool,
+    pub updated_at: Option<String>,
+    pub updated_by: Option<Author>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -263,6 +270,7 @@ struct ServiceError {
 }
 
 pub const NOT_AVAILABLE: &str = "Agent context is not available in this environment.";
+pub const DISABLED: &str = "Agent context is not enabled for this team. Ask a team admin to enable it (cx context settings update --enabled true).";
 
 pub fn revision_conflict_message(kind: Kind, id: &str, current: u64, expected: u64) -> String {
     format!(
@@ -282,7 +290,14 @@ pub fn deleted_message(kind: Kind, id: &str) -> String {
 
 /// Turns a non-2xx status and body into the contract's message.
 pub fn decode_failure(status: u16, body: &str, scope: ErrorScope<'_>) -> anyhow::Error {
-    let Ok(err) = serde_json::from_str::<ServiceError>(body) else {
+    let decoded = serde_json::from_str::<ServiceError>(body);
+    if status == 403 {
+        return match decoded {
+            Ok(err) if err.code == "feature_disabled" => anyhow!(DISABLED),
+            _ => forbidden(body).into(),
+        };
+    }
+    let Ok(err) = decoded else {
         if status == 404 {
             return anyhow!(NOT_AVAILABLE);
         }
@@ -401,6 +416,25 @@ pub async fn team_history(
         &path,
         &query,
         None,
+        ErrorScope::default(),
+    )
+    .await
+}
+
+pub async fn settings(client: &CxClient) -> Result<Reply<TeamSettings>> {
+    let path = format!("{BASE}/settings");
+    call(client, Method::GET, &path, &[], None, ErrorScope::default()).await
+}
+
+pub async fn update_settings(client: &CxClient, enabled: bool) -> Result<Reply<TeamSettings>> {
+    let path = format!("{BASE}/settings");
+    let body = serde_json::json!({ "enabled": enabled });
+    call(
+        client,
+        Method::PUT,
+        &path,
+        &[],
+        Some(body),
         ErrorScope::default(),
     )
     .await
@@ -822,6 +856,31 @@ mod tests {
             NOT_AVAILABLE
         );
         assert_eq!(msg(404, "", ErrorScope::default()), NOT_AVAILABLE);
+    }
+
+    #[test]
+    fn a_disabled_team_is_told_to_ask_an_admin() {
+        let body =
+            r#"{"code":"feature_disabled","message":"agent context is disabled for this team"}"#;
+        assert_eq!(msg(403, body, ErrorScope::default()), DISABLED);
+        assert_eq!(msg(403, body, with_id(Kind::Memory, Some(1))), DISABLED);
+    }
+
+    #[test]
+    fn any_other_403_is_a_permission_error() {
+        assert_eq!(
+            msg(403, r#"{"message":"missing scope"}"#, ErrorScope::default()),
+            "Permission denied: missing scope"
+        );
+        assert_eq!(
+            msg(403, "forbidden", ErrorScope::default()),
+            "Permission denied: You do not have permission for this operation. Check your API key's scopes."
+        );
+        let err = decode_failure(403, "", ErrorScope::default());
+        assert!(matches!(
+            err.downcast_ref::<CxError>(),
+            Some(CxError::Permission(_))
+        ));
     }
 
     #[test]

@@ -1,0 +1,105 @@
+use std::sync::Arc;
+
+use anyhow::Result;
+use colored::Colorize;
+
+use super::api::{self, TeamSettings};
+use super::get::author_display;
+use super::write::Confirmation;
+use super::{print_raw, single_target};
+use crate::config::OutputFormat;
+use crate::execution::ExecutionTarget;
+use crate::safety::confirm_destructive;
+
+pub fn render_settings(settings: &TeamSettings) -> String {
+    let state = if settings.enabled {
+        "Agent context is enabled for this team."
+    } else {
+        "Agent context is not enabled for this team."
+    };
+    let changed = match (&settings.updated_at, &settings.updated_by) {
+        (Some(at), Some(by)) => format!("Last changed {at} by {}.", author_display(by)),
+        _ => "Never changed.".to_string(),
+    };
+    let mut lines = vec![state.to_string(), changed];
+    if !settings.enabled {
+        lines.push("Enable it with: cx context settings update --enabled true".to_string());
+    }
+    lines.join("\n")
+}
+
+pub async fn run_settings_get(
+    targets: &[Arc<ExecutionTarget>],
+    output: OutputFormat,
+) -> Result<()> {
+    let target = single_target(targets)?;
+    eprintln!("{}", "Reading agent context settings...".dimmed());
+    let reply = api::settings(&target.client).await?;
+    match output {
+        OutputFormat::Text => {
+            println!("{}", render_settings(&reply.data));
+            Ok(())
+        }
+        _ => print_raw(&reply.raw, output),
+    }
+}
+
+pub async fn run_settings_update(
+    targets: &[Arc<ExecutionTarget>],
+    enabled: bool,
+    confirmation: Confirmation,
+    output: OutputFormat,
+) -> Result<()> {
+    let target = single_target(targets)?;
+    let action = if enabled { "on" } else { "off" };
+    confirm_destructive(
+        &format!("Turn agent context {action} for the whole team?"),
+        confirmation.yes,
+        confirmation.agent_mode,
+    )?;
+    eprintln!("{}", "Updating agent context settings...".dimmed());
+    let reply = api::update_settings(&target.client, enabled).await?;
+    match output {
+        OutputFormat::Text => {
+            println!("{}", render_settings(&reply.data));
+            Ok(())
+        }
+        _ => print_raw(&reply.raw, output),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::context::api::Author;
+
+    #[test]
+    fn a_team_that_never_chose_is_told_how_to_enable() {
+        let text = render_settings(&TeamSettings {
+            enabled: false,
+            updated_at: None,
+            updated_by: None,
+        });
+        assert_eq!(
+            text,
+            "Agent context is not enabled for this team.\nNever changed.\nEnable it with: cx context settings update --enabled true"
+        );
+    }
+
+    #[test]
+    fn an_enabled_team_shows_who_changed_it() {
+        let text = render_settings(&TeamSettings {
+            enabled: true,
+            updated_at: Some("2026-12-07T10:11:12.345Z".into()),
+            updated_by: Some(Author {
+                user_id: None,
+                name: None,
+                credential: "team_api_key".into(),
+            }),
+        });
+        assert_eq!(
+            text,
+            "Agent context is enabled for this team.\nLast changed 2026-12-07T10:11:12.345Z by team_api_key."
+        );
+    }
+}

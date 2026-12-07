@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use colored::Colorize;
+use serde_json::Value;
 
 use super::api::{self, TeamSettings};
 use super::get::author_display;
@@ -12,38 +13,34 @@ use crate::execution::ExecutionTarget;
 use crate::safety::confirm_destructive;
 
 pub fn render_settings(settings: &TeamSettings) -> String {
-    let yes_no = |on: bool| if on { "yes" } else { "no" };
     let state = if settings.enabled {
         "Agent context is enabled for this team."
     } else {
-        "Agent context is not enabled for this team."
+        "Agent context is disabled for this team."
     };
-    let mut lines = vec![
-        state.to_string(),
-        format!(
-            "Enabled by Coralogix: {}",
-            yes_no(settings.coralogix_enabled)
-        ),
-        format!("Enabled by the team: {}", yes_no(settings.team_enabled)),
-    ];
+    let mut lines = vec![state.to_string()];
     match (&settings.updated_at, &settings.updated_by) {
-        (Some(at), Some(by)) => lines.push(format!(
-            "The team's setting was last changed {at} by {}.",
-            author_display(by)
-        )),
-        (Some(at), None) => lines.push(format!("The team's setting was last changed {at}.")),
-        (None, Some(by)) => lines.push(format!(
-            "The team's setting was last changed by {}.",
-            author_display(by)
-        )),
+        (Some(at), Some(by)) => {
+            lines.push(format!("Last changed {at} by {}.", author_display(by)));
+        }
+        (Some(at), None) => lines.push(format!("Last changed {at}.")),
+        (None, Some(by)) => lines.push(format!("Last changed by {}.", author_display(by))),
         (None, None) => {}
     }
-    if !settings.coralogix_enabled {
-        lines.push("Ask Coralogix support to enable it for this team.".to_string());
-    } else if !settings.team_enabled {
+    // Only when the command can work.
+    if !settings.enabled && settings.available {
         lines.push("Enable it with: cx context settings update --enabled true".to_string());
     }
     lines.join("\n")
+}
+
+/// The settings as shown to the user: on or off, and who last changed it.
+fn shown(raw: &Value) -> Value {
+    let mut shown = raw.clone();
+    if let Some(fields) = shown.as_object_mut() {
+        fields.remove("available");
+    }
+    shown
 }
 
 /// An overriding API key belongs to a team the profile name does not identify.
@@ -67,7 +64,7 @@ pub async fn run_settings_get(
             println!("{}", render_settings(&reply.data));
             Ok(())
         }
-        _ => print_raw(&reply.raw, output),
+        _ => print_raw(&shown(&reply.raw), output),
     }
 }
 
@@ -94,53 +91,44 @@ pub async fn run_settings_update(
             println!("{}", render_settings(&reply.data));
             Ok(())
         }
-        _ => print_raw(&reply.raw, output),
+        _ => print_raw(&shown(&reply.raw), output),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use crate::commands::context::api::Author;
 
-    fn settings(coralogix: bool, team: bool) -> TeamSettings {
+    fn settings(enabled: bool, available: bool) -> TeamSettings {
         TeamSettings {
-            enabled: coralogix && team,
-            coralogix_enabled: coralogix,
-            team_enabled: team,
+            enabled,
+            available,
             updated_at: None,
             updated_by: None,
         }
     }
 
     #[test]
-    fn off_by_coralogix_points_to_support() {
-        for team in [false, true] {
-            let text = render_settings(&settings(false, team));
-            assert!(
-                text.starts_with(
-                    "Agent context is not enabled for this team.\nEnabled by Coralogix: no\n"
-                ),
-                "{text}"
-            );
-            assert!(
-                text.ends_with("Ask Coralogix support to enable it for this team."),
-                "{text}"
-            );
-            assert!(!text.contains("settings update"), "{text}");
-        }
-    }
-
-    #[test]
-    fn off_by_the_team_shows_the_command() {
+    fn disabled_and_not_available_says_only_disabled() {
         assert_eq!(
-            render_settings(&settings(true, false)),
-            "Agent context is not enabled for this team.\nEnabled by Coralogix: yes\nEnabled by the team: no\nEnable it with: cx context settings update --enabled true"
+            render_settings(&settings(false, false)),
+            "Agent context is disabled for this team."
         );
     }
 
     #[test]
-    fn enabled_shows_who_changed_the_team_setting() {
+    fn disabled_and_available_shows_the_command() {
+        assert_eq!(
+            render_settings(&settings(false, true)),
+            "Agent context is disabled for this team.\nEnable it with: cx context settings update --enabled true"
+        );
+    }
+
+    #[test]
+    fn enabled_shows_who_changed_it() {
         let mut on = settings(true, true);
         on.updated_at = Some("2026-12-07T10:11:12.345Z".into());
         on.updated_by = Some(Author {
@@ -150,13 +138,23 @@ mod tests {
         });
         assert_eq!(
             render_settings(&on),
-            "Agent context is enabled for this team.\nEnabled by Coralogix: yes\nEnabled by the team: yes\nThe team's setting was last changed 2026-12-07T10:11:12.345Z by team_api_key."
+            "Agent context is enabled for this team.\nLast changed 2026-12-07T10:11:12.345Z by team_api_key."
         );
         on.updated_by = None;
         let text = render_settings(&on);
         assert!(
-            text.ends_with("last changed 2026-12-07T10:11:12.345Z."),
+            text.ends_with("Last changed 2026-12-07T10:11:12.345Z."),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn structured_output_does_not_carry_availability() {
+        let raw =
+            json!({ "enabled": false, "available": false, "updated_at": null, "updated_by": null });
+        assert_eq!(
+            shown(&raw),
+            json!({ "enabled": false, "updated_at": null, "updated_by": null })
         );
     }
 }

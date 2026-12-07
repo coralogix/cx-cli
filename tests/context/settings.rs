@@ -9,7 +9,7 @@ const SETTINGS_PATH: &str = "/mgmt/api/v1/agent-context/settings";
 #[tokio::test]
 async fn settings_get_text_json_toon() {
     let response = json!({
-        "enabled": false, "coralogix_enabled": true, "team_enabled": false,
+        "enabled": false, "available": true,
         "updated_at": null, "updated_by": null,
     });
     for format in ["text", "json", "toon"] {
@@ -26,21 +26,19 @@ async fn settings_get_text_json_toon() {
         let out = stdout(&output);
         match format {
             "text" => {
-                assert!(out.contains("Agent context is not enabled for this team."));
+                assert!(out.contains("Agent context is disabled for this team."));
                 assert!(out.contains("cx context settings update --enabled true"));
             }
             "json" => {
                 let value: serde_json::Value = serde_json::from_str(&out).unwrap();
-                assert_eq!(value, response);
+                assert_eq!(
+                    value,
+                    json!({ "enabled": false, "updated_at": null, "updated_by": null })
+                );
             }
             _ => {
-                for line in [
-                    "enabled: false",
-                    "coralogix_enabled: true",
-                    "team_enabled: false",
-                ] {
-                    assert!(out.lines().any(|l| l.trim() == line), "{line}: {out}");
-                }
+                assert!(out.lines().any(|l| l.trim() == "enabled: false"), "{out}");
+                assert!(!out.contains("available"), "{out}");
             }
         }
     }
@@ -52,11 +50,10 @@ async fn settings_update_sends_the_value_and_prints_the_result() {
         let server = MockServer::start().await;
         Mock::given(method("PUT"))
             .and(path(SETTINGS_PATH))
-            .and(body_json(json!({ "team_enabled": enabled })))
+            .and(body_json(json!({ "enabled": enabled })))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "enabled": enabled,
-                "coralogix_enabled": true,
-                "team_enabled": enabled,
+                "available": true,
                 "updated_at": "2026-12-07T10:11:12.345Z",
                 "updated_by": { "user_id": "u-1", "name": "Dana", "credential": "user_token" },
             })))
@@ -80,14 +77,10 @@ async fn settings_update_sends_the_value_and_prints_the_result() {
         );
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         let out = stdout(&output);
-        let state = if enabled {
-            "is enabled"
-        } else {
-            "is not enabled"
-        };
+        let state = if enabled { "is enabled" } else { "is disabled" };
         assert!(out.contains(state), "{out}");
         assert!(
-            out.contains("The team's setting was last changed 2026-12-07T10:11:12.345Z by Dana."),
+            out.contains("Last changed 2026-12-07T10:11:12.345Z by Dana."),
             "{out}"
         );
     }
@@ -176,33 +169,42 @@ async fn settings_update_is_blocked_in_read_only_mode() {
 }
 
 #[tokio::test]
-async fn settings_get_names_coralogix_when_it_has_the_feature_off() {
+async fn settings_get_does_not_say_why_the_feature_is_off() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(SETTINGS_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "enabled": false, "coralogix_enabled": false, "team_enabled": false,
+            "enabled": false, "available": false,
             "updated_at": null, "updated_by": null,
         })))
         .mount(&server)
         .await;
     let home = Home::new();
-    let output = run(&home, &server, "text", &["context", "settings", "get"]);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let out = stdout(&output);
-    assert!(out.contains("Enabled by Coralogix: no"), "{out}");
-    assert!(out.contains("Ask Coralogix support"), "{out}");
-    assert!(!out.contains("settings update"), "{out}");
+    for format in ["text", "json", "toon"] {
+        let output = run(&home, &server, format, &["context", "settings", "get"]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let out = stdout(&output);
+        assert!(!out.contains("available"), "{format}: {out}");
+        assert!(!out.contains("Coralogix"), "{format}: {out}");
+        assert!(!out.contains("settings update"), "{format}: {out}");
+    }
+    let text = stdout(&run(
+        &home,
+        &server,
+        "text",
+        &["context", "settings", "get"],
+    ));
+    assert_eq!(text.trim(), "Agent context is disabled for this team.");
 }
 
 #[tokio::test]
-async fn settings_update_refused_by_coralogix_says_so() {
+async fn settings_update_on_a_team_that_cannot_have_the_feature_says_not_available() {
     let server = MockServer::start().await;
     Mock::given(method("PUT"))
         .and(path(SETTINGS_PATH))
         .respond_with(ResponseTemplate::new(403).set_body_json(json!({
-            "code": "disabled_by_coralogix",
-            "message": "agent context is not enabled for this team by Coralogix",
+            "code": "not_available",
+            "message": "agent context is not available for this team",
         })))
         .expect(1)
         .mount(&server)
@@ -223,7 +225,8 @@ async fn settings_update_refused_by_coralogix_says_so() {
     );
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(
-        stderr(&output).contains("not enabled for this team by Coralogix. Ask Coralogix support"),
+        stderr(&output)
+            .contains("Agent context is not available for this team. Contact Coralogix support"),
         "{output:?}"
     );
     assert!(stdout(&output).is_empty());

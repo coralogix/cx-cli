@@ -54,8 +54,8 @@ pub struct Author {
 #[derive(Debug, Clone, Deserialize)]
 pub struct TeamSettings {
     pub enabled: bool,
-    pub coralogix_enabled: bool,
-    pub team_enabled: bool,
+    /// Whether the team can turn the feature on at all. Not shown to the user.
+    pub available: bool,
     pub updated_at: Option<String>,
     pub updated_by: Option<Author>,
 }
@@ -279,9 +279,8 @@ pub const NO_SETTINGS: &str =
     "Agent context settings are not available in this environment: the service there does not have them yet.";
 /// What the gateway answers for a path no service is routed to.
 const NO_ROUTE: &str = "no healthy upstream";
-pub const DISABLED_BY_TEAM: &str = "Agent context is not enabled for this team. Ask a team admin to enable it (cx context settings update --enabled true).";
-pub const DISABLED_BY_CORALOGIX: &str =
-    "Agent context is not enabled for this team by Coralogix. Ask Coralogix support to enable it.";
+pub const DISABLED: &str = "Agent context is not enabled for this team. Ask a team admin to enable it (cx context settings update --enabled true).";
+pub const NOT_AVAILABLE_FOR_TEAM: &str = "Agent context is not available for this team. Contact Coralogix support if you expected it to be.";
 
 pub fn revision_conflict_message(kind: Kind, id: &str, current: u64, expected: u64) -> String {
     format!(
@@ -306,8 +305,8 @@ pub fn decode_failure(status: u16, body: &str, scope: ErrorScope<'_>) -> anyhow:
         let code = serde_json::from_str::<Value>(body).ok();
         let code = code.as_ref().and_then(|v| v["code"].as_str());
         return match code {
-            Some("disabled_by_team") => anyhow!(DISABLED_BY_TEAM),
-            Some("disabled_by_coralogix") => anyhow!(DISABLED_BY_CORALOGIX),
+            Some("disabled") => anyhow!(DISABLED),
+            Some("not_available") => anyhow!(NOT_AVAILABLE_FOR_TEAM),
             _ => forbidden(body).into(),
         };
     }
@@ -454,7 +453,7 @@ pub async fn settings(client: &CxClient) -> Result<Reply<TeamSettings>> {
 
 pub async fn update_settings(client: &CxClient, enabled: bool) -> Result<Reply<TeamSettings>> {
     let path = format!("{BASE}/settings");
-    let body = serde_json::json!({ "team_enabled": enabled });
+    let body = serde_json::json!({ "enabled": enabled });
     call(client, Method::PUT, &path, &[], Some(body), SETTINGS_SCOPE).await
 }
 
@@ -894,17 +893,14 @@ mod tests {
     }
 
     #[test]
-    fn a_disabled_team_is_told_whom_to_ask() {
-        let by_team = r#"{"code":"disabled_by_team","message":"disabled for this team"}"#;
-        assert_eq!(msg(403, by_team, ErrorScope::default()), DISABLED_BY_TEAM);
+    fn a_team_without_the_feature_gets_one_of_two_messages() {
+        let disabled = r#"{"code":"disabled","message":"disabled for this team"}"#;
+        assert_eq!(msg(403, disabled, ErrorScope::default()), DISABLED);
+        assert_eq!(msg(403, disabled, with_id(Kind::Memory, Some(1))), DISABLED);
+        let not_available = r#"{"code":"not_available"}"#;
         assert_eq!(
-            msg(403, by_team, with_id(Kind::Memory, Some(1))),
-            DISABLED_BY_TEAM
-        );
-        let by_coralogix = r#"{"code":"disabled_by_coralogix"}"#;
-        assert_eq!(
-            msg(403, by_coralogix, ErrorScope::default()),
-            DISABLED_BY_CORALOGIX
+            msg(403, not_available, ErrorScope::default()),
+            NOT_AVAILABLE_FOR_TEAM
         );
     }
 

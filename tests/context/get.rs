@@ -321,25 +321,27 @@ async fn unstructured_404_is_not_available() {
 }
 
 #[tokio::test]
-async fn a_team_disabled_by_coralogix_is_told_to_ask_support() {
+async fn a_team_that_cannot_have_the_feature_is_told_it_is_not_available() {
     let output = failing(
         403,
-        r#"{"code":"disabled_by_coralogix","message":"not enabled for this team by Coralogix"}"#,
+        r#"{"code":"not_available","message":"agent context is not available for this team"}"#,
     )
     .await;
     assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let err = stderr(&output);
     assert!(
-        stderr(&output).contains("Agent context is not enabled for this team by Coralogix. Ask Coralogix support to enable it."),
+        err.contains("Agent context is not available for this team. Contact Coralogix support if you expected it to be."),
         "{output:?}"
     );
-    assert!(!stderr(&output).contains("Permission denied"), "{output:?}");
+    assert!(!err.contains("Permission denied"), "{output:?}");
+    assert!(!err.contains("settings update"), "{output:?}");
 }
 
 #[tokio::test]
-async fn a_team_disabled_by_itself_is_told_to_ask_an_admin() {
+async fn a_team_with_the_feature_off_is_told_to_ask_an_admin() {
     let output = failing(
         403,
-        r#"{"code":"disabled_by_team","message":"agent context is disabled for this team"}"#,
+        r#"{"code":"disabled","message":"agent context is disabled for this team"}"#,
     )
     .await;
     assert_eq!(output.status.code(), Some(1), "{output:?}");

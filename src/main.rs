@@ -1174,9 +1174,9 @@ enum ContextCmd {
 
 #[derive(Subcommand)]
 enum ContextSettingsCmd {
-    /// Show whether agent context is enabled for the team, by Coralogix and by the team.
+    /// Show whether agent context is enabled for the team.
     Get,
-    /// Turn the team's own switch on or off, once Coralogix has enabled the feature for the team [requires --yes].
+    /// Turn agent context on or off for the whole team [requires --yes].
     Update {
         #[arg(long, required = true, action = clap::ArgAction::Set, help = "true to enable, false to disable")]
         enabled: bool,

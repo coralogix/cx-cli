@@ -825,7 +825,6 @@ pub async fn run_insights(
                     .trim_start_matches("INSIGHT_SEVERITY_")
                     .to_string(),
                 insights::output_summary(&item["output"]),
-                render::bool_display(Some(!item["hidden"].is_null())),
                 col(&item["alert"], "alertId").to_string(),
             ]);
         }
@@ -833,7 +832,7 @@ pub async fn run_insights(
     emit_table(
         &all,
         rows,
-        &["Rule", "Tab", "Severity", "Output", "Hidden", "Alert"],
+        &["Rule", "Tab", "Severity", "Output", "Alert"],
         include_profile,
         output,
         "No insights.",

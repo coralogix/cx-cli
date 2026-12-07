@@ -295,13 +295,17 @@ fn for_dashboard(err: CxError, dashboard: i32) -> CxError {
 }
 
 /// Concatenate the responses, dropping rule IDs an earlier response already returned (the
-/// Code Agents overview repeats agent dashboards' insights); `computed_at` is the latest run.
+/// Code Agents overview repeats agent dashboards' insights) and insights the org hid or held
+/// back with its own threshold, as the UI does; `computed_at` is the latest run.
 pub fn merge_responses(responses: Vec<GetInsightsResponse>) -> GetInsightsResponse {
     let mut merged = GetInsightsResponse::default();
     let mut seen = std::collections::HashSet::new();
     for resp in responses {
         let earlier = seen.clone();
         for insight in resp.insights {
+            if insight.hidden.is_some() || insight.filtered_by_threshold {
+                continue;
+            }
             if !earlier.contains(&insight.rule_id) {
                 seen.insert(insight.rule_id.clone());
                 merged.insights.push(insight);
@@ -553,6 +557,31 @@ mod tests {
         assert_eq!(merged.insights[0].dashboard, 3);
         assert_eq!(merged.computed_at, at(20));
         assert_eq!(merge_responses(vec![]).computed_at, None);
+    }
+
+    #[test]
+    fn merge_drops_hidden_and_held_back_insights() {
+        let merged = merge_responses(vec![GetInsightsResponse {
+            insights: vec![
+                Insight {
+                    rule_id: "cursor.shown".into(),
+                    ..Default::default()
+                },
+                Insight {
+                    rule_id: "cursor.hidden".into(),
+                    hidden: Some(InsightHidden { by: "u".into() }),
+                    ..Default::default()
+                },
+                Insight {
+                    rule_id: "cursor.held_back".into(),
+                    filtered_by_threshold: true,
+                    ..Default::default()
+                },
+            ],
+            computed_at: None,
+        }]);
+        let rules: Vec<_> = merged.insights.iter().map(|i| i.rule_id.as_str()).collect();
+        assert_eq!(rules, vec!["cursor.shown"]);
     }
 
     #[test]

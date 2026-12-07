@@ -2953,8 +2953,9 @@ Examples:
     },
     /// Show the team's insights from the last daily run (read only).
     #[command(after_help = "\
-Each insight has its rule ID, output fields, thresholds (with the org's overrides),
-hidden state and linked alert; computedAt is the latest daily run that produced them.
+Each insight has its rule ID, output fields, thresholds (with the org's overrides)
+and linked alert; computedAt is the latest daily run that produced them. Insights the
+org hid or held back with its own threshold are left out, as in the UI.
 Without --dashboard every dashboard of the area is read and merged by rule ID.
 
 Examples:

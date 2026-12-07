@@ -1492,6 +1492,21 @@ fn service_catalog_rejects_bad_flags_locally() {
             ],
             "required arguments were not provided",
         ),
+        (
+            vec![
+                "data",
+                "service",
+                "--start",
+                "now-1h",
+                "--end",
+                "now",
+                "--column",
+                "p99",
+                "--name-search",
+                "checkout",
+            ],
+            "--name-search applies to operation and transaction only",
+        ),
         (vec!["schema", "cx-no-such-entity-type"], "entity type"),
         (
             vec!["insight-drilldown", "no-such-insight", "service"],

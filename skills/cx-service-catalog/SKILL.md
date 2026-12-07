@@ -33,7 +33,7 @@ usage, etc.) via the v2 Service Catalog API.
 | `cx service-catalog schema <entity-type>` | Columns/labels schema for one entity type | - |
 | `cx service-catalog entities <entity-type>` | Known entities of one type (e.g. service names) | - |
 | `cx service-catalog facets <service\|database>...` | How many entities carry each value of a facet (environment, cluster, tenant, owner, ...) | `--facet` (repeatable), `--filter`, `--environment`, `--environment-type`, `--namespace`, `--cluster`, `--tenant`, `--owner`, `--language`, `--health`, `--start`/`--end` (default `now-1h`/`now`), `--search`, `--top-values` |
-| `cx service-catalog data <entity-type>` | Aggregated column data across every entity of a type | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, `--environment`, `--environment-type`, `--namespace`, `--cluster`, `--tenant`, `--owner`, `--language`, `--health`, `--source`, `--span-kind`, `--aggregation`, `--sort-column`, `--sort-order`, `--page-size` (alias `--limit`), `--page-index`, `--name-search` |
+| `cx service-catalog data <entity-type>` | Aggregated column data across every entity of a type | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, `--environment`, `--environment-type`, `--namespace`, `--cluster`, `--tenant`, `--owner`, `--language`, `--health`, `--source`, `--span-kind`, `--aggregation`, `--sort-column`, `--sort-order`, `--page-size`, `--page-index`, `--name-search` |
 | `cx service-catalog entity-data <entity-type> <entity-id>` | Column data for one named entity (drilldown) | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, `--environment`, `--environment-type`, `--namespace`, `--cluster`, `--tenant`, `--span-kind`, `--aggregation` |
 | `cx service-catalog insights <entity-type>...` | Insights over every entity of the given types, plus company-wide limits | `--filter`, `--environment`, `--owner`, `--language`, `--health`, `--type`, `--category`, `--exclude-type`, `--exclude-category`, `--archived`, `--breakdown`, `--top-values`, `--breakdown-sort` |
 | `cx service-catalog entity-insights <entity-type> <entity-id>` | Insights of one entity, with the environments each fired in | `--system` (databases), `--environment`, `--type`, `--category`, `--exclude-type`, `--exclude-category`, `--archived`, `--top-values`, `--breakdown-sort` |
@@ -102,13 +102,19 @@ usage, etc.) via the v2 Service Catalog API.
 - `--aggregation` is `table` (default) or `timeseries`. **`--page-size`,
   `--page-index`, `--sort-column`, and `--sort-order` are `table` only**; the CLI
   rejects them with `timeseries`.
-- A ranked page needs both `--sort-column` (one of the `--column` ids, or
-  `name`) and `--page-size` (1-200; `--limit` still works). `--page-index` is
-  zero-based. JSON carries `total_row_count`; the text footer shows the page
-  within it (`51-100 of 409 rows`).
-- `--name-search <text>` (2-256 characters, any case) keeps entities whose name
-  contains the text. Only `operation` and `transaction` support it; other types
-  get a 400.
+- Narrow first, with `--name-search`, `--filter` and the dimension flags, then
+  rank: `--sort-column` (one of the `--column` ids, or `name`) with
+  `--page-size` (1-200) returns the top N. `--sort-order` defaults to `desc`
+  (`--sort-column name` alone lists Z to A); `asc` gives the bottom N. Rows with
+  no value for the sort column come last in either order.
+- `total_row_count` counts every row the ranking covers, including entities
+  with no value for the sort column, so it can exceed the rows of an unranked
+  `data` call.
+- `--page-index` (zero-based) is only for listing every row; the text footer
+  shows the page within the total (`51-100 of 409 rows`).
+- `--name-search <text>` (2-256 characters, case-insensitive) keeps entities
+  whose name contains the text. `operation` and `transaction` only, which also
+  need `--filter service_name=<service>`.
 - `entity-data` percent-encodes the entity id for you — pass it as returned by
   `entities` (e.g. `checkout/api`), quoted if it contains `/`.
 
@@ -284,8 +290,8 @@ cx service-catalog data service --start now-1h --end now \
   --sort-column <column-id> --sort-order desc --page-size 5 -o json
 ```
 
-Next page: add `--page-index 1`. Operations of one service whose name contains
-`checkout`:
+`--sort-order asc` gives the bottom 5. Operations of one service whose name
+contains `checkout`:
 
 ```bash
 cx service-catalog data operation --start now-1h --end now \

@@ -245,8 +245,9 @@ pub const VALID_HEALTH_STATUSES: &[&str] = &[
 
 /// Parameters for [`ServiceCatalogApi::entities_data`] / [`ServiceCatalogApi::entity_data`].
 ///
-/// The paging, sorting and name-search fields only apply to `entities_data` (TABLE
-/// aggregation) - callers building an entity-data request simply leave them `None`.
+/// The paging, sorting and name-search fields only apply to `entities_data`, and
+/// paging and sorting only to its TABLE aggregation (name-search narrows timeseries
+/// too). Callers building an entity-data request leave them `None`.
 pub struct DataParams<'p> {
     pub start: i64,
     pub end: i64,

@@ -8,8 +8,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use coralogix_cli::commands::service_catalog::{
     normalize_insight_types, run_archive_insight_types, run_data, run_entities, run_entity_data,
     run_entity_insight_drilldown, run_entity_insights, run_entity_types, run_facets,
-    run_insight_drilldown, run_insights, run_schema, InsightSelectionInput, PopulationFilterArgs,
-    TableControls,
+    run_insight_drilldown, run_insights, run_schema, DataControls, InsightSelectionInput,
+    PopulationFilterArgs,
 };
 use coralogix_cli::config::OutputFormat;
 
@@ -282,11 +282,11 @@ async fn data_posts_the_expected_body_and_flattens_table_rows() {
         &[],
         None,
         "table",
-        &TableControls {
+        &DataControls {
             page_size: Some(5),
             sort_column: Some("latency_p99"),
             sort_order: Some("desc"),
-            ..TableControls::default()
+            ..DataControls::default()
         },
         OutputFormat::Json,
     )
@@ -343,7 +343,7 @@ async fn data_posts_pagination_and_name_search_and_renders_the_page() {
             &[],
             None,
             "table",
-            &TableControls {
+            &DataControls {
                 page_size: Some(2),
                 page_index: Some(1),
                 sort_column: Some("latency_p99"),
@@ -386,11 +386,11 @@ async fn data_renders_a_page_past_the_end() {
             &[],
             None,
             "table",
-            &TableControls {
+            &DataControls {
                 page_size: Some(50),
                 page_index: Some(5),
                 sort_column: Some("latency_p99"),
-                ..TableControls::default()
+                ..DataControls::default()
             },
             format,
         )
@@ -418,9 +418,9 @@ async fn data_rejects_table_controls_with_timeseries_aggregation_before_any_requ
         &[],
         None,
         "timeseries",
-        &TableControls {
+        &DataControls {
             page_size: Some(5),
-            ..TableControls::default()
+            ..DataControls::default()
         },
         OutputFormat::Json,
     )
@@ -429,6 +429,44 @@ async fn data_rejects_table_controls_with_timeseries_aggregation_before_any_requ
     assert!(err
         .to_string()
         .contains("only apply to --aggregation table"));
+    assert_eq!(server.received_requests().await.unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn data_rejects_name_search_the_api_would_reject_before_any_request() {
+    let server = MockServer::start().await;
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+
+    for (entity_type, name_search, expected) in [
+        (
+            "service",
+            "checkout",
+            "--name-search applies to operation and transaction only",
+        ),
+        ("operation", "c", "--name-search must be 2-256 characters"),
+    ] {
+        let err = run_data(
+            &targets,
+            entity_type,
+            "now-1h",
+            "now",
+            &["latency_p99".to_string()],
+            &[],
+            &[],
+            &PopulationFilterArgs::default(),
+            &[],
+            None,
+            "table",
+            &DataControls {
+                name_search: Some(name_search),
+                ..DataControls::default()
+            },
+            OutputFormat::Json,
+        )
+        .await
+        .expect_err("the API rejects this name search");
+        assert_eq!(err.to_string(), expected);
+    }
     assert_eq!(server.received_requests().await.unwrap().len(), 0);
 }
 
@@ -450,7 +488,7 @@ async fn data_rejects_empty_columns_before_any_request() {
         &[],
         None,
         "table",
-        &TableControls::default(),
+        &DataControls::default(),
         OutputFormat::Json,
     )
     .await
@@ -490,7 +528,7 @@ async fn data_handles_timeseries_aggregation() {
         &[],
         None,
         "timeseries",
-        &TableControls::default(),
+        &DataControls::default(),
         OutputFormat::Json,
     )
     .await
@@ -532,7 +570,7 @@ async fn data_errors_on_malformed_column_result() {
         &[],
         None,
         "table",
-        &TableControls::default(),
+        &DataControls::default(),
         OutputFormat::Json,
     )
     .await
@@ -600,7 +638,7 @@ async fn data_preserves_good_profile_when_another_profile_is_malformed() {
         &[],
         None,
         "table",
-        &TableControls::default(),
+        &DataControls::default(),
         OutputFormat::Json,
     )
     .await
@@ -1415,7 +1453,7 @@ async fn data_sends_every_structured_filter() {
         &["spans".to_string()],
         Some("incoming"),
         "table",
-        &TableControls::default(),
+        &DataControls::default(),
         OutputFormat::Json,
     )
     .await

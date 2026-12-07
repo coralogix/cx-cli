@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -101,6 +103,7 @@ impl<'a> UsersApi<'a> {
     pub async fn search_all(&self, team_id: &str, params: &[(&str, &str)]) -> Result<Vec<User>> {
         let mut users = Vec::new();
         let mut page_token: Option<i64> = None;
+        let mut seen_tokens = HashSet::new();
         loop {
             let token = page_token.map(|t| t.to_string());
             let mut page_params = params.to_vec();
@@ -110,10 +113,11 @@ impl<'a> UsersApi<'a> {
             let resp = self.search_with_params(team_id, &page_params).await?;
             let page_len = resp.users.len();
             users.extend(resp.users);
-            // Stop on an empty page, or when the server hands back the token we
-            // just sent (it ignored pageToken), so we never loop forever.
+            // Stop on an empty page, or when the server hands back any token we
+            // already followed (it ignored pageToken or cycles), so we never
+            // loop forever.
             match resp.next_page_token {
-                Some(next) if page_len > 0 && Some(next) != page_token => page_token = Some(next),
+                Some(next) if page_len > 0 && seen_tokens.insert(next) => page_token = Some(next),
                 _ => break,
             }
         }

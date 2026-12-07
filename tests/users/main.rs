@@ -128,28 +128,41 @@ async fn search_users_query_filters_and_all_walks_every_page() {
     }
 }
 
-/// A server that ignores pageToken keeps returning the same token; the walk
-/// must stop instead of looping forever.
+/// A server that repeats a page token, right away (`1 → 1`) or later in a
+/// cycle (`1 → 2 → 1`), must not make the walk loop forever.
 #[tokio::test]
-async fn search_all_stops_when_the_server_repeats_the_token() {
-    let server = MockServer::start().await;
-    mount_whoami(&server).await;
-    Mock::given(method("GET"))
-        .and(path(SEARCH_PATH))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "users": [{ "userId": "u-001", "username": "jane@example.com" }],
-            "nextPageToken": 1
-        })))
-        .expect(2)
-        .mount(&server)
-        .await;
+async fn search_all_stops_when_a_page_token_repeats() {
+    // Each case maps the request's pageToken (None = first page) to the
+    // nextPageToken the server answers with.
+    let cases: [&[(Option<&str>, i64)]; 2] = [
+        &[(None, 1), (Some("1"), 1)],
+        &[(None, 1), (Some("1"), 2), (Some("2"), 1)],
+    ];
+    for answers in cases {
+        let server = MockServer::start().await;
+        mount_whoami(&server).await;
+        for &(token, next) in answers {
+            let page = Mock::given(method("GET")).and(path(SEARCH_PATH));
+            let page = match token {
+                Some(t) => page.and(query_param("pageToken", t)),
+                None => page.and(query_param_is_missing("pageToken")),
+            };
+            page.respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "users": [{ "userId": "u-001", "username": "jane@example.com" }],
+                "nextPageToken": next
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        }
 
-    let target = common::test_target("test-profile", &server.uri());
-    tokio::time::timeout(
-        Duration::from_secs(10),
-        run_search(&[target], None, None, None, None, true, OutputFormat::Json),
-    )
-    .await
-    .expect("the page walk must stop")
-    .expect("run_search should succeed");
+        let target = common::test_target("test-profile", &server.uri());
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            run_search(&[target], None, None, None, None, true, OutputFormat::Json),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("the page walk must stop: {answers:?}"))
+        .expect("run_search should succeed");
+    }
 }

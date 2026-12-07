@@ -84,8 +84,8 @@ A repo is reachable only by joining `claude_code_session_repo_info` to the other
 max by (session_id, repository_name) (max_over_time(claude_code_session_repo_info{<app/subsystem/session_id filters only>}[<range>]))
 ```
 
-- Per-repo values: join the map with per-session values (`sum by (session_id) (increase(<metric>[<range>]))`) yourself. A session's cost, tokens, lines, commits or PRs are **split evenly across its repos**. Per-repo cost is therefore an approximation. Sessions with no repo row are outside the split. The hook writes `repository_name="unknown"` when it cannot read a remote: keep that row in rankings as usage without a repo. A repo's share = its value ÷ the sum over all repo rows (the `unknown` row included), not ÷ the org total.
-- A user's row for one repo: cost, tokens and sessions from that repo's split; the share is the user's cost ÷ the repo's cost over users with cost above 0; the user's models are every model they used in the window, not only on that repo (the repo-scoped model list is the other reading).
+- Per-repo values: join the map with per-session values (`sum by (session_id) (increase(<metric>[<range>]))`) yourself. A session's cost, tokens, lines, commits or PRs are **split evenly across its repos**. Per-repo cost is therefore an approximation. Sessions with no repo row are outside the split. The hook's `repository_name="unknown"` row is usage without a repo: keep it in rankings. A repo's share = its value ÷ the sum over all repo rows (the `unknown` row included), not ÷ the org total.
+- A user's row for one repo: cost, tokens and sessions from that repo's split; the user's models are every model they used in the window, not only on that repo (the repo-scoped model list is the other reading).
 - Users per repo, joined server-side:
   ```promql
   group by (user_email, repository_name) (

@@ -19,7 +19,9 @@ pub fn render_settings(settings: &TeamSettings) -> String {
     };
     let changed = match (&settings.updated_at, &settings.updated_by) {
         (Some(at), Some(by)) => format!("Last changed {at} by {}.", author_display(by)),
-        _ => "Never changed.".to_string(),
+        (Some(at), None) => format!("Last changed {at}."),
+        (None, Some(by)) => format!("Last changed by {}.", author_display(by)),
+        (None, None) => "Never changed.".to_string(),
     };
     let mut lines = vec![state.to_string(), changed];
     if !settings.enabled {
@@ -53,7 +55,10 @@ pub async fn run_settings_update(
     let target = single_target(targets)?;
     let action = if enabled { "on" } else { "off" };
     confirm_destructive(
-        &format!("Turn agent context {action} for the whole team?"),
+        &format!(
+            "Turn agent context {action} for the whole team of profile '{}'?",
+            target.profile_name
+        ),
         confirmation.yes,
         confirmation.agent_mode,
     )?;
@@ -83,6 +88,19 @@ mod tests {
         assert_eq!(
             text,
             "Agent context is not enabled for this team.\nNever changed.\nEnable it with: cx context settings update --enabled true"
+        );
+    }
+
+    #[test]
+    fn a_change_with_half_its_record_is_not_shown_as_never_made() {
+        let text = render_settings(&TeamSettings {
+            enabled: true,
+            updated_at: Some("2026-12-07T10:11:12.345Z".into()),
+            updated_by: None,
+        });
+        assert!(
+            text.ends_with("Last changed 2026-12-07T10:11:12.345Z."),
+            "{text}"
         );
     }
 

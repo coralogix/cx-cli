@@ -6422,6 +6422,11 @@ async fn main() -> Result<()> {
         }
     };
 
+    // Before the read-only filter below can narrow a label's profiles to one.
+    if matches!(cli.command, Commands::Context { .. }) && selected_profiles.len() > 1 {
+        bail!(commands::context::MULTI_PROFILE_MESSAGE);
+    }
+
     // Per-profile read-only mode rejects writes only for that profile. Keep
     // executing against the writable targets, matching normal fan-out partial
     // failure behavior. A profile that cannot be loaded is left to

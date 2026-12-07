@@ -251,6 +251,10 @@ impl CxClient {
         ) {
             return Err(failure(resp).await);
         }
+        if status == StatusCode::FORBIDDEN {
+            // An unreadable body must not hide that this was a refusal.
+            return Ok((status.as_u16(), resp.text().await.unwrap_or_default()));
+        }
         Ok((status.as_u16(), resp.text().await?))
     }
 

@@ -26,12 +26,14 @@ const WRITE_VERBS: &[&str] = &[
     "reorder",
     "replace",
     "resolve",
+    "run",
     "set",
     "set-active",
     "set-default",
     "set-idp",
     "set-parent",
     "set-priority",
+    "set-schedule",
     "set-status",
     "settings-update",
     "share",
@@ -401,6 +403,9 @@ mod tests {
             "stop",
             "archive",
             "unarchive",
+            "run",
+            "set-schedule",
+            "share",
         ];
         for verb in verbs {
             assert!(

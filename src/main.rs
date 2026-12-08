@@ -3534,13 +3534,12 @@ Examples:
     },
     /// Show the team's insights from the last daily run (read only).
     #[command(after_help = "\
-Each insight has its rule ID, dashboard, tab, severity, time window, output fields,
-thresholds (with the org's overrides) and linked alert ID; dashboardRuns gives each
-dashboard's last daily run (null if never computed). Insights the org hid or held back
-with its own threshold are left out, as in the UI. ai-app-drilldown returns every app's
-drilldown insights; each output item names its application and subsystem.
+Each insight is returned as the API's JSON: rule ID, dashboard, meta (tab, severity, window),
+output fields, thresholds (with the org's overrides) and linked alert. computedAt gives each
+dashboard's last daily run (null if never computed). Insights the org hid or held back with
+its own threshold are left out, as in the UI. ai-app-drilldown returns every app's drilldown
+insights; each output item names its application and subsystem.
 Without --dashboard every dashboard of the area is read and merged by rule ID.
---tab works only with --area code-agents.
 
 Examples:
   cx ai-center insights --area code-agents
@@ -3554,7 +3553,7 @@ Examples:
         /// Only this dashboard of the area (default: every dashboard of the area).
         #[arg(long, value_enum)]
         dashboard: Option<commands::ai_center::insights::InsightDashboard>,
-        /// Only one tab's insights (code-agents only; default: every tab).
+        /// Only one tab's insights (default: every tab).
         #[arg(long, value_enum)]
         tab: Option<commands::ai_center::insights::InsightTab>,
     },

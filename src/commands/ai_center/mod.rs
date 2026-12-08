@@ -807,31 +807,33 @@ pub async fn run_insights(
         } else {
             String::new()
         };
-        let runs: Vec<String> = val["dashboardRuns"]
-            .as_array()
+        let runs: Vec<String> = val["computedAt"]
+            .as_object()
             .into_iter()
             .flatten()
-            .map(|run| {
-                format!(
-                    "{} {}",
-                    col(run, "dashboard"),
-                    run["computedAt"].as_str().unwrap_or("never computed")
-                )
-            })
+            .map(|(d, at)| format!("{d} {}", at.as_str().unwrap_or("never computed")))
             .collect();
         eprintln!(
             "{}",
             format!("{prefix}Computed at: {}", runs.join(", ")).dimmed()
         );
         for item in val["insights"].as_array().into_iter().flatten() {
+            let short = |value: &Value, prefix: &str| {
+                value
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim_start_matches(prefix)
+                    .to_lowercase()
+                    .replace('_', "-")
+            };
             rows.push(vec![
                 profile.clone(),
                 col(item, "ruleId").to_string(),
-                col(item, "dashboard").to_string(),
-                col(item, "tab").to_string(),
-                col(item, "severity").to_string(),
+                short(&item["dashboard"], "INSIGHT_DASHBOARD_"),
+                short(&item["meta"]["tab"], "INSIGHT_TAB_"),
+                short(&item["meta"]["severity"], "INSIGHT_SEVERITY_"),
                 insights::output_summary(&item["output"]),
-                col(item, "linkedAlertId").to_string(),
+                col(&item["alert"], "alertId").to_string(),
             ]);
         }
     }

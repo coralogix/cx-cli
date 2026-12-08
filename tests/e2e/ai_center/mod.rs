@@ -124,7 +124,7 @@ fn ai_center_insights() {
         panic!("`cx {}` failed: {stderr}", args.join(" "));
     }
     let v = harness::parse_json(&output.stdout).expect("insights output should be JSON");
-    harness::assert_object_with_keys(&v, &["insights", "dashboardRuns"]);
+    harness::assert_object_with_keys(&v, &["insights", "computedAt"]);
     harness::run_ok_nonempty(&[
         "ai-center",
         "insights",

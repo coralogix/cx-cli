@@ -225,34 +225,40 @@ async fn add_and_remove_policy_use_link_routes() {
 
 const INSIGHTS: &str = "/mgmt/api/ai-center/insights/v1";
 
-fn insights_body() -> serde_json::Value {
+/// One dashboard's response as the API sends it: proto JSON, unset fields left out.
+fn insights_body(rule: &str) -> serde_json::Value {
     json!({
-        "insights": [{
-            "ruleId": "cursor.unusedSeats",
-            "dashboard": "cursor",
-            "tab": "cost",
-            "severity": "medium",
-            "windowStartTime": "2026-12-01T00:00:00.000Z",
-            "windowEndTime": "2026-12-08T00:00:00.000Z",
-            "output": { "idle_share": 0.25 },
-            "thresholds": [{
-                "param": "idle_share", "value": 0.3, "defaultValue": 0.2,
-                "type": "ratio", "pending": false
-            }],
-            "linkedAlertId": "al-1"
-        }],
-        "dashboardRuns": [{ "dashboard": "cursor", "computedAt": "2026-12-08T03:00:00.000Z" }]
+        "insights": [
+            {
+                "ruleId": rule,
+                "dashboard": "INSIGHT_DASHBOARD_CURSOR",
+                "meta": {
+                    "tab": "INSIGHT_TAB_COST",
+                    "severity": "INSIGHT_SEVERITY_MEDIUM",
+                    "window": { "from": "2026-12-01T00:00:00.000Z", "to": "2026-12-08T00:00:00.000Z" }
+                },
+                "output": { "idle_share": 0.25 },
+                "thresholds": [{
+                    "param": "idle_share", "value": 0.3, "defaultValue": 0.2,
+                    "type": "INSIGHT_THRESHOLD_TYPE_RATIO"
+                }],
+                "alert": { "alertId": "al-1", "alertUrl": "/alerts/al-1" },
+                "canCreateAlert": true
+            },
+            { "ruleId": "cursor.hidden", "hidden": { "by": "u" } }
+        ],
+        "computedAt": "2026-12-08T03:00:00.000Z"
     })
 }
 
 #[tokio::test]
-async fn insights_gets_area_with_dashboard_and_tab() {
+async fn insights_gets_one_dashboard_with_tab() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(format!("{INSIGHTS}/code-agents")))
-        .and(query_param("dashboard", "cursor"))
-        .and(query_param("tab", "cost"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(insights_body()))
+        .and(query_param("dashboard", "INSIGHT_DASHBOARD_CURSOR"))
+        .and(query_param("tab", "INSIGHT_TAB_COST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(insights_body("cursor.unusedSeats")))
         .expect(3)
         .mount(&server)
         .await;
@@ -272,15 +278,25 @@ async fn insights_gets_area_with_dashboard_and_tab() {
 }
 
 #[tokio::test]
-async fn insights_without_dashboard_sends_no_query() {
+async fn insights_without_dashboard_reads_every_dashboard_of_the_area() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path(format!("{INSIGHTS}/compliance")))
-        .and(|req: &wiremock::Request| req.url.query().is_none())
-        .respond_with(ResponseTemplate::new(200).set_body_json(insights_body()))
-        .expect(1)
-        .mount(&server)
-        .await;
+    for (dashboard, rule) in [
+        ("INSIGHT_DASHBOARD_OPENAI_COMPLIANCE", "openai_compliance.a"),
+        ("INSIGHT_DASHBOARD_CODEX_COMPLIANCE", "codex_compliance.a"),
+        ("INSIGHT_DASHBOARD_CURSOR_COMPLIANCE", "cursor_compliance.a"),
+        (
+            "INSIGHT_DASHBOARD_CHATGPT_COMPLIANCE",
+            "chatgpt_compliance.a",
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("{INSIGHTS}/compliance")))
+            .and(query_param("dashboard", dashboard))
+            .respond_with(ResponseTemplate::new(200).set_body_json(insights_body(rule)))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
 
     let targets = vec![common::test_target("test-profile", &server.uri())];
     run_insights(
@@ -295,13 +311,13 @@ async fn insights_without_dashboard_sends_no_query() {
 }
 
 #[tokio::test]
-async fn insights_surfaces_api_errors() {
+async fn insights_surfaces_api_errors_with_the_dashboard() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(format!("{INSIGHTS}/ai-apps")))
         .respond_with(ResponseTemplate::new(400).set_body_json(json!({
             "code": "INVALID_ARGUMENT",
-            "message": "dashboard must be one of: ai_apps_overview, mcp_overview, mcp_server"
+            "message": "INSIGHT_DASHBOARD_CURSOR is not served by this method"
         })))
         .mount(&server)
         .await;
@@ -322,7 +338,7 @@ async fn insights_surfaces_api_errors() {
     .await
     .expect_err("HTTP 400 must fail");
     assert!(
-        format!("{err:#}").contains("dashboard must be one of"),
+        format!("{err:#}").contains("cursor: INSIGHT_DASHBOARD_CURSOR is not served"),
         "{err:#}"
     );
     let err = run_insights(&targets, InsightArea::AiSpm, None, None, OutputFormat::Json)

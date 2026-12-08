@@ -3718,10 +3718,10 @@ Examples:
     /// Search and manage team users.
     #[command(after_help = "\
 Examples:
-  cx iam users search
-  cx iam users get <user-id>
+  cx iam users search --query jane
+  cx iam users get <user-account-id>
   cx iam users create --from-file users.json
-  cx iam users set-status --user-ids <id> --status ACTIVE")]
+  cx iam users set-status --user-ids <user-account-id> --status ACTIVE")]
     Users {
         #[command(subcommand)]
         cmd: UsersCmd,
@@ -3879,22 +3879,26 @@ enum ScopesCmd {
 enum UsersCmd {
     /// Search users.
     Search {
-        /// Search query string.
-        #[arg(long)]
+        /// Show only users whose name or email contains this text
+        /// (case-insensitive). Searches all pages.
+        #[arg(long, conflicts_with = "page_token")]
         query: Option<String>,
         /// Filter by status.
         #[arg(long)]
         status: Option<String>,
-        /// Maximum number of results per page.
-        #[arg(long)]
-        page_size: Option<String>,
-        /// Pagination token.
+        /// Maximum number of results per page (1-300, default 300).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=commands::users::api::MAX_PAGE_SIZE as i64))]
+        page_size: Option<u32>,
+        /// Page to fetch, as printed in the "More users are available" hint.
         #[arg(long)]
         page_token: Option<String>,
+        /// Fetch every page instead of one.
+        #[arg(long, conflicts_with = "page_token")]
+        all: bool,
     },
-    /// Get a single user by ID.
+    /// Get a single user by user account ID.
     Get {
-        /// User ID.
+        /// User account ID: the numeric `user_account_id` from search, not the `user_id` UUID.
         user_id: String,
     },
     /// Create user(s) from a JSON definition file [requires --yes].
@@ -3911,7 +3915,7 @@ enum UsersCmd {
     },
     /// Set status for one or more users [requires --yes].
     SetStatus {
-        /// User IDs to update.
+        /// User account IDs to update: the numeric `user_account_id` from search.
         #[arg(long, num_args = 1..)]
         user_ids: Vec<String>,
         /// Status to set (e.g. ACTIVE, INACTIVE).
@@ -7782,13 +7786,15 @@ async fn main() -> Result<()> {
                         status,
                         page_size,
                         page_token,
+                        all,
                     } => {
                         commands::users::run_search(
                             &targets,
                             query.as_deref(),
                             status.as_deref(),
-                            page_size.as_deref(),
+                            page_size,
                             page_token.as_deref(),
+                            all,
                             output,
                         )
                         .await?;
@@ -8902,6 +8908,17 @@ mod tests {
     #[test]
     fn parse_completions_shell_rejects_garbage() {
         assert!(parse_completions_shell("not-a-shell").is_err());
+    }
+
+    #[test]
+    fn users_search_caps_page_size_and_keeps_page_token_apart() {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(["cx", "iam", "users", "search"].iter().chain(args)).map(|_| ())
+        };
+        assert!(parse(&["--page-size", "300"]).is_ok());
+        assert!(parse(&["--page-size", "301"]).is_err());
+        assert!(parse(&["--query", "a", "--page-token", "300"]).is_err());
+        assert!(parse(&["--all", "--page-token", "300"]).is_err());
     }
 
     fn datasets_command(args: &[&str]) -> Result<DatasetsCmd, clap::Error> {

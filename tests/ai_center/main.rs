@@ -2,7 +2,7 @@
 mod common;
 
 use serde_json::json;
-use wiremock::matchers::{body_bytes, body_json, header, method, path, query_param};
+use wiremock::matchers::{body_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use coralogix_cli::commands::ai_center::insights::{InsightArea, InsightDashboard, InsightTab};
@@ -221,41 +221,38 @@ async fn add_and_remove_policy_use_link_routes() {
         .expect("remove-policy should succeed");
 }
 
-// ── Insights (gRPC-web) ──────────────────────────────────────────────
+// ── Insights ─────────────────────────────────────────────────────────
 
-const INSIGHTS: &str = "/com.coralogixapis.ai.v3.InsightsService";
+const INSIGHTS: &str = "/mgmt/api/ai-center/insights/v1";
 
-fn grpc_web_frame(flags: u8, payload: &[u8]) -> Vec<u8> {
-    let mut frame = vec![flags];
-    frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-    frame.extend_from_slice(payload);
-    frame
-}
-
-/// A response with one insight (rule_id "a.b", dashboard 7) and an OK trailer.
-fn insights_ok_body() -> Vec<u8> {
-    let message = [
-        0x0a, 0x07, 0x0a, 0x03, b'a', b'.', b'b', 0x40, 0x07, // insights[0]
-        0x12, 0x02, 0x08, 0x3c, // computed_at
-    ];
-    let mut body = grpc_web_frame(0x00, &message);
-    body.extend(grpc_web_frame(0x80, b"grpc-status:0\r\n"));
-    body
+fn insights_body() -> serde_json::Value {
+    json!({
+        "insights": [{
+            "ruleId": "cursor.unusedSeats",
+            "dashboard": "cursor",
+            "tab": "cost",
+            "severity": "medium",
+            "windowStartTime": "2026-12-01T00:00:00.000Z",
+            "windowEndTime": "2026-12-08T00:00:00.000Z",
+            "output": { "idle_share": 0.25 },
+            "thresholds": [{
+                "param": "idle_share", "value": 0.3, "defaultValue": 0.2,
+                "type": "ratio", "pending": false
+            }],
+            "linkedAlertId": "al-1"
+        }],
+        "dashboardRuns": [{ "dashboard": "cursor", "computedAt": "2026-12-08T03:00:00.000Z" }]
+    })
 }
 
 #[tokio::test]
-async fn insights_posts_grpc_web_request_for_area() {
+async fn insights_gets_area_with_dashboard_and_tab() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path(format!("{INSIGHTS}/GetCodeAgentsInsights")))
-        .and(header("content-type", "application/grpc-web+proto"))
-        // dashboard=CURSOR (7), tab=COST (2)
-        .and(body_bytes(vec![0, 0, 0, 0, 4, 0x08, 0x07, 0x10, 0x02]))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("content-type", "application/grpc-web+proto")
-                .set_body_bytes(insights_ok_body()),
-        )
+    Mock::given(method("GET"))
+        .and(path(format!("{INSIGHTS}/code-agents")))
+        .and(query_param("dashboard", "cursor"))
+        .and(query_param("tab", "cost"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(insights_body()))
         .expect(3)
         .mount(&server)
         .await;
@@ -275,23 +272,20 @@ async fn insights_posts_grpc_web_request_for_area() {
 }
 
 #[tokio::test]
-async fn insights_without_dashboard_reads_every_dashboard_of_the_area() {
+async fn insights_without_dashboard_sends_no_query() {
     let server = MockServer::start().await;
-    // The compliance area: openai (10), codex (12), cursor (16) and chatgpt (17) compliance.
-    for dashboard in [10u8, 12, 16, 17] {
-        Mock::given(method("POST"))
-            .and(path(format!("{INSIGHTS}/GetCodeAgentsComplianceInsights")))
-            .and(body_bytes(vec![0, 0, 0, 0, 2, 0x08, dashboard]))
-            .respond_with(ResponseTemplate::new(200).set_body_bytes(insights_ok_body()))
-            .expect(1)
-            .mount(&server)
-            .await;
-    }
+    Mock::given(method("GET"))
+        .and(path(format!("{INSIGHTS}/compliance")))
+        .and(|req: &wiremock::Request| req.url.query().is_none())
+        .respond_with(ResponseTemplate::new(200).set_body_json(insights_body()))
+        .expect(1)
+        .mount(&server)
+        .await;
 
     let targets = vec![common::test_target("test-profile", &server.uri())];
     run_insights(
         &targets,
-        InsightArea::CodeAgentsCompliance,
+        InsightArea::Compliance,
         None,
         None,
         OutputFormat::Json,
@@ -301,21 +295,18 @@ async fn insights_without_dashboard_reads_every_dashboard_of_the_area() {
 }
 
 #[tokio::test]
-async fn insights_surfaces_grpc_and_http_errors() {
+async fn insights_surfaces_api_errors() {
     let server = MockServer::start().await;
-    // Trailers-only error: HTTP 200 with grpc-status in the headers.
-    Mock::given(method("POST"))
-        .and(path(format!("{INSIGHTS}/GetAiAppsInsights")))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("grpc-status", "3")
-                .insert_header("grpc-message", "not%20served%20by%20this%20method"),
-        )
+    Mock::given(method("GET"))
+        .and(path(format!("{INSIGHTS}/ai-apps")))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "code": "INVALID_ARGUMENT",
+            "message": "dashboard must be one of: ai_apps_overview, mcp_overview, mcp_server"
+        })))
         .mount(&server)
         .await;
-    // Gateway refusal before the service.
-    Mock::given(method("POST"))
-        .and(path(format!("{INSIGHTS}/GetAiSpmInsights")))
+    Mock::given(method("GET"))
+        .and(path(format!("{INSIGHTS}/ai-spm")))
         .respond_with(ResponseTemplate::new(403))
         .mount(&server)
         .await;
@@ -329,9 +320,9 @@ async fn insights_surfaces_grpc_and_http_errors() {
         OutputFormat::Json,
     )
     .await
-    .expect_err("grpc-status 3 must fail");
+    .expect_err("HTTP 400 must fail");
     assert!(
-        format!("{err:#}").contains("not served by this method"),
+        format!("{err:#}").contains("dashboard must be one of"),
         "{err:#}"
     );
     let err = run_insights(&targets, InsightArea::AiSpm, None, None, OutputFormat::Json)

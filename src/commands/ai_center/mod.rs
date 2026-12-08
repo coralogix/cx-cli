@@ -787,13 +787,11 @@ pub async fn run_insights(
     tab: Option<InsightTab>,
     output: OutputFormat,
 ) -> Result<()> {
-    let reqs = insights::build_requests(area, dashboard, tab);
     eprintln!("{}", "Fetching AI Center insights...".dimmed());
     let include_profile = targets.len() > 1;
 
-    let per_profile = fan_out(targets, |t| {
-        let reqs = reqs.clone();
-        async move { Ok(insights::get_insights(&t.client, area, &reqs).await?) }
+    let per_profile = fan_out(targets, |t| async move {
+        Ok(insights::get_insights(&t.client, area, dashboard, tab).await?)
     })
     .await;
 
@@ -809,11 +807,17 @@ pub async fn run_insights(
         } else {
             String::new()
         };
-        let runs: Vec<String> = val["computedAt"]
-            .as_object()
+        let runs: Vec<String> = val["dashboardRuns"]
+            .as_array()
             .into_iter()
             .flatten()
-            .map(|(d, at)| format!("{d} {}", at.as_str().unwrap_or("never computed")))
+            .map(|run| {
+                format!(
+                    "{} {}",
+                    col(run, "dashboard"),
+                    run["computedAt"].as_str().unwrap_or("never computed")
+                )
+            })
             .collect();
         eprintln!(
             "{}",
@@ -823,21 +827,18 @@ pub async fn run_insights(
             rows.push(vec![
                 profile.clone(),
                 col(item, "ruleId").to_string(),
-                col(&item["meta"], "tab")
-                    .trim_start_matches("INSIGHT_TAB_")
-                    .to_string(),
-                col(&item["meta"], "severity")
-                    .trim_start_matches("INSIGHT_SEVERITY_")
-                    .to_string(),
+                col(item, "dashboard").to_string(),
+                col(item, "tab").to_string(),
+                col(item, "severity").to_string(),
                 insights::output_summary(&item["output"]),
-                col(&item["alert"], "alertId").to_string(),
+                col(item, "linkedAlertId").to_string(),
             ]);
         }
     }
     emit_table(
         &all,
         rows,
-        &["Rule", "Tab", "Severity", "Output", "Alert"],
+        &["Rule", "Dashboard", "Tab", "Severity", "Output", "Alert"],
         include_profile,
         output,
         "No insights.",

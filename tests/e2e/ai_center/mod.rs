@@ -116,7 +116,7 @@ fn ai_center_insights() {
     let output = harness::run_raw(&args);
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        // API-key access to the insights service depends on the key's AI Center permissions.
+        // Access depends on the key's AI Center permissions.
         if stderr.contains("Permission denied") || stderr.contains("Authentication failed") {
             eprintln!("[e2e] skipping ai_center_insights: key cannot read insights");
             return;
@@ -124,7 +124,7 @@ fn ai_center_insights() {
         panic!("`cx {}` failed: {stderr}", args.join(" "));
     }
     let v = harness::parse_json(&output.stdout).expect("insights output should be JSON");
-    harness::assert_object_with_keys(&v, &["insights", "computedAt"]);
+    harness::assert_object_with_keys(&v, &["insights", "dashboardRuns"]);
     harness::run_ok_nonempty(&[
         "ai-center",
         "insights",

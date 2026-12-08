@@ -68,10 +68,6 @@ url = "2"
 # Fuzzy string matching (docs search)
 strsim = "0.11"
 
-# Protobuf for gRPC-web calls to services with no REST route (ai-center insights)
-prost = "0.14"
-prost-types = "0.14"
-
 # TOON format - agent-optimised, token-efficient serialisation
 toon-format = { version = "0.4.5", default-features = false }
 

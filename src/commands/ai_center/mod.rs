@@ -799,6 +799,13 @@ pub async fn run_insights(
     if output != OutputFormat::Text {
         return emit_objects(&all, include_profile, output, "No insights.");
     }
+    let short = |value: &str, prefix: &str| {
+        value
+            .trim_start_matches(prefix)
+            .to_lowercase()
+            .replace('_', "-")
+    };
+    let never = "never computed";
     let mut rows: Vec<Vec<String>> = Vec::new();
     for val in &all {
         let profile = col(val, "_profile").to_string();
@@ -807,31 +814,28 @@ pub async fn run_insights(
         } else {
             String::new()
         };
-        let runs: Vec<String> = val["computedAt"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .map(|(d, at)| format!("{d} {}", at.as_str().unwrap_or("never computed")))
-            .collect();
-        eprintln!(
-            "{}",
-            format!("{prefix}Computed at: {}", runs.join(", ")).dimmed()
-        );
+        let computed_at = match &val["computedAt"] {
+            Value::Object(runs) => runs
+                .iter()
+                .map(|(d, at)| {
+                    format!(
+                        "{} {}",
+                        short(d, "INSIGHT_DASHBOARD_"),
+                        at.as_str().unwrap_or(never)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+            at => at.as_str().unwrap_or(never).to_string(),
+        };
+        eprintln!("{}", format!("{prefix}Computed at: {computed_at}").dimmed());
         for item in val["insights"].as_array().into_iter().flatten() {
-            let short = |value: &Value, prefix: &str| {
-                value
-                    .as_str()
-                    .unwrap_or_default()
-                    .trim_start_matches(prefix)
-                    .to_lowercase()
-                    .replace('_', "-")
-            };
             rows.push(vec![
                 profile.clone(),
                 col(item, "ruleId").to_string(),
-                short(&item["dashboard"], "INSIGHT_DASHBOARD_"),
-                short(&item["meta"]["tab"], "INSIGHT_TAB_"),
-                short(&item["meta"]["severity"], "INSIGHT_SEVERITY_"),
+                short(col(item, "dashboard"), "INSIGHT_DASHBOARD_"),
+                short(col(&item["meta"], "tab"), "INSIGHT_TAB_"),
+                short(col(&item["meta"], "severity"), "INSIGHT_SEVERITY_"),
                 insights::output_summary(&item["output"]),
                 col(&item["alert"], "alertId").to_string(),
             ]);

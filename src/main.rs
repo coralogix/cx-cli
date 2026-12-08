@@ -3534,12 +3534,15 @@ Examples:
     },
     /// Show the team's insights from the last daily run (read only).
     #[command(after_help = "\
-Each insight is returned as the API's JSON: rule ID, dashboard, meta (tab, severity, window),
-output fields, thresholds (with the org's overrides) and linked alert. computedAt gives each
-dashboard's last daily run (null if never computed). Insights the org hid or held back with
-its own threshold are left out, as in the UI. ai-app-drilldown returns every app's drilldown
-insights; each output item names its application and subsystem.
-Without --dashboard every dashboard of the area is read and merged by rule ID.
+The API's JSON is printed as returned. Each insight has its rule ID, dashboard, meta (tab,
+severity, window), output fields, thresholds (with the org's overrides) and linked alert.
+Without --dashboard the server merges every dashboard of the area: each rule appears once,
+insights the org hid or held back with its own threshold are left out, as in the UI, and
+computedAt maps each dashboard to its last daily run (null if never computed).
+With --dashboard you get that dashboard's insights, hidden and held-back ones included with
+their flags, and computedAt is its last daily run (absent if never computed).
+ai-app-drilldown returns every app's drilldown insights; each output item names its
+application and subsystem.
 
 Examples:
   cx ai-center insights --area code-agents

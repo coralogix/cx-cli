@@ -108,8 +108,6 @@ fn ai_center_insights() {
         "insights",
         "--area",
         "code-agents",
-        "--dashboard",
-        "code-agents-overview",
         "-o",
         "json",
     ];
@@ -125,14 +123,19 @@ fn ai_center_insights() {
     }
     let v = harness::parse_json(&output.stdout).expect("insights output should be JSON");
     harness::assert_object_with_keys(&v, &["insights", "computedAt"]);
-    harness::run_ok_nonempty(&[
+    // A never-computed dashboard returns {}, so only the shape is checked.
+    let v = harness::run_ok_json(&[
         "ai-center",
         "insights",
         "--area",
         "code-agents",
         "--dashboard",
         "code-agents-overview",
+        "-o",
+        "json",
     ]);
+    harness::assert_object_with_keys(&v, &[]);
+    harness::run_ok_nonempty(&["ai-center", "insights", "--area", "code-agents"]);
     harness::run_fail(&[
         "ai-center",
         "insights",

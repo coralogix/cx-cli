@@ -4941,7 +4941,7 @@ struct ServiceCatalogDataArgs {
     aggregation: String,
 
     /// Rows per page (1-200), ranked by `--sort-column`. `table` aggregation
-    /// only. Also accepted as `--limit`.
+    /// only.
     #[arg(
         long,
         alias = "limit",

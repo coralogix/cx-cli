@@ -37,7 +37,7 @@ source system/labs.cases.state_updates
 
 Drop the second `filter` when triaging everything.
 
-**3. Answer** with the top 3 to 5, one line each: readable ID, title, priority, why it ranks there (open KPI breaches by type, impacted entities, affected services and environments), status and assignee. Order ties as the query does, then prefer `ACTIVE` over `ACKNOWLEDGED` and unassigned over assigned: a case someone already owns is theirs. Recommend one case to take first and say why. Confirm it live with `cx cases get <id>` before recommending it, because the dataset lags.
+**3. Answer** with the top 3 to 5, one line each: readable ID, title, priority, why it ranks there (open KPI breaches by type, impacted entities, affected services and environments), status and assignee. Order ties as the query does, then prefer `ACTIVE` over `ACKNOWLEDGED` and unassigned over assigned: a case someone already owns is theirs. A `PARENT` row also stands for its open children, which the query leaves out: count them with the parent-and-children query in [`case-analytics.md`](case-analytics.md#case-relationships-parent--child) and rank it with them. Recommend one case to take first and say why. Confirm it live with `cx cases get <id>` before recommending it, because the dataset lags.
 
 ## One case — priority, who can help, what next
 

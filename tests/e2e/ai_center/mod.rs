@@ -546,3 +546,20 @@ fn discover_application() -> Option<App> {
         .or(apps.first())
         .cloned()
 }
+
+#[test]
+#[ignore]
+fn ai_center_code_agents_integrations() {
+    if harness::require_creds("ai_center_code_agents_integrations").is_none() {
+        return;
+    }
+    let v = harness::run_ok_json(&["ai-center", "code-agents", "integrations", "-o", "json"]);
+    harness::assert_object_with_keys(&v, &["integrations", "unverified"]);
+    for item in harness::assert_array(&v["integrations"]) {
+        harness::assert_object_with_keys(item, &["product", "integration_types"]);
+        harness::assert_array_of_strings(&item["integration_types"]);
+    }
+    harness::assert_array_of_objects_with_keys(&v["unverified"], &["product", "integration_type"]);
+    harness::run_ok_nonempty(&["ai-center", "code-agents", "integrations"]);
+    harness::run_ok_nonempty(&["ai-center", "code-agents", "integrations", "-o", "toon"]);
+}

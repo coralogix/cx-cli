@@ -866,7 +866,8 @@ Examples:
   cx ai-center evaluations list --application <app> --subsystem <sub>
   cx ai-center coverage
   cx ai-center custom-evaluations list
-  cx ai-center model-pricing get"
+  cx ai-center model-pricing get
+  cx ai-center code-agents integrations"
     )]
     AiCenter {
         #[command(subcommand)]
@@ -3531,6 +3532,22 @@ Examples:
         #[command(subcommand)]
         cmd: ModelPricingCmd,
     },
+    /// Inspect Code Agents (coding assistant) integrations.
+    #[command(after_help = "\
+Examples:
+  cx ai-center code-agents integrations
+  cx ai-center code-agents integrations -o json")]
+    CodeAgents {
+        #[command(subcommand)]
+        cmd: CodeAgentsCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum CodeAgentsCmd {
+    /// List the Code Agents integrations a team has, per product and integration type
+    /// (marked in AI Center, or detected from the last 10 days of metrics).
+    Integrations,
 }
 
 #[derive(Subcommand)]
@@ -7656,6 +7673,12 @@ async fn main() -> Result<()> {
                     ModelPricingCmd::Set { from_file } => {
                         confirm_destructive("Set team model pricing?", yes, agent_mode)?;
                         commands::ai_center::run_model_pricing_set(&targets, &from_file, output)
+                            .await?;
+                    }
+                },
+                AiCenterCmd::CodeAgents { cmd } => match cmd {
+                    CodeAgentsCmd::Integrations => {
+                        commands::ai_center::run_code_agents_integrations(&targets, output)
                             .await?;
                     }
                 },

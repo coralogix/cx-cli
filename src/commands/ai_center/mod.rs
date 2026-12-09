@@ -6,6 +6,7 @@
 //! See the `cx-ai-center` skill.
 
 pub mod api;
+pub mod code_agents;
 
 use std::sync::Arc;
 
@@ -773,4 +774,84 @@ pub async fn run_model_pricing_set(
     let all = collect_objects(per_profile, include_profile)?;
     eprintln!("{}", "Set model pricing.".green());
     emit_objects(&all, include_profile, output, "No result.")
+}
+
+pub async fn run_code_agents_integrations(
+    targets: &[Arc<ExecutionTarget>],
+    output: OutputFormat,
+) -> Result<()> {
+    eprintln!("{}", "Checking Code Agents integrations...".dimmed());
+    let include_profile = targets.len() > 1;
+
+    let per_profile = fan_out(targets, |t| async move {
+        code_agents::list_integrations(&t.client, &t.profile_name).await
+    })
+    .await;
+
+    let all = collect_objects(per_profile, include_profile)?;
+    match output {
+        OutputFormat::Json => render::render_json_auto(&all)?,
+        OutputFormat::Toon => {
+            let value = match all.as_slice() {
+                [one] => one.clone(),
+                _ => Value::Array(all.clone()),
+            };
+            let toon =
+                toon_encode(&value).map_err(|e| anyhow::anyhow!("TOON encoding failed: {e}"))?;
+            println!("{toon}");
+        }
+        OutputFormat::Text => render_code_agents_text(&all, include_profile),
+    }
+    Ok(())
+}
+
+fn render_code_agents_text(all: &[Value], include_profile: bool) {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    for val in all {
+        let profile = col(val, "_profile").to_string();
+        let empty = Vec::new();
+        let list = |key: &str| val.get(key).and_then(Value::as_array).unwrap_or(&empty);
+        for item in list("integrations") {
+            let types: Vec<&str> = item
+                .get("integration_types")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            rows.push(vec![
+                profile.clone(),
+                col(item, "product").to_string(),
+                types.join(", "),
+                "integrated".to_string(),
+            ]);
+        }
+        for item in list("unverified") {
+            rows.push(vec![
+                profile.clone(),
+                col(item, "product").to_string(),
+                col(item, "integration_type").to_string(),
+                "unverified (probe failed)".to_string(),
+            ]);
+        }
+        for w in list("warnings").iter().filter_map(Value::as_str) {
+            warnings.push(if include_profile {
+                format!("[{profile}] {w}")
+            } else {
+                w.to_string()
+            });
+        }
+    }
+
+    if rows.is_empty() {
+        render::print_no_results("No Code Agents integrations found.");
+    } else {
+        render::render_table(
+            &["Product", "Integration Types", "Status"],
+            rows,
+            include_profile,
+        );
+    }
+    for w in warnings {
+        eprintln!("{}", w.yellow());
+    }
 }

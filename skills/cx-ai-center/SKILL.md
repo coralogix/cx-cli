@@ -96,7 +96,7 @@ gated by `allow_risky_commands` in `~/.cx/config.toml`. To skip the prompt in sc
 2. Wait for the user to confirm.
 3. Only then execute with `--yes`.
 
-Read operations (`list`, `get`, `coverage`, `list-for-application`, `model-pricing get`) do
+Read operations (`list`, `get`, `coverage`, `model-pricing get`) do
 not require confirmation and can be run freely.
 
 ### Read-Only Mode
@@ -142,9 +142,9 @@ matching `list` command (never guess or make the user paste a UUID).
 
 | Command | Purpose |
 |---------|---------|
-| `cx ai-center evaluations list` | All configured evaluations |
-| `cx ai-center evaluations list --application <app> --subsystem <sub>` | Scope to one app (the pair) |
-| `cx ai-center evaluations list --evaluation-type <TYPE>` | Filter by type. `<TYPE>` is the API enum (e.g. `PII`, `TOXICITY`, `PROMPT_INJECTION`; the keys from `coverage`), **not** the lowercase form |
+| `cx ai-center evaluations list` | All prebuilt evaluations + every custom policy, as `{prebuilt_evaluations, custom_evaluations}` |
+| `cx ai-center evaluations list --application <app> --subsystem <sub>` | One app's prebuilt evaluations + the custom policies linked to it (pass both) |
+| `cx ai-center evaluations list --evaluation-type <TYPE>` | Filter by type. `<TYPE>` is the API enum (e.g. `PII`, `TOXICITY`, `PROMPT_INJECTION`; the keys from `coverage`), **not** the lowercase form. A prebuilt type returns no custom policies; `CUSTOM_EVALUATION` returns only custom ones |
 | `cx ai-center evaluations get <evaluation-id>` | One evaluation by UUID |
 | `cx ai-center evaluations create --from-file eval.json` | Create/enable an evaluation *(write)* |
 | `cx ai-center evaluations update <evaluation-id> --from-file patch.json` | Partial update *(write)* |
@@ -152,18 +152,18 @@ matching `list` command (never guess or make the user paste a UUID).
 
 ### Custom evaluations (policies) & application links
 
+List them with `evaluations list` (above).
+
 | Command | Purpose |
 |---------|---------|
-| `cx ai-center custom-evaluations list` | All custom evaluation policies |
-| `cx ai-center custom-evaluations list-for-application <application-id>` | Policies linked to one app |
 | `cx ai-center custom-evaluations create --from-file policy.json` | Create a custom policy *(write)* |
 | `cx ai-center custom-evaluations update <id> --from-file patch.json` | Partial update *(write)* |
 | `cx ai-center custom-evaluations add <evaluation-id> <application-id>` | Attach a policy to an app *(write)* |
 | `cx ai-center custom-evaluations remove <evaluation-id> <application-id>` | Detach (reversible) *(write)* |
 
 > **By-id is prebuilt-only.** `evaluations get <id>` fetches a **prebuilt/configured** evaluation.
-> Custom policies have **no** get-by-id; find one via `custom-evaluations list` /
-> `list-for-application` and match by `id`/name.
+> Custom policies have **no** get-by-id: find one in `custom_evaluations` of `evaluations list`
+> (optionally `--evaluation-type CUSTOM_EVALUATION` or scoped to an app) and match by `id`/name.
 
 ### Coverage & model pricing
 

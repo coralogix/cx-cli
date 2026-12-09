@@ -1,6 +1,6 @@
 # Insights
 
-The insights AI Center computes for the team in its daily run: the insights behind the web app's insight cards, with the organization's own thresholds applied. Use them for insight questions and for "anything I should look at?". Read them with the insights tool or command; never recompute them from telemetry.
+The insights AI Center computes for the team in its daily run, with the organization's own thresholds applied. Use them for insight questions and for "anything I should look at?". Read them with the insights tool or command; never recompute them from telemetry.
 
 ## Areas and dashboards
 
@@ -20,7 +20,7 @@ A permission error names the permission the area needs; say which one is missing
 
 The response is the API's JSON, unchanged.
 
-- **Without a dashboard:** `{insights, computedAt}`. `computedAt` maps each `INSIGHT_DASHBOARD_<NAME>` to its last daily run (`null`: never computed). Each rule appears once. Hidden insights and rules that did not fire at the last run are already left out, as in the web app.
+- **Without a dashboard:** `{insights, computedAt}`. `computedAt` maps each `INSIGHT_DASHBOARD_<NAME>` to its last daily run (`null`: never computed). Each rule appears once. Hidden insights and rules that did not fire at the last run are already left out.
 - **With a dashboard:** `{insights, computedAt}` with `computedAt` one time; both are absent when the dashboard was never computed. Hidden insights (`hidden` set) and rules that did not fire (`filteredByThreshold: true`) are included: skip them when you report what the user sees. `code-agents-overview` also returns its agents' insights.
 - **Each insight** has `ruleId`, `dashboard`, `meta` (`tab`, `severity`, `window`), `output` (the rule's values), `thresholds`, `alert` (the linked alert, absent when none) and `canCreateAlert`.
 

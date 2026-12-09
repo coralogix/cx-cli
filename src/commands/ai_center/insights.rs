@@ -10,19 +10,19 @@ use crate::error::{CxError, Result};
 
 const INSIGHTS_BASE: &str = "/mgmt/api/ai-center/insights/v1";
 
-/// Which set of AI Center pages to read.
+/// Which part of AI Center to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum InsightArea {
-    /// AI Apps overview and the MCP dashboards.
+    /// AI apps and MCP servers.
     AiApps,
-    /// The AI app drilldown insights of every app in the team; each output item names its
+    /// The per-app insights of every app in the team; each output item names its
     /// application and subsystem.
     AiAppDrilldown,
-    /// Code Agents overview and the per-agent dashboards.
+    /// Coding agents.
     CodeAgents,
-    /// The AI-SPM dashboard.
+    /// AI-SPM.
     AiSpm,
-    /// The OpenAI, Codex, Cursor and ChatGPT compliance dashboards.
+    /// Compliance of AI vendors.
     Compliance,
 }
 
@@ -64,8 +64,8 @@ fn flag_name<T: ValueEnum>(value: &T) -> String {
         .unwrap_or_default()
 }
 
-/// The proto enum name the API takes: `cursor` → `INSIGHT_DASHBOARD_CURSOR`.
-fn proto_name<T: ValueEnum>(prefix: &str, value: &T) -> String {
+/// The enum value the API takes: `cursor` -> `INSIGHT_DASHBOARD_CURSOR`.
+fn api_enum<T: ValueEnum>(prefix: &str, value: &T) -> String {
     format!(
         "{prefix}{}",
         flag_name(value).replace('-', "_").to_uppercase()
@@ -81,15 +81,15 @@ pub async fn get_insights(
     let path = format!("{INSIGHTS_BASE}/{}", flag_name(&area));
     let mut params = Vec::new();
     if let Some(d) = dashboard {
-        params.push(("dashboard", proto_name("INSIGHT_DASHBOARD_", &d)));
+        params.push(("dashboard", api_enum("INSIGHT_DASHBOARD_", &d)));
     }
     if let Some(t) = tab {
-        params.push(("tab", proto_name("INSIGHT_TAB_", &t)));
+        params.push(("tab", api_enum("INSIGHT_TAB_", &t)));
     }
     let params: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
     client.get(&path, &params).await.map_err(|e| match e {
         CxError::Permission(msg) => CxError::Permission(format!(
-            "{msg} This area needs the `{}` permission.",
+            "{msg} This area needs `{}`. An API key that is not valid also gets 403, so check the key too.",
             permission(area)
         )),
         other => other,
@@ -137,13 +137,13 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn proto_names_from_flag_values() {
+    fn api_enums_from_flag_values() {
         assert_eq!(
-            proto_name("INSIGHT_DASHBOARD_", &InsightDashboard::CodeAgentsOverview),
+            api_enum("INSIGHT_DASHBOARD_", &InsightDashboard::CodeAgentsOverview),
             "INSIGHT_DASHBOARD_CODE_AGENTS_OVERVIEW"
         );
         assert_eq!(
-            proto_name("INSIGHT_TAB_", &InsightTab::Cost),
+            api_enum("INSIGHT_TAB_", &InsightTab::Cost),
             "INSIGHT_TAB_COST"
         );
         assert_eq!(flag_name(&InsightArea::AiAppDrilldown), "ai-app-drilldown");

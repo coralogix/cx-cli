@@ -227,7 +227,7 @@ async fn add_and_remove_policy_use_link_routes() {
 
 const INSIGHTS: &str = "/mgmt/api/ai-center/insights/v1";
 
-/// A dashboard's response as the API sends it: proto JSON, unset fields left out.
+/// A dashboard's response as the API sends it, unset fields left out.
 fn insights_body(rule: &str) -> serde_json::Value {
     json!({
         "insights": [

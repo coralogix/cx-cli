@@ -3,7 +3,7 @@ name: cx-ai-center
 description: >
   Use this skill for any question or action about the user's AI/GenAI applications or agents —
   their behavior, prompts/responses, quality, hallucinations, guardrails, security, cost/tokens,
-  errors, evaluations/policies, model pricing, or configuration — including comparing or tracking
+  errors, evaluations/policies, model pricing, insights, or configuration — including comparing or tracking
   agents over time. It covers both analyzing AI telemetry (GenAI spans) and managing AI Center
   config via the `cx ai-center` commands.
 metadata:
@@ -22,8 +22,8 @@ Coralogix **AI Center** observes, evaluates, and guards GenAI/LLM applications. 
 answers questions about AI apps from two sources:
 
 - **Configuration** (this skill's `cx ai-center` commands): the AI application inventory,
-  configured evaluations/policies, coverage, custom evaluations, and model pricing — none of
-  which live in span telemetry.
+  configured evaluations/policies, coverage, custom evaluations, model pricing, and the
+  daily-computed insights — none of which live in span telemetry.
 - **Telemetry** (GenAI spans): what users asked, how the model answered, cost, tokens,
   latency, errors, tool calls, and eval/guardrail verdicts — queried with **`cx spans '<DataPrime>'`**.
   See [references/ai-center-queries.md](references/ai-center-queries.md) for the full,
@@ -159,6 +159,46 @@ An empty map `{}` clears all overrides (set replaces the whole set — it's team
 `model-pricing get` returns the wrapper `{ "pricing": { "id", "companyId", "prices": { … } } }` — the
 per-model overrides live under `prices` (empty when none are set).
 
+### Insights (read only)
+
+The insights AI Center computes for the team in its daily run: the ones behind the web app's
+insight cards, with the org's own thresholds applied. Use them for insight questions and for
+"anything I should look at" in AI Center or Code Agents. Don't recompute them from spans.
+
+| Command | Purpose |
+|---------|---------|
+| `cx ai-center insights --area <AREA> -o json` | Every insight of the area (prefer this unless the user names a dashboard) |
+| `cx ai-center insights --area <AREA> --dashboard <DASHBOARD> -o json` | One dashboard of the area |
+| `cx ai-center insights --area <AREA> --tab <TAB> -o json` | One tab: `activity`, `cost` or `impact` |
+
+Areas and their dashboards (another area's dashboard is an error):
+
+- `ai-apps`: `ai-apps-overview`, `mcp-overview`, `mcp-server`. `mcp-server` is team-wide: for
+  one server, keep the `output.items` whose `server` matches.
+- `ai-app-drilldown`: `ai-apps-application`. It returns the drilldown insights of every app in
+  the team (there is no per-app request): each entry in `output.items` names its app in
+  `application` and `subsystem`; for one app, keep only its entries.
+- `code-agents`: `code-agents-overview`, `claude-code`, `claude-products`, `copilot-cli`,
+  `cursor`, `codex`, `openai-admin`, `chatgpt`, `kiro`
+- `ai-spm`: `aispm`
+- `compliance`: `openai-compliance`, `codex-compliance`, `cursor-compliance`,
+  `chatgpt-compliance`
+
+Read them with `-o json`: the text table shortens each insight's output. The JSON is the API's
+response as is:
+
+- Without `--dashboard`: `{insights, computedAt}`, `computedAt` mapping each
+  `INSIGHT_DASHBOARD_<NAME>` to its last daily run (null: never computed), each rule once.
+  Hidden insights and rules that did not fire at the last run are left out, as in the web app.
+- With `--dashboard`: `{insights, computedAt}` with `computedAt` one time, both absent when
+  never computed. Hidden insights (`hidden` set) and rules that did not fire
+  (`filteredByThreshold: true`) are included, so skip them for what the user sees.
+  `code-agents-overview` also returns its agents' insights.
+- Each insight has `ruleId`, `dashboard`, `meta` (`tab`, `severity`, `window`), `output` (the
+  rule's values), `thresholds`, `alert` (the linked alert, absent when none) and
+  `canCreateAlert`.
+- A permission error names the permission the area needs.
+
 ---
 
 ## Common workflows
@@ -186,7 +226,7 @@ latency, errors, tool calls, and per-user analysis.
 
 ## Key principles
 
-- **Config vs. telemetry:** inventory / evaluations / policies / coverage / pricing → `cx ai-center`;
+- **Config vs. telemetry:** inventory / evaluations / policies / coverage / pricing / insights → `cx ai-center`;
   content / cost / latency / errors / verdicts → GenAI spans via `cx spans`. Don't answer one
   from the other.
 - **Confirm before writes.** Describe the operation, get approval, then run with `--yes`.

@@ -6,7 +6,7 @@ use clap::ValueEnum;
 use serde_json::Value;
 
 use crate::api_client::CxClient;
-use crate::error::Result;
+use crate::error::{CxError, Result};
 
 const INSIGHTS_BASE: &str = "/mgmt/api/ai-center/insights/v1";
 
@@ -87,7 +87,24 @@ pub async fn get_insights(
         params.push(("tab", proto_name("INSIGHT_TAB_", &t)));
     }
     let params: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    client.get(&path, &params).await
+    client.get(&path, &params).await.map_err(|e| match e {
+        CxError::Permission(msg) => CxError::Permission(format!(
+            "{msg} This area needs the `{}` permission.",
+            permission(area)
+        )),
+        other => other,
+    })
+}
+
+/// From the insights subResources in the server's networking config.
+fn permission(area: InsightArea) -> &'static str {
+    match area {
+        InsightArea::AiApps => "ai-overview:Read",
+        InsightArea::AiAppDrilldown => "ai-overview:Read or ai-app-catalog:Read",
+        InsightArea::CodeAgents => "ai-code-agents:Read or ai-code-agents:Manage",
+        InsightArea::AiSpm => "ai-spm:Read",
+        InsightArea::Compliance => "ai-spm:Read and ai-code-agents:Read",
+    }
 }
 
 const SUMMARY_MAX_CHARS: usize = 120;

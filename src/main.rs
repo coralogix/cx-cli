@@ -865,7 +865,6 @@ Examples:
   cx ai-center applications list
   cx ai-center evaluations list --application <app> --subsystem <sub>
   cx ai-center coverage
-  cx ai-center custom-evaluations list
   cx ai-center model-pricing get"
     )]
     AiCenter {
@@ -3509,10 +3508,10 @@ Examples:
         cmd: EvaluationsCmd,
     },
     /// Manage custom evaluation policies and their application links.
+    ///
+    /// To list them, use `cx ai-center evaluations list`.
     #[command(after_help = "\
 Examples:
-  cx ai-center custom-evaluations list
-  cx ai-center custom-evaluations list-for-application <application-id>
   cx ai-center custom-evaluations create --from-file policy.json
   cx ai-center custom-evaluations add <evaluation-id> <application-id>
   cx ai-center custom-evaluations remove <evaluation-id> <application-id>")]
@@ -3607,13 +3606,6 @@ enum EvaluationsCmd {
 
 #[derive(Subcommand)]
 enum CustomEvaluationsCmd {
-    /// List all custom evaluation policies.
-    List,
-    /// List custom evaluations linked to an application (by UUID).
-    ListForApplication {
-        /// Application UUID.
-        application_id: String,
-    },
     /// Create a custom evaluation policy from a JSON file [requires --yes].
     Create {
         /// Path to JSON file with the custom evaluation body. Use '-' for stdin.
@@ -7581,17 +7573,6 @@ async fn main() -> Result<()> {
                     }
                 },
                 AiCenterCmd::CustomEvaluations { cmd } => match cmd {
-                    CustomEvaluationsCmd::List => {
-                        commands::ai_center::run_custom_evaluations_list(&targets, output).await?;
-                    }
-                    CustomEvaluationsCmd::ListForApplication { application_id } => {
-                        commands::ai_center::run_custom_evaluations_for_application(
-                            &targets,
-                            &application_id,
-                            output,
-                        )
-                        .await?;
-                    }
                     CustomEvaluationsCmd::Create { from_file } => {
                         confirm_destructive("Create a new custom evaluation?", yes, agent_mode)?;
                         commands::ai_center::run_custom_evaluations_create(

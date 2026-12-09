@@ -576,26 +576,6 @@ pub async fn run_coverage(targets: &[Arc<ExecutionTarget>], output: OutputFormat
 
 // ── Custom evaluations ──────────────────────────────────────────────
 
-pub async fn run_custom_evaluations_list(
-    targets: &[Arc<ExecutionTarget>],
-    output: OutputFormat,
-) -> Result<()> {
-    eprintln!("{}", "Fetching custom evaluations...".dimmed());
-    run_custom_evaluations_table(targets, None, output).await
-}
-
-pub async fn run_custom_evaluations_for_application(
-    targets: &[Arc<ExecutionTarget>],
-    application_id: &str,
-    output: OutputFormat,
-) -> Result<()> {
-    eprintln!(
-        "{}",
-        format!("Fetching custom evaluations for application {application_id}...").dimmed()
-    );
-    run_custom_evaluations_table(targets, Some(application_id.to_string()), output).await
-}
-
 const CUSTOM_EVALUATION_HEADERS: &[&str] = &["ID", "Name", "Apps", "Description"];
 
 /// Text-table row for one custom evaluation policy.
@@ -612,58 +592,6 @@ fn custom_evaluation_row(profile: &str, item: &Value) -> Vec<String> {
         app_count.to_string(),
         col(item, "description").chars().take(60).collect(),
     ]
-}
-
-/// Shared list/table path for both custom-evaluation list variants.
-async fn run_custom_evaluations_table(
-    targets: &[Arc<ExecutionTarget>],
-    application_id: Option<String>,
-    output: OutputFormat,
-) -> Result<()> {
-    let include_profile = targets.len() > 1;
-
-    let per_profile = fan_out(targets, |t| {
-        let application_id = application_id.clone();
-        async move {
-            let api = AiCenterApi::new(&t.client);
-            let resp = match application_id {
-                Some(app_id) => api.list_custom_evaluations_for_application(&app_id).await?,
-                None => api.list_custom_evaluations().await?,
-            };
-            Ok(resp)
-        }
-    })
-    .await;
-
-    let mut all_json: Vec<Value> = Vec::new();
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    // Items are raw API objects: the text table reads a few columns, but
-    // JSON/toon output keeps the full policy (config, instructions, etc.).
-    for (profile, items) in report_errors_and_collect_successes(per_profile)? {
-        // Print the Eval Catalog page link to stderr once per profile.
-        // Skip when there are no custom evaluations, since there's nothing
-        // to view.
-        if !items.is_empty() {
-            crate::execution::emit_console_link_for_profile(targets, &profile, |b| {
-                crate::console_url::ai_center_evaluations_url(b)
-            })
-            .await;
-        }
-        for item in items {
-            rows.push(custom_evaluation_row(&profile, &item));
-            let item = tag_item(item, include_profile, &profile);
-            all_json.push(item);
-        }
-    }
-
-    emit_table(
-        &all_json,
-        rows,
-        CUSTOM_EVALUATION_HEADERS,
-        include_profile,
-        output,
-        "No custom evaluations found.",
-    )
 }
 
 pub async fn run_custom_evaluations_create(

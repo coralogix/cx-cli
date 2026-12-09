@@ -465,8 +465,14 @@ fn sweep_nested_kinds() -> (usize, usize) {
 
     // Custom evaluations: the CLI has no delete by design, so stale ones go
     // through the API (same helper the lifecycle test uses).
-    if let Some(v) = list(&["ai-center", "custom-evaluations", "list"]) {
-        for item in items(&v) {
+    if let Some(v) = list(&[
+        "ai-center",
+        "evaluations",
+        "list",
+        "--evaluation-type",
+        "CUSTOM_EVALUATION",
+    ]) {
+        for item in items(&v["custom_evaluations"]) {
             let (Some(name), Some(id)) = (
                 str_field(&item, &["name"]).map(str::to_string),
                 id_field(&item),

@@ -7,8 +7,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use coralogix_cli::commands::ai_center::{
     run_add_policy, run_applications_get, run_applications_list, run_coverage,
-    run_custom_evaluations_for_application, run_custom_evaluations_list, run_evaluations_delete,
-    run_evaluations_list, run_model_pricing_get, run_model_pricing_set, run_remove_policy,
+    run_evaluations_delete, run_evaluations_list, run_model_pricing_get, run_model_pricing_set,
+    run_remove_policy,
 };
 use coralogix_cli::config::OutputFormat;
 
@@ -218,34 +218,6 @@ async fn coverage_hits_per_type_endpoint() {
     run_coverage(&targets, OutputFormat::Json)
         .await
         .expect("coverage should succeed");
-}
-
-#[tokio::test]
-async fn custom_evaluations_list_and_for_application() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path(format!("{AI}/custom-evaluations/v3")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "items": [ { "id": "c-1", "name": "No PII", "applicationIds": ["a-1"] } ]
-        })))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path(format!(
-            "{AI}/custom-evaluations/v3/by-application/app-9"
-        )))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [] })))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let targets = vec![common::test_target("test-profile", &server.uri())];
-    run_custom_evaluations_list(&targets, OutputFormat::Json)
-        .await
-        .expect("custom-evaluations list should succeed");
-    run_custom_evaluations_for_application(&targets, "app-9", OutputFormat::Json)
-        .await
-        .expect("custom-evaluations for-application should succeed");
 }
 
 #[tokio::test]

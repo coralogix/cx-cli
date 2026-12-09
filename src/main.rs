@@ -867,7 +867,8 @@ Examples:
   cx ai-center coverage
   cx ai-center custom-evaluations list
   cx ai-center model-pricing get
-  cx ai-center insights --area code-agents"
+  cx ai-center insights --area code-agents
+  cx ai-center insights --area ai-apps --dashboard mcp-overview --tab cost"
     )]
     AiCenter {
         #[command(subcommand)]

@@ -1,6 +1,6 @@
 # Detect the Code Agents integrations
 
-The CLI has no command that lists the connected Code Agents integrations. Find them by running the probes below. Each probe is a PromQL instant query (metric probes) or a DataPrime span count (span probes) whose result shows whether one product and integration type sends data.
+`cx ai-center code-agents integrations -o json` lists the connected Code Agents integrations: the ones marked in AI Center plus the metric probes below. It does not run the span probes or the Gemini CLI probe, so run those yourself. Run the metric probes yourself only when the command fails, or to recheck a pair it lists as `unverified`. Each probe is a PromQL instant query (metric probes) or a DataPrime span count (span probes) whose result shows whether one product and integration type sends data.
 
 Run them before any other query (rule 1 of the router), and only for the products in the question when the user names one.
 

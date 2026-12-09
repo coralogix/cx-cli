@@ -125,7 +125,7 @@ Each reference lists the exact metric, label and field names, how to read them, 
 
 ### Check the integrations first
 
-The CLI has no command that lists the connected integrations. To follow rule 1, run the probes in [detect-integrations.md](references/detect-integrations.md): the metric probes with `cx metrics query`, the two span probes with `cx spans`. A probe with data means that integration is connected; a probe that fails is an integration that could not be verified. Where a reference says to check the connected integrations or read a product's entry, use these probe results.
+To follow rule 1, run `cx ai-center code-agents integrations -o json` first. It returns `integrations` (each product with the integration types marked in AI Center or detected from the last 10 days of metrics) and `unverified` (pairs whose check failed: unknown, not absent). It does not check the two span-only integrations or Gemini CLI: run those probes from [detect-integrations.md](references/detect-integrations.md) with `cx spans` and `cx metrics query`. If the command fails, run all the probes there instead. A probe with data means that integration is connected; a probe that fails is an integration that could not be verified. Where a reference says to check the connected integrations or read a product's entry, use these probe results.
 
 ### Commands
 

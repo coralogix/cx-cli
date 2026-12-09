@@ -1,7 +1,4 @@
-//! Which AI Center Code Agents integrations a team has: the product/integration-type
-//! pairs marked through `GET /ai/code-agents/v3`, plus PromQL detection probes for
-//! every pair still unmarked (marks are only written when someone opens the Code
-//! Agents screens, or for span-based integrations as their spans arrive).
+//! Code Agents integrations: AI Center marks plus PromQL probes for unmarked pairs.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -148,8 +145,7 @@ pub fn probes_to_run(integrated: &BTreeSet<Pair>) -> Vec<&'static DetectionProbe
         .collect()
 }
 
-/// Merge marks with probe outcomes (`None` = probe failed: unknown, not a miss)
-/// into `{integrations, unverified, warnings?}`.
+/// Merge marks with probe outcomes (`None` = probe failed: unknown, not a miss).
 pub fn build_result(
     marked: Option<BTreeSet<Pair>>,
     outcomes: &[(&DetectionProbe, Option<bool>)],
@@ -204,7 +200,6 @@ fn has_data(resp: &Value) -> bool {
         .is_some_and(|r| !r.is_empty())
 }
 
-/// Read the marks, run the needed probes concurrently and merge them for one team.
 /// Errors only when the marks read and every probe failed (e.g. a bad API key).
 pub async fn list_integrations(client: &CxClient, profile: &str) -> anyhow::Result<Value> {
     let api = AiCenterApi::new(client);

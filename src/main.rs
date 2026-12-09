@@ -1833,12 +1833,12 @@ Example file (only title, prompt, model_choice and next_run_at are required):
 add up to 5 more run times in `future_runs`, each 1 hour to 1 month after the
 one before. `kind` is `standard` (default, no
 `metadata`) or `watch_dashboard`. `notification.type` is `every_run`,
-`olly_judges` or `on_condition` (the only one with `condition`), with 1 to 5
-email, Slack or Microsoft Teams connectors in `connector_ids`. `every_run`
-takes no `delivery`; `olly_judges` and `on_condition` need it:
-`notification_center` notifies the connectors; `case` opens a Coralogix case
-instead and needs `\"connector_ids\": []` and `case_priority_prompt` (how
-Olly picks the case priority, P1 to P5). Olly shares a case task with the
+`olly_judges` or `on_condition` (the only one with `condition`). `every_run`
+takes no `delivery`; `olly_judges` and `on_condition` need it. `every_run` and
+`notification_center` delivery take 1 to 5 email, Slack or Microsoft Teams
+connectors in `connector_ids`; `case` delivery opens a Coralogix case instead
+and needs `\"connector_ids\": []` and `case_priority_prompt` (how Olly picks
+the case priority, P1 to P5). Olly shares a case task with the
 whole organization.
 A key the API does not read (a typo, for example) fails the command before
 any request.

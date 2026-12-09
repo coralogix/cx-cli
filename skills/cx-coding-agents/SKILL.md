@@ -157,7 +157,7 @@ EOF
 ```
 
 - **Compile warnings.** Many queries read a field from two possible paths with `firstNonNull(...)`. A `keypath does not exist` warning on one of them is expected; an empty result with a warning on every field means the window has no data.
-- **Insights.** For insights ('anything I should look at?'), run the insights command, `cx ai-center insights --area code_agents`; it returns the product's daily-computed insights for the team.
+- **Insights.** For insights ('anything I should look at?'), run `cx ai-center insights --area code-agents -o json` (`--area compliance` for the compliance dashboards). references/insights.md in the `cx-ai-center` skill says which dashboard to use and how to read the result.
 - **Query syntax.** This skill ships `references/promql-guidelines.md`, `references/metrics-querying.md`, `references/dataprime-reference.md`, `references/logs-querying.md` and `references/spans-querying.md` for PromQL and DataPrime syntax.
 
 ### Safety

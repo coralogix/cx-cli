@@ -106,6 +106,94 @@ pub async fn run_list(targets: &[Arc<ExecutionTarget>], output: OutputFormat) ->
     Ok(())
 }
 
+/// One row per email, Slack or Microsoft Teams connector with a fixed target,
+/// in the shape Olly's `list_connectors` tool returns.
+pub async fn run_recipients(targets: &[Arc<ExecutionTarget>], output: OutputFormat) -> Result<()> {
+    eprintln!("{}", "Fetching connector recipients...".dimmed());
+    let include_profile = targets.len() > 1;
+
+    let per_profile = fan_out(targets, |t| async move {
+        let api = ConnectorsApi::new(&t.client);
+        Ok(api.list().await?)
+    })
+    .await;
+
+    let mut rows: Vec<(String, Value)> = Vec::new();
+    for (profile, resp) in report_errors_and_collect_successes(per_profile)? {
+        for conn in resp.connectors {
+            let Some(recipients) = conn.recipients() else {
+                continue;
+            };
+            let mut row = json!({
+                "id": conn.id,
+                "name": conn.display_name(),
+                "type": conn.display_type(),
+            });
+            if let Value::Object(ref mut m) = row {
+                m.extend(recipients);
+                if include_profile {
+                    m.insert("profile".to_string(), Value::String(profile.clone()));
+                }
+            }
+            rows.push((profile.clone(), row));
+        }
+    }
+    let all_json: Vec<Value> = rows.iter().map(|(_, v)| v.clone()).collect();
+
+    match output {
+        OutputFormat::Json => render::render_json(&all_json)?,
+        OutputFormat::Toon => {
+            let toon =
+                toon_encode(&all_json).map_err(|e| anyhow::anyhow!("TOON encoding failed: {e}"))?;
+            println!("{toon}");
+        }
+        OutputFormat::Text => {
+            if rows.is_empty() {
+                render::print_no_results(
+                    "No email, Slack or Microsoft Teams connectors with fixed recipients found.",
+                );
+                return Ok(());
+            }
+            let table: Vec<Vec<String>> = rows
+                .iter()
+                .map(|(profile, v)| {
+                    let str_of = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+                    let recipients = match v["type"].as_str() {
+                        Some("EMAIL") => v["emails"]
+                            .as_array()
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(Value::as_str)
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            })
+                            .unwrap_or_default(),
+                        Some("MICROSOFT_TEAMS") => format!(
+                            "channel {} in team {}",
+                            str_of("channel_id"),
+                            str_of("team_id")
+                        ),
+                        _ => str_of("channel"),
+                    };
+                    vec![
+                        profile.clone(),
+                        str_of("id"),
+                        str_of("name"),
+                        str_of("type"),
+                        recipients,
+                    ]
+                })
+                .collect();
+            render::render_table(
+                &["ID", "Name", "Type", "Recipients"],
+                table,
+                include_profile,
+            );
+        }
+    }
+    Ok(())
+}
+
 pub async fn run_get(
     targets: &[Arc<ExecutionTarget>],
     id: &str,

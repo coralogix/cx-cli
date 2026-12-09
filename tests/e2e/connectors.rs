@@ -88,6 +88,25 @@ fn connectors_list() {
 
 #[test]
 #[ignore]
+fn connectors_recipients() {
+    if harness::require_creds("connectors_recipients").is_none() {
+        return;
+    }
+    let v = harness::run_ok_json(&["notifications", "connectors", "recipients", "-o", "json"]);
+    harness::assert_array_of_objects_with_keys(&v, &["id", "name", "type"]);
+    for row in harness::assert_array(&v) {
+        assert!(
+            row.get("emails").is_some()
+                || row.get("channel").is_some()
+                || row.get("channel_id").is_some(),
+            "every row names who it notifies: {row}"
+        );
+    }
+    harness::run_ok(&["notifications", "connectors", "recipients"]);
+}
+
+#[test]
+#[ignore]
 fn connectors_types() {
     if harness::require_creds("connectors_types").is_none() {
         return;
@@ -189,6 +208,15 @@ fn connectors_lifecycle() {
             .then_some(())
     });
     assert!(found.is_some(), "connector list should contain {name}");
+
+    // recipients leaves out a GENERIC_HTTPS connector: it has no email,
+    // Slack or Teams target to match on
+    let recipients =
+        harness::run_ok_json(&["notifications", "connectors", "recipients", "-o", "json"]);
+    assert!(
+        harness::find_by_name(&recipients, "name", &name).is_none(),
+        "recipients should skip GENERIC_HTTPS: {recipients}"
+    );
 
     // update: rename and change the description (PUT replaces the whole
     // connector, so the body carries the id and the full config)

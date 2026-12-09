@@ -64,6 +64,7 @@ Use this skill when setting up or configuring the observability stack - saved vi
 | Command | Purpose |
 |---|---|
 | `cx notifications connectors list` | List notification connectors |
+| `cx notifications connectors recipients` | List email, Slack and Microsoft Teams connectors with who they notify |
 | `cx notifications connectors get <id>` | Get connector details |
 | `cx notifications connectors create --from-file` | Create a connector |
 | `cx notifications connectors update --from-file` | Update a connector |

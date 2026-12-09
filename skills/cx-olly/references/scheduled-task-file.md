@@ -39,12 +39,9 @@ A case notification:
 
 ## Connectors
 
-- `cx notifications connectors list` shows only the ID, name and type of each connector, not who it notifies. Run `cx notifications connectors get <id>` on each `EMAIL` and `SLACK` row and read `connector.connectorConfig.fields`:
-  - `emailAddresses` holds the addresses as a JSON array written inside a string: `"[\"jane@example.com\"]"`.
-  - `channel` is the Slack channel. It is stored with or without the `#`, so compare without it.
-  - A value with `{{` or `{%` is a template, not a fixed address or channel. It never matches.
-- Reuse a connector only if its recipients are exactly who the user named. Slack matches by channel. An email connector matches only if it mails exactly those people: a shared one that also mails others is not a match for "just me", but is the right one when the user asked for that group.
-- Reuse a Microsoft Teams connector only when the user names it.
+- `cx notifications connectors recipients` lists the email, Slack and Microsoft Teams connectors with who each one notifies, in one call: `emails` for email, `channel` for Slack, `team_id` and `channel_id` for Teams. It leaves out connectors whose target is a template (`{{` or `{%`), because they never match.
+- Reuse a connector only if its recipients are exactly who the user named. Slack matches by channel; ignore a leading `#`. An email connector matches only if it mails exactly those people: a shared one that also mails others is not a match for "just me", but is the right one when the user asked for that group.
+- A Microsoft Teams connector stores the team and channel IDs, not the channel name. It matches when both IDs are in the channel link the user copies from Teams: `https://teams.microsoft.com/l/channel/<channel_id>/<name>?groupId=<team_id>&...`, with `channel_id` URL-encoded (`19%3a...%40thread.tacv2` is `19:...@thread.tacv2`). If the user gives only a channel name, ask for that link, or reuse the connector they name.
 - When you talk to the user, refer to a connector by its channel, email address or name, not only by its ID.
 - If none matches, create one with `cx notifications connectors create --from-file connector.json`. It is a write: ask first, then add `--yes`. An email connector file:
 

@@ -1897,8 +1897,9 @@ Examples:
 Only the fields you pass change. The notification can only be set from a
 file; `\"notification\": null` stops notifications. A file may hold title,
 prompt, model_choice, reasoning_effort and notification; any other key fails
-the command. A notification is replaced whole, so give all its keys
-(`create --help` lists them). To change when the task runs, use `set-schedule`.
+the command. A notification is replaced whole, so give every key the new one
+needs (`create --help` lists them); when `delivery` changes, drop the keys the
+new delivery does not take. To change when the task runs, use `set-schedule`.
 
 Example file:
   {
@@ -2669,6 +2670,13 @@ Examples:
 enum ConnectorsCmd {
     /// List all notification connectors.
     List,
+    /// List email, Slack and Microsoft Teams connectors with who they notify.
+    ///
+    /// One row per connector: `emails` for email, `channel` for Slack,
+    /// `team_id` and `channel_id` for Microsoft Teams. Connectors of other
+    /// types, and connectors whose target is empty or a template (`{{` or
+    /// `{%`), are left out. Use it to find a connector to reuse by recipient.
+    Recipients,
     /// Get a single connector by ID.
     Get { id: String },
     /// Create a connector from a JSON definition file [requires --yes].
@@ -6784,6 +6792,9 @@ async fn main() -> Result<()> {
                 NotificationsCmd::Connectors { cmd } => match cmd {
                     ConnectorsCmd::List => {
                         commands::connectors::run_list(&targets, output).await?;
+                    }
+                    ConnectorsCmd::Recipients => {
+                        commands::connectors::run_recipients(&targets, output).await?;
                     }
                     ConnectorsCmd::Get { id } => {
                         commands::connectors::run_get(&targets, &id, output).await?;

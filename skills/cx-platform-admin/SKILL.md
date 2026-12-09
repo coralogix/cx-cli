@@ -78,11 +78,11 @@ When running inside an AI agent (Claude Code, Cursor, Codex, etc.), cx automatic
 
 | Command | Purpose |
 |---|---|
-| `cx iam users search` | Search users (optional `--query`, `--status`) |
-| `cx iam users get <user-id>` | Get a single user |
+| `cx iam users search` | Search users. `--query` matches name or email (substring, case-insensitive) across all pages; `--all` fetches every page; otherwise one page of up to 300, with a `--page-token` hint on stderr when more exist |
+| `cx iam users get <user-account-id>` | Get a single user by its numeric `user_account_id` from search (the `user_id` UUID is rejected) |
 | `cx iam users create --from-file` | Create user(s) |
 | `cx iam users update --from-file` | Update user(s) |
-| `cx iam users set-status --user-ids <id> --status ACTIVE/INACTIVE` | Activate/deactivate users |
+| `cx iam users set-status --user-ids <user-account-id> --status ACTIVE/INACTIVE` | Activate/deactivate users (takes `user_account_id` values) |
 | `cx iam groups list` | List all team groups |
 | `cx iam groups get <id>` | Get a group by ID |
 | `cx iam groups get-by-name <name>` | Get a group by name |
@@ -111,8 +111,7 @@ Use this workflow to produce a comprehensive access report:
 ### Step 1: List All Users
 
 ```bash
-cx iam users search -o json
-cx iam users search -o json | jq '[.[] | {id, name: .user_name, status, role_ids}]'
+cx iam users search --all -o json | jq '[.[] | {user_account_id, user_id, name, email, status}]'
 ```
 
 ### Step 2: List Roles
@@ -122,13 +121,12 @@ cx iam roles list -o json
 cx iam roles system -o json
 ```
 
-Cross-reference user role IDs with role definitions to understand permissions.
+Users carry no role IDs: roles are assigned through groups. A user's groups are the `groupIds` in `cx iam users get <user-account-id> -o json`. The groups commands do not print a group's role yet, so confirm which role a group grants in the Coralogix UI.
 
 ### Step 3: List Groups and Memberships
 
 ```bash
 cx iam groups list -o json
-cx iam groups list -o json | jq '[.[] | {id, name, member_count: (.members | length)}]'
 ```
 
 For each group, check members:

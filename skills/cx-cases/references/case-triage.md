@@ -2,7 +2,7 @@
 
 Two modes: **the queue** (no case named: what should I look at next?) and **one case** (is its priority right, who can help, what next?). Triage only reads. Changing a priority or an assignee goes through the `cx-cases` skill and its confirmation.
 
-Every query follows [`case-analytics.md`](case-analytics.md): the `system/labs.cases.state_updates` dataset, an explicit `--start` and one row per `caseId`. A readable ID `CASE-391946` is `caseNumber == 391946`. Person fields (`assignee.coralogixUser.id`, `acknowledgedBy.coralogixUser.userEmail`) hold a user UUID: show it as it is, never guess a name.
+Every query follows [`case-analytics.md`](case-analytics.md): the `system/labs.cases.state_updates` dataset, an explicit `--start` and one row per `caseId`. A readable ID `CASE-391946` is `caseNumber == 391946`. Person fields (`assignee.coralogixUser.id`, `acknowledgedBy.coralogixUser.userEmail`) hold a user UUID. Show people by email: match it to `user_id` in `cx iam users search --all -o json`. If that lookup is denied, show the UUID; never guess a name.
 
 ## The queue — "what should I look at next?"
 

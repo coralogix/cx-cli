@@ -71,4 +71,4 @@ These come from the AI Center configuration, not from spans, so never compute th
 - the custom evaluation library and which custom policies are linked to which app;
 - the team's custom model pricing.
 
-A prebuilt evaluation can be fetched by its ID; a custom policy has no fetch by ID, so list the custom policies and match by `id` or name. Show the user names (application and subsystem, evaluation name), never UUIDs; a UUID is only used internally, taken from the matching list result.
+How to read and change this configuration is in configuration.md.

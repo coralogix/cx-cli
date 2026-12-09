@@ -47,6 +47,7 @@ Two sources, matched to the question:
 | Sentiment, frustration, topics, hallucination, root cause, agent drift, walkthroughs, comparisons, model switch | [references/playbooks.md](references/playbooks.md) |
 | Zero results, missing tags, configuration-only data, data that is not available | [references/troubleshooting.md](references/troubleshooting.md) |
 | Insights: areas, dashboards, reading the insights response | [references/insights.md](references/insights.md) |
+| Configuration: evaluation types and their settings, filters, coverage, custom policies, model pricing, rules for changing them | [references/configuration.md](references/configuration.md) |
 | General DataPrime syntax and span fields | [references/dataprime-reference.md](references/dataprime-reference.md), [references/spans-querying.md](references/spans-querying.md) |
 
 ---
@@ -125,6 +126,8 @@ surface them.
 and evaluations by their human names (application/subsystem, evaluation name), not raw UUIDs.
 The UUID is only needed to *call* a by-id or write command; resolve it yourself from the
 matching `list` command (never guess or make the user paste a UUID).
+
+**Configuration details:** [references/configuration.md](references/configuration.md) has the evaluation types and their settings (the `config` of `evaluations create`), the filter rules, custom policies and model pricing. `cx ai-center evaluations list` returns `{prebuilt_evaluations, custom_evaluations}`; custom policies change with `cx ai-center custom-evaluations create`, `update`, `add` and `remove`, and pricing with `cx ai-center model-pricing set`.
 
 ### Applications (inventory + guarded status)
 

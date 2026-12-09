@@ -46,6 +46,7 @@ Two sources, matched to the question:
 | Composing a query; recipes for reading conversations, listing traces, issue detection, tool names, agent chains | [references/query-library.md](references/query-library.md) |
 | Sentiment, frustration, topics, hallucination, root cause, agent drift, walkthroughs, comparisons, model switch | [references/playbooks.md](references/playbooks.md) |
 | Zero results, missing tags, configuration-only data, data that is not available | [references/troubleshooting.md](references/troubleshooting.md) |
+| Insights: areas, dashboards, reading the insights response | [references/insights.md](references/insights.md) |
 | General DataPrime syntax and span fields | [references/dataprime-reference.md](references/dataprime-reference.md), [references/spans-querying.md](references/spans-querying.md) |
 
 ---
@@ -78,7 +79,7 @@ cx spans "$(cat /tmp/q.dp)" --start now-1d --end now -o json
 
 ## Insights
 
-For insights or "anything I should look at?", run the insights command, `cx ai-center insights --area <area>` (area `ai_apps`, `ai_app_drilldown` or `ai_spm`); it returns the product's daily-computed insights for the team.
+For insights or "anything I should look at?", run `cx ai-center insights --area <area> -o json` (area `ai-apps`, `ai-app-drilldown`, `ai-spm`, `code-agents` or `compliance`). [references/insights.md](references/insights.md) says which area and dashboard to use and how to read the result.
 
 ---
 

@@ -248,6 +248,26 @@ pub async fn run_applications_get(
 
 // ── Evaluations ─────────────────────────────────────────────────────
 
+/// The evaluation-type value that selects custom evaluations; every other value is prebuilt.
+const CUSTOM_EVALUATION_TYPE: &str = "CUSTOM_EVALUATION";
+
+/// Resolve an (application, subsystem) pair to its app UUID: custom evaluations are
+/// linked by app id, prebuilt ones by name.
+async fn resolve_application_id(
+    api: &AiCenterApi<'_>,
+    application: &str,
+    subsystem: &str,
+) -> Result<Option<String>> {
+    let apps = api.list_applications(&[]).await?;
+    Ok(apps
+        .iter()
+        .find(|a| col(a, "application") == application && col(a, "subsystem") == subsystem)
+        .map(|a| col(a, "id").to_string()))
+}
+
+/// Lists prebuilt and custom evaluations as `{prebuilt_evaluations, custom_evaluations}`.
+/// A prebuilt `evaluation_type` leaves `custom_evaluations` empty; `CUSTOM_EVALUATION`
+/// leaves `prebuilt_evaluations` empty. Paging applies to the prebuilt list.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_evaluations_list(
     targets: &[Arc<ExecutionTarget>],
@@ -260,6 +280,9 @@ pub async fn run_evaluations_list(
 ) -> Result<()> {
     eprintln!("{}", "Fetching AI evaluations...".dimmed());
     let include_profile = targets.len() > 1;
+    let custom_only = evaluation_type == Some(CUSTOM_EVALUATION_TYPE);
+    let want_prebuilt = !custom_only;
+    let want_custom = evaluation_type.is_none() || custom_only;
 
     let mut params: Vec<(String, String)> = Vec::new();
     if let Some(v) = application {
@@ -268,7 +291,7 @@ pub async fn run_evaluations_list(
     if let Some(v) = subsystem {
         params.push(("subsystem".into(), v.to_string()));
     }
-    if let Some(v) = evaluation_type {
+    if let Some(v) = evaluation_type.filter(|_| !custom_only) {
         params.push(("evaluationType".into(), v.to_string()));
     }
     if let Some(n) = page_size {
@@ -277,23 +300,42 @@ pub async fn run_evaluations_list(
     if let Some(n) = page_offset {
         params.push(("pageOffset".into(), n.to_string()));
     }
+    let app_pair = application
+        .zip(subsystem)
+        .map(|(a, s)| (a.to_string(), s.to_string()));
 
     let per_profile = fan_out(targets, |t| {
         let params = params.clone();
+        let app_pair = app_pair.clone();
         async move {
             let api = AiCenterApi::new(&t.client);
-            Ok(api.list_evaluations(&to_param_refs(&params)).await?)
+            let prebuilt = if want_prebuilt {
+                api.list_evaluations(&to_param_refs(&params)).await?
+            } else {
+                Vec::new()
+            };
+            let custom = if !want_custom {
+                Vec::new()
+            } else if let Some((app, sub)) = app_pair {
+                match resolve_application_id(&api, &app, &sub).await? {
+                    Some(id) => api.list_custom_evaluations_for_application(&id).await?,
+                    None => Vec::new(),
+                }
+            } else {
+                api.list_custom_evaluations().await?
+            };
+            Ok((prebuilt, custom))
         }
     })
     .await;
 
     let mut all_json: Vec<Value> = Vec::new();
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    for (profile, items) in report_errors_and_collect_successes(per_profile)? {
-        // Print the Eval Catalog page link to stderr once per profile.
-        // Skip when there are no evaluations, since there's nothing to view.
-        // The per-app page needs both application and subsystem.
-        if !items.is_empty() {
+    let mut prebuilt_rows: Vec<Vec<String>> = Vec::new();
+    let mut custom_rows: Vec<Vec<String>> = Vec::new();
+    for (profile, (prebuilt, custom)) in report_errors_and_collect_successes(per_profile)? {
+        // Print the Eval Catalog page link to stderr once per profile, only when
+        // there is something to view. The per-app page needs both application and subsystem.
+        if !prebuilt.is_empty() || !custom.is_empty() {
             crate::execution::emit_console_link_for_profile(targets, &profile, |b| {
                 match (application, subsystem) {
                     (Some(app), Some(sub)) => {
@@ -304,41 +346,76 @@ pub async fn run_evaluations_list(
             })
             .await;
         }
-        for item in items {
-            rows.push(vec![
+        for item in &prebuilt {
+            prebuilt_rows.push(vec![
                 profile.clone(),
-                col(&item, "id").to_string(),
-                col(&item, "application").to_string(),
-                col(&item, "subsystem").to_string(),
-                api::eval_config_type(&item),
-                col(&item, "target").to_string(),
+                col(item, "id").to_string(),
+                col(item, "application").to_string(),
+                col(item, "subsystem").to_string(),
+                api::eval_config_type(item),
+                col(item, "target").to_string(),
                 render::bool_display(item.get("isEnabled").and_then(Value::as_bool)),
                 item.get("threshold")
                     .and_then(Value::as_f64)
                     .map(|t| t.to_string())
                     .unwrap_or_default(),
             ]);
-            let item = tag_item(item, include_profile, &profile);
-            all_json.push(item);
         }
+        for item in &custom {
+            custom_rows.push(custom_evaluation_row(&profile, item));
+        }
+        let mut val = serde_json::json!({
+            "prebuilt_evaluations": prebuilt,
+            "custom_evaluations": custom,
+        });
+        if include_profile {
+            render::tag_get_result(&mut val, &profile);
+        }
+        all_json.push(val);
     }
 
-    emit_table(
-        &all_json,
-        rows,
-        &[
-            "ID",
-            "Application",
-            "Subsystem",
-            "Type",
-            "Target",
-            "Enabled",
-            "Threshold",
-        ],
-        include_profile,
-        output,
-        "No AI evaluations found.",
-    )
+    match output {
+        OutputFormat::Json => render::render_json_auto(&all_json)?,
+        OutputFormat::Toon => {
+            let toon =
+                toon_encode(&all_json).map_err(|e| anyhow::anyhow!("TOON encoding failed: {e}"))?;
+            println!("{toon}");
+        }
+        OutputFormat::Text => {
+            if want_prebuilt {
+                println!("{}", "Prebuilt evaluations".bold());
+                if prebuilt_rows.is_empty() {
+                    render::print_no_results("No prebuilt evaluations found.");
+                } else {
+                    render::render_table(
+                        &[
+                            "ID",
+                            "Application",
+                            "Subsystem",
+                            "Type",
+                            "Target",
+                            "Enabled",
+                            "Threshold",
+                        ],
+                        prebuilt_rows,
+                        include_profile,
+                    );
+                }
+            }
+            if want_custom {
+                if want_prebuilt {
+                    println!();
+                }
+                println!("{}", "Custom evaluations".bold());
+                if custom_rows.is_empty() {
+                    render::print_no_results("No custom evaluations found.");
+                } else {
+                    render::render_table(CUSTOM_EVALUATION_HEADERS, custom_rows, include_profile);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub async fn run_evaluations_get(
@@ -519,6 +596,24 @@ pub async fn run_custom_evaluations_for_application(
     run_custom_evaluations_table(targets, Some(application_id.to_string()), output).await
 }
 
+const CUSTOM_EVALUATION_HEADERS: &[&str] = &["ID", "Name", "Apps", "Description"];
+
+/// Text-table row for one custom evaluation policy.
+fn custom_evaluation_row(profile: &str, item: &Value) -> Vec<String> {
+    let app_count = item
+        .get("applicationIds")
+        .and_then(Value::as_array)
+        .map(|a| a.len())
+        .unwrap_or(0);
+    vec![
+        profile.to_string(),
+        col(item, "id").to_string(),
+        col(item, "name").to_string(),
+        app_count.to_string(),
+        col(item, "description").chars().take(60).collect(),
+    ]
+}
+
 /// Shared list/table path for both custom-evaluation list variants.
 async fn run_custom_evaluations_table(
     targets: &[Arc<ExecutionTarget>],
@@ -555,18 +650,7 @@ async fn run_custom_evaluations_table(
             .await;
         }
         for item in items {
-            let app_count = item
-                .get("applicationIds")
-                .and_then(Value::as_array)
-                .map(|a| a.len())
-                .unwrap_or(0);
-            rows.push(vec![
-                profile.clone(),
-                col(&item, "id").to_string(),
-                col(&item, "name").to_string(),
-                app_count.to_string(),
-                col(&item, "description").chars().take(60).collect(),
-            ]);
+            rows.push(custom_evaluation_row(&profile, &item));
             let item = tag_item(item, include_profile, &profile);
             all_json.push(item);
         }
@@ -575,7 +659,7 @@ async fn run_custom_evaluations_table(
     emit_table(
         &all_json,
         rows,
-        &["ID", "Name", "Apps", "Description"],
+        CUSTOM_EVALUATION_HEADERS,
         include_profile,
         output,
         "No custom evaluations found.",

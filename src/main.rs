@@ -3557,22 +3557,25 @@ enum ApplicationsCmd {
 
 #[derive(Subcommand)]
 enum EvaluationsCmd {
-    /// List configured evaluations (optionally scoped to one app).
+    /// List prebuilt and custom evaluations (optionally scoped to one app).
+    ///
+    /// JSON and TOON output is `{prebuilt_evaluations, custom_evaluations}`.
     List {
-        /// Scope to one application (pair with --subsystem).
-        #[arg(long)]
+        /// Scope to one application (requires --subsystem).
+        #[arg(long, requires = "subsystem")]
         application: Option<String>,
-        /// Scope to one subsystem (pair with --application).
-        #[arg(long)]
+        /// Scope to one subsystem (requires --application).
+        #[arg(long, requires = "application")]
         subsystem: Option<String>,
         /// Filter by evaluation type, as the API enum (e.g. PII, TOXICITY,
-        /// PROMPT_INJECTION — the keys returned by `coverage`).
+        /// PROMPT_INJECTION, the keys returned by `coverage`). A prebuilt type
+        /// returns no custom evaluations; CUSTOM_EVALUATION returns only custom ones.
         #[arg(long = "evaluation-type")]
         evaluation_type: Option<String>,
-        /// Maximum number of evaluations to return.
+        /// Maximum number of prebuilt evaluations to return.
         #[arg(long)]
         page_size: Option<u32>,
-        /// Number of evaluations to skip for pagination.
+        /// Number of prebuilt evaluations to skip for pagination.
         #[arg(long)]
         page_offset: Option<u32>,
     },

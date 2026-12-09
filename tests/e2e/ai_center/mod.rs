@@ -73,7 +73,7 @@ fn ai_center_evaluations_list() {
         return;
     }
     let v = harness::run_ok_json(&["ai-center", "evaluations", "list", "-o", "json"]);
-    harness::assert_array(&v);
+    harness::assert_object_with_keys(&v, &["prebuilt_evaluations", "custom_evaluations"]);
 }
 
 #[test]
@@ -204,7 +204,7 @@ fn ai_center_evaluations_lifecycle() {
         "json",
     ]);
     assert!(
-        harness::find_by_name(&list, "id", &id).is_some(),
+        harness::find_by_name(&list["prebuilt_evaluations"], "id", &id).is_some(),
         "evaluations list for the app should contain {id}: {list}"
     );
     let list = harness::run_ok_json(&[
@@ -221,7 +221,7 @@ fn ai_center_evaluations_lifecycle() {
         "json",
     ]);
     assert!(
-        harness::find_by_name(&list, "id", &id).is_some(),
+        harness::find_by_name(&list["prebuilt_evaluations"], "id", &id).is_some(),
         "evaluations list by type should contain {id}: {list}"
     );
 

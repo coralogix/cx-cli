@@ -3542,10 +3542,10 @@ enum ApplicationsCmd {
         /// Number of applications to skip for pagination.
         #[arg(long)]
         page_offset: Option<u32>,
-        /// Filter to apps using this evaluation type, as the API enum (e.g. PII,
-        /// TOXICITY, PROMPT_INJECTION — the keys from `coverage`). Repeatable.
-        #[arg(long = "evaluation-type")]
-        evaluation_type: Vec<String>,
+        /// Filter to apps using this prebuilt evaluation type (the keys from
+        /// `coverage`). Repeatable.
+        #[arg(long = "evaluation-type", value_enum)]
+        evaluation_type: Vec<commands::ai_center::PrebuiltEvaluationType>,
     },
     /// Get one AI application by UUID.
     Get {
@@ -3566,11 +3566,10 @@ enum EvaluationsCmd {
         /// Scope to one subsystem (requires --application).
         #[arg(long, requires = "application")]
         subsystem: Option<String>,
-        /// Filter by evaluation type, as the API enum (e.g. PII, TOXICITY,
-        /// PROMPT_INJECTION, the keys returned by `coverage`). A prebuilt type
+        /// Filter by evaluation type (the keys from `coverage`). A prebuilt type
         /// returns no custom evaluations; CUSTOM_EVALUATION returns only custom ones.
-        #[arg(long = "evaluation-type")]
-        evaluation_type: Option<String>,
+        #[arg(long = "evaluation-type", value_enum)]
+        evaluation_type: Option<commands::ai_center::EvaluationType>,
         /// Maximum number of prebuilt evaluations to return.
         #[arg(long)]
         page_size: Option<u32>,
@@ -7537,7 +7536,7 @@ async fn main() -> Result<()> {
                             &targets,
                             application.as_deref(),
                             subsystem.as_deref(),
-                            evaluation_type.as_deref(),
+                            evaluation_type,
                             page_size,
                             page_offset,
                             output,

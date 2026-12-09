@@ -5,10 +5,11 @@ use serde_json::json;
 use wiremock::matchers::{body_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use clap::ValueEnum;
 use coralogix_cli::commands::ai_center::{
-    run_add_policy, run_applications_get, run_applications_list, run_coverage,
+    api_name, run_add_policy, run_applications_get, run_applications_list, run_coverage,
     run_evaluations_delete, run_evaluations_list, run_model_pricing_get, run_model_pricing_set,
-    run_remove_policy,
+    run_remove_policy, EvaluationType, PrebuiltEvaluationType,
 };
 use coralogix_cli::config::OutputFormat;
 
@@ -132,7 +133,7 @@ async fn evaluations_list_prebuilt_type_skips_custom() {
         &targets,
         None,
         None,
-        Some("PII"),
+        Some(EvaluationType::Prebuilt(PrebuiltEvaluationType::Pii)),
         None,
         None,
         OutputFormat::Text,
@@ -164,7 +165,7 @@ async fn evaluations_list_custom_type_skips_prebuilt() {
         &targets,
         None,
         None,
-        Some("CUSTOM_EVALUATION"),
+        Some(EvaluationType::CustomEvaluation),
         None,
         None,
         OutputFormat::Text,
@@ -300,4 +301,50 @@ async fn add_and_remove_policy_use_link_routes() {
     run_remove_policy(&targets, "c-1", "a-1", OutputFormat::Json)
         .await
         .expect("remove-policy should succeed");
+}
+
+#[tokio::test]
+async fn applications_list_forwards_evaluation_types() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/applications/v3")))
+        .and(query_param("evaluationTypes", "SQL_READ_ONLY"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "aiApplications": [] })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    run_applications_list(
+        &targets,
+        None,
+        None,
+        &[PrebuiltEvaluationType::SqlReadOnly],
+        OutputFormat::Json,
+    )
+    .await
+    .expect("applications list by evaluation type should succeed");
+}
+
+#[test]
+fn evaluation_type_values_are_the_api_enum() {
+    let prebuilt: Vec<String> = PrebuiltEvaluationType::value_variants()
+        .iter()
+        .map(api_name)
+        .collect();
+    assert_eq!(prebuilt.len(), 18);
+    assert!(prebuilt.contains(&"HALLUCINATION_CONTEXT_ADHERENCE".to_string()));
+    assert!(PrebuiltEvaluationType::from_str("CUSTOM_EVALUATION", false).is_err());
+    assert!(PrebuiltEvaluationType::from_str("pii", false).is_err());
+
+    let all: Vec<String> = EvaluationType::value_variants()
+        .iter()
+        .map(api_name)
+        .collect();
+    assert_eq!(all.len(), 19);
+    assert_eq!(all.last().map(String::as_str), Some("CUSTOM_EVALUATION"));
+    assert_eq!(
+        EvaluationType::from_str("CUSTOM_EVALUATION", false),
+        Ok(EvaluationType::CustomEvaluation)
+    );
 }

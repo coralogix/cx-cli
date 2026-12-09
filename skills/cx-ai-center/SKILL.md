@@ -97,7 +97,7 @@ matching `list` command (never guess or make the user paste a UUID).
 | Command | Purpose |
 |---------|---------|
 | `cx ai-center applications list` | List AI apps incl. `guardrailsIntegrated` (guarded) status |
-| `cx ai-center applications list --evaluation-type <TYPE>` | Filter to apps using an eval type (repeatable) |
+| `cx ai-center applications list --evaluation-type <TYPE>` | Filter to apps using a prebuilt eval type (repeatable; `--help` lists the values, `CUSTOM_EVALUATION` is not one) |
 | `cx ai-center applications list --page-size <N> --page-offset <N>` | Paginate |
 | `cx ai-center applications get <application-id>` | One application by UUID |
 
@@ -110,7 +110,7 @@ matching `list` command (never guess or make the user paste a UUID).
 |---------|---------|
 | `cx ai-center evaluations list` | All prebuilt evaluations + every custom policy |
 | `cx ai-center evaluations list --application <app> --subsystem <sub>` | One app's prebuilt evaluations + the custom policies linked to it (pass both) |
-| `cx ai-center evaluations list --evaluation-type <TYPE>` | Filter by type: `<TYPE>` is the API enum (e.g. `PII`, `TOXICITY`, `PROMPT_INJECTION`; the keys from `coverage`), **not** the lowercase form. A prebuilt type returns no custom policies; `CUSTOM_EVALUATION` returns only custom ones |
+| `cx ai-center evaluations list --evaluation-type <TYPE>` | Filter by type: `<TYPE>` is one of the API enum values `--help` lists (e.g. `PII`, `TOXICITY`, `PROMPT_INJECTION`; the keys from `coverage`), uppercase only. A prebuilt type returns no custom policies; `CUSTOM_EVALUATION` returns only custom ones |
 | `cx ai-center evaluations get <evaluation-id>` | One evaluation by UUID |
 | `cx ai-center evaluations create --from-file eval.json` | Create/enable an evaluation *(write)* |
 | `cx ai-center evaluations update <evaluation-id> --from-file patch.json` | Partial update *(write)* |

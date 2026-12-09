@@ -7,9 +7,11 @@
 
 pub mod api;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
+use clap::builder::PossibleValue;
+use clap::ValueEnum;
 use colored::Colorize;
 use serde_json::Value;
 use toon_format::encode_default as toon_encode;
@@ -130,7 +132,7 @@ pub async fn run_applications_list(
     targets: &[Arc<ExecutionTarget>],
     page_size: Option<u32>,
     page_offset: Option<u32>,
-    evaluation_types: &[String],
+    evaluation_types: &[PrebuiltEvaluationType],
     output: OutputFormat,
 ) -> Result<()> {
     eprintln!("{}", "Fetching AI applications...".dimmed());
@@ -144,7 +146,7 @@ pub async fn run_applications_list(
         params.push(("pageOffset".into(), n.to_string()));
     }
     for t in evaluation_types {
-        params.push(("evaluationTypes".into(), t.clone()));
+        params.push(("evaluationTypes".into(), api_name(t)));
     }
 
     let per_profile = fan_out(targets, |t| {
@@ -251,6 +253,67 @@ pub async fn run_applications_get(
 /// The evaluation-type value that selects custom evaluations; every other value is prebuilt.
 const CUSTOM_EVALUATION_TYPE: &str = "CUSTOM_EVALUATION";
 
+/// The AI v3 `EvaluationType` enum (`com/coralogixapis/ai/v3/evaluation_configs.proto`)
+/// without `CUSTOM_EVALUATION`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[value(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum PrebuiltEvaluationType {
+    AllowedTopics,
+    Competition,
+    HallucinationCompleteness,
+    HallucinationContextAdherence,
+    HallucinationContextRelevance,
+    HallucinationCorrectness,
+    HallucinationTaskAdherence,
+    LanguageMismatch,
+    Pii,
+    PromptInjection,
+    RestrictedTopics,
+    Sexism,
+    SqlAllowedTables,
+    SqlHallucination,
+    SqlLoad,
+    SqlReadOnly,
+    SqlRestrictedTables,
+    Toxicity,
+}
+
+/// A prebuilt evaluation type or `CUSTOM_EVALUATION`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvaluationType {
+    Prebuilt(PrebuiltEvaluationType),
+    CustomEvaluation,
+}
+
+impl ValueEnum for EvaluationType {
+    fn value_variants<'a>() -> &'a [Self] {
+        static ALL: OnceLock<Vec<EvaluationType>> = OnceLock::new();
+        ALL.get_or_init(|| {
+            PrebuiltEvaluationType::value_variants()
+                .iter()
+                .copied()
+                .map(Self::Prebuilt)
+                .chain([Self::CustomEvaluation])
+                .collect()
+        })
+    }
+
+    fn to_possible_value(&self) -> Option<PossibleValue> {
+        match self {
+            Self::Prebuilt(t) => t.to_possible_value(),
+            Self::CustomEvaluation => Some(PossibleValue::new(CUSTOM_EVALUATION_TYPE)),
+        }
+    }
+}
+
+/// The API enum name of a value, e.g. `PII`.
+pub fn api_name<T: ValueEnum>(value: &T) -> String {
+    value
+        .to_possible_value()
+        .map(|v| v.get_name().to_string())
+        .unwrap_or_default()
+}
+
 /// Resolve an (application, subsystem) pair to its app UUID: custom evaluations are
 /// linked by app id, prebuilt ones by name.
 async fn resolve_application_id(
@@ -273,14 +336,14 @@ pub async fn run_evaluations_list(
     targets: &[Arc<ExecutionTarget>],
     application: Option<&str>,
     subsystem: Option<&str>,
-    evaluation_type: Option<&str>,
+    evaluation_type: Option<EvaluationType>,
     page_size: Option<u32>,
     page_offset: Option<u32>,
     output: OutputFormat,
 ) -> Result<()> {
     eprintln!("{}", "Fetching AI evaluations...".dimmed());
     let include_profile = targets.len() > 1;
-    let custom_only = evaluation_type == Some(CUSTOM_EVALUATION_TYPE);
+    let custom_only = evaluation_type == Some(EvaluationType::CustomEvaluation);
     let want_prebuilt = !custom_only;
     let want_custom = evaluation_type.is_none() || custom_only;
 
@@ -291,8 +354,8 @@ pub async fn run_evaluations_list(
     if let Some(v) = subsystem {
         params.push(("subsystem".into(), v.to_string()));
     }
-    if let Some(v) = evaluation_type.filter(|_| !custom_only) {
-        params.push(("evaluationType".into(), v.to_string()));
+    if let Some(EvaluationType::Prebuilt(t)) = evaluation_type {
+        params.push(("evaluationType".into(), api_name(&t)));
     }
     if let Some(n) = page_size {
         params.push(("pageSize".into(), n.to_string()));

@@ -127,7 +127,7 @@ and evaluations by their human names (application/subsystem, evaluation name), n
 The UUID is only needed to *call* a by-id or write command; resolve it yourself from the
 matching `list` command (never guess or make the user paste a UUID).
 
-**Configuration details:** [references/configuration.md](references/configuration.md) has the evaluation types and their settings (the `config` of `evaluations create`), the filter rules, custom policies and model pricing. `cx ai-center evaluations list` returns `{prebuilt_evaluations, custom_evaluations}`; custom policies change with `cx ai-center custom-evaluations create`, `update`, `add` and `remove`, and pricing with `cx ai-center model-pricing set`.
+**Configuration details:** [references/configuration.md](references/configuration.md) has the evaluation types and their settings (the `config` of `evaluations create`), the filter rules, custom policies and model pricing. Custom policies change with `cx ai-center custom-evaluations create`, `update`, `add` and `remove`, and pricing with `cx ai-center model-pricing set`.
 
 ### Applications (inventory + guarded status)
 
@@ -140,11 +140,14 @@ matching `list` command (never guess or make the user paste a UUID).
 
 ### Evaluations (configured policies on apps)
 
+`evaluations list` returns prebuilt **and** custom evaluations: with `-o json` it is
+`{prebuilt_evaluations: [...], custom_evaluations: [...]}`; text output prints two tables.
+
 | Command | Purpose |
 |---------|---------|
-| `cx ai-center evaluations list` | All prebuilt evaluations + every custom policy, as `{prebuilt_evaluations, custom_evaluations}` |
+| `cx ai-center evaluations list` | All prebuilt evaluations + every custom policy |
 | `cx ai-center evaluations list --application <app> --subsystem <sub>` | One app's prebuilt evaluations + the custom policies linked to it (pass both) |
-| `cx ai-center evaluations list --evaluation-type <TYPE>` | Filter by type. `<TYPE>` is the API enum (e.g. `PII`, `TOXICITY`, `PROMPT_INJECTION`; the keys from `coverage`), **not** the lowercase form. A prebuilt type returns no custom policies; `CUSTOM_EVALUATION` returns only custom ones |
+| `cx ai-center evaluations list --evaluation-type <TYPE>` | Filter by type: `<TYPE>` is the API enum (e.g. `PII`, `TOXICITY`, `PROMPT_INJECTION`; the keys from `coverage`), **not** the lowercase form. A prebuilt type returns no custom policies; `CUSTOM_EVALUATION` returns only custom ones |
 | `cx ai-center evaluations get <evaluation-id>` | One evaluation by UUID |
 | `cx ai-center evaluations create --from-file eval.json` | Create/enable an evaluation *(write)* |
 | `cx ai-center evaluations update <evaluation-id> --from-file patch.json` | Partial update *(write)* |

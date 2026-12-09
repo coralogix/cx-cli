@@ -41,7 +41,7 @@ Drop the second `filter` when triaging everything.
 
 ## One case — priority, who can help, what next
 
-Read the case live with `cx cases get <id> -o json`, for `kpiBreaches` and `impactedEntities`.
+Read the case live with `cx cases get <id> -o json`, for `kpiBreaches` and `impactedEntities`. If that is denied, use its latest dataset row, which has the same fields, and say it may lag.
 
 **Priority.** Weigh these and recommend keep, raise or lower, with the reasons:
 

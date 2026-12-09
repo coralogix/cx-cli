@@ -71,9 +71,9 @@ pub const CODE_AGENT_DETECTION_PROBES: &[DetectionProbe] = &[
         r#"count(max_over_time(anthropic_analytics_tokens{product="chat"}[10d]))"#,
         &[("CLAUDE_AI", "VENDOR_ANALYTICS_API")],
     ),
-    // GITHUB_COPILOT:NATIVE_OTLP and CURSOR:CORALOGIX_HOOK have no probe: the
-    // span tagger marks them as their spans arrive (`github-copilot` /
-    // `cursor-agent` service names), so they are always among the marks.
+    // GITHUB_COPILOT:NATIVE_OTLP and CURSOR:CORALOGIX_HOOK have no probe: they are
+    // marked as their spans arrive (`github-copilot` / `cursor-agent` service
+    // names), so they are always among the marks.
     probe(
         "count(max_over_time(github_copilot_org_daily_active_users[10d]))",
         &[("GITHUB_COPILOT", "VENDOR_GITHUB_APP")],

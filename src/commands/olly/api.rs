@@ -282,6 +282,9 @@ pub struct TaskNotification {
     pub condition: Option<String>,
     #[serde(default)]
     pub connector_ids: Vec<String>,
+    /// `notification_center` or `case`, on `olly_judges` and `on_condition`.
+    pub delivery: Option<String>,
+    pub case_priority_prompt: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -780,7 +783,9 @@ mod tests {
             "notification": {
                 "type": "on_condition",
                 "condition": "error rate above 5%",
-                "connector_ids": ["conn-1"]
+                "connector_ids": ["conn-1"],
+                "delivery": "notification_center",
+                "case_priority_prompt": null
             },
             "kind": "watch_dashboard",
             "metadata": {
@@ -807,12 +812,34 @@ mod tests {
         assert_eq!(notification.notification_type, "on_condition");
         assert_eq!(notification.connector_ids, ["conn-1"]);
         assert_eq!(
+            notification.delivery.as_deref(),
+            Some("notification_center")
+        );
+        assert_eq!(notification.case_priority_prompt, None);
+        assert_eq!(
             task.owner.as_ref().unwrap().email.as_deref(),
             Some("owner@example.com")
         );
         assert_eq!(
             task.shared_options.as_ref().unwrap().shared_type.as_deref(),
             Some("entire_organization")
+        );
+    }
+
+    #[test]
+    fn deserialize_case_delivery_notification() {
+        let notification: TaskNotification = serde_json::from_value(json!({
+            "connector_ids": [],
+            "delivery": "case",
+            "case_priority_prompt": "P1 if checkout is down, otherwise P4",
+            "type": "olly_judges"
+        }))
+        .unwrap();
+        assert!(notification.connector_ids.is_empty());
+        assert_eq!(notification.delivery.as_deref(), Some("case"));
+        assert_eq!(
+            notification.case_priority_prompt.as_deref(),
+            Some("P1 if checkout is down, otherwise P4")
         );
     }
 

@@ -266,7 +266,7 @@ A task with a notification, a dashboard to watch, sharing, or more than one fixe
   "model_choice": "<model-id>", "reasoning_effort": "medium", "next_run_at": "<ISO-8601 time>",
   "interval_seconds": 86400, "enabled": true, "kind": "watch_dashboard",
   "metadata": {"dashboard_url": "https://<team>.app.coralogix.com/#/dashboards/<id>"},
-  "notification": {"type": "on_condition", "condition": "error rate above 5%", "connector_ids": ["<connector-id>"]},
+  "notification": {"type": "on_condition", "condition": "error rate above 5%", "delivery": "notification_center", "connector_ids": ["<connector-id>"]},
   "shared_options": {"shared_type": "entire_organization"}
 }
 ```
@@ -276,7 +276,9 @@ A task with a notification, a dashboard to watch, sharing, or more than one fixe
 - A one-off may add up to 5 more run times in `future_runs`: a list of times in order, the first 1 hour to 1 month after `next_run_at` and each next one 1 hour to 1 month after the one before. A recurring task cannot have them. Example: `"next_run_at": "<first time>", "future_runs": ["<second time>", "<third time>"]`, with no `interval_seconds`.
 - Times in a file are ISO-8601 with a timezone (`now+1h` works only in `--start-at`). Get the current time with `date -u +%Y-%m-%dT%H:%M:%SZ` before you write them.
 - `kind` is `standard` (default; no `metadata`) or `watch_dashboard` (needs `metadata.dashboard_url`).
-- `notification.type` is `every_run` (after every run), `olly_judges` (Olly decides whether the result is worth a notification) or `on_condition` (when `condition` is met; the only type that takes `condition`). `connector_ids` takes 1 to 5 email, Slack or Microsoft Teams connector IDs from `cx notifications connectors list`.
+- `notification.type` is `every_run` (after every run), `olly_judges` (Olly decides whether the result is worth a notification) or `on_condition` (when `condition` is met; the only type that takes `condition`). `every_run` sends to `connector_ids`: 1 to 5 email, Slack or Microsoft Teams connector IDs from `cx notifications connectors list`. `olly_judges` and `on_condition` also need `delivery`:
+  - `"delivery": "notification_center"` sends to `connector_ids`, as `every_run` does.
+  - `"delivery": "case"` opens a Coralogix case when a run finds an issue, and notifies no connector. Keep the key as `"connector_ids": []` and add `case_priority_prompt`: how Olly picks the case priority (P1 to P5), in the user's words, up to 2000 characters (e.g. `"P1 if checkout is down, P2 for payment errors, otherwise P4"`). Only case delivery takes `case_priority_prompt`. Olly shares a case task with the whole organization, whatever `shared_options` says.
 - `shared_options.shared_type` is `private` (default), `entire_organization`, or `specific_entities` with `shared_entity_ids` (user IDs; see `chats share` above for where they come from).
 
 To copy a task, save it with `get -o json`, edit the file and create it again. Give it a new title. In a saved task `next_run_at` is the next run, not the first one: it is `null` when a one-off has finished and can be in the past when the task is disabled. Set it (and `future_runs`, if any) to times that are still ahead, and set `enabled` to `true` if the copy should run.
@@ -292,10 +294,10 @@ cx olly scheduled-tasks share <task-id> --with org --yes
 cx olly scheduled-tasks delete <task-id> --yes
 ```
 
-- `update` changes only the fields you pass. The notification can only be changed from a file; `"notification": null` stops notifications. An update file may hold `title`, `prompt`, `model_choice`, `reasoning_effort` and `notification`; any other key fails the command.
+- `update` changes only the fields you pass. The notification can only be changed from a file; `"notification": null` stops notifications. An update file may hold `title`, `prompt`, `model_choice`, `reasoning_effort` and `notification`; any other key fails the command. `notification` is replaced whole, so give all its keys, `delivery` included. Changing it to case delivery shares the task with the whole organization.
 - `set-schedule` replaces the whole schedule: without `--every` or `--monthly` the task becomes a one-off. It always clears `future_runs`, and no command can change them afterwards. Before `set-schedule` on a task that has them (`get` shows `Future runs`), tell the user they will be lost; to keep or change them, create the task again from a file and delete the old one. It also turns a disabled task on; run `disable` afterwards to keep it paused.
 - `enable` and `disable` keep the schedule, including `future_runs`. Run times that passed while the task was disabled are skipped, not run late: `enable` moves the task to its next run time that is still ahead and prints it as `Next run`. A one-off task with no run time left cannot be enabled; give it a new time with `set-schedule`, which also enables it.
-- `share --with` takes `private`, `org` or `entities` (with `--entity-id`). Entity IDs are user IDs, found the same way as for `chats share` above. `--entity-id` replaces the task's whole list: to add or remove one person, read the current IDs from `shared_options.shared_entity_ids` in `get -o json` (text output does not show them) and pass the full new list. If no one is left on the list, use `--with private` instead. Everyone the task is shared with can read the task, its run history and its run chats. A task whose prompt uses `/case-management` is shared with the whole organization when it is created, and `share --with private` or `entities` fails for it.
+- `share --with` takes `private`, `org` or `entities` (with `--entity-id`). Entity IDs are user IDs, found the same way as for `chats share` above. `--entity-id` replaces the task's whole list: to add or remove one person, read the current IDs from `shared_options.shared_entity_ids` in `get -o json` (text output does not show them) and pass the full new list. If no one is left on the list, use `--with private` instead. Everyone the task is shared with can read the task, its run history and its run chats. A task that opens cases (its prompt uses `/case-management`, or its notification has `"delivery": "case"`) is shared with the whole organization, and `share --with private` or `entities` fails for it.
 - Only the owner can change, run, share or delete a task. For a task that is only shared with you, these commands fail and name the owner.
 - A title must be unique among your tasks, and one dashboard can have one watch task. A second one fails with "already exists".
 

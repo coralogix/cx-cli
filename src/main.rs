@@ -1822,6 +1822,7 @@ Example file (only title, prompt, model_choice and next_run_at are required):
     \"notification\": {
       \"type\": \"on_condition\",
       \"condition\": \"error rate above 5%\",
+      \"delivery\": \"notification_center\",
       \"connector_ids\": [\"<id from `cx notifications connectors list`>\"]
     },
     \"shared_options\": {\"shared_type\": \"entire_organization\"}
@@ -1833,8 +1834,13 @@ add up to 5 more run times in `future_runs`, each 1 hour to 1 month after the
 one before. `kind` is `standard` (default, no
 `metadata`) or `watch_dashboard`. `notification.type` is `every_run`,
 `olly_judges` or `on_condition` (the only one with `condition`), with 1 to 5
-email, Slack or Microsoft Teams connectors. A key the API does not read
-(a typo, for example) fails the command before any request.
+email, Slack or Microsoft Teams connectors in `connector_ids`. `olly_judges`
+and `on_condition` also need `delivery`: `notification_center` notifies the
+connectors; `case` opens a Coralogix case instead and needs
+`\"connector_ids\": []` and `case_priority_prompt` (how Olly picks the case
+priority, P1 to P5). Olly shares a case task with the whole organization.
+A key the API does not read (a typo, for example) fails the command before
+any request.
 
 Examples:
   cx olly scheduled-tasks create --title \"Daily errors\" --prompt \"Summarize new errors\" \\
@@ -1890,7 +1896,8 @@ Examples:
 Only the fields you pass change. The notification can only be set from a
 file; `\"notification\": null` stops notifications. A file may hold title,
 prompt, model_choice, reasoning_effort and notification; any other key fails
-the command. To change when the task runs, use `set-schedule`.
+the command. A notification is replaced whole, so give all its keys
+(`create --help` lists them). To change when the task runs, use `set-schedule`.
 
 Example file:
   {

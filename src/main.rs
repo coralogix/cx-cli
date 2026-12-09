@@ -1823,7 +1823,7 @@ Example file (only title, prompt, model_choice and next_run_at are required):
       \"type\": \"on_condition\",
       \"condition\": \"error rate above 5%\",
       \"delivery\": \"notification_center\",
-      \"connector_ids\": [\"<id from `cx notifications connectors list`>\"]
+      \"connector_ids\": [\"<id from `cx notifications connectors recipients`>\"]
     },
     \"shared_options\": {\"shared_type\": \"entire_organization\"}
   }
@@ -2635,6 +2635,7 @@ enum NotificationsCmd {
     #[command(after_help = "\
 Examples:
   cx notifications connectors list
+  cx notifications connectors recipients
   cx notifications connectors get <connector-id>
   cx notifications connectors types")]
     Connectors {

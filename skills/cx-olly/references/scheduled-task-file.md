@@ -39,7 +39,7 @@ A case notification:
 
 ## Connectors
 
-- `cx notifications connectors recipients` lists the email, Slack and Microsoft Teams connectors with who each one notifies, in one call: `emails` for email, `channel` for Slack, `team_id` and `channel_id` for Teams. It leaves out connectors whose target is a template (`{{` or `{%`), because they never match.
+- `cx notifications connectors recipients -o json` lists the email, Slack and Microsoft Teams connectors with who each one notifies, in one call: `emails` for email, `channel` for Slack, `team_id` and `channel_id` for Teams. It leaves out connectors whose target is a template (`{{` or `{%`), because they never match.
 - Reuse a connector only if its recipients are exactly who the user named. Slack matches by channel; ignore a leading `#`. An email connector matches only if it mails exactly those people: a shared one that also mails others is not a match for "just me", but is the right one when the user asked for that group.
 - A Microsoft Teams connector stores the team and channel IDs, not the channel name. It matches when both IDs are in the channel link the user copies from Teams: `https://teams.microsoft.com/l/channel/<channel_id>/<name>?groupId=<team_id>&...`, with `channel_id` URL-encoded (`19%3a...%40thread.tacv2` is `19:...@thread.tacv2`). If the user gives only a channel name, ask for that link, or reuse the connector they name.
 - When you talk to the user, refer to a connector by its channel, email address or name, not only by its ID.

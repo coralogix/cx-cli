@@ -254,6 +254,56 @@ fn connectors_lifecycle() {
     harness::run_fail(&["notifications", "connectors", "get", &id, "-o", "json"]);
 }
 
+/// An EMAIL connector made from the file shape the cx-olly skill documents
+/// (`emailAddresses` as a JSON array inside a string) shows up in
+/// `recipients` with that address. Creating it sends no mail.
+#[test]
+#[ignore]
+fn connectors_recipients_email_row() {
+    if harness::require_write_creds("connectors_recipients_email_row").is_none() {
+        return;
+    }
+    let name = harness::unique_name("connector-email");
+    let address = "cx-e2e@example.com";
+    let file = harness::JsonFile::new(
+        "connector-email",
+        &json!({
+            "connector": {
+                "name": name,
+                "type": "EMAIL",
+                "description": "cx e2e",
+                "connectorConfig": { "fields": [
+                    { "fieldName": "emailAddresses", "value": format!("[\"{address}\"]") }
+                ]}
+            }
+        }),
+    );
+    let created = harness::run_write_json(&[
+        "notifications",
+        "connectors",
+        "create",
+        "--from-file",
+        file.path(),
+        "-o",
+        "json",
+    ]);
+    let id = harness::id_from_response(&created)
+        .unwrap_or_else(|| panic!("connector create returned no id: {created}"));
+    let mut cleanup = harness::Cleanup::new(&["notifications", "connectors", "delete", &id]);
+
+    let row = harness::eventually(10, Duration::from_secs(2), || {
+        let v = harness::run_ok_json(&["notifications", "connectors", "recipients", "-o", "json"]);
+        harness::find_by_name(&v, "name", &name).cloned()
+    })
+    .unwrap_or_else(|| panic!("recipients should list {name}"));
+    assert_eq!(row["type"], "EMAIL", "row: {row}");
+    assert_eq!(row["emails"], json!([address]), "row: {row}");
+
+    harness::run_write_ok(&["notifications", "connectors", "delete", &id]);
+    cleanup.disarm();
+    harness::run_fail(&["notifications", "connectors", "get", &id, "-o", "json"]);
+}
+
 // ── Presets ─────────────────────────────────────────────────────────────────
 
 #[test]

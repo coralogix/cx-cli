@@ -18,6 +18,7 @@ source system/labs.cases.state_updates
 | filter (status == 'ACTIVE' || status == 'ACKNOWLEDGED') && relationship.type != 'CHILD'
 | filter contextValues.teams.arrayContains('payments') || labels['routing.team'].arrayContains('payments')
 | explode kpiBreaches.breachedKpis into kpi original preserve
+| create openKpi from if(kpi.breachStatus == 'BREACHED', kpi.kpiType, null)
 | groupby caseId aggregate
     any_value(caseNumber) as caseNumber,
     any_value(title) as title,
@@ -28,7 +29,8 @@ source system/labs.cases.state_updates
     any_value(firstTriggeredAt:timestamp) as startedAt,
     any_value(arrayLength(impactedEntities)) as impactedEntities,
     any_value(contextValues) as context,
-    count_if(kpi.breachStatus == 'BREACHED') as openKpiBreaches
+    collect(openKpi, distinct=true) as openKpis,
+    distinct_count(openKpi) as openKpiBreaches
 | orderby priority asc, openKpiBreaches desc, impactedEntities desc, startedAt asc
 | limit 20
 ```

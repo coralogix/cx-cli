@@ -237,7 +237,10 @@ async fn create_from_file_sends_the_file_as_is() {
         "interval_months": 1,
         "kind": "watch_dashboard",
         "metadata": {"dashboard_url": "https://t.app.coralogix.com/#/dashboards/abc"},
-        "notification": {"type": "on_condition", "condition": "errors > 5%", "connector_ids": ["c1"]},
+        "notification": {
+            "type": "on_condition", "condition": "errors > 5%",
+            "delivery": "notification_center", "connector_ids": ["c1"]
+        },
         "shared_options": {"shared_type": "entire_organization"}
     });
     Mock::given(method("POST"))
@@ -273,6 +276,50 @@ async fn create_from_file_sends_the_file_as_is() {
         serde_json::from_str::<Value>(&from_stdin).unwrap()["id"],
         "task-9"
     );
+}
+
+#[tokio::test]
+async fn a_case_delivery_task_from_get_is_created_again_unchanged() {
+    let (server, home) = server_with_home().await;
+    // A task that opens a case instead of notifying connectors, as the API
+    // returns it.
+    let case_task = with(
+        task("task-1", "Daily errors"),
+        json!({
+            "notification": {
+                "connector_ids": [],
+                "delivery": "case",
+                "case_priority_prompt": "P1 if checkout is down, otherwise P4",
+                "type": "olly_judges"
+            },
+            "shared_options": {"shared_type": "entire_organization", "shared_entity_ids": null}
+        }),
+    );
+    Mock::given(method("GET"))
+        .and(path(TASK_1))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&case_task))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(TASKS))
+        .and(body_json(&case_task))
+        .respond_with(
+            ResponseTemplate::new(201)
+                .set_body_json(with(case_task.clone(), json!({"id": "task-2"}))),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let saved = stdout_of(&mut tasks_cmd(&home, &["get", "task-1", "-o", "json"]));
+    let file = home.join("task.json");
+    fs::write(&file, saved).unwrap();
+    let stderr = stderr_of(&mut tasks_cmd(
+        &home,
+        &["create", "--from-file", file.to_str().unwrap(), "--yes"],
+    ));
+    assert!(stderr.contains("Created scheduled task task-2"), "{stderr}");
 }
 
 #[tokio::test]
@@ -578,10 +625,15 @@ async fn update_sends_only_the_given_fields() {
     let (server, home) = server_with_home().await;
     mount_my_task(&server).await;
     let stop_notifications = json!({"notification": null});
+    let open_cases = json!({"notification": {
+        "type": "olly_judges", "delivery": "case", "connector_ids": [],
+        "case_priority_prompt": "P2 for payment errors, otherwise P4"
+    }});
     for body in [
         json!({"title": "New title", "model_choice": "claude-sonnet-4-5", "reasoning_effort": "low"}),
         json!({"prompt": "New prompt"}),
         stop_notifications.clone(),
+        open_cases.clone(),
     ] {
         Mock::given(method("PATCH"))
             .and(path(TASK_1))
@@ -593,6 +645,8 @@ async fn update_sends_only_the_given_fields() {
     }
     let file = home.join("changes.json");
     fs::write(&file, stop_notifications.to_string()).unwrap();
+    let case_file = home.join("case.json");
+    fs::write(&case_file, open_cases.to_string()).unwrap();
 
     for extra in [
         &[
@@ -605,6 +659,7 @@ async fn update_sends_only_the_given_fields() {
         ][..],
         &["--prompt", "New prompt"],
         &["--from-file", file.to_str().unwrap()],
+        &["--from-file", case_file.to_str().unwrap()],
     ] {
         let stderr = stderr_of(tasks_cmd(&home, &["update", "task-1", "--yes"]).args(extra));
         assert!(

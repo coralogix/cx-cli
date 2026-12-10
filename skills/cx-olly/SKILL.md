@@ -243,6 +243,8 @@ cx olly scheduled-tasks get <task-id> -o json
 
 ### Create a task
 
+Before you create a task, ask the user where and when to notify them unless they already said: users rarely mention it, and a task with no `notification` notifies no one. If they want Olly to open a case instead, ask in the same question how to pick the case priority (P1 to P5) unless they already said; do not make up the rules. Before you confirm a task that opens cases, tell the user that the whole organization will be able to read the task, its run history and its run chats, and that every run that finds an issue opens a new case.
+
 A plain task needs only flags. `--model` takes a model ID from `cx olly models`.
 
 ```bash
@@ -258,28 +260,7 @@ cx olly scheduled-tasks create --title "Deploy check" --prompt "Did the 09:00 de
 - `--every` is a whole number of hours from `1h` to `1w` (`6h`, `1d`, `1w`). `--monthly` repeats every month. With neither, the task runs once.
 - `--reasoning-effort` is `none`, `minimal`, `low`, `medium` (default), `high` or `xhigh`.
 
-A task with a notification, a dashboard to watch, sharing, or more than one fixed run time (`future_runs`) needs `cx olly scheduled-tasks create --from-file task.json --yes` (`-` reads stdin). The file is the API's create body:
-
-```json
-{
-  "title": "Checkout dashboard watch", "prompt": "Check the checkout dashboard for anomalies",
-  "model_choice": "<model-id>", "reasoning_effort": "medium", "next_run_at": "<ISO-8601 time>",
-  "interval_seconds": 86400, "enabled": true, "kind": "watch_dashboard",
-  "metadata": {"dashboard_url": "https://<team>.app.coralogix.com/#/dashboards/<id>"},
-  "notification": {"type": "on_condition", "condition": "error rate above 5%", "connector_ids": ["<connector-id>"]},
-  "shared_options": {"shared_type": "entire_organization"}
-}
-```
-
-- Only `title`, `prompt`, `model_choice` and `next_run_at` (the first run, what `--start-at` sets) are required. A key the API does not read (a misspelled key, for example) fails the command before any request; the read-only keys of `get -o json` (`id`, `owner`, `last_run_at`, ...) are accepted.
-- `interval_seconds` is a whole number of hours from 3600 to 604800. Use `"interval_months": 1` instead for monthly. Leave both out for a one-off.
-- A one-off may add up to 5 more run times in `future_runs`: a list of times in order, the first 1 hour to 1 month after `next_run_at` and each next one 1 hour to 1 month after the one before. A recurring task cannot have them. Example: `"next_run_at": "<first time>", "future_runs": ["<second time>", "<third time>"]`, with no `interval_seconds`.
-- Times in a file are ISO-8601 with a timezone (`now+1h` works only in `--start-at`). Get the current time with `date -u +%Y-%m-%dT%H:%M:%SZ` before you write them.
-- `kind` is `standard` (default; no `metadata`) or `watch_dashboard` (needs `metadata.dashboard_url`).
-- `notification.type` is `every_run` (after every run), `olly_judges` (Olly decides whether the result is worth a notification) or `on_condition` (when `condition` is met; the only type that takes `condition`). `connector_ids` takes 1 to 5 email, Slack or Microsoft Teams connector IDs from `cx notifications connectors list`.
-- `shared_options.shared_type` is `private` (default), `entire_organization`, or `specific_entities` with `shared_entity_ids` (user IDs; see `chats share` above for where they come from).
-
-To copy a task, save it with `get -o json`, edit the file and create it again. Give it a new title. In a saved task `next_run_at` is the next run, not the first one: it is `null` when a one-off has finished and can be in the past when the task is disabled. Set it (and `future_runs`, if any) to times that are still ahead, and set `enabled` to `true` if the copy should run.
+A task with a notification, a dashboard to watch, sharing, or more than one fixed run time (`future_runs`) needs `cx olly scheduled-tasks create --from-file task.json --yes` (`-` reads stdin). Before you write the file, read `references/scheduled-task-file.md`: it has the file format, the notification and connector rules, and how to copy a task.
 
 ### Change a task
 
@@ -293,9 +274,11 @@ cx olly scheduled-tasks delete <task-id> --yes
 ```
 
 - `update` changes only the fields you pass. The notification can only be changed from a file; `"notification": null` stops notifications. An update file may hold `title`, `prompt`, `model_choice`, `reasoning_effort` and `notification`; any other key fails the command.
+- `notification` replaces the task's whole notification, so start from `notification` in `get -o json` and give every key the new notification needs, `delivery` included (`references/scheduled-task-file.md` has the rules): add an ID to `connector_ids` to notify one more connector, or drop one to stop it (if it was the last one, send `"notification": null`). When you change `delivery`, drop what the new one does not take: `case_priority_prompt` when you leave case delivery, and the connector IDs (keep `"connector_ids": []`) when you move to it.
+- Changing a notification to case delivery shares the task with the whole organization, and every run that finds an issue then opens a new case: tell the user both before you confirm. Switching back does not make the task private again; `share --with private` works again only if the prompt does not use `/case-management`.
 - `set-schedule` replaces the whole schedule: without `--every` or `--monthly` the task becomes a one-off. It always clears `future_runs`, and no command can change them afterwards. Before `set-schedule` on a task that has them (`get` shows `Future runs`), tell the user they will be lost; to keep or change them, create the task again from a file and delete the old one. It also turns a disabled task on; run `disable` afterwards to keep it paused.
 - `enable` and `disable` keep the schedule, including `future_runs`. Run times that passed while the task was disabled are skipped, not run late: `enable` moves the task to its next run time that is still ahead and prints it as `Next run`. A one-off task with no run time left cannot be enabled; give it a new time with `set-schedule`, which also enables it.
-- `share --with` takes `private`, `org` or `entities` (with `--entity-id`). Entity IDs are user IDs, found the same way as for `chats share` above. `--entity-id` replaces the task's whole list: to add or remove one person, read the current IDs from `shared_options.shared_entity_ids` in `get -o json` (text output does not show them) and pass the full new list. If no one is left on the list, use `--with private` instead. Everyone the task is shared with can read the task, its run history and its run chats. A task whose prompt uses `/case-management` is shared with the whole organization when it is created, and `share --with private` or `entities` fails for it.
+- `share --with` takes `private`, `org` or `entities` (with `--entity-id`). Entity IDs are user IDs, found the same way as for `chats share` above. `--entity-id` replaces the task's whole list: to add or remove one person, read the current IDs from `shared_options.shared_entity_ids` in `get -o json` (text output does not show them) and pass the full new list. If no one is left on the list, use `--with private` instead. Everyone the task is shared with can read the task, its run history and its run chats. A task that opens cases (its prompt uses `/case-management`, or its notification has `"delivery": "case"`) is shared with the whole organization, and `share --with private` or `entities` fails for it.
 - Only the owner can change, run, share or delete a task. For a task that is only shared with you, these commands fail and name the owner.
 - A title must be unique among your tasks, and one dashboard can have one watch task. A second one fails with "already exists".
 
@@ -308,7 +291,7 @@ cx olly chats get <chat-id>                     # read the run's answer
 cx olly ask "Summarize this run" --chat-id <chat-id>   # ask about the run in its chat (owner only; a shared task's run chat is read-only)
 ```
 
-`run` returns as soon as the run starts and prints the `runs` command to follow it. A manual run sends the task's notifications like a scheduled run. In `runs`, the status is `pending`, `running`, `succeeded`, `failed` or `stopped`; a failed run has an error reason (`quota_exceeded`, `ai_consent_denied`, `permission_denied`, `timeout`, `general_error`, `notification_verdict_not_reported`). Check `runs` about every 30 seconds until the newest run is no longer `pending` or `running`, then read its chat. If it is still running after about 10 minutes, tell the user and stop polling. `runs -o json` also has `notification_verdict` and `notification_message`.
+`run` returns as soon as the run starts and prints the `runs` command to follow it. A manual run sends the task's notifications like a scheduled run. In `runs`, the status is `pending`, `running`, `succeeded`, `failed` or `stopped`; a failed run has an error reason (`quota_exceeded`, `ai_consent_denied`, `permission_denied`, `timeout`, `general_error`, `notification_verdict_not_reported`). Check `runs` about every 30 seconds until the newest run is no longer `pending` or `running`, then read its chat. If it is still running after about 10 minutes, tell the user and stop polling. `runs -o json` also has `notification_verdict`, `notification_message` and, for case delivery, `delivery_result.case_id` (`cx cases get <id>` opens the case).
 
 ## Rules
 
@@ -398,3 +381,9 @@ cx olly ask "Perform root cause analysis for the outage on 2024-01-15" \
 
 - **`cx-telemetry-querying`** - for direct DataPrime/PromQL queries without AI agent assistance (covers logs, spans, metrics, RUM)
 - **`cx-alerts`** - for managing alert definitions
+
+## Additional resources
+
+### Reference files
+
+- **`references/scheduled-task-file.md`** - The `scheduled-tasks create --from-file` body: fields, notification and case delivery, picking and creating connectors, copying a task

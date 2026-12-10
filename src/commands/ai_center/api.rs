@@ -8,11 +8,15 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::insights::{api_enum, flag_name, permission, InsightArea, InsightDashboard, InsightTab};
 use crate::api_client::CxClient;
-use crate::error::Result;
+use crate::error::{CxError, Result};
 
 /// openapi-facade management gateway mount that fronts the AI v3 proto routes.
 const AI_BASE: &str = "/mgmt/openapi/5/ai";
+
+/// The insights HTTP API, served outside the openapi-facade mount.
+const INSIGHTS_BASE: &str = "/mgmt/api/ai-center/insights/v1";
 
 // --- Response types ---
 //
@@ -150,6 +154,31 @@ impl<'a> AiCenterApi<'a> {
         self.client
             .get(&format!("{AI_BASE}/model-pricing/v3"), &[])
             .await
+    }
+
+    /// GET /insights/v1/{area}: the area's insights, or one dashboard's; passed through.
+    pub async fn get_insights(
+        &self,
+        area: InsightArea,
+        dashboard: Option<InsightDashboard>,
+        tab: Option<InsightTab>,
+    ) -> Result<Value> {
+        let path = format!("{INSIGHTS_BASE}/{}", flag_name(&area));
+        let mut params = Vec::new();
+        if let Some(d) = dashboard {
+            params.push(("dashboard", api_enum("INSIGHT_DASHBOARD_", &d)));
+        }
+        if let Some(t) = tab {
+            params.push(("tab", api_enum("INSIGHT_TAB_", &t)));
+        }
+        let params: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        self.client.get(&path, &params).await.map_err(|e| match e {
+            CxError::Permission(msg) => CxError::Permission(format!(
+                "{msg} This area needs {}. An API key that is not valid also gets 403, so check the key too.",
+                permission(area)
+            )),
+            other => other,
+        })
     }
 
     // ── Writes ───────────────────────────────────────────────────────

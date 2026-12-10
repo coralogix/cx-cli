@@ -227,7 +227,7 @@ struct FieldValuesArgs {
   \x1b[1mproduct-analytics\x1b[0m  Query RUM product analytics: funnels, pathways, heatmaps, views, actions
 
 \x1b[1m\x1b[4mAI:\x1b[0m
-  \x1b[1mai-center\x1b[0m (risky)  Manage AI Center applications, evaluations, policies, and pricing
+  \x1b[1mai-center\x1b[0m (risky)  Manage AI Center applications, evaluations, policies, pricing, and insights
 
 \x1b[1m\x1b[4mDetect & Respond:\x1b[0m
   \x1b[1malerts\x1b[0m             Manage alert definitions and suppression rules
@@ -857,7 +857,7 @@ Examples:
         cmd: DataArchiveCmd,
     },
 
-    /// Manage AI Center (GenAI) applications, evaluations, policies, and pricing.
+    /// Manage AI Center (GenAI) applications, evaluations, policies, pricing, and insights.
     #[command(
         name = "ai-center",
         after_help = "\
@@ -867,6 +867,7 @@ Examples:
   cx ai-center coverage
   cx ai-center custom-evaluations list
   cx ai-center model-pricing get
+  cx ai-center insights --area code-agents --dashboard cursor --tab cost -o json
   cx ai-center code-agents integrations"
     )]
     AiCenter {
@@ -3531,6 +3532,45 @@ Examples:
     ModelPricing {
         #[command(subcommand)]
         cmd: ModelPricingCmd,
+    },
+    /// Show the team's insights from the last daily run (read only).
+    #[command(after_help = "\
+With `-o json` the API's JSON is printed as returned; the default table is a short form.
+State marks `hidden` insights and `not fired` ones: rules that did not fire at the last run
+(with `--dashboard` they come back only when the org changed that rule's threshold, flagged
+`filteredByThreshold: true`).
+
+Examples:
+  cx ai-center insights --area code-agents -o json
+  cx ai-center insights --area code-agents --dashboard cursor --tab cost -o json
+  cx ai-center insights --area code-agents --dashboard code-agents-overview
+  cx ai-center insights --area compliance -o json")]
+    Insights {
+        #[arg(
+            long,
+            value_enum,
+            help = "Which part of AI Center to read: ai-apps, ai-app-drilldown, code-agents, ai-spm or compliance"
+        )]
+        area: commands::ai_center::insights::InsightArea,
+        #[arg(
+            long,
+            value_enum,
+            help = "Only this dashboard of the area (default: every dashboard of the area). \
+ai-apps: ai-apps-overview, mcp-overview, mcp-server; \
+ai-app-drilldown: ai-apps-application; \
+code-agents: code-agents-overview, claude-code, claude-products, copilot-cli, cursor, codex, openai-admin, chatgpt, kiro; \
+ai-spm: aispm; \
+compliance: openai-compliance, codex-compliance, cursor-compliance, chatgpt-compliance"
+        )]
+        dashboard: Option<commands::ai_center::insights::InsightDashboard>,
+        #[arg(
+            long,
+            value_enum,
+            help = "Only one tab's insights: activity, cost or impact (default: every tab). \
+Tabs are set on code-agents-overview, cursor, codex, claude-products and copilot-cli; \
+other dashboards have none, so --tab returns nothing there"
+        )]
+        tab: Option<commands::ai_center::insights::InsightTab>,
     },
     /// Inspect Code Agents (coding assistant) integrations.
     #[command(after_help = "\
@@ -7676,6 +7716,14 @@ async fn main() -> Result<()> {
                             .await?;
                     }
                 },
+                AiCenterCmd::Insights {
+                    area,
+                    dashboard,
+                    tab,
+                } => {
+                    commands::ai_center::run_insights(&targets, area, dashboard, tab, output)
+                        .await?;
+                }
                 AiCenterCmd::CodeAgents { cmd } => match cmd {
                     CodeAgentsCmd::Integrations => {
                         commands::ai_center::run_code_agents_integrations(&targets, output)

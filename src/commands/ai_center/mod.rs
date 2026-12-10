@@ -1,12 +1,14 @@
 //! `cx ai-center` — Coralogix AI Center (AI v3) configuration commands.
 //!
 //! Read/write access to the AI application inventory, configured evaluations/policies,
-//! coverage, custom evaluations, and model pricing — the configuration that is *not*
-//! in span telemetry. Telemetry (GenAI spans) is queried separately via `cx spans`.
+//! coverage, custom evaluations, model pricing and the daily-computed insights - the
+//! configuration that is *not* in span telemetry. Telemetry (GenAI spans) is queried
+//! separately via `cx spans`.
 //! See the `cx-ai-center` skill.
 
 pub mod api;
 pub mod code_agents;
+pub mod insights;
 
 use std::sync::Arc;
 
@@ -19,6 +21,7 @@ use crate::config::OutputFormat;
 use crate::execution::{fan_out, report_errors_and_collect_successes, ExecutionTarget};
 use crate::render;
 use api::AiCenterApi;
+use insights::{InsightArea, InsightDashboard, InsightTab};
 
 // ── Shared helpers ──────────────────────────────────────────────────
 
@@ -774,6 +777,60 @@ pub async fn run_model_pricing_set(
     let all = collect_objects(per_profile, include_profile)?;
     eprintln!("{}", "Set model pricing.".green());
     emit_objects(&all, include_profile, output, "No result.")
+}
+
+// ── Insights ────────────────────────────────────────────────────────
+
+pub async fn run_insights(
+    targets: &[Arc<ExecutionTarget>],
+    area: InsightArea,
+    dashboard: Option<InsightDashboard>,
+    tab: Option<InsightTab>,
+    output: OutputFormat,
+) -> Result<()> {
+    eprintln!("{}", "Fetching AI Center insights...".dimmed());
+    let include_profile = targets.len() > 1;
+
+    let per_profile = fan_out(targets, |t| async move {
+        let api = AiCenterApi::new(&t.client);
+        Ok(api.get_insights(area, dashboard, tab).await?)
+    })
+    .await;
+
+    let all = collect_objects(per_profile, include_profile)?;
+    if output != OutputFormat::Text {
+        return emit_objects(&all, include_profile, output, "No insights.");
+    }
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for val in &all {
+        let profile = col(val, "_profile");
+        let (computed_at, profile_rows) = insights::text_rows(val, profile);
+        let prefix = if include_profile {
+            format!("[{profile}] ")
+        } else {
+            String::new()
+        };
+        eprintln!("{}", format!("{prefix}Computed at: {computed_at}").dimmed());
+        rows.extend(profile_rows);
+    }
+    if rows.is_empty() {
+        render::print_no_results("No insights.");
+    } else {
+        render::render_table(
+            &[
+                "Rule",
+                "Dashboard",
+                "Tab",
+                "Severity",
+                "State",
+                "Output",
+                "Alert",
+            ],
+            rows,
+            include_profile,
+        );
+    }
+    Ok(())
 }
 
 pub async fn run_code_agents_integrations(

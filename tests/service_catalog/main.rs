@@ -1029,6 +1029,7 @@ async fn insight_drilldown_posts_scope_sort_and_pagination() {
         Some("request-kind=server"),
         Some("every"),
         &[],
+        3,
         None,
         Some("severity"),
         Some("desc"),
@@ -1075,6 +1076,7 @@ async fn insight_drilldown_renders_a_page_past_the_end() {
             None,
             None,
             &[],
+            3,
             None,
             None,
             None,
@@ -1102,6 +1104,7 @@ async fn insight_drilldown_rejects_entity_only_scope_before_any_request() {
         Some("operation=GET /cart"),
         None,
         &[],
+        3,
         None,
         None,
         None,
@@ -1116,21 +1119,21 @@ async fn insight_drilldown_rejects_entity_only_scope_before_any_request() {
     assert_eq!(server.received_requests().await.unwrap().len(), 0);
 }
 
-fn team_anemia_filters() -> PopulationFilterArgs {
+fn team_a_filters() -> PopulationFilterArgs {
     PopulationFilterArgs {
-        owners: vec!["teamAnemia".to_string()],
+        owners: vec!["team-a".to_string()],
         languages: vec!["go".to_string()],
         health_statuses: vec!["critical".to_string()],
     }
 }
 
-fn team_anemia_filters_json() -> serde_json::Value {
+fn team_a_filters_json() -> serde_json::Value {
     json!({
         "service": {
             "languages": ["go"],
             "healthStatuses": ["EVALUATION_STATUS_CRITICAL"]
         },
-        "metadata": { "owners": ["teamAnemia"] }
+        "metadata": { "owners": ["team-a"] }
     })
 }
 
@@ -1143,7 +1146,7 @@ async fn insights_sends_structured_filters() {
         .and(body_json(json!({
             "entityTypes": ["ENTITY_TYPE_SERVICE"],
             "filters": [],
-            "structuredFilters": team_anemia_filters_json(),
+            "structuredFilters": team_a_filters_json(),
             "breakdowns": [],
             "types": [],
             "categories": [],
@@ -1160,7 +1163,7 @@ async fn insights_sends_structured_filters() {
         &targets,
         &["service".to_string()],
         &[],
-        &team_anemia_filters(),
+        &team_a_filters(),
         &NO_SELECTION,
         &[],
         None,
@@ -1180,7 +1183,7 @@ async fn insights_rejects_service_filters_without_the_service_type_before_any_re
         &targets,
         &["database".to_string()],
         &[],
-        &team_anemia_filters(),
+        &team_a_filters(),
         &NO_SELECTION,
         &[],
         None,
@@ -1206,7 +1209,7 @@ async fn insight_drilldown_sends_structured_filters_and_breakdowns() {
             "type": "INSIGHT_TYPE_NO_SLO",
             "entityType": "ENTITY_TYPE_SERVICE",
             "filters": [],
-            "structuredFilters": team_anemia_filters_json(),
+            "structuredFilters": team_a_filters_json(),
             "breakdowns": ["INSIGHT_DIMENSION_ENVIRONMENT", "INSIGHT_DIMENSION_OWNER"],
             "breakdownSort": "INSIGHT_BREAKDOWN_SORT_COUNT",
             "pagination": { "pageSize": 100 }
@@ -1225,10 +1228,11 @@ async fn insight_drilldown_sends_structured_filters_and_breakdowns() {
         "no-slo",
         "service",
         &[],
-        &team_anemia_filters(),
+        &team_a_filters(),
         None,
         None,
         &["environment".to_string(), "owner".to_string()],
+        3,
         Some("count"),
         None,
         None,
@@ -1255,6 +1259,7 @@ async fn insight_drilldown_rejects_unknown_breakdown_before_any_request() {
         None,
         None,
         &["team".to_string()],
+        3,
         None,
         None,
         None,
@@ -1291,7 +1296,7 @@ async fn data_sends_every_structured_filter() {
                     "healthStatuses": ["EVALUATION_STATUS_CRITICAL"],
                     "sources": ["SERVICE_SOURCE_SPANS"]
                 },
-                "metadata": { "owners": ["teamAnemia"] }
+                "metadata": { "owners": ["team-a"] }
             }
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -1310,7 +1315,7 @@ async fn data_sends_every_structured_filter() {
         &["p99".to_string()],
         &[],
         &[],
-        &team_anemia_filters(),
+        &team_a_filters(),
         &["spans".to_string()],
         Some("incoming"),
         "table",
@@ -1414,7 +1419,7 @@ async fn insight_drilldown_cli_prints_the_breakdowns_in_text() {
             "type": "INSIGHT_TYPE_NO_LOGS",
             "entityType": "ENTITY_TYPE_SERVICE",
             "filters": [],
-            "structuredFilters": { "metadata": { "owners": ["teamAnemia"] } },
+            "structuredFilters": { "metadata": { "owners": ["team-a"] } },
             "breakdowns": ["INSIGHT_DIMENSION_ENVIRONMENT"],
             "breakdownSort": "INSIGHT_BREAKDOWN_SORT_COUNT",
             "pagination": { "pageSize": 100 }
@@ -1426,18 +1431,18 @@ async fn insight_drilldown_cli_prints_the_breakdowns_in_text() {
                 "breakdowns": [{
                     "dimension": "INSIGHT_DIMENSION_ENVIRONMENT",
                     "topValues": [
-                        { "value": "cx365", "insightCount": 2, "totalEntities": 13, "percentage": 15.4 },
-                        { "value": "cx342", "insightCount": 1, "totalEntities": 13, "percentage": 7.7 }
+                        { "value": "prod-eu", "insightCount": 2, "totalEntities": 13, "percentage": 15.4 },
+                        { "value": "prod-us", "insightCount": 1, "totalEntities": 13, "percentage": 7.7 }
                     ],
                     "affectedValueCount": 2
                 }]
             },
             "entities": [{
-                "entity": { "entityType": "ENTITY_TYPE_SERVICE", "name": "ws-profiles" },
+                "entity": { "entityType": "ENTITY_TYPE_SERVICE", "name": "checkout" },
                 "affectedEnvironmentCount": 2,
                 "environmentCount": 10,
                 "percentage": 20,
-                "affectedEnvironments": ["cx365", "cx342"]
+                "affectedEnvironments": ["prod-eu", "prod-us"]
             }],
             "totalEntities": 1
         })))
@@ -1453,11 +1458,13 @@ async fn insight_drilldown_cli_prints_the_breakdowns_in_text() {
             "no-logs",
             "service",
             "--owner",
-            "teamAnemia",
+            "team-a",
             "--breakdown",
             "environment",
             "--breakdown-sort",
             "count",
+            "--top-values",
+            "1",
             "-o",
             "text",
         ],
@@ -1465,10 +1472,10 @@ async fn insight_drilldown_cli_prints_the_breakdowns_in_text() {
     assert!(output.status.success(), "{output:?}");
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("ws-profiles"), "stdout: {stdout}");
+    assert!(stdout.contains("checkout"), "stdout: {stdout}");
     assert!(
         stdout.contains(
-            "Breakdowns:\n  service no-logs\n    environment (2 values): cx365 2/13 (15.4%), cx342 1/13 (7.7%)"
+            "Breakdowns:\n  service no-logs\n    environment (2 values): prod-eu 2/13 (15.4%)\n"
         ),
         "stdout: {stdout}"
     );
@@ -1654,7 +1661,7 @@ fn facets_response() -> serde_json::Value {
                 "entityType": "ENTITY_TYPE_DATABASE",
                 "facets": [{
                     "facetId": "FACET_ID_METADATA_OWNER",
-                    "values": [{ "text": "teamAnemia", "entityCount": 3 }],
+                    "values": [{ "text": "team-a", "entityCount": 3 }],
                     "unattributedCount": 5
                 }]
             }
@@ -1677,7 +1684,7 @@ async fn facets_posts_the_expected_body() {
             "filters": [{ "labelName": "k8s_cluster_name", "labelValues": ["eu-1", "us-1"] }],
             "facets": ["FACET_ID_ENVIRONMENT", "FACET_ID_METADATA_OWNER"],
             "timeRange": { "start": 1000, "end": 2000 },
-            "structuredFilters": team_anemia_filters_json()
+            "structuredFilters": team_a_filters_json()
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(facets_response()))
         .expect(1)
@@ -1693,7 +1700,7 @@ async fn facets_posts_the_expected_body() {
             "FACET_ID_METADATA_OWNER".to_string(),
         ],
         &["k8s_cluster_name=eu-1,us-1".to_string()],
-        &team_anemia_filters(),
+        &team_a_filters(),
         "1970-01-01T00:16:40Z",
         "1970-01-01T00:33:20Z",
         None,
@@ -1847,8 +1854,13 @@ async fn facets_cli_prints_each_facet_in_text() {
          \x20 cluster: eu-1 (7), us-1 (4); more values (raise --top-values or narrow with --search)\n\
          \x20 unavailable: tenant\n\
          database\n\
-         \x20 owner: teamAnemia (3); 5 unattributed\n\
+         \x20 owner: team-a (3); 5 unattributed\n\
          across types environment: prod (14)\n"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("service: not returned (values unknown, not none): owner"),
+        "{stderr}"
     );
 }
 
@@ -2159,17 +2171,21 @@ async fn insights_reject_dimensions_before_any_request() {
 }
 
 #[tokio::test]
-async fn data_rejects_dimension_flags_on_pods_and_a_label_set_twice_before_any_request() {
+async fn data_rejects_dimension_labels_on_pods_and_a_label_set_twice_before_any_request() {
     let server = MockServer::start().await;
     let window = ["--start", ISO_START, "--end", ISO_END, "--column", "cpu"];
-    let mut pods = vec!["service-catalog", "data", "k8s-pod", "--cluster", "eu-1"];
-    pods.extend_from_slice(&window);
-    let output = run_cx(&server, &pods);
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("filter services, databases, operations"),
-        "{output:?}"
-    );
+    for cluster in [["--cluster", "eu-1"], ["--filter", "k8s_cluster_name=eu-1"]] {
+        let mut pods = vec!["service-catalog", "data", "k8s-pod"];
+        pods.extend_from_slice(&cluster);
+        pods.extend_from_slice(&window);
+        let output = run_cx(&server, &pods);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("filter services, databases, operations"),
+            "{output:?}"
+        );
+    }
     let mut twice = vec![
         "service-catalog",
         "data",
@@ -2184,7 +2200,7 @@ async fn data_rejects_dimension_flags_on_pods_and_a_label_set_twice_before_any_r
     assert!(!output.status.success());
     assert!(
         String::from_utf8_lossy(&output.stderr)
-            .contains("--filter label 'deployment_environment_name' given more than once"),
+            .contains("--environment and --filter deployment_environment_name= both filter"),
         "{output:?}"
     );
     assert_eq!(server.received_requests().await.unwrap().len(), 0);

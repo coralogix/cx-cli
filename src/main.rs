@@ -905,8 +905,8 @@ Examples:
   cx service-catalog schema service
   cx service-catalog entities service
   cx service-catalog facets service --facet cluster
-  cx service-catalog data service --start now-1h --end now --column latency_p99
-  cx service-catalog entity-data service checkout --start now-1h --end now --column latency_p99
+  cx service-catalog data service --start now-1h --end now --column p99
+  cx service-catalog entity-data service checkout --start now-1h --end now --column p99
   cx service-catalog insights service --category deployment
   cx service-catalog entity-insights service checkout")]
     ServiceCatalog {
@@ -4766,7 +4766,7 @@ Examples:
 Examples:
   cx service-catalog facets service
   cx service-catalog facets service --facet cluster --facet tenant
-  cx service-catalog facets service --owner teamAnemia --facet environment
+  cx service-catalog facets service --owner team-a --facet environment
   cx service-catalog facets service database --facet environment --cluster eu-1
   cx service-catalog facets service --facet namespace --search payments --top-values 50
   cx service-catalog facets database --facet system --facet related-service --start now-24h
@@ -4780,13 +4780,13 @@ Each facet lists the values of the filter flag of the same name: `facets` and `d
     /// across every entity of one type.
     #[command(after_help = "\
 Examples:
-  cx service-catalog data service --start now-1h --end now --column latency_p99 --column error_rate
-  cx service-catalog data k8s-pod --start now-1h --end now --column cpu_usage --column oom_killed
-  cx service-catalog data service --start now-1h --end now --column latency_p99 \\
-    --environment prod --aggregation table --sort-column latency_p99 --sort-order desc --limit 10
+  cx service-catalog data service --start now-1h --end now --column p99 --column errorRate
+  cx service-catalog data k8s-pod --start now-1h --end now --column cpuUtilizationProm --column oomKilled
+  cx service-catalog data service --start now-1h --end now --column p99 \\
+    --environment prod --aggregation table --sort-column p99 --sort-order desc --limit 10
   cx service-catalog data service --start now-1h --end now --column totalRequests --cluster eu-1,eu-2
-  cx service-catalog data service --start now-1h --end now --column latency_p99 --aggregation timeseries
-  cx service-catalog data service --start now-1h --end now --column p99 --owner teamAnemia
+  cx service-catalog data service --start now-1h --end now --column p99 --aggregation timeseries
+  cx service-catalog data service --start now-1h --end now --column p99 --owner team-a
   cx service-catalog data service --start now-1h --end now --column p99 --language go --health critical
   cx service-catalog data service --start now-1h --end now --column totalRequests --span-kind internal
 
@@ -4795,7 +4795,7 @@ Examples:
     /// Get column data for exactly one named entity (drilldown).
     #[command(after_help = "\
 Examples:
-  cx service-catalog entity-data service checkout --start now-1h --end now --column latency_p99
+  cx service-catalog entity-data service checkout --start now-1h --end now --column p99
   cx service-catalog entity-data service checkout --start now-1h --end now --column totalRequests \\
     --span-kind internal
   cx service-catalog entity-data service checkout --start now-1h --end now --column p99 --namespace payments")]
@@ -4817,7 +4817,7 @@ Examples:
   cx service-catalog insights service --environment prod --exclude-category deployment
   cx service-catalog insights service --category deployment
   cx service-catalog insights service database --breakdown environment --top-values 5
-  cx service-catalog insights service --owner teamAnemia
+  cx service-catalog insights service --owner team-a
   cx service-catalog insights service --language go --health critical
   cx service-catalog insights service --archived include")]
     Insights(InsightsArgs),
@@ -4838,8 +4838,9 @@ Examples:
   cx service-catalog insight-drilldown latency-regression service --scope request-kind=server
   cx service-catalog insight-drilldown missing-runtime-metrics service --scope language=java \\
     --sort name --sort-order asc --page-size 20
-  cx service-catalog insight-drilldown no-slo service --owner teamAnemia
-  cx service-catalog insight-drilldown no-logs service --breakdown environment --breakdown owner")]
+  cx service-catalog insight-drilldown no-slo service --owner team-a
+  cx service-catalog insight-drilldown no-logs service --breakdown environment --breakdown owner \\
+    --top-values 10")]
     InsightDrilldown(InsightDrilldownArgs),
     /// Show one entity's values of a dimension (environments by default)
     /// under one insight from `entity-insights`.
@@ -4925,8 +4926,8 @@ struct ServiceCatalogDataArgs {
 
     /// Where services are discovered: spans (the default) or
     /// messaging-client-metrics (also accepts the full SERVICE_SOURCE_* name).
-    /// Repeatable. Services only.
-    #[arg(long = "source")]
+    /// Repeatable or comma-separated. Services only.
+    #[arg(long = "source", value_delimiter = ',')]
     sources: Vec<String>,
 
     #[arg(long, help = SPAN_KIND_HELP)]
@@ -5144,6 +5145,10 @@ struct InsightDrilldownArgs {
 
     #[arg(long = "breakdown", help = BREAKDOWN_HELP)]
     breakdowns: Vec<String>,
+
+    /// Values to list per breakdown (1-50; 3 when omitted, as on `insights`).
+    #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(i32).range(1..=50))]
+    top_values: i32,
 
     #[arg(long, help = BREAKDOWN_SORT_HELP)]
     breakdown_sort: Option<String>,
@@ -8306,6 +8311,7 @@ async fn main() -> Result<()> {
                         scope,
                         environment_match,
                         breakdowns,
+                        top_values,
                         breakdown_sort,
                         sort,
                         sort_order,
@@ -8322,6 +8328,7 @@ async fn main() -> Result<()> {
                         scope.as_deref(),
                         environment_match.as_deref(),
                         &breakdowns,
+                        top_values,
                         breakdown_sort.as_deref(),
                         sort.as_deref(),
                         sort_order.as_deref(),

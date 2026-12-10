@@ -992,7 +992,7 @@ mod tests {
 
     #[test]
     fn build_data_body_sends_structured_filters_when_set() {
-        let structured_filters = json!({ "metadata": { "owners": ["teamAnemia"] } });
+        let structured_filters = json!({ "metadata": { "owners": ["team-a"] } });
         let columns = vec!["latency_p99".to_string()];
         let body = build_data_body(&DataParams {
             start: 1000,
@@ -1221,7 +1221,7 @@ mod tests {
 
     #[test]
     fn build_entities_insight_drilldown_body_sends_breakdowns_and_structured_filters() {
-        let structured_filters = json!({ "metadata": { "owners": ["teamAnemia"] } });
+        let structured_filters = json!({ "metadata": { "owners": ["team-a"] } });
         let breakdowns = vec!["INSIGHT_DIMENSION_ENVIRONMENT".to_string()];
         let body = build_entities_insight_drilldown_body(&EntitiesInsightDrilldownParams {
             insight_type: "INSIGHT_TYPE_NO_SLO",
@@ -1246,7 +1246,7 @@ mod tests {
                 "filters": [],
                 "breakdowns": ["INSIGHT_DIMENSION_ENVIRONMENT"],
                 "breakdownSort": "INSIGHT_BREAKDOWN_SORT_COUNT",
-                "structuredFilters": { "metadata": { "owners": ["teamAnemia"] } },
+                "structuredFilters": { "metadata": { "owners": ["team-a"] } },
                 "pagination": { "pageSize": 100 }
             })
         );
@@ -1300,7 +1300,7 @@ mod tests {
             label_name: "tenant_name".to_string(),
             label_values: vec!["acme".to_string()],
         }];
-        let structured_filters = json!({ "metadata": { "owners": ["teamAnemia"] } });
+        let structured_filters = json!({ "metadata": { "owners": ["team-a"] } });
         let body = build_entity_facets_body(&EntityFacetsParams {
             structured_filters: Some(&structured_filters),
             ..facets_params(&entity_types, &facets, &filters)
@@ -1312,7 +1312,7 @@ mod tests {
                 "filters": [{ "labelName": "tenant_name", "labelValues": ["acme"] }],
                 "facets": ["FACET_ID_ENVIRONMENT", "FACET_ID_METADATA_OWNER"],
                 "timeRange": { "start": 1000, "end": 2000 },
-                "structuredFilters": { "metadata": { "owners": ["teamAnemia"] } }
+                "structuredFilters": { "metadata": { "owners": ["team-a"] } }
             })
         );
     }

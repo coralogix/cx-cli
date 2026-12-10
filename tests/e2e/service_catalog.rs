@@ -1746,14 +1746,15 @@ fn top_facet_value(facet: &serde_json::Value) -> Option<(String, i64)> {
         .max_by_key(|(_, count)| *count)
 }
 
+/// The server's page size when `data` gets no `--limit` (MAX_TABLE_LIMIT).
+const MAX_TABLE_ROWS: usize = 200;
+
 /// A value `facets` lists goes straight into the flag of the same name:
 /// `data --cluster <top cluster>` (and `--namespace`, `--environment`) keeps
 /// at least one row, and, when the unfiltered rows are not capped at one
 /// page, only unfiltered rows and fewer than all of them when not every
 /// service carries the value. `insights --environment` counts fewer entities
 /// than the unfiltered insights when fewer services carry the environment.
-/// The server's page size when `data` gets no `--limit` (MAX_TABLE_LIMIT).
-const MAX_TABLE_ROWS: usize = 200;
 
 #[test]
 #[ignore]

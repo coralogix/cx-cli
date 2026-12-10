@@ -2,14 +2,16 @@
 mod common;
 
 use serde_json::json;
-use wiremock::matchers::{body_json, method, path, query_param};
+use wiremock::matchers::{body_json, method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use clap::ValueEnum;
+use coralogix_cli::commands::ai_center::api::AiCenterApi;
+use coralogix_cli::commands::ai_center::insights::{InsightArea, InsightDashboard, InsightTab};
 use coralogix_cli::commands::ai_center::{
     api_name, run_add_policy, run_applications_get, run_applications_list, run_coverage,
-    run_evaluations_delete, run_evaluations_list, run_model_pricing_get, run_model_pricing_set,
-    run_remove_policy, EvaluationType, PrebuiltEvaluationType,
+    run_evaluations_delete, run_evaluations_list, run_insights, run_model_pricing_get,
+    run_model_pricing_set, run_remove_policy, EvaluationType, PrebuiltEvaluationType,
 };
 use coralogix_cli::config::OutputFormat;
 
@@ -347,4 +349,150 @@ fn evaluation_type_values_are_the_api_enum() {
         EvaluationType::from_str("CUSTOM_EVALUATION", false),
         Ok(EvaluationType::CustomEvaluation)
     );
+}
+
+// ── Insights ─────────────────────────────────────────────────────────
+
+const INSIGHTS: &str = "/mgmt/api/ai-center/insights/v1";
+
+/// A dashboard's response as the API sends it, unset fields left out.
+fn insights_body(rule: &str) -> serde_json::Value {
+    json!({
+        "insights": [
+            {
+                "ruleId": rule,
+                "dashboard": "INSIGHT_DASHBOARD_CURSOR",
+                "meta": {
+                    "tab": "INSIGHT_TAB_COST",
+                    "severity": "INSIGHT_SEVERITY_MEDIUM",
+                    "window": { "from": "2026-12-01T00:00:00.000Z", "to": "2026-12-08T00:00:00.000Z" }
+                },
+                "output": { "idle_share": 0.25 },
+                "thresholds": [{
+                    "param": "idle_share", "value": 0.3, "defaultValue": 0.2,
+                    "type": "INSIGHT_THRESHOLD_TYPE_RATIO"
+                }],
+                "alert": { "alertId": "al-1", "alertUrl": "/alerts/al-1" },
+                "canCreateAlert": true
+            },
+            { "ruleId": "cursor.hidden", "hidden": { "by": "u" } }
+        ],
+        "computedAt": "2026-12-08T03:00:00.000Z"
+    })
+}
+
+#[tokio::test]
+async fn insights_area_is_one_get_passed_through() {
+    let server = MockServer::start().await;
+    let body = json!({
+        "insights": [insights_body("compliance.a")["insights"][0].clone()],
+        "computedAt": {
+            "INSIGHT_DASHBOARD_OPENAI_COMPLIANCE": "2026-12-08T03:00:00.000Z",
+            "INSIGHT_DASHBOARD_CODEX_COMPLIANCE": null
+        }
+    });
+    Mock::given(method("GET"))
+        .and(path(format!("{INSIGHTS}/compliance")))
+        .and(query_param_is_missing("dashboard"))
+        .and(query_param_is_missing("tab"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&body))
+        .expect(4)
+        .mount(&server)
+        .await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    let got = AiCenterApi::new(&targets[0].client)
+        .get_insights(InsightArea::Compliance, None, None)
+        .await
+        .expect("insights should succeed");
+    assert_eq!(got, body);
+    for output in [OutputFormat::Json, OutputFormat::Toon, OutputFormat::Text] {
+        run_insights(&targets, InsightArea::Compliance, None, None, output)
+            .await
+            .expect("insights should succeed");
+    }
+}
+
+#[tokio::test]
+async fn insights_sends_dashboard_and_tab() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{INSIGHTS}/code-agents")))
+        .and(query_param("dashboard", "INSIGHT_DASHBOARD_CURSOR"))
+        .and(query_param("tab", "INSIGHT_TAB_COST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(insights_body("cursor.unusedSeats")))
+        .expect(3)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{INSIGHTS}/code-agents")))
+        .and(query_param("dashboard", "INSIGHT_DASHBOARD_KIRO"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    for output in [OutputFormat::Json, OutputFormat::Toon, OutputFormat::Text] {
+        run_insights(
+            &targets,
+            InsightArea::CodeAgents,
+            Some(InsightDashboard::Cursor),
+            Some(InsightTab::Cost),
+            output,
+        )
+        .await
+        .expect("insights should succeed");
+    }
+    let got = AiCenterApi::new(&targets[0].client)
+        .get_insights(InsightArea::CodeAgents, Some(InsightDashboard::Kiro), None)
+        .await
+        .expect("a never-computed dashboard should succeed");
+    assert_eq!(got, json!({}));
+    run_insights(
+        &targets,
+        InsightArea::CodeAgents,
+        Some(InsightDashboard::Kiro),
+        None,
+        OutputFormat::Text,
+    )
+    .await
+    .expect("a never-computed dashboard should render");
+}
+
+#[tokio::test]
+async fn insights_surfaces_api_errors() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{INSIGHTS}/ai-apps")))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "code": "INVALID_ARGUMENT",
+            "message": "INSIGHT_DASHBOARD_CURSOR is not served by this method"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{INSIGHTS}/ai-spm")))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&server)
+        .await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    let err = run_insights(
+        &targets,
+        InsightArea::AiApps,
+        Some(InsightDashboard::Cursor),
+        None,
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("HTTP 400 must fail");
+    assert!(
+        format!("{err:#}").contains("INSIGHT_DASHBOARD_CURSOR is not served"),
+        "{err:#}"
+    );
+    let err = run_insights(&targets, InsightArea::AiSpm, None, None, OutputFormat::Json)
+        .await
+        .expect_err("HTTP 403 must fail");
+    assert!(format!("{err:#}").contains("`ai-spm:Read`"), "{err:#}");
 }

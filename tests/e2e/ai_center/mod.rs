@@ -87,6 +87,45 @@ fn ai_center_coverage() {
     harness::run_ok_nonempty(&["ai-center", "coverage"]);
 }
 
+#[test]
+#[ignore]
+fn ai_center_insights() {
+    if harness::require_creds("ai_center_insights").is_none() {
+        return;
+    }
+    let v = harness::run_ok_json(&[
+        "ai-center",
+        "insights",
+        "--area",
+        "code-agents",
+        "-o",
+        "json",
+    ]);
+    harness::assert_object_with_keys(&v, &["insights", "computedAt"]);
+    // A never-computed dashboard returns {}, so only the shape is checked.
+    let v = harness::run_ok_json(&[
+        "ai-center",
+        "insights",
+        "--area",
+        "code-agents",
+        "--dashboard",
+        "code-agents-overview",
+        "-o",
+        "json",
+    ]);
+    harness::assert_object_with_keys(&v, &[]);
+    harness::run_ok_nonempty(&["ai-center", "insights", "--area", "code-agents"]);
+    let stderr = harness::run_fail(&[
+        "ai-center",
+        "insights",
+        "--area",
+        "ai-apps",
+        "--dashboard",
+        "cursor",
+    ]);
+    assert!(stderr.contains("not served"), "{stderr}");
+}
+
 // ── Write lifecycles (writable e2e team) ─────────────────────────────────────
 
 /// The API allows one evaluation per (application, subsystem, type, target):

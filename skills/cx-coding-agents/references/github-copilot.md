@@ -46,11 +46,13 @@ Labels: `organization`, `user_login`, `user_email`, `user_name`, `sku`, `unit_ty
 | Active users (org) | `github_copilot_org_daily_active_users`, `_weekly_active_users`, `_monthly_active_users`, `_daily_active_cli_users`, `_daily_active_copilot_cloud_agent_users`, `_daily_active_copilot_code_review_users`, `_monthly_active_chat_users`, `_monthly_active_agent_users` | `max_over_time` (point-in-time gauges) |
 | Seats | `github_copilot_user_team_membership` (roster: `team_slug` × `user_login`) | `max_over_time` |
 
-**Query shape.** These are daily gauges. Never use `increase()` on them. Run totals as an instant query with the whole window as the range (minimum `1d`); for trends, run the plain gauge as a range query at a step of at least `1d`:
+**Query shape.** These are daily gauges: one sample per UTC day, written at the end of that day. `sum_over_time` in the table above means the window total below. Never use `increase()` on them. Window total, as an instant query at the window end (`<range>` = the window, minimum `1d`); `last_over_time` keeps one value per day, so a day with two samples is not counted twice:
 
 ```promql
-sum by (<labels>) (sum_over_time(github_copilot_<metric>{<matchers>}[<range>]))
+sum by (<labels>) (sum_over_time(last_over_time(github_copilot_<metric>{<matchers>}[1d])[<range>:1d]))
 ```
+
+Per day, as a range query at step `1d` from the window start: `sum by (<labels>) (last_over_time(github_copilot_<metric>{<matchers>}[1d] offset -1d)) or vector(0)`. The point at the start of day D then holds day D, and a day with no sample reads 0. Without the offset, the point at D holds day D - 1. Never add up the points of a range query yourself: one sample can show on two points. The product's daily charts also draw a point at the window end (the day after the window); leave it out and say so when asked to match the chart.
 
 ## Spans (`NATIVE_OTLP`)
 
@@ -63,7 +65,7 @@ source spans
 For tools use `execute_tool` and for LLM calls `chat` in the second filter. Fields (all on `invoke_agent` unless noted; numbers are stored as strings, cast with `:number`):
 - User: `$d.process.tags['user.email']`, the real email resource attribute, present on every span. Do **not** use `tags['enduser.pseudo.id']`. It is a per-install hash, so several people on one machine collapse into one ID.
 - Session: `tags['gen_ai.conversation.id']`
-- Model: `tags['gen_ai.request.model']` (invoke_agent), `tags['gen_ai.response.model']` (chat)
+- Model: `tags['gen_ai.response.model']` on `chat` spans gives a session's models; `tags['gen_ai.request.model']` on `invoke_agent` is the requested model and can be empty
 - Tokens: `tags['gen_ai.usage.input_tokens']`, `tags['gen_ai.usage.output_tokens']`, `tags['gen_ai.usage.cache_read.input_tokens']` (no cache-creation attribute is emitted)
 - Cost units: `tags['github.copilot.cost']` (a premium-request count, not USD, and 0 on current CLI builds) and `tags['github.copilot.nano_aiu']` (divide by 1e9 to get AI Units)
 - Repo/org: `tags['github.copilot.git.repository']`, `tags['github.copilot.github.org']`
@@ -77,14 +79,18 @@ For tools use `execute_tool` and for LLM calls `chat` in the second filter. Fiel
 - **Billed cost**: `github_copilot_billing_net_amount` (USD, post-discount), the only source of dollars; by `sku` for the split. Gross and discount are the pre-discount amount and the discount.
 - **Span cost**: AI Units = sum of `github.copilot.nano_aiu` ÷ 1e9 over `invoke_agent`. Premium requests = sum of `github.copilot.cost`. Two separate units, neither is USD.
 - **Tokens** (spans): input, output and cache read summed over `invoke_agent`; total tokens = input + output. Cache hit rate = cacheRead ÷ (cacheRead + input). GitHub App tokens (`_cli_prompt_tokens_sum`, `_cli_output_tokens_sum`) cover the CLI only.
-- **Session**: one `gen_ai.conversation.id`. Message count, models and start time of a session come from its `chat` spans; its tokens, cost, repo and user from its `invoke_agent` spans. Time in LLM calls = the `chat` span durations. GitHub App `_cli_session_count` is a CLI count with no id.
-- **Repository**: each `invoke_agent` span carries both its repo and its usage, so per-repo tokens and AI Units need no apportioning.
+- **Session**: one `gen_ai.conversation.id`. Message count, models (`gen_ai.response.model`) and start time (the earliest `chat` span) of a session come from its `chat` spans; its tokens, cost, repo and user (the first non-empty `user.email`) from its `invoke_agent` spans. A session list ranks by AI Units, then tokens. Time in LLM calls = the `chat` span durations. GitHub App `_cli_session_count` is a CLI count with no id.
+- **Repository**: per-repo tokens come straight from `invoke_agent` spans by repo. Per-repo AI Units split each session's AIU evenly across the repos it touched. A repo's users count only sessions with `user.email`; a user's share = their AIU ÷ the AIU of all identified users in that repo, not ÷ the repo total.
 - **Acceptance rate** = `code_acceptance_activity_count` ÷ `code_generation_activity_count`. PR suggestion apply rate = `pull_requests_copilot_applied_suggestions` ÷ `pull_requests_copilot_suggestions`.
 - **Lines**: `loc_added_sum` are lines accepted into the editor; `loc_suggested_to_add_sum` are lines suggested.
+- **Requests** of a user or an IDE = `user_initiated_interaction_count` (`_by_ide` for IDEs). `_cli_request_count` counts CLI requests only.
+- **Pull requests** (org): PRs created = `pull_requests_created_by_copilot` (the coding agent's PRs); PRs merged = `pull_requests_merged`, every merged PR in the org. Name the other scope in one line (`pull_requests_created` for every PR, `pull_requests_merged_created_by_copilot` for Copilot's merged ones).
+- **Zero rows and ties**: per-user, per-IDE and per-model series exist for every seat or label even at 0, and the product's lists and top-N keep them: a top 5 can end in zero rows, the top IDE can be one at 0, a user's models are every `model` series they have. Give that and name the non-zero list in one line. A chart whose values are all 0 shows nothing. When the right series are all 0, the answer is 0: never switch to another metric. A top-N cut inside a tie is arbitrary in the product (`topk`): list the tied rows.
 - **Median minutes to merge**: a daily median per organization. `max_over_time` gives each org's slowest day; for the trend run it as a range query per `organization`. Medians cannot be summed or averaged across orgs or days; report them per org.
 - **Active users**: the org gauges, aggregated with `max_over_time`, give each org's peak day in the window, summed across orgs. Call it peak daily (or weekly/monthly) active users, never distinct users in the window. Distinct users active in the window = users with `github_copilot_user_user_initiated_interaction_count` above 0 (summed per `user_login`, across orgs).
 - **Seats and idle seats**: the roster is `github_copilot_user_team_membership`. Idle seats = roster logins with no interactions in the window; a login missing from the activity data counts as 0. Seat price = `net_amount` ÷ `net_quantity` over the seat SKUs (`sku` matching `seat|licen|business|enterprise`). Idle seats × seat price is an estimate of unused spend.
 - **Users**: show each GitHub App user as `user_email` when that label is set, otherwise as `<user_login> (<user_name>)`.
+- **The team** in a question is the Coralogix team whose data you query: use all of it. `team_slug` is only the seat roster; filter by a GitHub team only when the user names one.
 - **Work type**: no classification. The nearest proxies are interactions by `feature` (chat, completions, agent mode, the CLI), by `ide`, lines by `language`, and for span-only teams the tool distribution.
 
 ## Caveats

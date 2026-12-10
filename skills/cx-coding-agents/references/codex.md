@@ -25,7 +25,7 @@ Related OpenAI products, **not Codex** and not in the Code Agents integrations l
 - **Repos, commits, PRs per session**: only with `CORALOGIX_HOOK`. Users/tokens per repo also need Compliance or OTel for the join.
 - **Session grain for the whole workspace**: only `VENDOR_COMPLIANCE_API`. Analytics alone has no sessions; OTel alone has only instrumented sessions.
 
-No custom DataPrime dataset is used for Codex.
+Two raw log datasets back some figures: the Analytics logs (usage with no user, below) and the Compliance logs (`default/ai.raw.openai.compliance_logs`, per-event session detail, below).
 
 ## Analytics metrics (`VENDOR_ANALYTICS_API`)
 
@@ -43,6 +43,17 @@ sum by (<labels>) (last_over_time(openai_analytics_codex_<name>{<D>,<f>}[<L>]))
 ```
 
 `<D>` = `date=~"<day>|<day>|…"` with the window's UTC days; `<L>` = from the first day to now plus about 26h (`9d` is safe for a 7-day window). Group `by (date)` for the daily series. Idle days have no series. `<f>` = optional matchers from `user_email`, `model`, `workspace_id`. Do not put `model` on `_lines`, `_threads`/`_turns` (no per-model split), or review metrics (workspace only), or the series vanish.
+
+**Usage with no user.** The per-user series leave out usage no seat started (mostly code review on GitHub). Team totals of credits, `cost_usd` and the token families, per day, workspace, client and model × speed, add it back from the Analytics logs; per-user figures, threads, turns and lines never do. Add it only on days that have `credits` series, and skip a day and workspace that already has a `user_id=""` series. Run the query with its time range from the first day's midnight to now (copies arrive after the day ends). If the dataset does not exist or returns nothing, report the metric total and say usage with no user is not included.
+
+```dataprime
+source default/ai.raw.openai.codex.analytics_logs
+| filter $d.stream == 'openai.analytics.codex_usage' && $d.data.user_id == null
+| filter $d.data.start_time >= <first day, unix s> && $d.data.start_time < <last day + 1d, unix s>
+| dedupeby $d.resource.attributes.workspace_id, $d.data.start_time keep 1 orderby $m.timestamp desc
+```
+
+`start_time` is the UTC day. Amounts: `$d.data.credits`, `estimated_cost_usd`, `uncached_text_input_tokens`, `cached_text_input_tokens`, `text_output_tokens`, with the same amounts per client in `$d.data.clients[]` (`client_id`) and per model in `$d.data.models[]` (`model`, `speed`; anything not `fast` is `standard`). A day is re-written as OpenAI fills it: keep only the newest copy per workspace and day.
 
 ## Compliance metrics (`VENDOR_COMPLIANCE_API`)
 
@@ -72,6 +83,8 @@ sum by (<labels>) (sum_over_time(<R>) * <P> + (max_over_time(<R>) + resets(<R>))
 
 `<R>` = `<metric>{<D>,<f>}[<L>]`. Per session, group tokens by **all** of `session_id, user_id, model, token_type, service_tier, reasoning_effort, client_id` first, then sum (a mid-session tier, effort or model change splits series). Read identity with `max by (user_id, email) (last_over_time(openai_compliance_user_identity[<N>d]))`.
 
+**Compliance logs** (`source default/ai.raw.openai.compliance_logs | filter $d.stream == 'openai.compliance.codex'`): one record per session event. Fields under `$d.data.event_details`: `session_id`, `detail_type` (`PROMPT_SENT`, `PROMPT_RESPONSE_RECEIVED`, `TOOL_CALL_SUGGESTED`, `TOOL_CALL_COMPLETED`), `turn_id`, `model`, `tool_name`, `tool_type`, `status`, `call_id`, `token_usage.*`; plus `$d.data.event_id`, `$d.data.actor.user_id`, `$d.data.actor.user_email`, `$d.data.workspace_id`. Records can repeat: dedupe by `event_id`. Use it for one session's detail and for the threads a tool was used in.
+
 ## CLI logs and spans (`NATIVE_OTLP`)
 
 Read every log attribute as `firstNonNull($d.logRecord.attributes['<k>'], $d.attributes['<k>'])` (two log shapes). Keys:
@@ -100,29 +113,31 @@ Spans: `source spans | filter $l.serviceName == 'codex_cli_rs' || $l.serviceName
 
 ## Hook metrics (`CORALOGIX_HOOK`)
 
-Labels `session_id`, `repository_name` (git remote). **No user label**: join to Compliance or CLI logs on `session_id` = `conversation.id`. `codex_session_repo_info` is an info series (read with `last_over_time`); `codex_session_commits`, `_prs_opened`, `_lines_added`, `_lines_removed` are cumulative per session (read with `max_over_time` per `session_id, repository_name`).
+Labels `session_id`, `repository_name` (git remote). **No user label**: join to Compliance or CLI logs on `session_id` = `conversation.id`. `codex_session_repo_info` is an info series (read with `last_over_time`); `codex_session_commits`, `_prs_opened`, `_lines_added`, `_lines_removed` are cumulative per session (read with `max_over_time` per `session_id, repository_name`). A session's branches: `max by (branch_name) (last_over_time(codex_session_branch_info{session_id="<id>"}[<L>]))` at now, `<L>` reaching 30 days before the session's first event; leave out `unknown` and `HEAD`.
 
 ## Definitions
 
 - **Credits**: the usage unit OpenAI reports. Credits × $0.04 ($40 / 1,000 credits, any model) = value consumed, not an amount billed. OpenAI exposes no remaining-balance signal.
 - **Cost exposed**: decide by the presence of `cost_usd` series per workspace, not by the `cost_available` flag. Credits are reported either way.
-- **Per-client split**: the `client_*` sums undercount the day total; show the remainder as "unattributed".
+- **Per-client split**: the `client_*` sums plus the no-user client parts. They still undercount the day total: unattributed = max(0, day total - the clients' sum).
 - **Analytics tokens**: total = uncached + cached + output. Cache hit rate = cached ÷ (cached + uncached).
 - **Compliance tokens**: `input` already contains `cached_input`, and `output` already contains `reasoning_output`. Total = input + output. Reasoning share = reasoning_output ÷ output.
-- **Per-session $** (needs Compliance + Analytics): Compliance session tokens × a per-model $/token derived from `model_cost_usd` ÷ the model's tokens. These estimates do not sum to the workspace total. Most expensive sessions rank on this estimate.
-- **Session (thread)**: Analytics `threads` is a count with no id. Compliance and CLI sessions have ids (`session_id` = `conversation.id`). Turns per thread = turns ÷ threads (Analytics, whole workspace).
+- **Per-session $** (needs Compliance + Analytics): Σ over the session's models of (Compliance `input` + `output` tokens) × the model's rate. Rate = Σ `model_cost_usd` ÷ Σ (uncached + cached + output) of that model over the window, both speeds together, no-user model parts included. A model with no price takes the blended rate (all model cost ÷ all model tokens), never 0 and never a rate you fit yourself. These estimates do not sum to the workspace total. Most expensive sessions rank on this estimate.
+- **Session (thread)**: Analytics `threads` is a count with no id, and it is the thread count of every total, per user and per day. Compliance and CLI sessions have ids (`session_id` = `conversation.id`); never count Compliance session turns or session ids as threads. Turns per thread = turns ÷ threads (Analytics, whole workspace). The threads a tool was used in = distinct `event_details.session_id` with that `tool_name` in the Compliance logs.
+- **One session's detail** (Compliance logs, whole session): prompts = the first `PROMPT_SENT` of each `turn_id`; model responses = `PROMPT_RESPONSE_RECEIVED`; tool call requests = `TOOL_CALL_SUGGESTED`. Wall clock = last event - first event; active time = wall clock minus gaps longer than 10 minutes.
 - **Turn**: Analytics `turns`; Compliance `session_turns_total`; in CLI logs a completed response (there is **no `turn.id`**).
-- **Active user / active day**: a user with credits above 0 that day (one `date` series per day). The roster is the users with credits in the retention window (about 30 days); a seat with no usage in that time is invisible. There is no seat or membership metric.
-- **Active time** (CLI): per `conversation.id`, the last minus the first event timestamp over all CLI events (no completed-response filter), summed.
+- **Users** in a window: distinct `user_email` across the per-user token, `credits` and `threads`/`turns` reads, with no value filter. **Active day**: a `credits` series for that `date`. The roster is the users with Analytics rows in the retention window (about 30 days); a seat with no usage in that time is invisible. There is no seat or membership metric.
+- **Active time** of a user: 10 minutes × the 10-minute steps in which their Compliance token counter grew: `sum by (user_id) (count_over_time((sum by (user_id) (sum_over_time(openai_compliance_codex_tokens_total{<D>,<f>}[10m])) > 0)[<window>:10m]))` × 600 s. Map `user_id` to email from Analytics (`user_id`, `user_email` on `credits`) first, then `openai_compliance_user_identity`. The CLI-log reading (last minus first event per conversation) is the other one.
 - **Session last active** (Compliance): the timestamp of a session's last sample in a range query on its token series (step 10m).
-- **Tool calls**: Compliance counts calls by `tool_name`, `tool_type` and `status`. CLI logs add success rate (`success`) and MCP versus built-in (non-empty `mcp_server` = MCP). Only calls that ran are logged, so a block or rejection rate is **not observable**.
+- **Tool calls**: Compliance counts calls by `tool_name`, `tool_type` and `status` (failed = `status="failed"`, succeeded = `"completed"`; calls = every status). CLI logs add success rate (`success`) and MCP versus built-in (non-empty `mcp_server` = MCP). Only calls that ran are logged, so a block or rejection rate is **not observable**.
 - **Code impact**: Analytics `lines` (no model filter). Lines per 1k credits = lines ÷ credits × 1000 (low where attribution is sparse). Hook commits, PRs and lines are per session and repo.
-- **Repos**: a session touching several repos splits its tokens evenly across them. Sessions without the hook have no repo.
+- **Repos**: a session touching several repos splits its tokens evenly across them, per (session, model): input + output ÷ its repo count; a repo's estimated $ = each share × its model's rate. Commits, PRs and lines are per (session, repo), not split. Sessions without the hook have no repo.
+- **Billed cost** (when the series exists; it comes from OpenAI's compliance cost export, which ChatGPT shares): OpenAI's cost ledger, `sum by (date) (last_over_time(openai_compliance_costs_usd{product="codex"}[<L>]))`, read at the window end plus 3 days (never past now) with `<L>` back to the window start, keeping the window's dates. It is org-wide: no user, model or workspace. Where it has no Codex row, `cost_usd` (list) is the only figure. The Codex page shows list `cost_usd` only; the ledger is Codex's actual cost in a total across agents.
 - **Code review**: workspace grain only. Engagement rate = `review_comments_engaged` ÷ `review_comments`.
 
 ## Caveats
 - Prefer the Analytics plane for any "how much / who / which model" question: it covers every seat. CLI logs cover only exporter-configured developers. Say which plane a number came from.
-- Never present a $ figure as billed spend. Analytics `cost_usd` is a list-price estimate, and session/repo/OTel-derived $ are token × rate estimates.
+- Only the cost ledger (Definitions, Billed cost) is billed spend. Analytics `cost_usd` is a list-price estimate, and session/repo/OTel-derived $ are token × rate estimates.
 - Analytics data is daily (UTC) with ~30-day retention. Windows shorter than a day still read a whole day. Recent days are republished as OpenAI fills them, so always pin `date`. OpenAI fills threads and turns 1.5 to 2.5 days after the day ends, so the latest days read low.
 - `workspace_id` is an id only. Analytics has no application/subsystem dimension.
 - Threads/turns have no per-model split. Don't divide model-filtered tokens by unfiltered threads.

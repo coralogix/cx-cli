@@ -5,8 +5,9 @@ description: |
   reproduce or extend the Coding Agents dashboards, or asks questions about usage,
   cost, tokens, sessions, tools, code impact, users, models, spans, or logs for
   Claude Code, Codex, Cursor, Gemini CLI, or Copilot CLI used as developers' coding tools.
-  Also covers Claude.ai chat usage, Cursor Bugbot (PR review findings, coverage), and
-  spend and merged PRs per Jira ticket, epic or project (ROI).
+  Also covers Claude.ai chat usage, Cursor Bugbot (PR review findings, coverage),
+  GitHub Copilot billing (net bill, seats), the team's pull requests (created, merged),
+  and spend and merged PRs per Jira ticket, epic or project (ROI).
   Not for an AI application's own spans, even one whose app or subsystem is named after
   a coding tool (use cx-ai-center).
 metadata:
@@ -61,7 +62,7 @@ Only some integrations report what the organization is actually billed. Before g
 | Agent | Billed cost | Estimate only | No cost |
 |---|---|---|---|
 | Claude Code / claude.ai | `VENDOR_ANALYTICS_API` (actual post-discount cost; Enterprise plans) | `NATIVE_OTLP`: public list price × tokens, excluding seat and plan pricing | `CORALOGIX_HOOK`; `VENDOR_ADMIN_API` and `VENDOR_COMPLIANCE_API` only prove an integration exists |
-| Codex | none | `VENDOR_ANALYTICS_API`: credits are the real usage unit; `cost_usd` is OpenAI's own list-price estimate. Per-session/repo $ from `VENDOR_COMPLIANCE_API` tokens is derived | `NATIVE_OTLP`, `CORALOGIX_HOOK` |
+| Codex | OpenAI's cost ledger `openai_compliance_costs_usd{product="codex"}` when it exists (org-wide, per day; codex.md) | `VENDOR_ANALYTICS_API`: credits are the real usage unit; `cost_usd` is OpenAI's own list-price estimate. Per-session/repo $ from `VENDOR_COMPLIANCE_API` tokens is derived | `NATIVE_OTLP`, `CORALOGIX_HOOK` |
 | Cursor | `VENDOR_TEAM_API` per-event cost (seat-based Bugbot events read $0; also the base of cost by group), and dated daily spend per member and billing group from `cursor_member_daily_spend_usd` (Enterprise); `VENDOR_ORG_API` for pooled org budget | per-repository and directory-group splits (Enterprise only) | `CORALOGIX_HOOK` (no cost and no tokens) |
 | GitHub Copilot | `VENDOR_GITHUB_APP` billing (USD) | none | `NATIVE_OTLP` reports AI units / premium requests, not USD |
 | OpenAI API Platform | `API_PLATFORM` (`VENDOR_ADMIN_API`): charged spend by project and line item | per-API-key and per-user cost (tokens × list price; the Costs API can't group by key) | `API_PLATFORM_COMPLIANCE` (keys and governance only) |
@@ -97,14 +98,35 @@ The data is spread over metrics, logs, spans and a custom dataset. Which ones ex
 
 ### Definitions
 
-- **Active user (across agents)**: a person with any usage on any agent in the window: tokens, sessions, requests, usage events or cost above 0 (for Cursor, also its daily-usage active flag). Count each person once by matching lowercased emails across agents. Users with no email are counted once per agent; say so.
+- **People (across agents)**: merge every agent's user rows (table below) on the trimmed, lowercased email; a user with no email (a Copilot login) is a row of its own. The count has no activity filter, so it includes Copilot seats with no activity: name the count of people with activity in one line. A multi-agent person has activity (sessions, tokens, cost, commits or lines above 0) on 2 or more agents.
 - **Cost per user**: one agent's cost, in one unit, ÷ a user count from the same integration. Name the denominator: seats (licenses assigned), active users (any usage in the window; the default) or measured users (the users the cost source itself reports). Never divide one integration's cost by another integration's user count.
-- **Total in USD**: billed USD is one unit, so billed amounts from different products may be added for the same window: Claude actual cost (Anthropic Analytics API), Cursor event cost, GitHub Copilot billing net amount and OpenAI API Platform charged spend. Show the per-product columns next to the total and list what it leaves out. List-price estimates, Codex credits and Copilot AI units never go into it.
+- **Total in USD**: billed USD is one unit, so billed amounts from different products may be added for the same window: Claude actual cost (Anthropic Analytics API), Cursor member event cost, the Codex cost ledger, GitHub Copilot billing net amount and OpenAI API Platform charged spend. Show the per-product columns next to the total and list what it leaves out. List-price estimates, Codex credits and Copilot AI units never go into it.
 - **Lines**: line counts come at three stages: suggested (offered by the agent), accepted (taken into the working copy) and committed (in git). Compare agents only at the same stage and say which stage each number is. Accepted: Claude Code lines (OTel and the Analytics API), Cursor accepted lines, GitHub Copilot lines added. Suggested: Cursor suggested lines, GitHub Copilot lines suggested to add. Committed: Cursor AI Code Tracking. Codex lines (Analytics API and hook) do not state their stage: report them on their own.
 - **Acceptance rate**: accepted ÷ offered, per agent. Each agent counts a different event, so never average or compare the rates as one measure: Claude Code edit-tool decisions (accept ÷ all decisions; Analytics API tool decisions: accepted ÷ (accepted + rejected)), Cursor agent diffs (accepted ÷ suggested) and tab completions (accepts ÷ suggestions), GitHub Copilot code acceptance activity ÷ code generation activity, Gemini CLI tool calls with decision `accept` or `auto_accept` ÷ all tool-call decisions.
-- **Session**: one agent conversation. The id is Claude Code `session_id`, Codex `conversation.id` (the same value as the Compliance `session_id`), Cursor `conversation_id` and GitHub Copilot `gen_ai.conversation.id`. Codex Analytics threads, Anthropic Analytics sessions and Gemini CLI session counts are counts with no id. A claude.ai chat is not a session. Compare session counts across agents only as conversations started; per-session cost and length depend on how each agent splits conversations.
+- **Session**: one agent conversation. The id is Claude Code `session_id`, Codex `conversation.id` (the same value as the Compliance `session_id`), Cursor `conversation_id` and GitHub Copilot `gen_ai.conversation.id`. Codex Analytics threads, Anthropic Analytics sessions and Gemini CLI session counts are counts with no id. A cross-agent session total also counts claude.ai and Cowork chats in the Claude leg (table below); name the Claude Code-only figure. Compare session counts across agents only as conversations started; per-session cost and length depend on how each agent splits conversations.
 - **Cache hit rate**: each agent's formula has a different denominator (some include cache writes, some count cached tokens inside input), so cache hit rates are not comparable across agents. Report each one with its agent's formula.
 - **Gemini CLI cost**: Gemini CLI metrics (`gemini_cli_*`) carry no cost. Any $ is tokens × a public Gemini list rate that you compute: an estimate.
+
+### Combining agents in one figure
+
+Count each agent with its own definition, then add or merge the results. "API" is the vendor API; "OTel fill" is the Claude Code OTel value of users the Anthropic API does not report, never of users it does.
+
+| Figure | Claude | Cursor | Codex | GitHub Copilot |
+|---|---|---|---|---|
+| User rows | API users (all products) + OTel fill users | members with activity | users with activity | every user in a per-user series, even at 0 |
+| Active day | `anthropic_analytics_user_requests{product="claude_code"}` above 0, or an OTel fill session | `cursor_member_active`, events or cost above 0 | a `credits` series for that `date` | code generations or interactions above 0 |
+| Sessions | API `claude_code` and `cowork` sessions + chats of the other products + OTel fill sessions | `cursor_user_conversation_total{dimension="intents"}` | Analytics `threads` | `github_copilot_org_cli_session_count` |
+| Actual cost | org API `actual`, all products | `cursor_event_cost_usd` without service accounts (`service_account` empty or `none`) | cost ledger per day, else list | billing net amount |
+| List cost | API `list` + OTel fill cost | all `cursor_event_cost_usd` (Bugbot and API keys included) | `cost_usd` + no-user rows | billing gross amount |
+| Tokens: input / output / cache | API token types + OTel fill | `cursor_event_tokens_total` by `token_type` | uncached / output / cached, + no-user rows | CLI prompt / output gauges |
+| Acceptance | API tool decisions + OTel fill edit decisions | agent diffs accepted ÷ suggested | none | acceptances ÷ generations |
+| Lines, commits, PRs | API, OTel fill for the rest | accepted lines, `cursor_commits_total`, no PRs | Analytics `lines`, no commits or PRs | LoC, no commits, PRs created by Copilot |
+| Language share (within the agent) | OTel accepted edit decisions by `language` (decisions, not lines) | composer lines by `file_extension`, mapped to one language name (`ts` and `tsx` are TypeScript) | none | LoC added by `language` |
+| Sessions by model | OTel fill sessions | distinct `conversation_id` per model | none | span sessions by model |
+
+- **Daily active users**: the Copilot line is `github_copilot_org_daily_active_users` (every Copilot surface); Claude = API users with tokens above 0 that day + OTel fill session users. Daily Claude cost is the API `actual` per `date` only.
+- **Models**: merge rows by canonical name (lowercase; strip `anthropic/` or `openai/`, a trailing `[...]` and a trailing `-YYYYMMDD`; keep other suffixes such as `-medium`). Actual cost exists only on Claude API rows; list cost adds every agent's. Rank by actual, else list, then tokens. Token share = the row's tokens ÷ all model tokens.
+- **Per person**: sessions, tokens (input with cache + output) and list cost are summed over the person's agent rows (list cost: Claude API, OTel for OTel-only users; Cursor event cost; Codex estimated USD; Copilot none). Models are ranked by the tokens of the agent rows that list them.
 
 ## Which file to read
 
@@ -138,7 +160,7 @@ To follow rule 1, run `cx ai-center code-agents integrations -o json` first. It 
 | `cx logs '<DataPrime>' --start now-7d --end now` | Logs, for example the Codex CLI events |
 | `cx metrics search --name '<pattern>'`, `cx metrics get-labels <metric>` | Confirm a metric and its labels before you filter on them (rules 3 and 6) |
 
-- **Long queries.** A ROI join, a per-session read or a query over a busy team can take several minutes. Run it in the foreground with a long command timeout and wait for the result; never move it to the background and answer before it returns.
+- **Long queries.** A ROI join, a per-session read or a query over a busy team can take several minutes. Run it in the foreground with a long command timeout and wait for the result; never move it to the background and answer before it returns. If the shell moves it to the background anyway, keep reading its output until it finishes, or split it (fewer days or users per query) and run the parts; never end with no number.
 - **Time window.** `cx spans`, `cx logs`, `cx dataprime query` and `cx metrics query-range` default to the last hour. Always pass `--start` and `--end` (relative such as `now-7d`, or ISO 8601 such as `2026-11-01T00:00:00Z`) to match rule 5 or the user's period.
 - **`$p.timeRange`.** `cx dataprime query` and `cx spans` set `$p.timeRange.startTime` and `$p.timeRange.endTime` from `--start` and `--end`. Run the roi.md building blocks unchanged with the question's period as `--start` and `--end`.
 - **Row limits.** `cx spans` returns at most 200 rows and `cx dataprime query` at most 100 unless you pass `--limit <n>`. Raise it for full rankings, or end the query with `limit <n>`.

@@ -1,7 +1,7 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use colored::Colorize;
 use serde_json::{json, Value};
 use toon_format::encode_default as toon_encode;
@@ -9,9 +9,13 @@ use toon_format::encode_default as toon_encode;
 pub mod api;
 mod artifact;
 mod chats;
+mod files;
 mod rules;
 
-pub use chats::{run_chats_get, run_chats_list, run_models};
+pub use chats::{
+    run_chats_delete, run_chats_get, run_chats_list, run_chats_rename, run_chats_share,
+    run_chats_stop, run_models, share_audience,
+};
 
 pub use rules::{
     read_rule_text, run_rules_create, run_rules_delete, run_rules_get, run_rules_list,
@@ -21,25 +25,47 @@ pub use rules::{
 use api::{ArtifactListFilters, OllyApi};
 use artifact::{download_content, ArtifactContent};
 
-use crate::config::OutputFormat;
+mod scheduled_tasks;
+
+pub use scheduled_tasks::{
+    parse_every, parse_id, parse_start_at, run_tasks_create, run_tasks_delete, run_tasks_get,
+    run_tasks_list, run_tasks_run, run_tasks_runs, run_tasks_set_enabled, run_tasks_set_schedule,
+    run_tasks_share, run_tasks_update, ScheduleFlags, TaskContentFlags,
+};
+
+use crate::config::{AuthKind, OutputFormat};
+use crate::error::CxError;
 use crate::execution::ExecutionTarget;
 use crate::render;
 use crate::spill::{self, maybe_spill, SpillOutcome};
+
+/// Olly data belongs to one user or team, so `cx olly` takes one profile.
+fn single_api(targets: &[Arc<ExecutionTarget>]) -> Result<OllyApi> {
+    if targets.len() > 1 {
+        bail!("cx olly does not support multi-profile. Use a single profile with -p <profile>.");
+    }
+    Ok(OllyApi::from_client(targets[0].client.clone()))
+}
 
 // ── Subcommand runners ─────────────────────────────────────────────────────────
 
 /// Send a message to the AI assistant.
 ///
 /// Creates a new chat if `chat_id` is None, otherwise continues an existing chat.
-/// Uses blocking mode to wait for the response.
+/// `timeout` is how long to wait for the answer; `None` returns at once with
+/// the IDs to pass to `cx olly interactions get`. `profile` is the profile the
+/// user selected, if any; the no-wait hint repeats it. `files` are uploaded
+/// and attached to the message.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_ask(
     targets: &[Arc<ExecutionTarget>],
     message: &str,
+    files: &[PathBuf],
     chat_id: Option<&str>,
     model: &str,
-    timeout: u32,
+    timeout: Option<u32>,
     agent_to_agent_mode: bool,
+    profile: Option<&str>,
     output: OutputFormat,
 ) -> Result<()> {
     // Olly is single-profile only - chats belong to a specific user/team
@@ -49,6 +75,9 @@ pub async fn run_ask(
 
     let target = &targets[0];
     let api = OllyApi::from_client(target.client.clone());
+
+    // Before the chat is created, so that a bad file leaves no empty chat.
+    let user_file_ids = upload_files(&api, target.cfg.auth_kind, files).await?;
 
     // Create a new chat if no chat_id provided
     let chat_id = match chat_id {
@@ -62,7 +91,14 @@ pub async fn run_ask(
 
     eprintln!("{}", "Sending message...".dimmed());
     let interaction = api
-        .send_message(&chat_id, message, model, timeout, agent_to_agent_mode)
+        .send_message(
+            &chat_id,
+            message,
+            model,
+            timeout,
+            agent_to_agent_mode,
+            &user_file_ids,
+        )
         .await?;
 
     // Olly is single-profile only, so unlike other command groups this uses
@@ -83,8 +119,117 @@ pub async fn run_ask(
                 .map_err(|e| anyhow::anyhow!("TOON encoding failed: {e}"))?;
             println!("{toon}");
         }
+        // Still running: with `--no-wait`, or when a blocking ask came back
+        // before Olly finished. Asking again would start a second
+        // investigation, so point at `interactions get` instead.
+        OutputFormat::Text if !interaction.is_terminal() => {
+            render_interaction_header(&chat_id, &interaction);
+            println!();
+            println!("{}", "Check on it with:".dimmed());
+            // The chat belongs to one team, so repeat the profile the user chose.
+            let profile = profile.map(|p| format!(" -p {p}")).unwrap_or_default();
+            println!(
+                "  cx olly interactions get {chat_id} {}{profile}",
+                interaction.id
+            );
+        }
         OutputFormat::Text => {
             render_ask_text(&chat_id, &interaction)?;
+        }
+    }
+
+    Ok(())
+}
+
+/// Check the files and upload them. Returns the IDs to attach to the message.
+async fn upload_files(
+    api: &OllyApi,
+    auth_kind: AuthKind,
+    paths: &[PathBuf],
+) -> Result<Vec<String>> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let attachments = files::resolve_attachments(paths)?;
+    let options = api
+        .upload_options()
+        .await
+        .map_err(|e| attachments_refused(e, auth_kind))?;
+    files::check_limits(&attachments, &options)?;
+
+    let mut user_file_ids = Vec::with_capacity(attachments.len());
+    for file in &attachments {
+        eprintln!("{}", format!("Uploading {}...", file.file_name).dimmed());
+        let failed = || format!("Failed to upload {}", file.path.display());
+        // Read first, so a file that vanished is not registered with Olly.
+        let bytes = tokio::fs::read(&file.path).await.with_context(failed)?;
+        let upload = api
+            .create_upload_url(&file.file_name, file.content_type)
+            .await
+            .map_err(|e| attachments_refused(e, auth_kind))
+            .with_context(failed)?;
+        files::upload_to_storage(&upload.presigned_post, file, bytes)
+            .await
+            .with_context(failed)?;
+        user_file_ids.push(upload.user_file_id);
+    }
+    Ok(user_file_ids)
+}
+
+/// Olly's file endpoints reject API keys in regions that do not have the
+/// change that accepts them yet. Say so, because the plain 401/403 text
+/// points at the key's permissions.
+fn attachments_refused(error: CxError, auth_kind: AuthKind) -> anyhow::Error {
+    let refused = matches!(error, CxError::Auth(_) | CxError::Permission(_));
+    if refused && auth_kind == AuthKind::ApiKey {
+        anyhow::Error::new(error).context(
+            "Olly refused this API key for file attachments. If the key has the \
+             `olly:SendMessage` permission, this region does not accept API keys for \
+             attachments yet: use a logged-in profile (`cx profiles add --oauth`).",
+        )
+    } else {
+        error.into()
+    }
+}
+
+/// Show the status of an interaction and, once Olly has produced one, the answer.
+pub async fn run_interactions_get(
+    targets: &[Arc<ExecutionTarget>],
+    chat_id: &str,
+    interaction_id: &str,
+    output: OutputFormat,
+) -> Result<()> {
+    if targets.len() > 1 {
+        bail!("cx olly does not support multi-profile. Use a single profile with -p <profile>.");
+    }
+
+    let target = &targets[0];
+    let api = OllyApi::from_client(target.client.clone());
+
+    eprintln!("{}", "Fetching interaction...".dimmed());
+    let interaction = api.get_interaction(chat_id, interaction_id).await?;
+
+    target
+        .emit_console_link(|base| crate::console_url::olly_chat_url(base, chat_id))
+        .await;
+
+    match output {
+        OutputFormat::Json => {
+            render::render_json(&[interaction_to_json(&interaction, chat_id)])?;
+        }
+        OutputFormat::Toon => {
+            let toon = toon_encode(&[interaction_to_json(&interaction, chat_id)])
+                .map_err(|e| anyhow::anyhow!("TOON encoding failed: {e}"))?;
+            println!("{toon}");
+        }
+        OutputFormat::Text => {
+            render_interaction_header(chat_id, &interaction);
+            println!();
+            match interaction.assistant_text() {
+                Some(text) => println!("{text}"),
+                None => println!("{}", no_answer_message(&interaction).yellow()),
+            }
         }
     }
 
@@ -415,18 +560,30 @@ fn render_ask_text(chat_id: &str, interaction: &api::Interaction) -> Result<()> 
         Some(text) => {
             println!("{text}");
         }
-        None => {
-            if interaction.is_error() {
-                println!("{}", "Generation encountered an error.".yellow());
-            } else if interaction.is_stopped() {
-                println!("{}", "Generation was stopped.".yellow());
-            } else {
-                println!("{}", "No response received.".yellow());
-            }
-        }
+        None => println!("{}", no_answer_message(interaction).yellow()),
     }
 
     Ok(())
+}
+
+fn render_interaction_header(chat_id: &str, interaction: &api::Interaction) {
+    println!("{} {}", "Chat ID:".dimmed(), chat_id.cyan());
+    println!("{} {}", "Interaction ID:".dimmed(), interaction.id.cyan());
+    println!("{} {}", "Status:".dimmed(), interaction.status);
+}
+
+fn no_answer_message(interaction: &api::Interaction) -> &'static str {
+    if interaction.is_error() {
+        "Generation encountered an error. There is no answer."
+    } else if interaction.is_stopped() {
+        "Generation was stopped."
+    } else if interaction.is_timed_out() {
+        "Olly timed out before it produced an answer."
+    } else if interaction.is_terminal() {
+        "No response received."
+    } else {
+        "No answer yet: Olly is still working. Run this command again to check."
+    }
 }
 
 fn artifact_list_item_to_json(artifact: &api::ArtifactListItem) -> Value {
@@ -469,4 +626,21 @@ fn render_artifacts_list_text(artifacts: &[api::ArtifactListItem]) -> Result<()>
     println!("{table}");
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attachments_hint_is_only_for_api_key_profiles() {
+        let refused = || CxError::Permission("no".into());
+        let hint = "logged-in profile";
+        let api_key = attachments_refused(refused(), AuthKind::ApiKey);
+        assert!(format!("{api_key:#}").contains(hint));
+        let oauth = attachments_refused(refused(), AuthKind::OAuth);
+        assert!(!format!("{oauth:#}").contains(hint));
+        let other = attachments_refused(CxError::Timeout, AuthKind::ApiKey);
+        assert!(!format!("{other:#}").contains(hint));
+    }
 }

@@ -22,17 +22,22 @@ const WRITE_VERBS: &[&str] = &[
     "mute",
     "overwrite",
     "remove",
+    "rename",
     "reorder",
     "replace",
     "resolve",
+    "run",
     "set",
     "set-active",
     "set-default",
     "set-idp",
     "set-parent",
     "set-priority",
+    "set-schedule",
     "set-status",
     "settings-update",
+    "share",
+    "stop",
     "unacknowledge",
     "unarchive",
     "unassign",
@@ -94,11 +99,18 @@ pub fn env_is_truthy(var: &str) -> bool {
 }
 
 pub fn enforce_read_only(verb: &str) -> Result<()> {
+    enforce_read_only_with_reason(
+        verb,
+        "--read-only flag, CX_READ_ONLY env var, global or per-profile \
+         read_only config, or an administrator policy",
+    )
+}
+
+/// Block a write command and explain the specific setting that enabled
+/// read-only mode.
+pub fn enforce_read_only_with_reason(verb: &str, reason: &str) -> Result<()> {
     if is_write_verb(verb) {
-        bail!(
-            "Write operation '{verb}' is blocked in read-only mode \
-             (--read-only flag, CX_READ_ONLY env var, or read_only = true in ~/.cx/config.toml)."
-        );
+        bail!("Write operation '{verb}' is blocked in read-only mode: {reason}.");
     }
     Ok(())
 }
@@ -123,6 +135,148 @@ pub(crate) const AGENT_ENV_VARS: &[&str] = &[
 
 pub fn is_agent_mode() -> bool {
     AGENT_ENV_VARS.iter().any(|var| std::env::var(var).is_ok())
+}
+
+/// How much of the macOS Keychain the current Seatbelt sandbox allows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeychainSandbox {
+    /// Not sandboxed, or the sandbox allows the Keychain service and both
+    /// reads and writes of the login Keychain database.
+    Unrestricted,
+    /// Stored items can be read, but the login Keychain database cannot be
+    /// written, so saving or deleting an item can show a Keychain dialog.
+    /// Coding-agent sandboxes that limit writes to the project look like this.
+    ReadOnly,
+    /// The Keychain service or reads of the login Keychain database are denied.
+    Denied,
+}
+
+impl KeychainSandbox {
+    pub fn allows_writes(self) -> bool {
+        self == Self::Unrestricted
+    }
+}
+
+/// Query the current macOS Seatbelt policy for Keychain access.
+/// `sandbox_check` is exported by the public System framework and queries the
+/// active policy without opening Keychain, so it cannot trigger the dialog
+/// that a credential read or write would.
+pub fn macos_keychain_sandbox() -> KeychainSandbox {
+    if let Some(value) = test_keychain_sandbox_override() {
+        return value;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if mach_lookup_is_denied(c"com.apple.SecurityServer")
+            || login_keychain_access_is_denied(c"file-read-data")
+        {
+            KeychainSandbox::Denied
+        } else if login_keychain_access_is_denied(c"file-write-data") {
+            KeychainSandbox::ReadOnly
+        } else {
+            KeychainSandbox::Unrestricted
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        KeychainSandbox::Unrestricted
+    }
+}
+
+/// Whether cx must not save or delete Keychain items in this process because
+/// the sandbox denies Keychain or makes it read-only.
+pub fn is_macos_keychain_sandboxed() -> bool {
+    !macos_keychain_sandbox().allows_writes()
+}
+
+/// Debug/test-only switch for integration tests. Release builds always query
+/// Seatbelt directly, so this cannot change shipped credential behavior.
+fn test_keychain_sandbox_override() -> Option<KeychainSandbox> {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var("CX_TEST_KEYCHAIN_SANDBOXED")
+            .ok()
+            .map(|value| keychain_sandbox_override_from(&value))
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
+}
+
+/// `read-only` selects a read-only Keychain, `1`/`true`/`yes`/`on` a denied
+/// one, and any other value an unrestricted one.
+#[cfg(any(debug_assertions, test))]
+fn keychain_sandbox_override_from(value: &str) -> KeychainSandbox {
+    match value.to_ascii_lowercase().as_str() {
+        "read-only" => KeychainSandbox::ReadOnly,
+        "1" | "true" | "yes" | "on" => KeychainSandbox::Denied,
+        _ => KeychainSandbox::Unrestricted,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn mach_lookup_is_denied(service: &std::ffi::CStr) -> bool {
+    sandbox_access_is_denied(unsafe {
+        sandbox_check(
+            std::process::id() as std::os::raw::c_int,
+            c"mach-lookup".as_ptr(),
+            SANDBOX_FILTER_GLOBAL_NAME | SANDBOX_CHECK_NO_REPORT,
+            service.as_ptr(),
+        )
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn login_keychain_access_is_denied(operation: &std::ffi::CStr) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+
+    let Some(home) = std::env::var_os("HOME") else {
+        return false;
+    };
+    let path = std::path::Path::new(&home)
+        .join("Library")
+        .join("Keychains")
+        .join("login.keychain-db");
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+
+    sandbox_access_is_denied(unsafe {
+        sandbox_check(
+            std::process::id() as std::os::raw::c_int,
+            operation.as_ptr(),
+            SANDBOX_FILTER_PATH | SANDBOX_CHECK_NO_REPORT,
+            path.as_ptr(),
+        )
+    })
+}
+
+#[cfg(target_os = "macos")]
+const SANDBOX_FILTER_PATH: std::os::raw::c_int = 1;
+
+#[cfg(target_os = "macos")]
+const SANDBOX_FILTER_GLOBAL_NAME: std::os::raw::c_int = 2;
+
+#[cfg(target_os = "macos")]
+// `sandbox_check` returns `0` when allowed, `1` when denied, and `-1` on an
+// invalid query or other error. Errors are deliberately treated as allowed:
+// failing open preserves normal Keychain behavior rather than blocking every
+// profile because detection itself failed.
+#[link(name = "System", kind = "framework")]
+extern "C" {
+    fn sandbox_check(
+        pid: std::os::raw::c_int,
+        operation: *const std::os::raw::c_char,
+        filter_type: std::os::raw::c_int,
+        ...
+    ) -> std::os::raw::c_int;
+    static SANDBOX_CHECK_NO_REPORT: std::os::raw::c_int;
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn sandbox_access_is_denied(sandbox_check_result: std::os::raw::c_int) -> bool {
+    sandbox_check_result == 1
 }
 
 /// Interactively prompt the user for a required non-empty text value.
@@ -244,8 +398,14 @@ mod tests {
             "batch",
             "activate",
             "settings-update",
+            "rename",
+            "share",
+            "stop",
             "archive",
             "unarchive",
+            "run",
+            "set-schedule",
+            "share",
         ];
         for verb in verbs {
             assert!(
@@ -344,6 +504,33 @@ mod tests {
             AGENT_ENV_VARS,
             &sorted[..],
             "AGENT_ENV_VARS must be sorted alphabetically"
+        );
+    }
+
+    #[test]
+    fn keychain_sandbox_check_only_rejects_denied_access() {
+        assert!(!sandbox_access_is_denied(0));
+        assert!(sandbox_access_is_denied(1));
+        assert!(!sandbox_access_is_denied(-1));
+    }
+
+    #[test]
+    fn only_an_unrestricted_keychain_allows_writes() {
+        assert!(KeychainSandbox::Unrestricted.allows_writes());
+        assert!(!KeychainSandbox::ReadOnly.allows_writes());
+        assert!(!KeychainSandbox::Denied.allows_writes());
+    }
+
+    #[test]
+    fn keychain_sandbox_test_override_selects_each_level() {
+        assert_eq!(
+            keychain_sandbox_override_from("read-only"),
+            KeychainSandbox::ReadOnly
+        );
+        assert_eq!(keychain_sandbox_override_from("1"), KeychainSandbox::Denied);
+        assert_eq!(
+            keychain_sandbox_override_from("0"),
+            KeychainSandbox::Unrestricted
         );
     }
 }

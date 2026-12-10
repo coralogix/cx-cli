@@ -23,10 +23,11 @@ Connect your agents to live logs, traces, metrics, dashboards, and alerts so the
 ## What you can do
 
 - Query any signal-logs, metrics, spans, and RUM data-with DataPrime or PromQL, and render results as tables, raw JSON, or a token-efficient format for AI agents.
-- Manage the full Coralogix stack from one binary: 36 commands across 11 domains, covering alerts, cases, notifications, IAM, SLOs, dashboards, data pipeline rules, TCO policies, and more.
+- Manage Coralogix from one binary, including alerts, cases, notifications, IAM, SLOs, dashboards, Fleet Manager configuration groups and overlays, data pipeline rules, TCO policies, and more.
 - Set everything up in one command-`cx init` configures a profile and installs the agent skills in a single guided run, so there is no way to end up with a CLI your agent can't use.
 - Run the same command across multiple profiles or regions in a single invocation with multi-profile fan-out.
 - Give your AI agent a single entry point to production observability: `cx schema` dumps the entire command tree as JSON so agents can self-discover capabilities without manual documentation.
+- Prevent accidental writes from agents and automation with [client-side read-only mode](docs/configuration.md#read-only-mode). IT can require this check on managed macOS and Windows devices with an [administrator policy](docs/configuration.md#managed-read-only-policy).
 - Hand agents results instead of a flooded context window: the `toon` output format is token-efficient JSON that auto-spills to a temp file once the payload exceeds 100 KiB, returning a path.
 - Find the right log or span field by describing it in natural language.
 - Browse the DataPrime language reference offline.

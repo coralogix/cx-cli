@@ -141,8 +141,33 @@ fn olly_disabled_blocks_olly_ask() {
 }
 
 #[test]
+fn olly_disabled_blocks_olly_interactions() {
+    let tmp = temp_home();
+    let output = cx_with_config(&tmp, "olly_enabled = false\n")
+        .args([
+            "olly",
+            "interactions",
+            "get",
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222",
+            "--api-key",
+            "fake",
+            "--region",
+            "us1",
+        ])
+        .output()
+        .expect("failed to run cx");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("disabled"), "stderr: {stderr}");
+}
+
+#[test]
 fn olly_disabled_blocks_olly_artifacts() {
-    for artifacts_args in [vec!["list"], vec!["get", "artifact-123"]] {
+    for artifacts_args in [
+        vec!["list"],
+        vec!["get", "33333333-3333-4333-8333-333333333333"],
+    ] {
         let tmp = temp_home();
         let output = cx_with_config(&tmp, "olly_enabled = false\n")
             .args(["olly", "artifacts"])
@@ -176,6 +201,24 @@ fn olly_enabled_allows_olly_artifacts() {
         !stderr.contains("disabled"),
         "should not be blocked when enabled, stderr: {stderr}"
     );
+}
+
+#[test]
+fn olly_disabled_blocks_olly_scheduled_tasks() {
+    let tmp = temp_home();
+    for args in [&["list"][..], &["run", "task-1", "--yes"]] {
+        let output = cx_with_config(&tmp, "olly_enabled = false\n")
+            .args(["olly", "scheduled-tasks"])
+            .args(args)
+            .args(["--api-key", "fake", "--region", "us1"])
+            .output()
+            .expect("failed to run cx");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && stderr.contains("currently disabled"),
+            "{args:?} should be blocked, stderr: {stderr}"
+        );
+    }
 }
 
 #[test]

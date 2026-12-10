@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -8,6 +10,8 @@ use crate::error::Result;
 
 const CHATS_BASE: &str = "/api/v2/olly/v2/chats";
 const ARTIFACTS_BASE: &str = "/api/v2/olly/artifacts";
+const SCHEDULED_TASKS_BASE: &str = "/api/v2/olly/scheduled-tasks";
+const USER_FILES_BASE: &str = "/api/v2/olly/user-files";
 const INTERACTION_SOURCE_HEADER: (&str, &str) = ("interaction-source", "cli");
 
 // ── Request types ──────────────────────────────────────────────────────────────
@@ -28,13 +32,38 @@ impl InputContentBlock {
     }
 }
 
+/// When a scheduled task runs. Neither interval makes it a one-off.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TaskSchedule {
+    /// Null only on a paused one-off with no run left.
+    pub next_run_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interval_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interval_months: Option<u32>,
+    pub enabled: bool,
+    /// A one-off task's extra run times. The API clears them when omitted.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub future_runs: Vec<String>,
+}
+
+/// The body of the scheduled-task `shared` endpoint. The API
+/// requires `entity_ids` for `specific_entities` and rejects them otherwise.
+fn shared_options_body(shared_type: &str, entity_ids: &[String]) -> Value {
+    let mut body = json!({ "shared_type": shared_type });
+    if !entity_ids.is_empty() {
+        body["shared_entity_ids"] = json!(entity_ids);
+    }
+    body
+}
+
 // ── Response types ─────────────────────────────────────────────────────────────
 // Note: The Olly API uses snake_case for JSON fields (not camelCase like other CX APIs)
 
 #[derive(Debug, Deserialize)]
 pub struct SharedOptions {
     pub shared_type: Option<String>,
-    pub shared_user_ids: Option<Vec<String>>,
+    pub shared_entity_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -126,8 +155,12 @@ impl Interaction {
         self.status.eq_ignore_ascii_case("stopped")
     }
 
+    pub fn is_timed_out(&self) -> bool {
+        self.status.eq_ignore_ascii_case("timed_out")
+    }
+
     pub fn is_terminal(&self) -> bool {
-        self.is_completed() || self.is_error() || self.is_stopped()
+        self.is_completed() || self.is_error() || self.is_stopped() || self.is_timed_out()
     }
 
     pub fn assistant_text(&self) -> Option<String> {
@@ -203,6 +236,107 @@ pub struct ArtifactListFilters {
     pub offset: Option<u32>,
 }
 
+/// A scheduled task, as far as the CLI reads it. Commands print the API's
+/// full JSON; this is for the text view and for writing a schedule back.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ScheduledTask {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub prompt: String,
+    pub model_choice: Option<String>,
+    pub reasoning_effort: Option<String>,
+    pub kind: Option<String>,
+    pub interval_seconds: Option<u64>,
+    pub interval_months: Option<u32>,
+    pub next_run_at: Option<String>,
+    #[serde(default)]
+    pub future_runs: Vec<String>,
+    pub last_run_at: Option<String>,
+    pub enabled: bool,
+    pub notification: Option<TaskNotification>,
+    pub metadata: Option<TaskMetadata>,
+    pub shared_options: Option<TaskSharedOptions>,
+    pub owner: Option<TaskOwner>,
+    pub is_owner: Option<bool>,
+}
+
+impl ScheduledTask {
+    /// The schedule the task has now, to write back with one field changed.
+    pub fn schedule(&self) -> TaskSchedule {
+        TaskSchedule {
+            next_run_at: self.next_run_at.clone(),
+            interval_seconds: self.interval_seconds,
+            interval_months: self.interval_months,
+            enabled: self.enabled,
+            future_runs: self.future_runs.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TaskNotification {
+    #[serde(rename = "type")]
+    pub notification_type: String,
+    pub condition: Option<String>,
+    #[serde(default)]
+    pub connector_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TaskMetadata {
+    pub dashboard_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TaskSharedOptions {
+    pub shared_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TaskOwner {
+    pub entity_id: Option<String>,
+    pub email: Option<String>,
+}
+
+/// One run of a scheduled task.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ScheduledTaskRun {
+    pub id: String,
+    pub status: String,
+    pub chat_id: Option<String>,
+    pub interaction_id: Option<String>,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+    pub error_reason: Option<String>,
+}
+
+/// The attachment limits Olly currently enforces.
+#[derive(Debug, Deserialize)]
+pub struct UploadOptions {
+    pub allowed_content_types: Vec<String>,
+    /// Limit for one image or PDF.
+    pub max_file_size_bytes: u64,
+    /// Limit for one text file, and for all text files of one message together.
+    pub max_plaintext_total_size_bytes: u64,
+    pub max_files_per_message: usize,
+    pub plaintext_content_types: Vec<String>,
+}
+
+/// Where to upload one file: a form POST of `fields`, then the file.
+#[derive(Debug, Deserialize)]
+pub struct PresignedPost {
+    pub url: String,
+    pub fields: HashMap<String, String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UploadUrl {
+    pub user_file_id: String,
+    pub presigned_post: PresignedPost,
+}
+
 // ── API client ─────────────────────────────────────────────────────────────────
 
 /// Olly API client.
@@ -254,6 +388,50 @@ impl OllyApi {
             .await
     }
 
+    pub async fn rename_chat(&self, chat_id: &str, title: &str) -> Result<()> {
+        let path = format!("{CHATS_BASE}/{chat_id}/title");
+        let _: Value = self.client.patch(&path, &json!({ "title": title })).await?;
+        Ok(())
+    }
+
+    /// Delete a chat with its interactions, artifacts and uploaded files.
+    /// Only the owner can delete; the API answers 404 for anyone else.
+    pub async fn delete_chat(&self, chat_id: &str) -> Result<()> {
+        let _: Value = self
+            .client
+            .delete(&format!("{CHATS_BASE}/{chat_id}"))
+            .await?;
+        Ok(())
+    }
+
+    /// Change who can see a chat. `shared_type` is `private`,
+    /// `specific_entities` or `entire_organization`; the API requires
+    /// `shared_entity_ids` for `specific_entities` and rejects them otherwise.
+    pub async fn share_chat(
+        &self,
+        chat_id: &str,
+        shared_type: &str,
+        entity_ids: &[String],
+    ) -> Result<()> {
+        let path = format!("{CHATS_BASE}/{chat_id}/shared");
+        let mut body = json!({ "shared_type": shared_type });
+        if !entity_ids.is_empty() {
+            body["shared_entity_ids"] = json!(entity_ids);
+        }
+        let _: Value = self.client.patch(&path, &body).await?;
+        Ok(())
+    }
+
+    /// Stop an answer that is still running. The API answers 400 when the
+    /// interaction has already finished.
+    pub async fn stop_interaction(&self, chat_id: &str, interaction_id: &str) -> Result<()> {
+        let path = format!("{CHATS_BASE}/{chat_id}/stop");
+        self.client
+            .post_raw(&path, &json!({ "interaction_id": interaction_id }))
+            .await?;
+        Ok(())
+    }
+
     pub async fn list_models(&self) -> Result<Vec<String>> {
         self.client.get(&format!("{CHATS_BASE}/models"), &[]).await
     }
@@ -266,23 +444,32 @@ impl OllyApi {
     /// relies on the parent agent's broader context. Defaults to `false` in
     /// the CLI since `cx olly ask` is used directly by humans as well as by
     /// agents; LLM/agent callers should pass `--agent-to-agent-mode` to opt in.
+    ///
+    /// `timeout_seconds`: `Some` waits for the answer up to that long; `None`
+    /// returns at once with an `in_progress` interaction.
     pub async fn send_message(
         &self,
         chat_id: &str,
         content: &str,
         model_choice: &str,
-        timeout_seconds: u32,
+        timeout_seconds: Option<u32>,
         agent_to_agent_mode: bool,
+        user_file_ids: &[String],
     ) -> Result<Interaction> {
         let path = format!("{CHATS_BASE}/{chat_id}/interactions/");
-        let body = json!({
+        let mut body = json!({
             "content": [InputContentBlock::text(content)],
             "interaction_mode": "skill",
             "model_choice": model_choice,
-            "should_block": true,
-            "timeout_seconds": timeout_seconds,
+            "should_block": timeout_seconds.is_some(),
             "agent_to_agent_mode": agent_to_agent_mode
         });
+        if let Some(timeout) = timeout_seconds {
+            body["timeout_seconds"] = json!(timeout);
+        }
+        if !user_file_ids.is_empty() {
+            body["user_file_ids"] = json!(user_file_ids);
+        }
         self.client
             .post_with_headers(&path, None, &body, &[INTERACTION_SOURCE_HEADER])
             .await
@@ -295,6 +482,29 @@ impl OllyApi {
     ) -> Result<Interaction> {
         let path = format!("{CHATS_BASE}/{chat_id}/interactions/{interaction_id}");
         self.client.get(&path, &[]).await
+    }
+
+    // ── User files ─────────────────────────────────────────────────────────────
+
+    pub async fn upload_options(&self) -> Result<UploadOptions> {
+        self.client
+            .get(&format!("{USER_FILES_BASE}/upload-options"), &[])
+            .await
+    }
+
+    /// Register a file with Olly and get the storage URL to upload it to.
+    /// The URL expires after 5 minutes.
+    pub async fn create_upload_url(
+        &self,
+        file_name: &str,
+        content_type: &str,
+    ) -> Result<UploadUrl> {
+        self.client
+            .post(
+                &format!("{USER_FILES_BASE}/upload-url"),
+                &json!({ "file_name": file_name, "content_type": content_type }),
+            )
+            .await
     }
 
     // ── Artifacts ──────────────────────────────────────────────────────────────
@@ -323,6 +533,102 @@ impl OllyApi {
 
     pub async fn get_artifact(&self, artifact_id: &str) -> Result<Artifact> {
         let path = format!("{ARTIFACTS_BASE}/{artifact_id}");
+        self.client.get(&path, &[]).await
+    }
+
+    /// List the caller's tasks, or with `shared` the tasks other users shared
+    /// with them. `dashboard_id` narrows to the tasks that watch one
+    /// dashboard; that endpoint takes no `kind`.
+    pub async fn list_scheduled_tasks(
+        &self,
+        kind: Option<&str>,
+        shared: bool,
+        dashboard_id: Option<&str>,
+    ) -> Result<Vec<Value>> {
+        let mut params = vec![("scope", if shared { "shared" } else { "owner" })];
+        let path = match dashboard_id {
+            Some(id) => format!("{SCHEDULED_TASKS_BASE}/for-dashboard/{id}"),
+            None => {
+                if let Some(kind) = kind {
+                    params.push(("kind", kind));
+                }
+                format!("{SCHEDULED_TASKS_BASE}/")
+            }
+        };
+        self.client.get(&path, &params).await
+    }
+
+    /// The task as the API returns it. Parse it into [`ScheduledTask`] to read
+    /// its fields.
+    pub async fn get_scheduled_task(&self, task_id: &str) -> Result<Value> {
+        self.client
+            .get(&format!("{SCHEDULED_TASKS_BASE}/{task_id}"), &[])
+            .await
+    }
+
+    /// Create a task from the API's create body. 409 means the per-user task
+    /// quota is reached; 403 can also mean AI consent is off.
+    pub async fn create_scheduled_task(&self, body: &Value) -> Result<Value> {
+        self.client
+            .post(&format!("{SCHEDULED_TASKS_BASE}/"), body)
+            .await
+    }
+
+    /// Change any of `title`, `prompt`, `model_choice`, `reasoning_effort` and
+    /// `notification`. The API requires at least one.
+    pub async fn update_scheduled_task(&self, task_id: &str, body: &Value) -> Result<Value> {
+        self.client
+            .patch(&format!("{SCHEDULED_TASKS_BASE}/{task_id}"), body)
+            .await
+    }
+
+    /// Replace the whole schedule. There is no endpoint for `enabled` alone.
+    pub async fn set_scheduled_task_schedule(
+        &self,
+        task_id: &str,
+        schedule: &TaskSchedule,
+    ) -> Result<Value> {
+        let path = format!("{SCHEDULED_TASKS_BASE}/{task_id}/schedule");
+        self.client
+            .put(&path, &serde_json::to_value(schedule)?)
+            .await
+    }
+
+    /// Change who can see a task, its run history and its run chats.
+    /// `shared_type` is `private`, `specific_entities` or `entire_organization`;
+    /// the API requires `entity_ids` for `specific_entities` and rejects them
+    /// otherwise.
+    pub async fn share_scheduled_task(
+        &self,
+        task_id: &str,
+        shared_type: &str,
+        entity_ids: &[String],
+    ) -> Result<Value> {
+        let path = format!("{SCHEDULED_TASKS_BASE}/{task_id}/shared");
+        self.client
+            .patch(&path, &shared_options_body(shared_type, entity_ids))
+            .await
+    }
+
+    pub async fn delete_scheduled_task(&self, task_id: &str) -> Result<()> {
+        let _: Value = self
+            .client
+            .delete(&format!("{SCHEDULED_TASKS_BASE}/{task_id}"))
+            .await?;
+        Ok(())
+    }
+
+    /// Start a run now. The API answers 204 with no body, so the run's chat
+    /// is only visible through [`Self::list_scheduled_task_runs`].
+    pub async fn run_scheduled_task(&self, task_id: &str) -> Result<()> {
+        let path = format!("{SCHEDULED_TASKS_BASE}/{task_id}/manual-run");
+        let _: Value = self.client.post_empty(&path, &[]).await?;
+        Ok(())
+    }
+
+    /// A task's runs, newest first. The API does not page them.
+    pub async fn list_scheduled_task_runs(&self, task_id: &str) -> Result<Vec<Value>> {
+        let path = format!("{SCHEDULED_TASKS_BASE}/{task_id}/scheduled-task-runs");
         self.client.get(&path, &[]).await
     }
 }
@@ -457,6 +763,160 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn scheduled_task_json() -> Value {
+        json!({
+            "id": "task-1",
+            "team_id": "42",
+            "title": "Daily errors",
+            "prompt": "Summarize new errors",
+            "model_choice": "gpt-5.2",
+            "reasoning_effort": "medium",
+            "interval_seconds": 86400,
+            "interval_months": null,
+            "next_run_at": "2026-11-26T09:00:00Z",
+            "future_runs": [],
+            "last_run_at": "2026-11-25T09:00:03Z",
+            "enabled": true,
+            "notification": {
+                "type": "on_condition",
+                "condition": "error rate above 5%",
+                "connector_ids": ["conn-1"]
+            },
+            "kind": "watch_dashboard",
+            "metadata": {
+                "dashboard_url": "https://team.app.coralogix.com/#/dashboards/abc",
+                "dashboard_id": "abc"
+            },
+            "shared_options": {"shared_type": "entire_organization", "shared_entity_ids": null},
+            "owner": {"entity_id": "user-1", "email": "owner@example.com"},
+            "is_owner": true,
+            "created_at": "2026-11-19T08:00:00Z",
+            "updated_at": "2026-11-19T08:00:00Z",
+            "scheduled_task_type": "recurring"
+        })
+    }
+
+    #[test]
+    fn deserialize_scheduled_task() {
+        let task: ScheduledTask = serde_json::from_value(scheduled_task_json()).unwrap();
+        assert_eq!(task.id, "task-1");
+        assert_eq!(task.interval_seconds, Some(86400));
+        assert_eq!(task.interval_months, None);
+        assert_eq!(task.kind.as_deref(), Some("watch_dashboard"));
+        let notification = task.notification.as_ref().unwrap();
+        assert_eq!(notification.notification_type, "on_condition");
+        assert_eq!(notification.connector_ids, ["conn-1"]);
+        assert_eq!(
+            task.owner.as_ref().unwrap().email.as_deref(),
+            Some("owner@example.com")
+        );
+        assert_eq!(
+            task.shared_options.as_ref().unwrap().shared_type.as_deref(),
+            Some("entire_organization")
+        );
+    }
+
+    #[test]
+    fn deserialize_one_off_scheduled_task_with_nulls() {
+        let task: ScheduledTask = serde_json::from_value(json!({
+            "id": "task-2",
+            "title": "Once",
+            "prompt": "Check the deploy",
+            "interval_seconds": null,
+            "interval_months": null,
+            "next_run_at": null,
+            "last_run_at": null,
+            "enabled": false,
+            "notification": null,
+            "metadata": null
+        }))
+        .unwrap();
+        assert!(!task.enabled);
+        assert!(task.notification.is_none());
+        assert!(task.next_run_at.is_none());
+    }
+
+    #[test]
+    fn schedule_keeps_the_task_cadence_and_omits_the_unset_interval() {
+        let task: ScheduledTask = serde_json::from_value(scheduled_task_json()).unwrap();
+        let mut schedule = task.schedule();
+        schedule.enabled = false;
+        assert_eq!(
+            serde_json::to_value(&schedule).unwrap(),
+            json!({
+                "next_run_at": "2026-11-26T09:00:00Z",
+                "interval_seconds": 86400,
+                "enabled": false
+            })
+        );
+    }
+
+    #[test]
+    fn schedule_keeps_the_future_runs_of_a_one_off_task() {
+        let task: ScheduledTask = serde_json::from_value(json!({
+            "id": "task-3",
+            "next_run_at": "2026-12-03T09:00:00Z",
+            "future_runs": ["2026-12-04T09:00:00Z"],
+            "enabled": true
+        }))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(task.schedule()).unwrap(),
+            json!({
+                "next_run_at": "2026-12-03T09:00:00Z",
+                "enabled": true,
+                "future_runs": ["2026-12-04T09:00:00Z"]
+            })
+        );
+    }
+
+    #[test]
+    fn deserialize_scheduled_task_run() {
+        let failed: ScheduledTaskRun = serde_json::from_value(json!({
+            "id": "run-1",
+            "scheduled_task_id": "task-1",
+            "team_id": "42",
+            "status": "failed",
+            "chat_id": null,
+            "interaction_id": null,
+            "started_at": "2026-11-25T09:00:00Z",
+            "finished_at": null,
+            "error_reason": "quota_exceeded",
+            "notification": null,
+            "notification_verdict": null,
+            "notification_message": null
+        }))
+        .unwrap();
+        assert_eq!(failed.status, "failed");
+        assert_eq!(failed.error_reason.as_deref(), Some("quota_exceeded"));
+        assert!(failed.chat_id.is_none());
+
+        let succeeded: ScheduledTaskRun = serde_json::from_value(json!({
+            "id": "run-2",
+            "status": "succeeded",
+            "chat_id": "chat-9",
+            "interaction_id": "int-9",
+            "started_at": "2026-11-25T09:00:00Z",
+            "finished_at": "2026-11-25T09:02:10Z",
+            "notification_verdict": {"kind": "issue", "reason": "Error rate is 7%."}
+        }))
+        .unwrap();
+        assert_eq!(succeeded.chat_id.as_deref(), Some("chat-9"));
+        assert_eq!(succeeded.interaction_id.as_deref(), Some("int-9"));
+    }
+
+    #[test]
+    fn shared_options_body_sends_entity_ids_only_when_given() {
+        assert_eq!(
+            shared_options_body("private", &[]),
+            json!({"shared_type": "private"})
+        );
+        assert_eq!(
+            shared_options_body("specific_entities", &["a".to_string()]),
+            json!({"shared_type": "specific_entities", "shared_entity_ids": ["a"]})
+        );
+    }
+
     #[test]
     fn deserialize_chat_response() {
         let json = json!({
@@ -466,7 +926,7 @@ mod tests {
             "created_at": "2024-01-01T00:00:00Z",
             "shared_options": {
                 "shared_type": "private",
-                "shared_user_ids": null
+                "shared_entity_ids": null
             },
             "type": "cli",
             "metadata": null
@@ -476,6 +936,37 @@ mod tests {
         assert_eq!(chat.title, "");
         assert_eq!(chat.user_id.as_deref(), Some("user-456"));
         assert_eq!(chat.chat_type.as_deref(), Some("cli"));
+    }
+
+    #[test]
+    fn deserialize_upload_options() {
+        let options: UploadOptions = serde_json::from_value(json!({
+            "allowed_content_types": ["image/png", "text/csv"],
+            "max_file_size_bytes": 2097152,
+            "max_plaintext_total_size_bytes": 204800,
+            "max_files_per_message": 5,
+            "plaintext_content_types": ["text/csv"]
+        }))
+        .unwrap();
+        assert_eq!(options.max_file_size_bytes, 2097152);
+        assert_eq!(options.max_plaintext_total_size_bytes, 204800);
+        assert_eq!(options.max_files_per_message, 5);
+        assert_eq!(options.plaintext_content_types, ["text/csv"]);
+    }
+
+    #[test]
+    fn deserialize_upload_url() {
+        let upload: UploadUrl = serde_json::from_value(json!({
+            "user_file_id": "33333333-3333-4333-8333-333333333333",
+            "presigned_post": {
+                "url": "https://storage.example/bucket",
+                "fields": {"key": "team/file", "policy": "abc"}
+            }
+        }))
+        .unwrap();
+        assert_eq!(upload.user_file_id, "33333333-3333-4333-8333-333333333333");
+        assert_eq!(upload.presigned_post.url, "https://storage.example/bucket");
+        assert_eq!(upload.presigned_post.fields["key"], "team/file");
     }
 
     #[test]
@@ -557,6 +1048,29 @@ mod tests {
         let interaction: Interaction = serde_json::from_value(json).unwrap();
         assert!(interaction.is_stopped());
         assert!(interaction.is_terminal());
+    }
+
+    #[test]
+    fn deserialize_interaction_timed_out_keeps_partial_answer() {
+        let json = json!({
+            "id": "interaction-123",
+            "chat_id": "chat-456",
+            "status": "timed_out",
+            "responses": [
+                {
+                    "id": "msg-789",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "So far I found..."}]
+                }
+            ]
+        });
+        let interaction: Interaction = serde_json::from_value(json).unwrap();
+        assert!(interaction.is_timed_out());
+        assert!(interaction.is_terminal());
+        assert_eq!(
+            interaction.assistant_text().as_deref(),
+            Some("So far I found...")
+        );
     }
 
     #[test]

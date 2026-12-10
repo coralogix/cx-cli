@@ -672,6 +672,34 @@ pub fn store_tokens_keyring(profile: &str, tokens: &TokenResponse) -> Result<()>
     Ok(())
 }
 
+/// Persist tokens read from a file-backed profile into the OS credential store.
+///
+/// Unlike [`store_tokens_keyring`], the expiry is already an absolute Unix
+/// timestamp and must not be recomputed. The file holds the profile's whole
+/// token set, so keyring entries for fields it lacks are deleted: an older
+/// refresh token or expiry left there would otherwise be read back with the
+/// new access token. Deletes run only after every write has succeeded.
+pub fn store_stored_tokens_keyring(profile: &str, tokens: &StoredOAuthTokens) -> Result<()> {
+    let expiry = tokens.expiry.map(|expiry| expiry.to_string());
+    let secrets = [
+        ("oauth_access_token", Some(tokens.access_token.as_str())),
+        ("oauth_refresh_token", tokens.refresh_token.as_deref()),
+        ("oauth_id_token", tokens.id_token.as_deref()),
+        ("oauth_token_expiry", expiry.as_deref()),
+    ];
+    for (key_name, value) in secrets {
+        if let Some(value) = value {
+            keyring_store::store_secret(profile, key_name, value)?;
+        }
+    }
+    for (key_name, value) in secrets {
+        if value.is_none() {
+            keyring_store::delete_secret(profile, key_name);
+        }
+    }
+    Ok(())
+}
+
 /// Result of resolving an OAuth bearer token.
 ///
 /// When `os_store_fallback_reason` is set, the caller must persist
@@ -799,6 +827,33 @@ pub fn is_reauth_required(err: &anyhow::Error) -> bool {
         .any(|cause| cause.downcast_ref::<ReauthRequired>().is_some())
 }
 
+/// The OS-store session needs new tokens, but the OS credential store cannot
+/// be written in this process.
+#[derive(Debug)]
+struct OsStoreRefreshBlocked {
+    profile_name: String,
+}
+
+impl std::fmt::Display for OsStoreRefreshBlocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "OAuth tokens for profile '{}' cannot be refreshed because the OS credential store \
+             is read-only",
+            self.profile_name
+        )
+    }
+}
+
+impl std::error::Error for OsStoreRefreshBlocked {}
+
+/// True when `err` means [`resolve_token`] skipped a refresh because the new
+/// tokens could not have been saved to the OS credential store.
+pub fn is_os_store_refresh_blocked(err: &anyhow::Error) -> bool {
+    err.chain()
+        .any(|cause| cause.downcast_ref::<OsStoreRefreshBlocked>().is_some())
+}
+
 /// Resolve a usable bearer token for an OAuth profile.
 ///
 /// Reads the cached access token from the chosen storage backend and returns it
@@ -813,12 +868,18 @@ pub fn is_reauth_required(err: &anyhow::Error) -> bool {
 /// When the session cannot be refreshed, the error satisfies
 /// [`is_reauth_required`]. Callers on an interactive terminal may run
 /// [`browser_login`] instead of surfacing it.
+///
+/// Without `os_store_writable`, an `OsStore` session that needs new tokens
+/// fails with [`is_os_store_refresh_blocked`] before contacting the IdP: a
+/// macOS sandbox that blocks Keychain writes can answer the write with a
+/// dialog that the user cannot respond to.
 pub async fn resolve_token(
     profile_name: &str,
     base_url: &str,
     client_id: &str,
     storage: CredentialStorage,
     file_tokens: Option<&StoredOAuthTokens>,
+    os_store_writable: bool,
 ) -> Result<TokenResolution> {
     let (cached_access, cached_expiry, cached_refresh) = match storage {
         CredentialStorage::OsStore => (
@@ -846,6 +907,15 @@ pub async fn resolve_token(
                 os_store_fallback_reason: None,
             });
         }
+    }
+
+    // A refresh and the browser sign-in that replaces a dead session both
+    // save new tokens to the store.
+    if storage == CredentialStorage::OsStore && !os_store_writable {
+        return Err(OsStoreRefreshBlocked {
+            profile_name: profile_name.to_string(),
+        }
+        .into());
     }
 
     let refresh_token =
@@ -1022,6 +1092,7 @@ mod tests {
             "client-id",
             CredentialStorage::File,
             None,
+            true,
         )
         .await
         .expect_err("missing file_tokens must error");
@@ -1029,6 +1100,29 @@ mod tests {
         assert!(msg.contains("OAuth tokens missing"), "got: {msg}");
         assert!(msg.contains("myprofile"), "got: {msg}");
         assert!(is_reauth_required(&err));
+    }
+
+    #[test]
+    #[ignore = "requires system keyring access"]
+    fn stored_tokens_replace_stale_keyring_entries() {
+        let profile = "cx_keyring_test_stored_tokens";
+        keyring_store::store_secret(profile, "oauth_refresh_token", "stale-refresh").unwrap();
+        keyring_store::store_secret(profile, "oauth_token_expiry", "1").unwrap();
+        let tokens = StoredOAuthTokens {
+            access_token: "access".to_string(),
+            refresh_token: None,
+            id_token: Some("id".to_string()),
+            expiry: None,
+        };
+
+        store_stored_tokens_keyring(profile, &tokens).unwrap();
+
+        let secret = |key_name| keyring_store::get_secret(profile, key_name).unwrap();
+        assert_eq!(secret("oauth_access_token").as_deref(), Some("access"));
+        assert_eq!(secret("oauth_id_token").as_deref(), Some("id"));
+        assert_eq!(secret("oauth_refresh_token"), None);
+        assert_eq!(secret("oauth_token_expiry"), None);
+        keyring_store::delete_profile(profile);
     }
 
     #[tokio::test]
@@ -1046,6 +1140,7 @@ mod tests {
             "client-id",
             CredentialStorage::File,
             Some(&tokens),
+            true,
         )
         .await
         .expect("cached path must not hit the network");
@@ -1068,12 +1163,35 @@ mod tests {
             "client-id",
             CredentialStorage::File,
             Some(&tokens),
+            true,
         )
         .await
         .expect_err("expired access + no refresh token must error");
         let msg = format!("{err:#}");
         assert!(msg.contains("OAuth session expired"), "got: {msg}");
         assert!(is_reauth_required(&err));
+    }
+
+    #[tokio::test]
+    async fn resolve_token_file_mode_ignores_a_read_only_os_store() {
+        let tokens = StoredOAuthTokens {
+            access_token: "expired".to_string(),
+            refresh_token: None,
+            id_token: None,
+            expiry: Some(unix_now_secs() - 1),
+        };
+        let err = resolve_token(
+            "myprofile",
+            "https://example.invalid",
+            "client-id",
+            CredentialStorage::File,
+            Some(&tokens),
+            false,
+        )
+        .await
+        .expect_err("expired access + no refresh token must error");
+        assert!(is_reauth_required(&err), "got: {err:#}");
+        assert!(!is_os_store_refresh_blocked(&err), "got: {err:#}");
     }
 
     #[test]

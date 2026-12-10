@@ -2421,10 +2421,8 @@ async fn enrichments_custom_create_prints_console_link() {
 async fn integrations_create_prints_console_link() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/mgmt/openapi/5/integrations/integrations/v1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "deployment": {"id": "int-1", "name": "New Integration"}
-        })))
+        .and(path("/mgmt/openapi/5/integrations/metadata/v1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "integrationId": "int-1" })))
         .mount(&server)
         .await;
 
@@ -2438,7 +2436,11 @@ async fn integrations_create_prints_console_link() {
     write_config(&home, "mock");
 
     let file_path = temp_json_path("integrations_create");
-    fs::write(&file_path, r#"{"name": "New Integration"}"#).unwrap();
+    fs::write(
+        &file_path,
+        r#"{"integrationKey": "K8s-Collector", "version": "0.12.1", "parameters": []}"#,
+    )
+    .unwrap();
 
     let output = cx(&home)
         .args([
@@ -2766,10 +2768,12 @@ async fn ai_center_evaluations_create_prints_console_link() {
 async fn olly_ask_prints_console_link() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/api/v2/olly/v2/chats/chat-123/interactions/"))
+        .and(path(
+            "/api/v2/olly/v2/chats/11111111-1111-4111-8111-111111111111/interactions/",
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "id": "interaction-1",
-            "chat_id": "chat-123",
+            "chat_id": "11111111-1111-4111-8111-111111111111",
             "status": "COMPLETED",
             "responses": [
                 {
@@ -2799,7 +2803,7 @@ async fn olly_ask_prints_console_link() {
             "ask",
             "What alerts fired today?",
             "--chat-id",
-            "chat-123",
+            "11111111-1111-4111-8111-111111111111",
         ])
         .output()
         .expect("failed to run cx");

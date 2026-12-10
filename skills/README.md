@@ -16,22 +16,24 @@ Supports Claude Code, Cursor, Codex, OpenCode, and [other supported agents](http
 | `cx-alerts` | Manage Coralogix alert definitions - list, inspect, create, enable/disable via `cx alerts`                                                        |
 | `cx-dashboards` | Build and deploy Coralogix dashboards - telemetry discovery, PromQL/DataPrime verification, JSON generation                                       |
 | `cx-infra` | Explore infrastructure resources - discover resource types and filterable attributes, list and filter resources, check per-resource data                                     |
-| `cx-service-catalog` | Query Service Catalog APM entities - services, databases, operations, JVMs, K8s pods; schema, entities, and aggregated/timeseries data          |
+| `cx-service-catalog` | Query Service Catalog APM entities - services, databases, operations, JVMs, K8s pods; schema, entities, aggregated/timeseries data, and insights |
+| `cx-product-analytics` | Analyze user behavior from RUM - top pages, clicks and rage clicks, funnels and drop-off, page paths, heatmaps; manage saved funnels, pathways, heatmaps |
 | `cx-profiling` | Query continuous profiling - top CPU/memory services, profile types, filters, usage over time by pod/label, flame graphs and hot functions |
 | `cx-ai-center` | Investigate GenAI applications and agents - behavior, prompts/responses, quality, hallucinations, guardrails, token cost - and manage AI Center config |
 | `cx-coding-agents` | Analyze AI Center Coding Agents data for Claude Code, Codex, Cursor, Gemini CLI, and Copilot CLI - usage, cost, tokens, sessions, tools, code impact |
 | `cx-search-dashboard` | Find existing dashboards and widgets by natural-language description or by the fields they query |
+| `cx-datasets` | Discover queryable datasets - fully qualified `<dataspace>/<dataset>` names for DataPrime sources, with DPXL filtering, plus each dataset's fields and sample values |
 
 ### Workflow
 
 | Skill | Description |
 |---|---|
 | `cx-cost-optimization` | Analyze and reduce Coralogix data costs - usage analysis, TCO policies, retention, archive |
-| `cx-cases` | Manage Coralogix Cases - list, inspect, assign/acknowledge/resolve/close, set priority overrides |
+| `cx-cases` | Manage Coralogix Cases - create on demand, inspect, assign/acknowledge/resolve/close, set priority overrides, mute, link and unlink cases, read case provenance |
 | `cx-slos` | Manage SLO definitions - list, inspect, check error budgets, create/update/delete |
 | `cx-data-pipeline` | Configure data processing - parsing rules, enrichments, Events2Metrics, recording rules |
 | `cx-platform-admin` | Manage access and security - API keys, roles, users, groups, IP access |
-| `cx-observability-setup` | Set up monitoring - saved views, webhooks, notifications, integrations |
+| `cx-observability-setup` | Set up monitoring - saved views, webhooks, notifications, integrations, and Fleet Manager configuration groups and overlays |
 | `cx-rum-setup` | Add RUM to a browser or mobile app - RUM API key, SDK install and init, verify events arrive |
 | `cx-cli` | Cross-cutting `cx` behavior that applies to every command, such as update notifications |
 
@@ -96,22 +98,43 @@ cx skills install --interactive
 Both failure modes name the fix, and neither leaves a half-installed state:
 
 - **No Node.js** — `Node.js/npx is required to install the cx agent skills.`
-  Install Node.js and rerun, or skip the skills step.
+  Install Node.js, then run `cx skills install --global` (or `--local`); the
+  message names the command with the scope you already chose.
 - **No scope and no terminal** (CI, containers) —
   `no skills install scope - pass --global or --local`. There is nobody to answer
   the prompt, so name the scope explicitly.
 
 A failed skills install never blocks onboarding: inside `cx init` it downgrades to
-a warning, and `cx` itself stays fully usable without skills.
+a warning. Coding agents use `cx` much better with the skills, so install Node.js
+and run `cx skills install --global` (or `--local`) afterwards.
 
 On Windows, `npx` resolves through its `.cmd` shim, so no extra setup is needed.
 
 ### Updating your skills
 
-`cx skills install` always reinstalls, which is how you pull in skills that have
-changed since you set up. (`cx init` deliberately does not — it skips the step
-when skills are already present, so re-running it never overwrites anything.) If
-you're not sure whether yours are current, run:
+The skills always match your cx version: `cx skills install` installs them from
+the release tag of the cx you run (for example `v0.1.33`), not from the default
+branch. So you get newer skills by upgrading cx.
+
+**After a cx upgrade, cx updates global skills by itself.** The first cx command
+after the upgrade (any command) starts the update in the background and prints
+one line:
+
+```
+[cx update] refreshing cx agent skills for cx 0.1.33 in the background
+```
+
+The command doesn't wait for it. Your agent gets the new skills in its next
+session. This covers global skills installed with `cx skills install --global`,
+`cx init`, an older cx, or `npx` directly. It needs `npx` on your `PATH`. If the
+update can't run or fails, cx prints the command to run instead, and tries again
+the next day. Local (per-project) skills are not updated automatically.
+
+To turn it off, set `auto_update_skills = false` in `~/.cx/config.toml`, or set
+`CX_NO_SKILLS_AUTO_UPDATE=1`. cx then only tells you when your skills are older
+than cx.
+
+To update by hand at any time, run:
 
 ```bash
 cx skills install
@@ -123,13 +146,18 @@ It prints what it found before replacing it, for example:
 cx agent skills already installed (14 skills: cx-alerts, cx-cases, cx-dashboards, ...) - reinstalling to update.
 ```
 
-Ask your coding agent to "update my Coralogix skills" and this is the command it
-should reach for.
+`cx init` deliberately doesn't reinstall: it skips the step when skills are
+already present, so re-running it never overwrites anything. Ask your coding agent
+to "update my Coralogix skills" and `cx skills install` is the command it should
+reach for.
 
 ### Installing without the CLI
 
 The CLI wraps the [`skills`](https://github.com/vercel-labs/skills) installer, which
-you can also drive directly:
+you can also drive directly. Without a `#v<version>` tag, these install the
+newest skills from the default branch, which can mention commands your cx version
+doesn't have yet. cx doesn't undo such an install: it updates those skills at your
+next cx upgrade.
 
 ```bash
 npx skills add coralogix/cx-cli/skills                         # all skills
@@ -151,6 +179,7 @@ Once installed, your agent uses the relevant skill automatically. Example querie
 - "Why is the checkout page slow for users?"
 - "Debug the 500 errors on the payment endpoint"
 - "Which of our EC2 instances were unhealthy this week?"
+- "Manage my Fleet configuration groups and overlays"
 - "Show me the top 5 services by p99 latency in the last hour"
 - "What is the checkout service spending its CPU on?"
 - "How can we reduce our Coralogix costs?"

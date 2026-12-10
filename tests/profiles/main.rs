@@ -16,11 +16,119 @@ fn temp_home() -> PathBuf {
 
 fn cx(home: &std::path::Path) -> Command {
     let mut cmd = Command::cargo_bin("cx").expect("cx binary should build");
-    cmd.env("CX_HOME", home);
+    cmd.env("CX_HOME", home)
+        // The login Keychain is per macOS user, not per CX_HOME. Keep tests
+        // hermetic and never overwrite a developer's real cx credentials.
+        .env("CX_CREDENTIAL_STORAGE", "file")
+        // A coding agent's sandbox can make Keychain read-only for the whole
+        // test run; profile commands must behave as they do on CI.
+        .env("CX_TEST_KEYCHAIN_SANDBOXED", "0");
     // `profiles add` reads CX_API_KEY; a key exported in the user's shell
     // must not be used in tests.
     cmd.env_remove("CX_API_KEY");
     cmd
+}
+
+fn sandboxed_cx(home: &std::path::Path) -> Command {
+    let mut cmd = cx(home);
+    cmd.env_remove("CX_CREDENTIAL_STORAGE")
+        .env("CX_TEST_KEYCHAIN_SANDBOXED", "1");
+    cmd
+}
+
+fn read_only_keychain_cx(home: &std::path::Path) -> Command {
+    let mut cmd = cx(home);
+    cmd.env_remove("CX_CREDENTIAL_STORAGE")
+        .env("CX_TEST_KEYCHAIN_SANDBOXED", "read-only");
+    cmd
+}
+
+#[cfg(target_os = "macos")]
+fn sbpl_path(path: &std::path::Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+}
+
+/// A Seatbelt profile shaped like the one Claude Code generates on macOS:
+/// reads are allowed everywhere, writes only under `writable`, and Mach
+/// lookups only for the services it names, including the Keychain service.
+#[cfg(target_os = "macos")]
+fn claude_code_shaped_profile(writable: &std::path::Path, keychain_writes: bool) -> String {
+    let writable = sbpl_path(&fs::canonicalize(writable).expect("test home should exist"));
+    let keychain_writes = if keychain_writes {
+        let home = std::env::var("HOME").expect("HOME should be set");
+        format!(
+            "\n(allow file-write* (subpath \"{}/Library/Keychains\"))",
+            sbpl_path(std::path::Path::new(&home))
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        r#"(version 1)
+(deny default)
+(allow process-exec)
+(allow process-fork)
+(allow process-info* (target same-sandbox))
+(allow signal (target same-sandbox))
+(allow mach-priv-task-port (target same-sandbox))
+(allow sysctl-read)
+(allow file-ioctl)
+(allow ipc-posix-sem)
+(allow ipc-posix-shm)
+(allow iokit-get-properties)
+(allow pseudo-tty)
+(allow file-read*)
+(allow file-write* (subpath "{writable}") (literal "/dev/null")){keychain_writes}
+(allow mach-lookup
+  (global-name "com.apple.CoreServices.coreservicesd")
+  (global-name "com.apple.SecurityServer")
+  (global-name "com.apple.bsd.dirhelper")
+  (global-name "com.apple.coreservices.launchservicesd")
+  (global-name "com.apple.logd")
+  (global-name "com.apple.lsd.mapdb")
+  (global-name "com.apple.securityd.xpc")
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.system.notification_center")
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.system.opendirectoryd.membership")
+  (global-name "com.apple.trustd.agent"))"#
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn seatbelt_cx(home: &std::path::Path, profile: &str) -> Command {
+    let binary = Command::cargo_bin("cx").expect("cx binary should build");
+    let mut cmd = Command::new("sandbox-exec");
+    cmd.arg("-p")
+        .arg(profile)
+        .arg(binary.get_program())
+        .env("CX_HOME", home)
+        .env_remove("CX_API_KEY")
+        .env_remove("CX_CREDENTIAL_STORAGE")
+        .env_remove("CX_TEST_KEYCHAIN_SANDBOXED");
+    cmd
+}
+
+fn profile_labels(home: &std::path::Path, name: &str) -> Vec<String> {
+    let raw = load_profile_toml(home, name);
+    let profile: coralogix_cli::config::Profile =
+        toml::from_str(&raw).unwrap_or_else(|err| panic!("parse {name}: {err}\n{raw}"));
+    profile.labels
+}
+
+/// Test commands explicitly force file storage so they cannot modify the
+/// developer's login Keychain on macOS.
+fn assert_new_api_key_storage(profile: &str, stderr: &str, key: &str) {
+    assert!(
+        profile.contains(key),
+        "profile should store the API key in the file, got: {profile}"
+    );
+    assert!(
+        profile.contains("credential_storage = \"file\""),
+        "test storage override should keep the profile file-backed: {profile}\nstderr: {stderr}"
+    );
 }
 
 fn load_profile_toml(home: &std::path::Path, name: &str) -> String {
@@ -42,6 +150,354 @@ api_key = "fake-key-000"
 region = "eu1"
 "#;
     fs::write(profiles_dir.join(format!("{name}.toml")), profile_toml).unwrap();
+}
+
+fn seed_os_store_profile(home: &std::path::Path, name: &str) {
+    let profiles_dir = home.join(".cx").join("profiles");
+    fs::create_dir_all(&profiles_dir).unwrap();
+    let profile_toml = r#"
+auth = "api_key"
+credential_storage = "os_store"
+region = "eu1"
+"#;
+    fs::write(profiles_dir.join(format!("{name}.toml")), profile_toml).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+fn seed_os_store_oauth_profile(home: &std::path::Path, name: &str) {
+    let profiles_dir = home.join(".cx").join("profiles");
+    fs::create_dir_all(&profiles_dir).unwrap();
+    let profile_toml = r#"
+auth = "o_auth"
+credential_storage = "os_store"
+region = "eu2"
+"#;
+    fs::write(profiles_dir.join(format!("{name}.toml")), profile_toml).unwrap();
+}
+
+// ── Keychain-blocked sandbox ────────────────────────────────────────────────
+
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "requires the debug-only CX_TEST_KEYCHAIN_SANDBOXED override"
+)]
+#[test]
+fn sandboxed_add_uses_file_storage_without_an_override() {
+    let tmp = temp_home();
+    let output = sandboxed_cx(&tmp)
+        .args([
+            "profiles",
+            "add",
+            "sandboxed",
+            "--api-key",
+            "fake-key-000",
+            "--region",
+            "eu1",
+        ])
+        .output()
+        .expect("failed to run cx");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "should succeed, stderr: {stderr}");
+    assert_new_api_key_storage(
+        &load_profile_toml(&tmp, "sandboxed"),
+        &stderr,
+        "fake-key-000",
+    );
+}
+
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "requires the debug-only CX_TEST_KEYCHAIN_SANDBOXED override"
+)]
+#[test]
+fn read_only_keychain_add_uses_file_storage_without_an_override() {
+    let tmp = temp_home();
+    let output = read_only_keychain_cx(&tmp)
+        .args([
+            "profiles",
+            "add",
+            "read-only",
+            "--api-key",
+            "fake-key-000",
+            "--region",
+            "eu1",
+        ])
+        .output()
+        .expect("failed to run cx");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "should succeed, stderr: {stderr}");
+    assert_new_api_key_storage(
+        &load_profile_toml(&tmp, "read-only"),
+        &stderr,
+        "fake-key-000",
+    );
+}
+
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "requires the debug-only CX_TEST_KEYCHAIN_SANDBOXED override"
+)]
+#[test]
+fn sandboxed_delete_rejects_os_store_profile_before_removing_its_file() {
+    let tmp = temp_home();
+    seed_os_store_profile(&tmp, "keychain");
+
+    let output = sandboxed_cx(&tmp)
+        .args(["profiles", "delete", "keychain", "--force"])
+        .output()
+        .expect("failed to run cx");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "should fail, stderr: {stderr}");
+    assert!(
+        stderr.contains("cannot be deleted in this sandbox"),
+        "expected sandbox rejection, stderr: {stderr}"
+    );
+    assert!(
+        !load_profile_toml(&tmp, "keychain").is_empty(),
+        "profile file must remain after a rejected delete"
+    );
+}
+
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "requires the debug-only CX_TEST_KEYCHAIN_SANDBOXED override"
+)]
+#[test]
+fn sandboxed_explicit_profile_query_recommends_api_key_flag() {
+    let tmp = temp_home();
+    seed_os_store_profile(&tmp, "keychain");
+
+    let output = sandboxed_cx(&tmp)
+        .args(["-p", "keychain", "logs", "source logs | limit 0"])
+        .output()
+        .expect("failed to run cx");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "should fail, stderr: {stderr}");
+    assert!(
+        stderr.contains("Pass --api-key explicitly"),
+        "expected explicit API-key guidance, stderr: {stderr}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn seatbelt_denied_keychain_service_rejects_os_store_profile() {
+    let tmp = temp_home();
+    seed_os_store_profile(&tmp, "keychain-service-denied");
+
+    let output = seatbelt_cx(
+        &tmp,
+        r#"(version 1)
+(allow default)
+(deny mach-lookup (global-name "com.apple.SecurityServer"))"#,
+    )
+    .args([
+        "-p",
+        "keychain-service-denied",
+        "logs",
+        "source logs | limit 0",
+    ])
+    .output()
+    .expect("failed to run cx under Seatbelt");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "should fail, stderr: {stderr}");
+    assert!(
+        stderr.contains("not accessed in this macOS sandbox"),
+        "expected Keychain sandbox rejection, stderr: {stderr}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn seatbelt_denied_login_keychain_file_rejects_os_store_profile() {
+    let tmp = temp_home();
+    seed_os_store_profile(&tmp, "keychain-file-denied");
+    let home = std::env::var("HOME").expect("HOME should be set");
+    let profile = format!(
+        r#"(version 1)
+(allow default)
+(deny file-read-data (subpath "{}/Library/Keychains"))"#,
+        sbpl_path(std::path::Path::new(&home))
+    );
+
+    let output = seatbelt_cx(&tmp, &profile)
+        .args([
+            "-p",
+            "keychain-file-denied",
+            "logs",
+            "source logs | limit 0",
+        ])
+        .output()
+        .expect("failed to run cx under Seatbelt");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "should fail, stderr: {stderr}");
+    assert!(
+        stderr.contains("not accessed in this macOS sandbox"),
+        "expected Keychain sandbox rejection, stderr: {stderr}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn seatbelt_denied_non_keychain_service_does_not_reject_os_store_profile() {
+    let tmp = temp_home();
+    seed_os_store_profile(&tmp, "keychain-service-allowed");
+
+    let output = seatbelt_cx(
+        &tmp,
+        r#"(version 1)
+(allow default)
+(deny mach-lookup (global-name "com.apple.securityd"))"#,
+    )
+    .args([
+        "-p",
+        "keychain-service-allowed",
+        "logs",
+        "source logs | limit 0",
+    ])
+    .output()
+    .expect("failed to run cx under Seatbelt");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "should fail, stderr: {stderr}");
+    assert!(
+        !stderr.contains("not accessed in this macOS sandbox"),
+        "unrelated Mach denial must not be treated as Keychain denial, stderr: {stderr}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn seatbelt_deny_by_default_with_keychain_access_does_not_reject_os_store_profile() {
+    let tmp = temp_home();
+    seed_os_store_profile(&tmp, "keychain-allowed");
+
+    let output = seatbelt_cx(&tmp, &claude_code_shaped_profile(&tmp, true))
+        .args(["-p", "keychain-allowed", "logs", "source logs | limit 0"])
+        .output()
+        .expect("failed to run cx under Seatbelt");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "should fail, stderr: {stderr}");
+    assert!(
+        !stderr.contains("in this macOS sandbox"),
+        "a Keychain-allowed deny-by-default sandbox must not be rejected, stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("No API key found for profile 'keychain-allowed'"),
+        "expected Keychain lookup rather than sandbox rejection, stderr: {stderr}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn seatbelt_read_only_keychain_still_reads_os_store_api_key_profile() {
+    let tmp = temp_home();
+    seed_os_store_profile(&tmp, "keychain-read-only");
+
+    let output = seatbelt_cx(&tmp, &claude_code_shaped_profile(&tmp, false))
+        .args(["-p", "keychain-read-only", "logs", "source logs | limit 0"])
+        .output()
+        .expect("failed to run cx under Seatbelt");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "should fail, stderr: {stderr}");
+    assert!(
+        !stderr.contains("in this macOS sandbox"),
+        "reading a stored API key needs no Keychain write, stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("No API key found for profile 'keychain-read-only'"),
+        "expected Keychain lookup rather than sandbox rejection, stderr: {stderr}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn seatbelt_read_only_keychain_does_not_refresh_os_store_oauth_session() {
+    let tmp = temp_home();
+    seed_os_store_oauth_profile(&tmp, "oauth-read-only");
+
+    let output = seatbelt_cx(&tmp, &claude_code_shaped_profile(&tmp, false))
+        .args(["-p", "oauth-read-only", "logs", "source logs | limit 0"])
+        .output()
+        .expect("failed to run cx under Seatbelt");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "should fail, stderr: {stderr}");
+    assert!(
+        stderr.contains("not written in this macOS sandbox"),
+        "expected the refresh to be skipped, stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("Run `cx profiles refresh oauth-read-only` outside the sandbox"),
+        "expected refresh guidance, stderr: {stderr}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn seatbelt_read_only_keychain_adds_profiles_with_file_storage() {
+    let tmp = temp_home();
+
+    let output = seatbelt_cx(&tmp, &claude_code_shaped_profile(&tmp, false))
+        .args([
+            "profiles",
+            "add",
+            "read-only-add",
+            "--api-key",
+            "fake-key-000",
+            "--region",
+            "eu1",
+        ])
+        .output()
+        .expect("failed to run cx under Seatbelt");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "should succeed, stderr: {stderr}");
+    assert_new_api_key_storage(
+        &load_profile_toml(&tmp, "read-only-add"),
+        &stderr,
+        "fake-key-000",
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn migrate_skips_file_profiles_and_returns_nonzero_for_unreadable_profiles() {
+    let tmp = temp_home();
+    seed_profile(&tmp, "file-backed");
+    let profiles_dir = tmp.join(".cx").join("profiles");
+    fs::write(profiles_dir.join("unreadable.toml"), "not = [valid").unwrap();
+
+    let output = cx(&tmp)
+        .args(["profiles", "migrate"])
+        .output()
+        .expect("failed to run cx profiles migrate");
+
+    assert!(
+        !output.status.success(),
+        "a failed profile must return non-zero"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Profile file-backed: skipped"),
+        "file-backed profile should be skipped: {stderr}"
+    );
+    assert!(
+        stderr.contains("Profile unreadable: error: could not load"),
+        "invalid profile should be reported as failed: {stderr}"
+    );
+    assert!(
+        stderr.contains("Migration complete: 0 migrated, 1 skipped, 1 failed."),
+        "summary should count skipped and failed profiles: {stderr}"
+    );
 }
 
 fn seed_config(home: &std::path::Path, content: &str) {
@@ -155,6 +611,11 @@ fn list_shows_seeded_profiles() {
     let tmp = temp_home();
     seed_profile(&tmp, "alpha");
     seed_profile(&tmp, "beta");
+    fs::write(
+        tmp.join(".cx").join("profiles").join("alpha.toml"),
+        format!("{}\nread_only = true\n", load_profile_toml(&tmp, "alpha")),
+    )
+    .unwrap();
     seed_config(&tmp, "default_profile = \"alpha\"\n");
 
     let output = cx(&tmp)
@@ -165,6 +626,22 @@ fn list_shows_seeded_profiles() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("alpha"), "should list alpha, got: {stdout}");
     assert!(stdout.contains("beta"), "should list beta, got: {stdout}");
+    assert!(
+        stdout.contains("READ ONLY"),
+        "should show the column, got: {stdout}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.contains("alpha") && line.contains("yes")),
+        "read-only profile should show yes, got: {stdout}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.contains("beta") && line.contains("no")),
+        "writable profile should show no, got: {stdout}"
+    );
 }
 
 #[test]
@@ -247,10 +724,7 @@ fn add_non_interactive_with_flags_creates_default_profile() {
         profile.contains("\"eu2\""),
         "profile should record region eu2, got: {profile}"
     );
-    assert!(
-        profile.contains("test-key-123"),
-        "profile should store the API key in the file, got: {profile}"
-    );
+    assert_new_api_key_storage(&profile, &stderr, "test-key-123");
     assert!(
         profile.contains("api_key"),
         "profile should use api-key auth, got: {profile}"
@@ -360,10 +834,7 @@ fn add_honors_cx_api_key_env() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "should succeed, stderr: {stderr}");
     let profile = load_profile_toml(&tmp, "default");
-    assert!(
-        profile.contains("env-key-456"),
-        "profile should store the key from CX_API_KEY, got: {profile}"
-    );
+    assert_new_api_key_storage(&profile, &stderr, "env-key-456");
 }
 
 // ── --oauth flag ─────────────────────────────────────────────────────────────
@@ -598,9 +1069,48 @@ fn add_existing_profile_with_force_overwrites() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "should succeed, stderr: {stderr}");
     let profile = load_profile_toml(&tmp, "default");
+    assert_new_api_key_storage(&profile, &stderr, "new-key");
     assert!(
-        profile.contains("new-key") && profile.contains("\"eu2\""),
-        "profile should be overwritten, got: {profile}"
+        profile.contains("\"eu2\""),
+        "profile should be overwritten with region eu2, got: {profile}"
+    );
+}
+
+#[test]
+fn add_existing_profile_with_force_preserves_read_only() {
+    let tmp = temp_home();
+    seed_profile(&tmp, "default");
+    seed_config(&tmp, "default_profile = \"default\"\n");
+    let profile_path = tmp.join(".cx").join("profiles").join("default.toml");
+    fs::write(
+        &profile_path,
+        format!(
+            "{}\nread_only = true\n",
+            fs::read_to_string(&profile_path).unwrap()
+        ),
+    )
+    .unwrap();
+
+    let output = cx(&tmp)
+        .args([
+            "profiles",
+            "add",
+            "--api-key",
+            "new-key",
+            "--region",
+            "eu2",
+            "--force",
+        ])
+        .output()
+        .expect("failed to run cx");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "should succeed, stderr: {stderr}");
+    let profile: coralogix_cli::config::Profile =
+        toml::from_str(&load_profile_toml(&tmp, "default")).unwrap();
+    assert!(
+        profile.read_only,
+        "reconfiguring must preserve the profile's read_only setting"
     );
 }
 
@@ -874,5 +1384,534 @@ expiry = 4102444800
     assert!(
         !toml.contains("cached_team_id"),
         "a timed-out lookup must not record a team: {toml}"
+    );
+}
+
+// ── Profile labels ───────────────────────────────────────────────────────────
+
+fn write_profile(home: &std::path::Path, name: &str, body: &str) {
+    let profiles_dir = home.join(".cx").join("profiles");
+    fs::create_dir_all(&profiles_dir).unwrap();
+    fs::write(profiles_dir.join(format!("{name}.toml")), body).unwrap();
+}
+
+fn table_cells(stdout: &str) -> Vec<Vec<String>> {
+    stdout
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            line.split("  ")
+                .filter(|cell| !cell.is_empty())
+                .map(|cell| cell.trim().to_string())
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn add_sets_labels_from_repeatable_and_comma_flags() {
+    let tmp = temp_home();
+    let output = cx(&tmp)
+        .args([
+            "profiles",
+            "add",
+            "demo",
+            "--api-key",
+            "k",
+            "--region",
+            "eu1",
+            "--label",
+            " prod, eu ",
+            "--label",
+            "eu",
+            "--label",
+            "staging",
+            "--label",
+            "prod",
+        ])
+        .output()
+        .expect("failed to run cx");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "should succeed, stderr: {stderr}");
+    assert_eq!(
+        profile_labels(&tmp, "demo"),
+        vec!["prod".to_string(), "eu".to_string(), "staging".to_string()]
+    );
+    let raw = load_profile_toml(&tmp, "demo");
+    assert!(
+        raw.contains("labels"),
+        "new profiles should store a labels array, got: {raw}"
+    );
+    assert!(
+        raw.lines()
+            .all(|line| !line.trim_start().starts_with("label ")),
+        "new profiles should not write the legacy label key, got: {raw}"
+    );
+}
+
+#[test]
+fn add_without_label_keeps_existing_labels() {
+    let tmp = temp_home();
+    write_profile(
+        &tmp,
+        "legacy",
+        "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"old\"\nregion = \"eu1\"\nlabel = \"keep-me\"\n",
+    );
+    write_profile(
+        &tmp,
+        "current",
+        "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"old\"\nregion = \"eu1\"\nlabels = [\"prod\", \"eu\"]\n",
+    );
+    seed_config(&tmp, "default_profile = \"legacy\"\n");
+
+    for name in ["legacy", "current"] {
+        let output = cx(&tmp)
+            .args([
+                "profiles",
+                "add",
+                name,
+                "--api-key",
+                "new-key",
+                "--region",
+                "eu2",
+                "--force",
+            ])
+            .output()
+            .expect("failed to run cx");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "{name} should reconfigure, stderr: {stderr}"
+        );
+    }
+
+    assert_eq!(profile_labels(&tmp, "legacy"), vec!["keep-me".to_string()]);
+    assert_eq!(
+        profile_labels(&tmp, "current"),
+        vec!["prod".to_string(), "eu".to_string()]
+    );
+    let legacy_raw = load_profile_toml(&tmp, "legacy");
+    assert!(
+        legacy_raw.contains("new-key") && legacy_raw.contains("labels"),
+        "reconfigure should rewrite credentials and keep labels, got: {legacy_raw}"
+    );
+}
+
+#[test]
+fn add_label_flag_replaces_existing_labels() {
+    let tmp = temp_home();
+    write_profile(
+        &tmp,
+        "demo",
+        "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"old\"\nregion = \"eu1\"\nlabels = [\"prod\", \"eu\"]\n",
+    );
+    seed_config(&tmp, "default_profile = \"demo\"\n");
+
+    let output = cx(&tmp)
+        .args([
+            "profiles",
+            "add",
+            "demo",
+            "--api-key",
+            "k",
+            "--region",
+            "eu1",
+            "--force",
+            "--label",
+            "staging",
+        ])
+        .output()
+        .expect("failed to run cx");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "should succeed, stderr: {stderr}");
+    assert_eq!(profile_labels(&tmp, "demo"), vec!["staging".to_string()]);
+}
+
+#[test]
+fn list_shows_labels_and_adapts_column_width() {
+    let tmp = temp_home();
+    let joined = "production,europe-west";
+    write_profile(
+        &tmp,
+        "wide",
+        "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"k\"\nregion = \"eu1\"\nlabels = [\"production\", \"europe-west\"]\n",
+    );
+    write_profile(
+        &tmp,
+        "plain",
+        "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"k\"\nregion = \"eu1\"\n",
+    );
+    write_profile(
+        &tmp,
+        "old",
+        "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"k\"\nregion = \"eu2\"\nlabel = \"legacy\"\n",
+    );
+    seed_config(&tmp, "default_profile = \"plain\"\n");
+
+    let output = cx(&tmp)
+        .args(["profiles", "list"])
+        .output()
+        .expect("failed to run cx");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "should succeed, stderr: {stderr}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let rows = table_cells(&stdout);
+    assert!(
+        rows.len() >= 5,
+        "expected header, rule, and 3 profiles, got: {stdout}"
+    );
+
+    let header = &rows[0];
+    assert_eq!(header.first().map(String::as_str), Some("NAME"));
+    assert_eq!(header.get(1).map(String::as_str), Some("LABEL"));
+
+    // The rule row is dashes. Its LABEL cell must be as wide as the longest
+    // joined value, which is longer than the "LABEL" header.
+    let rule = &rows[1];
+    assert_eq!(
+        rule.get(1).map(String::len),
+        Some(joined.len()),
+        "LABEL column should grow to fit {joined}, table:\n{stdout}"
+    );
+    assert!(joined.len() > "LABEL".len());
+
+    let mut labels_by_name = std::collections::HashMap::new();
+    for row in rows.iter().skip(2) {
+        let name = row.first().map(String::as_str).unwrap_or("");
+        let label = row.get(1).map(String::as_str).unwrap_or("");
+        labels_by_name.insert(name.to_string(), label.to_string());
+    }
+    assert_eq!(labels_by_name.get("wide").map(String::as_str), Some(joined));
+    assert_eq!(labels_by_name.get("plain").map(String::as_str), Some("-"));
+    assert_eq!(
+        labels_by_name.get("old").map(String::as_str),
+        Some("legacy"),
+        "legacy label key should still display, table:\n{stdout}"
+    );
+}
+
+#[test]
+fn list_filter_matches_any_label() {
+    let tmp = temp_home();
+    write_profile(
+        &tmp,
+        "prod-eu",
+        "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"k\"\nregion = \"eu1\"\nlabels = [\"prod\", \"eu\"]\n",
+    );
+    write_profile(
+        &tmp,
+        "staging",
+        "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"k\"\nregion = \"eu1\"\nlabels = [\"staging\"]\n",
+    );
+    write_profile(
+        &tmp,
+        "bare",
+        "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"k\"\nregion = \"eu1\"\n",
+    );
+
+    let any = cx(&tmp)
+        .args([
+            "profiles", "list", "--label", " prod ", "--label", "staging",
+        ])
+        .output()
+        .expect("failed to run cx");
+    let stderr = String::from_utf8_lossy(&any.stderr);
+    assert!(any.status.success(), "should succeed, stderr: {stderr}");
+    let stdout = String::from_utf8_lossy(&any.stdout);
+    assert!(
+        stdout.contains("prod-eu"),
+        "prod should match, got: {stdout}"
+    );
+    assert!(
+        stdout.contains("staging"),
+        "staging should match any of the flags, got: {stdout}"
+    );
+    assert!(
+        !stdout.contains("bare"),
+        "a profile with no labels should be excluded, got: {stdout}"
+    );
+
+    let comma = cx(&tmp)
+        .args(["profiles", "list", "--label", "eu,staging"])
+        .output()
+        .expect("failed to run cx");
+    let stdout = String::from_utf8_lossy(&comma.stdout);
+    assert!(comma.status.success());
+    assert!(
+        stdout.contains("prod-eu") && stdout.contains("staging"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("bare"), "{stdout}");
+}
+
+#[test]
+fn list_filter_with_no_matches_is_explicit() {
+    let tmp = temp_home();
+    write_profile(
+        &tmp,
+        "demo",
+        "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"k\"\nregion = \"eu1\"\nlabels = [\"prod\"]\n",
+    );
+
+    let output = cx(&tmp)
+        .args(["profiles", "list", "--label", "missing", "--label", "other"])
+        .output()
+        .expect("failed to run cx");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "empty filter is not an error, stderr: {stderr}"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("No profiles with label 'missing' or 'other'."),
+        "empty filter should say so, got: {stdout}"
+    );
+    assert!(
+        !stdout.contains("demo"),
+        "non-matching profile should be hidden: {stdout}"
+    );
+}
+
+#[test]
+fn list_help_documents_any_label_match() {
+    let tmp = temp_home();
+    let output = cx(&tmp)
+        .args(["profiles", "list", "--help"])
+        .output()
+        .expect("failed to run cx");
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("--label") && stdout.to_ascii_lowercase().contains("any"),
+        "help should document that repeated --label matches any label, got: {stdout}"
+    );
+}
+
+#[test]
+fn refresh_leaves_labeled_api_key_profile_unchanged() {
+    let tmp = temp_home();
+    write_profile(
+        &tmp,
+        "keyed",
+        "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"k\"\nregion = \"eu1\"\nlabel = \"prod\"\nlabels = [\"eu\"]\n",
+    );
+    let before = load_profile_toml(&tmp, "keyed");
+    let output = cx(&tmp)
+        .args(["profiles", "refresh", "keyed"])
+        .output()
+        .expect("failed to run cx");
+    assert!(!output.status.success());
+    assert_eq!(
+        load_profile_toml(&tmp, "keyed"),
+        before,
+        "refresh must not rewrite labels when it refuses an API-key profile"
+    );
+}
+
+// ── `profiles labels` ────────────────────────────────────────────────────────
+
+fn run_ok(home: &std::path::Path, args: &[&str]) -> String {
+    let output = cx(home).args(args).output().expect("failed to run cx");
+    assert!(
+        output.status.success(),
+        "expected success, stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn run_err(home: &std::path::Path, args: &[&str]) -> String {
+    let output = cx(home).args(args).output().expect("failed to run cx");
+    assert!(!output.status.success(), "expected failure, args: {args:?}");
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+const API_KEY_PROFILE: &str =
+    "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"keep-this-key\"\nregion = \"eu1\"\nlabels = [\"prod\", \"staging\"]\n";
+
+#[test]
+fn label_add_appends_without_touching_credentials() {
+    let tmp = temp_home();
+    write_profile(&tmp, "team-a", API_KEY_PROFILE);
+
+    let stdout = run_ok(
+        &tmp,
+        &["profiles", "labels", "add", "team-a", "--label", "kuku"],
+    );
+    assert!(
+        stdout.contains("Profile 'team-a' labels: prod,staging,kuku"),
+        "stdout: {stdout}"
+    );
+
+    assert_eq!(
+        profile_labels(&tmp, "team-a"),
+        vec![
+            "prod".to_string(),
+            "staging".to_string(),
+            "kuku".to_string()
+        ]
+    );
+    let raw = load_profile_toml(&tmp, "team-a");
+    assert!(
+        raw.contains("keep-this-key") && raw.contains("eu1"),
+        "credentials and region must survive a label edit, got: {raw}"
+    );
+}
+
+#[test]
+fn label_remove_drops_one_and_ignores_missing() {
+    let tmp = temp_home();
+    write_profile(&tmp, "team-a", API_KEY_PROFILE);
+
+    let stdout = run_ok(
+        &tmp,
+        &[
+            "profiles",
+            "labels",
+            "remove",
+            "team-a",
+            "--label",
+            "staging,missing",
+        ],
+    );
+    assert!(
+        stdout.contains("Profile 'team-a' labels: prod\n"),
+        "stdout: {stdout}"
+    );
+
+    assert_eq!(profile_labels(&tmp, "team-a"), vec!["prod".to_string()]);
+}
+
+#[test]
+fn label_set_replaces_and_clear_empties() {
+    let tmp = temp_home();
+    write_profile(&tmp, "team-a", API_KEY_PROFILE);
+
+    cx(&tmp)
+        .args([
+            "profiles", "labels", "set", "team-a", "--label", "a,b", "--label", "c",
+        ])
+        .assert()
+        .success();
+    assert_eq!(
+        profile_labels(&tmp, "team-a"),
+        vec!["a".to_string(), "b".to_string(), "c".to_string()]
+    );
+
+    let stdout = run_ok(&tmp, &["profiles", "labels", "clear", "team-a"]);
+    assert!(
+        stdout.contains("Profile 'team-a' has no labels."),
+        "stdout: {stdout}"
+    );
+    assert!(profile_labels(&tmp, "team-a").is_empty());
+    assert!(
+        !load_profile_toml(&tmp, "team-a").contains("labels"),
+        "an empty label list is omitted from the file"
+    );
+}
+
+#[test]
+fn labels_get_only_shows() {
+    let tmp = temp_home();
+    write_profile(&tmp, "team-a", API_KEY_PROFILE);
+    let before = load_profile_toml(&tmp, "team-a");
+
+    let stdout = run_ok(&tmp, &["profiles", "labels", "get", "team-a"]);
+    assert!(
+        stdout.contains("Profile 'team-a' labels: prod,staging"),
+        "stdout: {stdout}"
+    );
+
+    assert_eq!(
+        load_profile_toml(&tmp, "team-a"),
+        before,
+        "show must not rewrite the file"
+    );
+}
+
+#[test]
+fn label_migrates_legacy_single_label_key() {
+    let tmp = temp_home();
+    write_profile(
+        &tmp,
+        "old",
+        "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"k\"\nregion = \"eu1\"\nlabel = \"prod\"\n",
+    );
+
+    cx(&tmp)
+        .args(["profiles", "labels", "add", "old", "--label", "kuku"])
+        .assert()
+        .success();
+
+    assert_eq!(
+        profile_labels(&tmp, "old"),
+        vec!["prod".to_string(), "kuku".to_string()]
+    );
+    let raw = load_profile_toml(&tmp, "old");
+    assert!(
+        raw.contains("labels") && !raw.contains("label = "),
+        "the legacy key should be rewritten as a labels array, got: {raw}"
+    );
+}
+
+#[test]
+fn empty_label_values_are_refused_everywhere() {
+    let tmp = temp_home();
+    write_profile(&tmp, "team-a", API_KEY_PROFILE);
+    let before = load_profile_toml(&tmp, "team-a");
+
+    for args in [
+        vec!["profiles", "list", "--label", " "],
+        vec!["profiles", "list", "--label", ","],
+        vec!["profiles", "labels", "add", "team-a", "--label", ""],
+        vec!["profiles", "labels", "set", "team-a", "--label", ","],
+        vec![
+            "profiles",
+            "add",
+            "team-new",
+            "--region",
+            "eu1",
+            "--api-key",
+            "k",
+            "--label",
+            "",
+        ],
+    ] {
+        let stderr = run_err(&tmp, &args);
+        assert!(
+            stderr.contains("--label needs at least one non-empty label"),
+            "{args:?}: {stderr}"
+        );
+    }
+    assert_eq!(
+        load_profile_toml(&tmp, "team-a"),
+        before,
+        "nothing may be written"
+    );
+    assert!(
+        !tmp.join(".cx/profiles/team-new.toml").exists(),
+        "no profile may be created with an empty label"
+    );
+}
+
+#[test]
+fn labels_verbs_require_a_label_and_a_known_profile() {
+    let tmp = temp_home();
+    write_profile(&tmp, "team-a", API_KEY_PROFILE);
+
+    // Every mutating verb except `clear` needs at least one --label.
+    for verb in ["add", "remove", "set"] {
+        let stderr = run_err(&tmp, &["profiles", "labels", verb, "team-a"]);
+        assert!(
+            stderr.contains("--label"),
+            "{verb} without --label should fail with a hint, stderr: {stderr}"
+        );
+    }
+
+    let stderr = run_err(&tmp, &["profiles", "labels", "add", "nope", "--label", "a"]);
+    assert!(
+        stderr.contains("Profile 'nope' not found"),
+        "stderr: {stderr}"
     );
 }

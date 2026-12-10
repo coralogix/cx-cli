@@ -65,7 +65,7 @@ commands::logs::run()
 
 ### Archetype B: REST-based
 
-**Commands:** `alerts`, `cases`, `dashboards`, `metrics`, `search-fields`, `notifications`, `webhooks`, `parsing-rules`, `enrichments`, `integrations`, `iam`, `usage`, `tco`, `retentions`, `archive`, `slos`, `views`, `e2m`, `recording-rules`
+**Commands:** `alerts`, `cases`, `dashboards`, `metrics`, `search-fields`, `notifications`, `webhooks`, `parsing-rules`, `enrichments`, `integrations`, `iam`, `usage`, `tco`, `retentions`, `archive`, `slos`, `views`, `e2m`, `recording-rules`, `configuration-groups`, `configuration-overlays`
 
 These manage their own fan-out, merge, and render inline. Each subcommand function follows the same shape:
 
@@ -286,7 +286,8 @@ src/
 ├── time.rs              # Relative/absolute timestamp parsing
 ├── tier.rs              # Tier enum (FrequentSearch | Archive)
 ├── oauth.rs             # OAuth 2.0 + OIDC browser login flow
-├── keyring_store.rs     # OS keyring read/write
+├── keyring_store.rs     # OS keyring. macOS setup defaults to it (unsigned: /usr/bin/security)
+├── macos_security.rs    # /usr/bin/security Keychain protocol for unsigned macOS
 ├── serde_helpers.rs     # Shared serde deserializers (string_or_number, etc.)
 └── commands/
     ├── dataprime/       # Shared DataPrime pipeline + docs subcommands

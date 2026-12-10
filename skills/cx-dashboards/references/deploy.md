@@ -6,20 +6,19 @@ Don't tell the user to paste JSON into the Coralogix UI - deploy the dashboard d
 
 ## 1. Pick a folder
 
-List folders and suggest the best match:
+List the folders:
 
 ```bash
 cx dashboards folders list -o json
 ```
 
-Rank the existing folders by relevance (service name, team, product area) and present the top matches with `AskQuestion`:
+Pick the folder in this order, and say in the final output which one you used:
 
-- "Folder X (id: `<id>`) - best match by name"
-- "Folder Y (id: `<id>`)"
-- "Root (no folder)"
-- "None of these - I'll create a folder in the Coralogix UI first"
+1. The folder the user named.
+2. The best match by service name, team or product area. A folder named after a person is never a match.
+3. Root (omit `--folder`).
 
-Default to "Root" if nothing fits.
+Ask the user to choose, with `AskQuestion`, only when they said they want to pick the folder. Offer the top matches, "Root (no folder)" and "A new folder" (section 2).
 
 ---
 
@@ -28,12 +27,12 @@ Default to "Root" if nothing fits.
 Ask them for a folder name (and an optional parent folder id - omit for a top-level folder), then create it directly:
 
 ```bash
-cx dashboards folders create --name "<Folder Name>"
+cx dashboards folders create --name "<Folder Name>" --yes
 # or, as a sub-folder of an existing one:
-cx dashboards folders create --name "<Sub-folder>" --parent-id <parent-folder-id>
+cx dashboards folders create --name "<Sub-folder>" --parent-id <parent-folder-id> --yes
 ```
 
-The command prints the new folder id. Use that id as `--folder` in step 3.
+Without `--yes` the command asks for confirmation and fails in a non-interactive shell; the user naming the new folder is that confirmation. The command prints the new folder id. Use that id as `--folder` in step 3.
 
 If folder creation fails (most common cause: API key missing the `team-dashboards:Update` permission), fall back to the Coralogix UI - **Dashboards → Folders → + New folder** - then rerun `cx dashboards folders list -o json` and proceed with the chosen id.
 
@@ -45,7 +44,7 @@ If folder creation fails (most common cause: API key missing the `team-dashboard
 2. Deploy into the chosen folder (omit `--folder` for root):
 
    ```bash
-   cx dashboards create --from-file /tmp/cx-dashboard-<slug>.json --folder <folder-id>
+   cx dashboards create --from-file /tmp/cx-dashboard-<slug>.json --folder <folder-id> --yes
    ```
 
 The CLI generates the `requestId` envelope automatically and prints the created dashboard ID and name on success. Pipe into `-o json` or `-o toon` for structured output.
@@ -78,21 +77,33 @@ Then emit the summary defined in the main `SKILL.md` § "Output format for the u
 
 To update a dashboard that already exists (instead of creating a new one), use the replace workflow:
 
-1. Get the current definition:
+1. Get the current definition, and keep an untouched copy to compare against in step 3:
 
    ```bash
    cx dashboards get <dashboard-id> -o json > dashboard.json
+   cp dashboard.json dashboard.orig.json
    ```
 
-2. Edit `dashboard.json` (change widgets, queries, filters, etc.). The `id` field must remain intact.
+2. Edit `dashboard.json` and keep its `id` field. Preserve existing `colorOverrides` except for the entries the user asked to change or remove. Use the [series color reference](widget-templates.md#opt-in-per-series-color-overrides) for the JSON shape and scope.
 
-3. Deploy the updated version:
+3. Check the edited file, and diff it against the untouched copy:
+
+   ```bash
+   cx dashboards check --from-file dashboard.json
+   diff <(jq -S . dashboard.orig.json) <(jq -S . dashboard.json)
+   ```
+
+   Fix any issue whose `location` falls in a part the diff shows you changed. If an issue points at a part the diff does not show as changed, the fetched JSON came back damaged (for example a table rule property whose `definition` is `{}`): stop and show the user the issues instead of replacing. Do not delete or rewrite those parts to make the check pass, since replacing would make the loss permanent.
+
+4. Deploy the updated version:
 
    ```bash
    cx dashboards replace --from-file dashboard.json --yes
    ```
 
-This is a full replacement - the entire dashboard definition is overwritten. The `id` field in the JSON determines which dashboard is updated.
+5. If you changed series colors, run `cx dashboards get <dashboard-id> -o json` and confirm the requested entries at the dashboard, chart, or query scope you edited.
+
+This is a full replacement - the entire dashboard definition is overwritten, with no conflict check. The `id` field in the JSON determines which dashboard is updated. Do steps 1 to 4 in one go, and do not reuse a `dashboard.json` fetched earlier in the session. If time has passed since step 1, run `get` again into a fresh file, copy it to a fresh `dashboard.orig.json`, re-apply only the user's edits to that fresh JSON, run step 3 on it again, then run `replace`. Otherwise edits made in the meantime are silently lost.
 
 Use replace when:
 - The user asks to update, modify, or iterate on an existing dashboard.

@@ -20,6 +20,7 @@
 /skills/query-logs/                    @coralogix/team-cxai
 /skills/query-spans/                   @coralogix/team-cxai
 /skills/rum/                           @coralogix/team-cxai
+**/rum/                                @coralogix/team-cxai
 
 # === metrics ===
 **/metrics/                            @coralogix/team-cxai
@@ -27,6 +28,8 @@
 
 # === dataprime (DataPrime query language + semantic search + embedded docs) ===
 **/dataprime/                          @coralogix/team-cxai
+**/datasets/                           @coralogix/team-cxai
+/skills/cx-datasets/                   @coralogix/team-cxai
 /skills/telemetry-querying/            @coralogix/team-cxai
 /assets/                               @coralogix/team-cxai
 

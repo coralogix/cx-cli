@@ -15,6 +15,7 @@ use coralogix_cli::commands;
 use coralogix_cli::commands::dataprime::DataprimeFilter;
 use coralogix_cli::config;
 use coralogix_cli::execution::build_targets;
+use coralogix_cli::managed_policy;
 use coralogix_cli::onboarding;
 use coralogix_cli::safety;
 use coralogix_cli::safety::confirm_destructive;
@@ -48,6 +49,14 @@ fn parse_completions_shell(value: &str) -> Result<Shell, String> {
     }
 }
 
+fn parse_target_percentage(value: &str) -> Result<f64, String> {
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|target| (0.0..=100.0).contains(target))
+        .ok_or_else(|| format!("'{value}' is not a percentage from 0 to 100"))
+}
+
 /// How `search-fields` searches: by semantic description or by value content.
 #[derive(Debug, Clone, ValueEnum, Default)]
 pub enum SearchType {
@@ -66,6 +75,129 @@ pub enum SearchByValueDataset {
     All,
 }
 
+#[derive(Subcommand)]
+enum DatasetsCmd {
+    /// List the datasets queryable by the current team's API key.
+    ///
+    /// Each row is a fully qualified `<dataspace>/<dataset>` name usable in a
+    /// DataPrime `source` command. Only read-enabled, latest-version datasets
+    /// are returned.
+    #[command(after_help = "\
+Examples:
+  cx datasets list
+  cx datasets list --filter \"<v1> \\$d.pillar == 'logs'\"
+  cx datasets list --filter \"<v1> \\$d.dataspace == 'default'\" -o json")]
+    List {
+        /// DPXL filter over $d.dataspace, $d.dataset, $d.pillar, $d.entityType and $d.teamId.
+        /// Must start with the version tag, e.g. "<v1> \$d.pillar == 'logs'".
+        #[arg(long)]
+        filter: Option<String>,
+    },
+
+    /// Search the fields (DataPrime keypaths) observed in one or more datasets, with their
+    /// DataPrime types.
+    ///
+    /// Repeating --exact, --prefix or --contains means any of its values; different flags must
+    /// all hold.
+    #[command(after_help = "\
+Examples:
+  cx datasets fields --contains pod
+  cx datasets fields --prefix '$d.kubernetes' --prefix '$d.k8s'
+  cx datasets fields --prefix '$l' --prefix '$m' --dataset logs --dataset spans
+  cx datasets fields --exact \"\\$d.tags['http.method']\" --label-filter subsystemName=api --start now-24h")]
+    Fields(FieldsSearchArgs),
+
+    /// Show sample values of one field.
+    ///
+    /// Repeating --exact, --prefix or --contains means any of its values. Values are matched
+    /// against the samples Schema Store keeps, not every value in the data.
+    #[command(after_help = "\
+Examples:
+  cx datasets field-values '$m.severity'
+  cx datasets field-values \"\\$d.tags['http.method']\" --label-filter applicationName=checkout --label-filter applicationName=payments
+  cx datasets field-values '$l.subsystemName' --dataset logs --dataset spans --start now-6h
+  cx datasets field-values '$d.kubernetes.pod_name' --prefix checkout- --prefix payments-")]
+    FieldValues(FieldValuesArgs),
+}
+
+#[derive(Args)]
+struct FieldsSearchArgs {
+    /// Dataset as 'dataset' (in the default dataspace) or 'dataspace/dataset'. Repeat for
+    /// several (up to 100); results are the union.
+    #[arg(long = "dataset", default_value = "logs")]
+    datasets: Vec<String>,
+
+    /// Exactly this field, in DataPrime syntax (case-insensitive). Repeatable.
+    #[arg(long)]
+    exact: Vec<String>,
+
+    /// Fields starting with this, e.g. '$d.kubernetes', or '$l' for all labels
+    /// (case-insensitive). Without '$d', '$l' or '$m' it is user data. Repeatable.
+    #[arg(long)]
+    prefix: Vec<String>,
+
+    /// Fields containing this (case-insensitive). Repeatable.
+    #[arg(long)]
+    contains: Vec<String>,
+
+    /// Only fields seen with this label value, as 'name=value'. Repeat a name to allow
+    /// several values; different names must all match.
+    #[arg(long = "label-filter")]
+    labels: Vec<String>,
+
+    /// Start time in ISO 8601 or relative format (at most 7 days before --end).
+    #[arg(long, default_value = "now-1h")]
+    start: String,
+
+    /// End time in ISO 8601 or relative format.
+    #[arg(long, default_value = "now")]
+    end: String,
+
+    /// Maximum number of fields (server default 100, at most 1000).
+    #[arg(long)]
+    limit: Option<u32>,
+}
+
+#[derive(Args)]
+struct FieldValuesArgs {
+    /// Field in DataPrime syntax, as `datasets fields` prints it.
+    keypath: String,
+
+    /// Dataset as 'dataset' (in the default dataspace) or 'dataspace/dataset'. Repeat for
+    /// several (up to 100); results are the union.
+    #[arg(long = "dataset", default_value = "logs")]
+    datasets: Vec<String>,
+
+    /// Only values that are exactly this (case-insensitive). Repeatable.
+    #[arg(long)]
+    exact: Vec<String>,
+
+    /// Only values starting with this (case-insensitive). Repeatable.
+    #[arg(long)]
+    prefix: Vec<String>,
+
+    /// Only values containing this (case-insensitive). Repeatable.
+    #[arg(long)]
+    contains: Vec<String>,
+
+    /// Only values seen with this label value, as 'name=value'. Repeat a name to allow
+    /// several values; different names must all match.
+    #[arg(long = "label-filter")]
+    labels: Vec<String>,
+
+    /// Start time in ISO 8601 or relative format (at most 7 days before --end).
+    #[arg(long, default_value = "now-1h")]
+    start: String,
+
+    /// End time in ISO 8601 or relative format.
+    #[arg(long, default_value = "now")]
+    end: String,
+
+    /// Maximum number of values (server default 20, at most 100).
+    #[arg(long)]
+    limit: Option<u32>,
+}
+
 /// Coralogix CLI - the observability backbone for AI agents and engineering teams.
 #[derive(Parser)]
 #[command(
@@ -82,14 +214,17 @@ pub enum SearchByValueDataset {
   \x1b[1mdataprime\x1b[0m          DataPrime language reference and raw queries
   \x1b[1mdocs\x1b[0m               Search and fetch official Coralogix product documentation
   \x1b[1msearch-fields\x1b[0m      Search log/span fields by description or value content
+  \x1b[1mdatasets\x1b[0m           Inspect datasets, their fields and sample values
 
 \x1b[1m\x1b[4mObserve:\x1b[0m
   \x1b[1mdashboards\x1b[0m         Manage dashboards and dashboard folders
   \x1b[1mviews\x1b[0m              Manage saved views and view folders
   \x1b[1mslos\x1b[0m               Manage SLO definitions
   \x1b[1minfra\x1b[0m              Query infrastructure resources and their data
-  \x1b[1mservice-catalog\x1b[0m    Query service-catalog entities and their RED/health/saturation data
+  \x1b[1mservice-catalog\x1b[0m    Query service-catalog entities, their RED/health/saturation data, and insights
   \x1b[1mprofiling\x1b[0m          Query continuous-profiling data: services, metrics, flame graphs
+  \x1b[1mrum\x1b[0m                Map RUM stack traces to source code with uploaded source maps
+  \x1b[1mproduct-analytics\x1b[0m  Query RUM product analytics: funnels, pathways, heatmaps, views, actions
 
 \x1b[1m\x1b[4mAI:\x1b[0m
   \x1b[1mai-center\x1b[0m (risky)  Manage AI Center applications, evaluations, policies, and pricing
@@ -107,6 +242,10 @@ pub enum SearchByValueDataset {
   \x1b[1menrichments\x1b[0m        Manage enrichment rules and custom enrichment tables
   \x1b[1me2m\x1b[0m                Manage Events2Metrics definitions
   \x1b[1mrecording-rules\x1b[0m    Manage Prometheus recording rule groups
+
+\x1b[1m\x1b[4mFleet Management:\x1b[0m
+  \x1b[1mconfiguration-groups\x1b[0m   Manage Fleet Manager configuration groups
+  \x1b[1mconfiguration-overlays\x1b[0m Manage Fleet Manager configuration overlays
 
 \x1b[1m\x1b[4mCost & Storage:\x1b[0m
   \x1b[1musage\x1b[0m              View data usage and consumption metrics
@@ -126,7 +265,7 @@ pub enum SearchByValueDataset {
 
 \x1b[1m\x1b[4mLocal:\x1b[0m
   \x1b[1minit\x1b[0m               One-step onboarding: configure a profile and install the agent skills
-  \x1b[1mprofiles\x1b[0m           Manage profiles (list, add, delete, set-default)
+  \x1b[1mprofiles\x1b[0m           Manage profiles (list, add, labels, delete, set-default)
   \x1b[1mskills\x1b[0m             Install or update the cx agent skills for coding agents
   \x1b[1mcleanup\x1b[0m            Remove stale temp files"
 )]
@@ -142,6 +281,17 @@ struct Cli {
         add = ArgValueCompleter::new(complete_profile_names)
     )]
     profile: Vec<String>,
+
+    /// Run against every profile that has one of these labels. Repeat the flag
+    /// or pass a comma-separated list (`--label prod,eu`). Matching profiles
+    /// fan out like repeated --profile and can be combined with it.
+    #[arg(
+        long,
+        global = true,
+        value_name = "LABEL",
+        help_heading = "Global Options"
+    )]
+    label: Vec<String>,
 
     /// Coralogix API key (overrides a single profile; incompatible with multiple --profile).
     #[arg(
@@ -206,7 +356,7 @@ struct ProfilesCli {
 
 #[derive(Subcommand)]
 enum ProfilesTopLevel {
-    /// Manage profiles (list, add, delete, set-default).
+    /// Manage profiles (list, add, labels, delete, set-default).
     #[command(alias = "profile")]
     Profiles {
         #[command(subcommand)]
@@ -256,8 +406,10 @@ enum SkillsCmd {
     /// Install or update the cx agent skills bundle via the `skills` npx installer.
     ///
     /// By default this asks one question (install scope) and then runs the
-    /// installer fully non-interactively with agent auto-detection. Re-running
-    /// updates already-installed skills to the latest published bundle.
+    /// installer fully non-interactively with agent auto-detection. Installs
+    /// the skills from this cx version's release tag; re-running updates
+    /// already-installed skills. After a cx upgrade, a global install refreshes
+    /// itself in the background (`auto_update_skills` in config.toml).
     /// Requires Node.js (npx).
     #[command(after_help = "\
 Examples:
@@ -285,6 +437,11 @@ Examples:
         #[arg(long)]
         interactive: bool,
     },
+
+    /// Started in the background by the update check after a cx upgrade:
+    /// repeats the recorded global install with this version's skills.
+    #[command(hide = true)]
+    AutoRefresh,
 }
 
 #[derive(Subcommand)]
@@ -352,7 +509,7 @@ Examples:
         install_completions: Option<Shell>,
     },
 
-    /// Manage profiles (list, add, delete, set-default).
+    /// Manage profiles (list, add, labels, delete, set-default).
     #[command(alias = "profile")]
     Profiles {
         #[command(subcommand)]
@@ -382,7 +539,10 @@ Examples:
 Examples:
   cx logs 'filter $m.severity == ERROR'
   cx logs 'filter $d.message ~ \"timeout\"' --start now-6h --tier archive
-  cx logs 'filter $l.applicationname == \"api\"' --limit 200 -o json")]
+  cx logs 'filter $l.applicationname == \"api\"' --limit 200 -o json
+
+RUM (frontend) data: query cx dataprime query --source rum.events '<query>' first.
+Legacy cx_rum logs are only a fallback when rum.events has no data.")]
     Logs {
         /// DataPrime query string. e.g. 'filter $m.severity == ERROR'
         query: String,
@@ -447,6 +607,14 @@ Examples:
     },
 
     /// Manage and inspect dashboards.
+    #[command(after_long_help = r#"Per-series color overrides
+  Omit colorOverrides by default. Add entries only for explicitly requested
+  series colors, at the dashboard root or in the supported chart or query settings.
+  For example:
+    "colorOverrides": {"failure": {"preset": "SERIES_COLOR_RED_600"}}
+  A chart or query override takes precedence over a dashboard override.
+  Preserve unrelated entries when editing. See the cx-dashboards skill for
+  supported locations and series key matching."#)]
     Dashboards {
         #[command(subcommand)]
         cmd: DashboardsCmd,
@@ -462,11 +630,15 @@ Examples:
     #[command(after_help = "\
 Examples:
   cx cases get <case-id>
+  cx cases create --title \"Payments latency\" --priority P2 --description \"p99 up 3x since 10:00 UTC\"
   cx cases assign <case-id> --user alice@example.com
   cx cases acknowledge <case-id>
   cx cases resolve <case-id> --reason \"Mitigated by rollback\"
   cx cases close <case-id>
   cx cases comment <case-id> --text \"Investigating the root cause\"
+  cx cases mute <case-id>
+  cx cases set-parent <child-case-id> --parent <parent-case-id> --mute-child
+  cx cases linked <case-id>
   cx cases events list <case-id>
   cx cases notifications <case-id>")]
     Cases {
@@ -537,7 +709,6 @@ Examples:
   cx e2m create --from-file e2m.json
   cx e2m update --from-file e2m.json
   cx e2m delete <e2m-id>
-  cx e2m labels-cardinality
   cx e2m limits")]
     E2m {
         #[command(subcommand)]
@@ -572,6 +743,42 @@ Examples:
     ParsingRules {
         #[command(subcommand)]
         cmd: ParsingRulesCmd,
+    },
+
+    /// Manage Fleet Manager configuration groups.
+    #[command(after_help = "\
+Examples:
+  cx configuration-groups list
+  cx configuration-groups list --include-archived --page-size 25
+  cx configuration-groups get <group-id>
+  cx configuration-groups create --from-file group.json
+  cx configuration-groups update <group-id> --update-mask name,description --from-file group.json
+  cx configuration-groups archive <group-id> --yes
+
+Create uses the complete JSON request body. Update changes only fields listed
+in `--update-mask`; a masked field omitted from the body may be cleared or reset.
+`archive` is irreversible; `get` and `list` can include archived groups.")]
+    ConfigurationGroups {
+        #[command(subcommand)]
+        cmd: ConfigurationGroupsCmd,
+    },
+
+    /// Manage Fleet Manager configuration overlays.
+    #[command(after_help = "\
+Examples:
+  cx configuration-overlays list
+  cx configuration-overlays list --include-archived --page-size 25
+  cx configuration-overlays get <overlay-id>
+  cx configuration-overlays create --from-file overlay.json
+  cx configuration-overlays update <overlay-id> --update-mask description --from-file overlay.json
+  cx configuration-overlays archive <overlay-id> --yes
+
+Create uses the complete JSON request body. Update changes only fields listed
+in `--update-mask`; a masked field omitted from the body may be cleared or reset.
+`archive` is irreversible; `get` and `list` can include archived overlays.")]
+    ConfigurationOverlays {
+        #[command(subcommand)]
+        cmd: ConfigurationOverlaysCmd,
     },
 
     /// Manage enrichment rules and custom enrichment tables.
@@ -671,6 +878,7 @@ Examples:
 Examples:
   cx slos list
   cx slos get <slo-id>
+  cx slos status <slo-id> --last 4h
   cx slos create --from-file slo.json
   cx slos update --from-file slo.json
   cx slos delete <slo-id>")]
@@ -697,7 +905,9 @@ Examples:
   cx service-catalog schema service
   cx service-catalog entities service
   cx service-catalog data service --start now-1h --end now --column latency_p99
-  cx service-catalog entity-data service checkout --start now-1h --end now --column latency_p99")]
+  cx service-catalog entity-data service checkout --start now-1h --end now --column latency_p99
+  cx service-catalog insights service --category deployment
+  cx service-catalog entity-insights service checkout")]
     ServiceCatalog {
         #[command(subcommand)]
         cmd: ServiceCatalogCmd,
@@ -715,6 +925,40 @@ Examples:
     Profiling {
         #[command(subcommand)]
         cmd: ProfilingCmd,
+    },
+
+    /// Map minified RUM stack traces back to source code with uploaded source maps.
+    #[command(after_help = "\
+Examples:
+  cx rum source-maps list --application shop
+  cx rum stacktrace --application shop --version 1.2.3 --frame https://shop.com/main.js:1:5
+  cx rum stacktrace --application shop --version 1.2.3 --from-file stack.json")]
+    Rum {
+        #[command(subcommand)]
+        cmd: RumCmd,
+    },
+
+    #[command(
+        about = "Query RUM Product Analytics: applications, views, actions, funnels, pathways, heatmaps, and settings",
+        after_help = "\
+Examples:
+  cx product-analytics applications list
+  cx product-analytics views list --app web-shop --start now-7d
+  cx product-analytics actions list --app web-shop --type click
+  cx product-analytics filter-values --app web-shop --field browser-name
+  cx product-analytics funnels list --app web-shop
+  cx product-analytics funnels query 42 --start now-30d
+  cx product-analytics funnels matching-users 42 --outcome dropped
+  cx product-analytics pathways query --app web-shop --view /cart --direction forward
+  cx product-analytics heatmaps query 43 --top-n 10
+  cx product-analytics settings get
+
+Time ranges: --start/--end (default now-1h to now); a saved object run without them uses its saved range.
+Filters, breakdowns and inline funnel definitions go in a JSON request file (--from-file)."
+    )]
+    ProductAnalytics {
+        #[command(subcommand)]
+        cmd: ProductAnalyticsCmd,
     },
 
     /// Search log/span fields by description or by value content.
@@ -745,6 +989,12 @@ Examples:
         offset: u32,
     },
 
+    /// Inspect datasets, their fields and sample values.
+    Datasets {
+        #[command(subcommand)]
+        cmd: DatasetsCmd,
+    },
+
     /// DataPrime language reference and documentation.
     Dataprime {
         #[command(subcommand)]
@@ -766,7 +1016,18 @@ Examples:
   cx olly ask \"What alerts fired today?\"
   cx olly ask \"Show me error logs\" --chat-id <id>
   cx olly ask \"Analyze this metric\" --model claude-sonnet-4-5
-  cx olly artifacts get <artifact-id>")]
+  cx olly ask \"Investigate the checkout latency\" --no-wait
+  cx olly ask \"What is wrong in this screenshot?\" --file error.png
+  cx olly interactions get <chat-id> <interaction-id>
+  cx olly chats list
+  cx olly chats get <chat-id>
+  cx olly models
+  cx olly scheduled-tasks list
+  cx olly scheduled-tasks runs <task-id>
+  cx olly artifacts list --chat-id <chat-id>
+  cx olly artifacts get <artifact-id>
+  cx olly rules list
+  cx olly rules create --rule \"Answer in English\" --team --yes")]
     Olly {
         #[command(subcommand)]
         cmd: OllyCmd,
@@ -782,17 +1043,25 @@ impl Commands {
     }
 
     fn is_olly(&self) -> bool {
-        match self {
-            Self::Olly { cmd } => matches!(cmd, OllyCmd::Ask { .. }),
-            _ => false,
-        }
+        matches!(self, Self::Olly { .. })
     }
 }
 
 #[derive(Subcommand)]
 enum ProfilesCmd {
     /// List all configured profiles.
-    List,
+    ///
+    /// `--label` filters the table. Repeat the flag or pass a comma-separated
+    /// list. A profile is shown when it has any of the given labels.
+    List {
+        /// Only show profiles that have any of these labels.
+        ///
+        /// Repeat the flag (`--label prod --label eu`) or pass a comma-separated
+        /// list (`--label prod,eu`). A profile matches when it has at least one
+        /// of the labels. Matching is exact after surrounding whitespace is trimmed.
+        #[arg(long = "label", value_name = "LABEL")]
+        label: Vec<String>,
+    },
     /// Add or reconfigure a profile.
     ///
     /// Values supplied via flags/env are never prompted for. On a terminal,
@@ -806,6 +1075,7 @@ Examples:
   cx profiles add prod --region eu2                      # region answered, rest prompted
   cx profiles add --oauth --region eu2                   # straight to browser login
   cx profiles add --url https://myteam.app.eu2.coralogix.com --api-key $KEY
+  cx profiles add prod --region eu2 --label prod --label eu
   CX_API_KEY=$KEY cx profiles add --region us1 --force   # non-interactive overwrite")]
     Add {
         /// Profile name to configure (prompted if not provided; defaults to
@@ -842,17 +1112,24 @@ Examples:
         #[arg(long)]
         set_default: bool,
         /// When creating the first profile, disable the Olly AI assistant
-        /// (`cx olly ask`). Olly is enabled by default; this opts out. Only
+        /// (`cx olly`). Olly is enabled by default; this opts out. Only
         /// affects first-profile setup, where the global Olly setting is
         /// written. No prompt either way.
         #[arg(long)]
         disable_olly: bool,
+        /// Labels for this profile, such as `prod` or `eu`.
+        ///
+        /// Repeat the flag or pass a comma-separated list (`--label prod,eu`).
+        /// Whitespace is trimmed; empty values and duplicates are dropped.
+        /// When reconfiguring, omit this flag to keep the profile's existing labels.
+        #[arg(long = "label", value_name = "LABEL")]
+        label: Vec<String>,
     },
     /// Sign an OAuth profile in again, keeping its settings.
     ///
     /// Opens the browser sign-in with the profile's team preselected and saves
     /// the new tokens only when the sign-in is for that same team. Region,
-    /// credential storage, output format and label are not changed. To change
+    /// credential storage, output format and labels are not changed. To change
     /// those, use `cx profiles add <name>`.
     Refresh {
         /// Profile name to sign in again.
@@ -874,6 +1151,110 @@ Examples:
         #[arg(add = ArgValueCompleter::new(complete_profile_names))]
         name: String,
     },
+    /// Recreate OS-store credentials using this cx binary's Keychain backend.
+    ///
+    /// This is useful after switching between a Coralogix-signed installation
+    /// and a Homebrew, Cargo, or other unsigned installation.
+    #[cfg(target_os = "macos")]
+    Migrate,
+    /// Show or change a profile's labels without reconfiguring it.
+    ///
+    /// Credentials, region and settings are not touched.
+    #[command(after_help = "\
+Examples:
+  cx profiles labels get team-a                        # show labels
+  cx profiles labels add team-a --label kuku           # add one label
+  cx profiles labels remove team-a --label staging     # remove one label
+  cx profiles labels set team-a --label prod,eu        # replace all labels
+  cx profiles labels clear team-a                      # remove every label")]
+    Labels {
+        #[command(subcommand)]
+        cmd: ProfileLabelsCmd,
+    },
+}
+
+/// `cx profiles labels <verb> <NAME>`: the profile name is the one positional;
+/// labels always travel behind `--label`, the same flag as `cx profiles add`
+/// and the global selector. Each verb owns its own `label` arg, so the global
+/// `--label` is not propagated into it.
+#[derive(Subcommand)]
+enum ProfileLabelsCmd {
+    /// Show a profile's labels.
+    Get {
+        /// Profile name.
+        #[arg(add = ArgValueCompleter::new(complete_profile_names))]
+        name: String,
+    },
+    /// Add labels. Labels already on the profile are kept.
+    Add {
+        /// Profile name.
+        #[arg(add = ArgValueCompleter::new(complete_profile_names))]
+        name: String,
+        /// Labels to add. Repeat the flag or pass a comma-separated list.
+        #[arg(long = "label", value_name = "LABEL", required = true)]
+        label: Vec<String>,
+    },
+    /// Remove labels. Labels not on the profile are ignored.
+    Remove {
+        /// Profile name.
+        #[arg(add = ArgValueCompleter::new(complete_profile_names))]
+        name: String,
+        /// Labels to remove. Repeat the flag or pass a comma-separated list.
+        #[arg(long = "label", value_name = "LABEL", required = true)]
+        label: Vec<String>,
+    },
+    /// Replace every label with the given list.
+    Set {
+        /// Profile name.
+        #[arg(add = ArgValueCompleter::new(complete_profile_names))]
+        name: String,
+        /// The new labels. Repeat the flag or pass a comma-separated list.
+        #[arg(long = "label", value_name = "LABEL", required = true)]
+        label: Vec<String>,
+    },
+    /// Remove every label.
+    Clear {
+        /// Profile name.
+        #[arg(add = ArgValueCompleter::new(complete_profile_names))]
+        name: String,
+    },
+}
+
+impl ProfileLabelsCmd {
+    fn run(self) -> Result<()> {
+        use commands::profiles::{run_label, LabelEdit};
+        match self {
+            Self::Get { name } => run_label(name, LabelEdit::default()),
+            Self::Add { name, label } => run_label(
+                name,
+                LabelEdit {
+                    add: label,
+                    ..LabelEdit::default()
+                },
+            ),
+            Self::Remove { name, label } => run_label(
+                name,
+                LabelEdit {
+                    remove: label,
+                    ..LabelEdit::default()
+                },
+            ),
+            Self::Set { name, label } => run_label(
+                name,
+                LabelEdit {
+                    set: label,
+                    ..LabelEdit::default()
+                },
+            ),
+            Self::Clear { name } => run_label(
+                name,
+                LabelEdit {
+                    clear: true,
+                    ..LabelEdit::default()
+                },
+            ),
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -970,22 +1351,35 @@ Examples:
   cx olly ask \"What alerts fired today?\"
   cx olly ask \"Show me error logs\" --chat-id <uuid>
   cx olly ask \"Analyze this\" --model claude-sonnet-4-5
-  cx olly ask \"Find error logs that start with 'Cart Not Found' in the last 6 hours\" --agent-to-agent-mode")]
+  cx olly ask \"Find error logs that start with 'Cart Not Found' in the last 6 hours\" --agent-to-agent-mode
+  cx olly ask \"Investigate the checkout latency\" --no-wait
+  cx olly ask \"What is wrong in this screenshot?\" --file error.png --file requests.csv")]
     Ask {
         /// The message to send to the assistant.
         message: String,
 
         /// Continue an existing chat (omit to create a new chat).
-        #[arg(long)]
+        #[arg(long, value_parser = parse_chat_id)]
         chat_id: Option<String>,
 
-        /// Model choice (e.g., gpt-5.2, claude-sonnet-4-5, gpt-5.4, claude-haiku-4-5).
+        /// Model choice. Run `cx olly models` to list the models available in your region.
         #[arg(long, default_value = "gpt-5.2")]
         model: String,
 
         /// Maximum seconds to wait for an Olly response.
         #[arg(long, default_value_t = 900)]
         timeout: u32,
+
+        /// Attach a file to the message. Repeat the flag for several files.
+        /// Types: PNG, JPEG, WebP, PDF, JSON, CSV, plain text (.txt) and
+        /// Markdown (.md). Olly limits the number and size of files.
+        #[arg(long = "file", value_name = "PATH")]
+        files: Vec<std::path::PathBuf>,
+
+        /// Return the chat and interaction IDs at once instead of waiting for
+        /// the answer. Check on it with `cx olly interactions get`.
+        #[arg(long, conflicts_with = "timeout")]
+        no_wait: bool,
 
         /// Ask Olly as a sub-agent (agent-to-agent mode): shorter responses, no
         /// charts/tables, asks clarifying questions instead of guessing.
@@ -995,21 +1389,364 @@ Examples:
         agent_to_agent_mode: bool,
     },
 
+    /// Manage scheduled tasks: prompts Olly runs on a schedule.
+    #[command(after_help = "\
+Scheduled tasks need a personal API key or a logged-in profile. Team API keys
+are not supported.
+
+Examples:
+  cx olly scheduled-tasks list
+  cx olly scheduled-tasks create --title \"Daily errors\" --prompt \"Summarize new errors\" \\
+      --model <model-id> --start-at now+1h --every 1d --yes
+  cx olly scheduled-tasks run <task-id> --yes
+  cx olly scheduled-tasks runs <task-id>")]
+    ScheduledTasks {
+        #[command(subcommand)]
+        cmd: OllyScheduledTasksCmd,
+    },
+
+    /// Check on interactions (one question and its answer).
+    Interactions {
+        #[command(subcommand)]
+        cmd: OllyInteractionsCmd,
+    },
+
     /// Manage artifacts from assistant responses.
     Artifacts {
         #[command(subcommand)]
         cmd: OllyArtifactsCmd,
     },
+
+    /// List, read and manage chats.
+    Chats {
+        #[command(subcommand)]
+        cmd: OllyChatsCmd,
+    },
+
+    /// List the models available in this region (the values `ask --model` accepts).
+    #[command(after_help = "\
+Examples:
+  cx olly models
+  cx olly models -o json
+  cx olly ask \"What alerts fired today?\" --model <model-id>")]
+    Models,
+
+    /// Manage rules: instructions Olly follows in your chats, or in everyone's with --team.
+    #[command(after_help = "\
+Without --team the commands act on your personal rules. Personal rules need a
+personal API key or a logged-in profile; a team API key gets a 403.
+With --team they act on team rules, which apply to everyone on the team.
+Changing team rules needs the olly-team-rules:Manage permission.
+
+Examples:
+  cx olly rules list
+  cx olly rules list --team -o json
+  cx olly rules create --rule \"Answer in English\" --yes
+  cx olly rules disable <rule-id> --team --yes")]
+    Rules {
+        /// Act on team rules instead of your personal rules.
+        #[arg(long, global = true)]
+        team: bool,
+
+        #[command(subcommand)]
+        cmd: OllyRulesCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum OllyChatsCmd {
+    /// List chats, most recently active first.
+    #[command(after_help = "\
+Examples:
+  cx olly chats list
+  cx olly chats list --type ai_connector --limit 10
+  cx olly chats list --limit 50 --offset 50
+  cx olly chats list --metadata '{\"scheduled_task_id\":\"<id>\"}' -o json")]
+    List {
+        /// Only chats of this type. Chats created by `cx olly ask` are `ai_connector`.
+        #[arg(long = "type", value_parser = [
+            "web", "api", "slack", "teams", "query_assistant", "ai_connector", "cases", "scheduled",
+        ])]
+        chat_type: Option<String>,
+
+        /// Only chats whose metadata contains this JSON object.
+        #[arg(long, value_name = "JSON", value_parser = parse_json_object)]
+        metadata: Option<String>,
+
+        /// Maximum number of chats to return.
+        #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=10000))]
+        limit: u32,
+
+        /// Number of chats to skip, for paging.
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+    },
+
+    /// Show a chat with its messages.
+    #[command(after_help = "\
+Examples:
+  cx olly chats get <chat-id>
+  cx olly chats get <chat-id> -o json")]
+    Get {
+        /// Chat ID (from `cx olly chats list` or the output of `cx olly ask`).
+        #[arg(value_parser = parse_chat_id)]
+        chat_id: String,
+    },
+
+    /// Change a chat's title [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx olly chats rename <chat-id> \"Checkout latency investigation\" --yes")]
+    Rename {
+        /// Chat ID.
+        #[arg(value_parser = parse_chat_id)]
+        chat_id: String,
+
+        /// The new title.
+        title: String,
+    },
+
+    /// Delete a chat with its interactions, artifacts and uploaded files [requires --yes].
+    #[command(after_help = "\
+Only the chat's owner can delete it.
+
+Examples:
+  cx olly chats delete <chat-id> --yes")]
+    Delete {
+        /// Chat ID.
+        #[arg(value_parser = parse_chat_id)]
+        chat_id: String,
+    },
+
+    /// Change who can see a chat [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx olly chats share <chat-id> --with org --yes
+  cx olly chats share <chat-id> --with private --yes
+  cx olly chats share <chat-id> --with entities --entity-id <id> --entity-id <id> --yes")]
+    Share {
+        /// Chat ID.
+        #[arg(value_parser = parse_chat_id)]
+        chat_id: String,
+
+        /// Who can see the chat: `private` (only you), `org` (the whole
+        /// organization) or `entities` (the IDs given with --entity-id).
+        #[arg(long, value_parser = ["private", "org", "entities"])]
+        with: String,
+
+        /// An entity to share with (repeatable). Replaces the chat's current
+        /// list, so pass everyone who should keep access. Required with
+        /// `--with entities`, not allowed otherwise.
+        #[arg(long, value_name = "ID", required_if_eq("with", "entities"))]
+        entity_id: Vec<String>,
+    },
+
+    /// Stop an answer that is still running. Runs without a confirmation prompt.
+    #[command(after_help = "\
+Find the chat with `cx olly chats list`, then the running interaction (status
+`in_progress`) under `interactions` in `cx olly chats get <chat-id> -o json`.
+Stopping an answer that has already finished fails with the API's message.
+
+Examples:
+  cx olly chats stop <chat-id> <interaction-id>")]
+    Stop {
+        /// Chat ID.
+        #[arg(value_parser = parse_chat_id)]
+        chat_id: String,
+
+        /// The interaction (one question and its answer) to stop.
+        #[arg(value_parser = parse_olly_id)]
+        interaction_id: String,
+    },
+}
+
+/// Chat IDs go into the URL path, so reject anything but a UUID before the
+/// request: an empty ID would hit the chat list, `models` the model list.
+fn parse_chat_id(raw: &str) -> Result<String, String> {
+    match uuid::Uuid::parse_str(raw) {
+        Ok(id) => Ok(id.hyphenated().to_string()),
+        Err(_) => Err("not a chat ID. Chat IDs are UUIDs; see `cx olly chats list`".to_string()),
+    }
+}
+
+/// Interaction and artifact IDs go into the URL path too, so the same rule
+/// applies: `..` or a `/` in one would send the request to another endpoint.
+fn parse_olly_id(raw: &str) -> Result<String, String> {
+    match uuid::Uuid::parse_str(raw) {
+        Ok(id) => Ok(id.hyphenated().to_string()),
+        Err(_) => Err("not a valid ID. Interaction and artifact IDs are UUIDs".to_string()),
+    }
+}
+
+/// Accept a flag value only when it is a JSON object, so a typo fails before
+/// any request is sent.
+fn parse_json_object(raw: &str) -> Result<String, String> {
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(serde_json::Value::Object(_)) => Ok(raw.to_string()),
+        Ok(_) => Err("must be a JSON object, for example '{\"key\":\"value\"}'".to_string()),
+        Err(e) => Err(format!("invalid JSON: {e}")),
+    }
+}
+
+#[derive(Subcommand)]
+enum OllyRulesCmd {
+    /// List rules.
+    #[command(after_help = "\
+Disabled team rules are listed only for callers with olly-team-rules:Manage.
+The table cuts long rule text; -o json has the full text.
+
+Examples:
+  cx olly rules list
+  cx olly rules list --team
+  cx olly rules list -o json")]
+    List,
+
+    /// Show one rule with its full text.
+    #[command(after_help = "\
+Examples:
+  cx olly rules get <rule-id>
+  cx olly rules get <rule-id> --team -o json")]
+    Get {
+        /// Rule ID (from `cx olly rules list`).
+        #[arg(value_parser = parse_rule_id)]
+        rule_id: String,
+    },
+
+    /// Create a rule [requires --yes].
+    #[command(after_help = "\
+Olly checks the text and rejects prompt injection and foul language (422).
+
+Examples:
+  cx olly rules create --rule \"Answer in English\" --yes
+  cx olly rules create --rule \"Always link the runbook\" --team --yes
+  cat rule.txt | cx olly rules create --rule - --yes")]
+    Create {
+        /// The rule text. Pass `-` to read it from stdin.
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+        rule: String,
+    },
+
+    /// Replace a rule's text [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx olly rules update <rule-id> --rule \"Answer in English, briefly\" --yes
+  cat rule.txt | cx olly rules update <rule-id> --rule - --team --yes")]
+    Update {
+        /// Rule ID.
+        #[arg(value_parser = parse_rule_id)]
+        rule_id: String,
+
+        /// The new rule text. Pass `-` to read it from stdin.
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+        rule: String,
+    },
+
+    /// Turn a rule on [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx olly rules enable <rule-id> --yes
+  cx olly rules enable <rule-id> --team --yes")]
+    Enable {
+        /// Rule ID.
+        #[arg(value_parser = parse_rule_id)]
+        rule_id: String,
+    },
+
+    /// Turn a rule off without deleting it [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx olly rules disable <rule-id> --yes
+  cx olly rules disable <rule-id> --team --yes")]
+    Disable {
+        /// Rule ID.
+        #[arg(value_parser = parse_rule_id)]
+        rule_id: String,
+    },
+
+    /// Delete a rule [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx olly rules delete <rule-id> --yes
+  cx olly rules delete <rule-id> --team --yes")]
+    Delete {
+        /// Rule ID.
+        #[arg(value_parser = parse_rule_id)]
+        rule_id: String,
+    },
+}
+
+/// Rule IDs are UUIDs. Checking here keeps a typo, or an empty value, from
+/// reaching another endpoint as part of the URL path. The parser also accepts
+/// the braced, `urn:uuid:` and unhyphenated forms, so the ID is rewritten to
+/// the hyphenated form the API uses.
+fn parse_rule_id(raw: &str) -> Result<String, String> {
+    match uuid::Uuid::parse_str(raw) {
+        Ok(id) => Ok(id.hyphenated().to_string()),
+        Err(_) => Err("not a rule ID. Rule IDs are UUIDs; see `cx olly rules list`".to_string()),
+    }
+}
+
+#[derive(Subcommand)]
+enum OllyInteractionsCmd {
+    /// Show an interaction's status and, once Olly has produced one, the answer.
+    #[command(after_help = "\
+Statuses: in_progress, completed, error, stopped, timed_out.
+
+Examples:
+  cx olly interactions get <chat-id> <interaction-id>
+  cx olly interactions get <chat-id> <interaction-id> -o json")]
+    Get {
+        /// Chat ID (printed by `cx olly ask`).
+        #[arg(value_parser = parse_chat_id)]
+        chat_id: String,
+
+        /// Interaction ID (printed by `cx olly ask --no-wait`).
+        #[arg(value_parser = parse_olly_id)]
+        interaction_id: String,
+    },
 }
 
 #[derive(Subcommand)]
 enum OllyArtifactsCmd {
-    /// List all artifacts.
+    /// List artifacts, newest first.
     #[command(after_help = "\
 Examples:
   cx olly artifacts list
-  cx olly artifacts list -o json")]
-    List,
+  cx olly artifacts list -o json
+  cx olly artifacts list --chat-id <chat-id>
+  cx olly artifacts list --type coralogix_metrics --start now-1d
+  cx olly artifacts list --start 2026-01-01T00:00:00Z --end 2026-01-02T00:00:00Z
+  cx olly artifacts list --limit 5 --offset 5
+  cx olly artifacts list --chat-id <chat-id> --type sandbox_generated_file --limit 20 -o json")]
+    List {
+        /// Only artifacts from this chat.
+        #[arg(long)]
+        chat_id: Option<String>,
+
+        /// Only artifacts of this type.
+        #[arg(
+            long = "type",
+            value_name = "ARTIFACT_TYPE",
+            value_parser = clap::builder::PossibleValuesParser::new(commands::olly::api::ARTIFACT_TYPES)
+        )]
+        artifact_type: Option<String>,
+
+        /// Only artifacts created at or after this time (ISO 8601 or relative, e.g. now-1h).
+        #[arg(long)]
+        start: Option<String>,
+
+        /// Only artifacts created at or before this time (ISO 8601 or relative).
+        #[arg(long)]
+        end: Option<String>,
+
+        /// Maximum number of artifacts to return. The server returns 100 when unset.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        limit: Option<u32>,
+
+        /// Number of artifacts to skip, for paging.
+        #[arg(long)]
+        offset: Option<u32>,
+    },
 
     /// Get an artifact's download URL.
     #[command(after_help = "\
@@ -1018,7 +1755,306 @@ Examples:
   cx olly artifacts get <artifact-id> -o json")]
     Get {
         /// Artifact ID (UUID from the assistant's response).
+        #[arg(value_parser = parse_olly_id)]
         artifact_id: String,
+    },
+}
+
+const REASONING_EFFORTS: [&str; 6] = ["none", "minimal", "low", "medium", "high", "xhigh"];
+
+#[derive(Subcommand)]
+enum OllyScheduledTasksCmd {
+    /// List your scheduled tasks.
+    #[command(after_help = "\
+Examples:
+  cx olly scheduled-tasks list
+  cx olly scheduled-tasks list --kind watch_dashboard
+  cx olly scheduled-tasks list --shared
+  cx olly scheduled-tasks list --dashboard <dashboard-id> -o json")]
+    List {
+        /// Only tasks of this kind. Cannot be combined with --dashboard.
+        #[arg(long, value_parser = ["standard", "watch_dashboard"], conflicts_with = "dashboard")]
+        kind: Option<String>,
+
+        /// List the tasks other users shared with you instead of your own.
+        #[arg(long)]
+        shared: bool,
+
+        /// Only the tasks that watch this dashboard. Cannot be combined with --kind.
+        #[arg(long, value_name = "ID", value_parser = commands::olly::parse_id)]
+        dashboard: Option<String>,
+    },
+
+    /// Show one scheduled task.
+    #[command(after_help = "\
+You can see a task when you own it or it is shared with you.
+
+Examples:
+  cx olly scheduled-tasks get <task-id>
+  cx olly scheduled-tasks get <task-id> -o json > task.json")]
+    Get {
+        /// Task ID (from `cx olly scheduled-tasks list`).
+        #[arg(value_parser = commands::olly::parse_id)]
+        task_id: String,
+    },
+
+    /// Create a scheduled task from flags or from a JSON file [requires --yes].
+    #[command(after_help = "\
+Flags cover a plain task. Use --from-file for a notification, a dashboard
+watch, sharing or more than one fixed run time (`future_runs`): the file is
+the API's create body, so the output of `get -o json` can be edited and
+created again (give it a new `next_run_at`).
+
+--start-at (`next_run_at` in a file) must be in the future and at most one
+month ahead. Without --every or --monthly the task runs once.
+
+Example file (only title, prompt, model_choice and next_run_at are required):
+  {
+    \"title\": \"Checkout dashboard watch\",
+    \"prompt\": \"Check the checkout dashboard for anomalies\",
+    \"model_choice\": \"<model-id>\",
+    \"reasoning_effort\": \"medium\",
+    \"next_run_at\": \"<ISO-8601 time>\",
+    \"interval_seconds\": 86400,
+    \"enabled\": true,
+    \"kind\": \"watch_dashboard\",
+    \"metadata\": {\"dashboard_url\": \"https://<team>.app.coralogix.com/#/dashboards/<id>\"},
+    \"notification\": {
+      \"type\": \"on_condition\",
+      \"condition\": \"error rate above 5%\",
+      \"connector_ids\": [\"<id from `cx notifications connectors list`>\"]
+    },
+    \"shared_options\": {\"shared_type\": \"entire_organization\"}
+  }
+
+`interval_seconds` is a whole number of hours from 3600 to 604800; use
+`interval_months: 1` instead for monthly. A one-off task (no interval) may
+add up to 5 more run times in `future_runs`, each 1 hour to 1 month after the
+one before. `kind` is `standard` (default, no
+`metadata`) or `watch_dashboard`. `notification.type` is `every_run`,
+`olly_judges` or `on_condition` (the only one with `condition`), with 1 to 5
+email, Slack or Microsoft Teams connectors. A key the API does not read
+(a typo, for example) fails the command before any request.
+
+Examples:
+  cx olly scheduled-tasks create --title \"Daily errors\" --prompt \"Summarize new errors\" \\
+      --model <model-id> --start-at now+1h --every 1d --yes
+  cx olly scheduled-tasks create --title \"Deploy check\" --prompt \"Did the deploy raise errors?\" \\
+      --model <model-id> --start-at now+1d --yes
+  cx olly scheduled-tasks create --from-file task.json --yes
+  cat task.json | cx olly scheduled-tasks create --from-file - --yes")]
+    Create {
+        /// Path to a JSON file with the task (`-` reads stdin). Cannot be
+        /// combined with the other flags.
+        #[arg(long, value_name = "PATH", conflicts_with_all = [
+            "title", "prompt", "model", "reasoning_effort", "start_at", "every", "monthly",
+        ])]
+        from_file: Option<String>,
+
+        /// The task's title.
+        #[arg(long, required_unless_present = "from_file")]
+        title: Option<String>,
+
+        /// The prompt Olly runs each time.
+        #[arg(long, required_unless_present = "from_file")]
+        prompt: Option<String>,
+
+        /// Model ID. Run `cx olly models` to list the models available in your region.
+        #[arg(long, required_unless_present = "from_file")]
+        model: Option<String>,
+
+        /// How much reasoning the model applies [default: medium].
+        #[arg(long, value_parser = REASONING_EFFORTS)]
+        reasoning_effort: Option<String>,
+
+        /// First run: `now+1h`, `now+3d` or an ISO-8601 time with a timezone.
+        #[arg(long, value_name = "TIME", required_unless_present = "from_file",
+              value_parser = commands::olly::parse_start_at)]
+        start_at: Option<String>,
+
+        /// Repeat on this interval: whole hours from `1h` to `1w` (`6h`, `1d`).
+        #[arg(long, value_name = "DURATION", conflicts_with = "monthly",
+              value_parser = commands::olly::parse_every)]
+        every: Option<u64>,
+
+        /// Repeat every month.
+        #[arg(long)]
+        monthly: bool,
+    },
+
+    /// Change a task's title, prompt, model, reasoning effort or notification [requires --yes].
+    #[command(
+        group(clap::ArgGroup::new("change").required(true).multiple(true)
+            .args(["from_file", "title", "prompt", "model", "reasoning_effort"])),
+        after_help = "\
+Only the fields you pass change. The notification can only be set from a
+file; `\"notification\": null` stops notifications. A file may hold title,
+prompt, model_choice, reasoning_effort and notification; any other key fails
+the command. To change when the task runs, use `set-schedule`.
+
+Example file:
+  {
+    \"notification\": {\"type\": \"every_run\", \"connector_ids\": [\"<connector-id>\"]}
+  }
+
+Examples:
+  cx olly scheduled-tasks update <task-id> --title \"Daily error summary\" --yes
+  cx olly scheduled-tasks update <task-id> --model <model-id> --reasoning-effort high --yes
+  cx olly scheduled-tasks update <task-id> --from-file changes.json --yes")]
+    Update {
+        /// Task ID.
+        #[arg(value_parser = commands::olly::parse_id)]
+        task_id: String,
+
+        /// Path to a JSON file with the fields to change (`-` reads stdin).
+        /// Cannot be combined with the other flags.
+        #[arg(long, value_name = "PATH", conflicts_with_all = [
+            "title", "prompt", "model", "reasoning_effort",
+        ])]
+        from_file: Option<String>,
+
+        /// The new title.
+        #[arg(long)]
+        title: Option<String>,
+
+        /// The new prompt.
+        #[arg(long)]
+        prompt: Option<String>,
+
+        /// The new model ID. Run `cx olly models` to list the models available in your region.
+        #[arg(long)]
+        model: Option<String>,
+
+        /// The new reasoning effort.
+        #[arg(long, value_parser = REASONING_EFFORTS)]
+        reasoning_effort: Option<String>,
+    },
+
+    /// Change when a task runs [requires --yes].
+    #[command(after_help = "\
+This replaces the whole schedule, so a one-off task's `future_runs` are
+cleared. --start-at must be in the future and at most one month ahead.
+Without --every or --monthly the task becomes a one-off. A disabled
+task is turned on, as the API does; run `disable` afterwards to keep it
+paused.
+
+Examples:
+  cx olly scheduled-tasks set-schedule <task-id> --start-at now+1h --every 6h --yes
+  cx olly scheduled-tasks set-schedule <task-id> --start-at now+1d --monthly --yes
+  cx olly scheduled-tasks set-schedule <task-id> --start-at now+2d --yes")]
+    SetSchedule {
+        /// Task ID.
+        #[arg(value_parser = commands::olly::parse_id)]
+        task_id: String,
+
+        /// First run: `now+1h`, `now+3d` or an ISO-8601 time with a timezone.
+        /// At most one month ahead.
+        #[arg(long, value_name = "TIME", value_parser = commands::olly::parse_start_at)]
+        start_at: String,
+
+        /// Repeat on this interval: whole hours from `1h` to `1w` (`6h`, `1d`).
+        #[arg(long, value_name = "DURATION", conflicts_with = "monthly",
+              value_parser = commands::olly::parse_every)]
+        every: Option<u64>,
+
+        /// Repeat every month.
+        #[arg(long)]
+        monthly: bool,
+    },
+
+    /// Turn a task's schedule back on [requires --yes].
+    #[command(after_help = "\
+The task keeps its schedule, including a one-off task's `future_runs`. Run
+times that passed while the task was disabled are skipped, not run late: the
+task moves to its next run time that is still ahead. A one-off task with no
+run time left cannot be enabled; give it a new time with `set-schedule`, which
+also enables it.
+
+Examples:
+  cx olly scheduled-tasks enable <task-id> --yes")]
+    Enable {
+        /// Task ID.
+        #[arg(value_parser = commands::olly::parse_id)]
+        task_id: String,
+    },
+
+    /// Pause a task: it keeps its schedule but does not run [requires --yes].
+    #[command(after_help = "\
+The task keeps its schedule, including a one-off task's `future_runs`.
+
+Examples:
+  cx olly scheduled-tasks disable <task-id> --yes")]
+    Disable {
+        /// Task ID.
+        #[arg(value_parser = commands::olly::parse_id)]
+        task_id: String,
+    },
+
+    /// Change who can see a task, its run history and its run chats [requires --yes].
+    #[command(after_help = "\
+An entity ID is a user's `user_id` from `cx iam users search` (300 per page;
+add --page-token 300, 600 and so on for more), not a team group's ID.
+
+Examples:
+  cx olly scheduled-tasks share <task-id> --with org --yes
+  cx olly scheduled-tasks share <task-id> --with private --yes
+  cx olly scheduled-tasks share <task-id> --with entities --entity-id <id> --entity-id <id> --yes")]
+    Share {
+        /// Task ID.
+        #[arg(value_parser = commands::olly::parse_id)]
+        task_id: String,
+
+        /// Who can see the task: only you, the whole organization, or the
+        /// entities named with --entity-id.
+        #[arg(long, value_parser = ["private", "org", "entities"])]
+        with: String,
+
+        /// An entity to share with (repeatable). Required with `--with entities`,
+        /// not allowed otherwise.
+        #[arg(long, value_name = "ID", required_if_eq("with", "entities"))]
+        entity_id: Vec<String>,
+    },
+
+    /// Delete a scheduled task [requires --yes].
+    #[command(after_help = "\
+Only the task's owner can delete it.
+
+Examples:
+  cx olly scheduled-tasks delete <task-id> --yes")]
+    Delete {
+        /// Task ID.
+        #[arg(value_parser = commands::olly::parse_id)]
+        task_id: String,
+    },
+
+    /// Run a task now, without waiting for its schedule [requires --yes].
+    #[command(after_help = "\
+The run starts in the background and sends the task's notifications like a
+scheduled run. Follow it with `runs`, which shows its status and chat ID.
+
+Examples:
+  cx olly scheduled-tasks run <task-id> --yes
+  cx olly scheduled-tasks runs <task-id>")]
+    Run {
+        /// Task ID.
+        #[arg(value_parser = commands::olly::parse_id)]
+        task_id: String,
+    },
+
+    /// Show a task's run history, newest first.
+    #[command(after_help = "\
+Each run has a status (pending, running, succeeded, failed, stopped), and a
+failed run has an error reason. Read a run's answer with its chat ID.
+
+Examples:
+  cx olly scheduled-tasks runs <task-id>
+  cx olly scheduled-tasks runs <task-id> -o json
+  cx olly chats get <chat-id>
+  cx olly ask \"Summarize this run\" --chat-id <chat-id>")]
+    Runs {
+        /// Task ID.
+        #[arg(value_parser = commands::olly::parse_id)]
+        task_id: String,
     },
 }
 
@@ -1103,8 +2139,10 @@ Examples:
   cat dashboard.json | cx dashboards create")]
     Create {
         /// Path to a JSON file with the dashboard definition. Use '-' for stdin.
-        /// Accepts either a bare dashboard document or a `{\"dashboard\": {...}}` wrapper;
-        /// the `requestId` envelope field is generated automatically.
+        /// Accepts a bare dashboard document or a `{"dashboard": {...}}` wrapper.
+        /// The `requestId` envelope field is generated automatically.
+        /// Add colorOverrides only for explicitly requested series colors.
+        /// See `cx dashboards --help` for an example.
         #[arg(long, default_value = "-")]
         from_file: String,
 
@@ -1122,9 +2160,11 @@ Examples:
   cat dash.json | cx dashboards replace")]
     Replace {
         /// Path to a JSON file with the updated dashboard definition. Use '-' for stdin.
-        /// The JSON must include the dashboard `id` field. Accepts either a bare dashboard
-        /// document or a `{"dashboard": {...}}` wrapper; the `requestId` envelope field
+        /// The JSON must include the dashboard `id` field. Accepts a bare dashboard
+        /// document or a `{"dashboard": {...}}` wrapper. The `requestId` envelope field
         /// is generated automatically.
+        /// Edit colorOverrides only for explicitly requested series colors. Preserve other entries.
+        /// See `cx dashboards --help` for an example.
         #[arg(long, default_value = "-")]
         from_file: String,
     },
@@ -1141,8 +2181,10 @@ Examples:
   cx -p prod -p staging dashboards check 01234abcd   # multi-profile")]
     Check {
         /// Path to a JSON file with the dashboard definition. Use '-' for stdin.
-        /// Accepts either a bare dashboard document or a `{\"dashboard\": {...}}` wrapper.
+        /// Accepts a bare dashboard document or a `{"dashboard": {...}}` wrapper.
         /// Mutually exclusive with <DASHBOARD_ID>.
+        /// Add colorOverrides only for explicitly requested series colors.
+        /// See `cx dashboards --help` for an example.
         #[arg(long, conflicts_with = "dashboard_id")]
         from_file: Option<String>,
 
@@ -1333,12 +2375,65 @@ Request bodies:
 
 #[derive(Subcommand)]
 enum CasesCmd {
+    /// Create a case manually.
+    #[command(after_help = "\
+A manually created case is not linked to any alert or other indicator. The Cases
+service never updates, resolves, or reopens it on its own: you own its whole
+lifecycle (acknowledge, assign, resolve, close). The description is the only
+context the case carries, so put the evidence there - what is wrong, impact,
+time window, links to queries or dashboards.
+
+Labels feed filtering, category derivation, and notification routing
+(routing.* labels).
+
+Examples:
+  cx cases create --title \"Payments latency\" --priority P2 \\
+    --description \"p99 latency on payments-api up 3x since 10:00 UTC.\"
+  cx cases create --title \"Suspicious logins\" --priority P1 \\
+    --description \"...\" --case-label routing.team=security --assignee alice@example.com")]
+    Create {
+        /// Case title.
+        #[arg(long)]
+        title: String,
+        /// Case description - the only context a manual case carries.
+        #[arg(long)]
+        description: String,
+        /// Priority (P1, P2, P3, P4, P5).
+        #[arg(long)]
+        priority: String,
+        /// Case label as key=value (repeatable). Not `--label`, which selects
+        /// profiles for fan-out.
+        #[arg(long = "case-label", value_name = "KEY=VALUE")]
+        labels: Vec<String>,
+        /// Assignee - an email address (resolved via the team-members
+        /// directory) or a raw user ID.
+        #[arg(long)]
+        assignee: Option<String>,
+        /// Initial status: ACTIVE (default) or ACKNOWLEDGED.
+        #[arg(long)]
+        status: Option<String>,
+    },
     /// Get a single case by ID.
     Get {
         /// Case ID (UUID or readable ID, e.g. CASE-123).
         id: String,
     },
+    /// Show a case's console deep links: the case page, and per alert indicator
+    /// the alert definition and a drilldown into its logs, metric, RUM, SLO or
+    /// tracing view.
+    DeepLinks {
+        /// Case ID (UUID or readable ID, e.g. CASE-123).
+        id: String,
+    },
     /// Update mutable fields on a case.
+    #[command(after_help = "\
+--description replaces the whole description; nothing is appended. Pass the
+complete new text (at most 10,000 characters). Short follow-ups belong in
+`cx cases comment`.
+
+Examples:
+  cx cases update CASE-123 --title \"Payments latency (EU only)\"
+  cx cases update CASE-123 --description \"p99 up 3x since 10:00 UTC. Root cause: deploy v4.12, rolled back 11:05 UTC.\"")]
     Update {
         /// Case ID (UUID or readable ID, e.g. CASE-123).
         id: String,
@@ -1348,6 +2443,9 @@ enum CasesCmd {
         /// Resolution reason.
         #[arg(long)]
         resolution_reason: Option<String>,
+        /// New case description. Replaces the whole description.
+        #[arg(long)]
+        description: Option<String>,
     },
     /// Add a comment to a case.
     Comment {
@@ -1412,10 +2510,61 @@ enum CasesCmd {
         /// Case ID (UUID or readable ID, e.g. CASE-123).
         id: String,
     },
+    /// Mute a case so it stops sending notifications. Its status does not change.
+    Mute {
+        /// Case ID (UUID or readable ID, e.g. CASE-123).
+        id: String,
+    },
+    /// Restore notifications for a muted case.
+    Unmute {
+        /// Case ID (UUID or readable ID, e.g. CASE-123).
+        id: String,
+    },
+    /// Make a case the child of another case.
+    #[command(
+        group(clap::ArgGroup::new("mute").required(true).args(["mute_child", "no_mute_child"])),
+        after_help = "\
+Examples:
+  cx cases set-parent CASE-390 --parent CASE-383 --mute-child
+  cx cases set-parent CASE-390 --parent CASE-383 --no-mute-child
+
+The case given first becomes the CHILD; --parent is the parent. Links are one
+level deep: a case has at most one parent and cannot be both a parent and a child."
+    )]
+    SetParent {
+        /// Case that becomes the child (UUID or readable ID, e.g. CASE-390).
+        id: String,
+        /// Case that becomes the parent (UUID or readable ID, e.g. CASE-383).
+        #[arg(long)]
+        parent: String,
+        /// Mute the child, so the parent is the single notifying case.
+        #[arg(long)]
+        mute_child: bool,
+        /// Leave the child notifying alongside the parent.
+        #[arg(long)]
+        no_mute_child: bool,
+    },
+    /// Remove the parent-child link between two cases.
+    #[command(after_help = "\
+Examples:
+  cx cases unlink CASE-390 --linked CASE-383")]
+    Unlink {
+        /// Case ID (UUID or readable ID, e.g. CASE-390).
+        id: String,
+        /// The case it is linked to (UUID or readable ID).
+        #[arg(long)]
+        linked: String,
+    },
+    /// Show a case's parent or children.
+    Linked {
+        /// Case ID (UUID or readable ID, e.g. CASE-123).
+        id: String,
+    },
     /// Inspect the event timeline of a case.
     #[command(after_help = "\
 Examples:
   cx cases events list <case-id>
+  cx cases events list <parent-case-id> --include-children-events
   cx cases events get <event-id>")]
     Events {
         #[command(subcommand)]
@@ -1439,6 +2588,9 @@ enum CasesEventsCmd {
     List {
         /// Case ID (UUID or readable ID, e.g. CASE-123).
         case_id: String,
+        /// Also include events from the case's child cases (each event carries its caseId).
+        #[arg(long)]
+        include_children_events: bool,
     },
     /// Get a single case event by its event ID.
     Get {
@@ -1845,7 +2997,10 @@ enum E2mCmd {
         /// E2M definition ID.
         id: String,
     },
-    /// Get E2M labels cardinality.
+    /// Get E2M labels cardinality. Hidden: the REST gateway cannot accept the
+    /// draft's metric labels, so the forecast is always empty; the command
+    /// exits with an error that points to the UI until that changes.
+    #[command(hide = true)]
     LabelsCardinality,
     /// Get E2M limits.
     Limits,
@@ -1921,6 +3076,98 @@ enum ParsingRulesCmd {
 }
 
 #[derive(Subcommand)]
+enum ConfigurationGroupsCmd {
+    /// List a page of Fleet Manager configuration groups.
+    List {
+        /// Include archived groups.
+        #[arg(long)]
+        include_archived: bool,
+        /// Maximum number of groups to return (1–256).
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..=256))]
+        page_size: Option<u16>,
+        /// Opaque token from the previous list response for one profile.
+        #[arg(long)]
+        page_token: Option<String>,
+    },
+    /// Get a configuration group by ID.
+    Get {
+        /// Configuration group ID.
+        id: String,
+        /// Include the group if it has been archived.
+        #[arg(long)]
+        include_archived: bool,
+    },
+    /// Create a configuration group from a JSON request body [requires --yes].
+    Create {
+        /// Path to the complete JSON request body. Use '-' for stdin.
+        #[arg(long, default_value = "-")]
+        from_file: String,
+    },
+    /// Update selected configuration group fields from a JSON request body [requires --yes].
+    Update {
+        /// Configuration group ID.
+        id: String,
+        /// Comma-separated fields to update (for example: name,description,family.active).
+        #[arg(long)]
+        update_mask: String,
+        /// Path to the complete JSON request body. Use '-' for stdin.
+        #[arg(long, default_value = "-")]
+        from_file: String,
+    },
+    /// Archive a configuration group [requires --yes].
+    Archive {
+        /// Configuration group ID.
+        id: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum ConfigurationOverlaysCmd {
+    /// List a page of Fleet Manager configuration overlays.
+    List {
+        /// Include archived overlays.
+        #[arg(long)]
+        include_archived: bool,
+        /// Maximum number of overlays to return (1–256).
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..=256))]
+        page_size: Option<u16>,
+        /// Opaque token from the previous list response for one profile.
+        #[arg(long)]
+        page_token: Option<String>,
+    },
+    /// Get a configuration overlay by ID.
+    Get {
+        /// Configuration overlay ID.
+        id: String,
+        /// Include the overlay if it has been archived.
+        #[arg(long)]
+        include_archived: bool,
+    },
+    /// Create a configuration overlay from a JSON request body [requires --yes].
+    Create {
+        /// Path to the complete JSON request body. Use '-' for stdin.
+        #[arg(long, default_value = "-")]
+        from_file: String,
+    },
+    /// Update selected configuration overlay fields from a JSON request body [requires --yes].
+    Update {
+        /// Configuration overlay ID.
+        id: String,
+        /// Comma-separated fields to update (for example: name,description,active,custom.configuration).
+        #[arg(long)]
+        update_mask: String,
+        /// Path to the complete JSON request body. Use '-' for stdin.
+        #[arg(long, default_value = "-")]
+        from_file: String,
+    },
+    /// Archive a configuration overlay [requires --yes].
+    Archive {
+        /// Configuration overlay ID.
+        id: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum EnrichmentsCmd {
     /// List all enrichment rules.
     List,
@@ -1936,7 +3183,7 @@ enum EnrichmentsCmd {
         #[arg(long, default_value = "-")]
         from_file: String,
     },
-    /// Overwrite all enrichment rules from a JSON file [requires --yes].
+    /// Replace ALL enrichment rules from a JSON file; custom enrichment tables the file does not reference are deleted too [requires --yes].
     Overwrite {
         /// Path to JSON file. Use '-' for stdin.
         #[arg(long, default_value = "-")]
@@ -1985,7 +3232,7 @@ enum CustomEnrichmentsCmd {
         /// Custom enrichment table ID.
         id: String,
     },
-    /// Search data in a custom enrichment table.
+    /// Search rows in a custom enrichment table (downloads every table's full content, then filters locally).
     Search {
         /// Custom enrichment table ID.
         #[arg(long)]
@@ -2043,8 +3290,12 @@ enum IntegrationsCmd {
         #[arg(long, default_value = "-")]
         from_file: String,
     },
-    /// Get integration template.
-    Template,
+    /// Get the deployment template of a deployed integration.
+    Template {
+        /// Deployed integration (instance) ID, as listed by `integrations get <key>`.
+        #[arg(long)]
+        integration_id: String,
+    },
     /// Manage extensions.
     #[command(after_help = "\
 Examples:
@@ -2456,10 +3707,10 @@ Examples:
     /// Search and manage team users.
     #[command(after_help = "\
 Examples:
-  cx iam users search
-  cx iam users get <user-id>
+  cx iam users search --query jane
+  cx iam users get <user-account-id>
   cx iam users create --from-file users.json
-  cx iam users set-status --user-ids <id> --status ACTIVE")]
+  cx iam users set-status --user-ids <user-account-id> --status ACTIVE")]
     Users {
         #[command(subcommand)]
         cmd: UsersCmd,
@@ -2617,22 +3868,26 @@ enum ScopesCmd {
 enum UsersCmd {
     /// Search users.
     Search {
-        /// Search query string.
-        #[arg(long)]
+        /// Show only users whose name or email contains this text
+        /// (case-insensitive). Searches all pages.
+        #[arg(long, conflicts_with = "page_token")]
         query: Option<String>,
         /// Filter by status.
         #[arg(long)]
         status: Option<String>,
-        /// Maximum number of results per page.
-        #[arg(long)]
-        page_size: Option<String>,
-        /// Pagination token.
+        /// Maximum number of results per page (1-300, default 300).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=commands::users::api::MAX_PAGE_SIZE as i64))]
+        page_size: Option<u32>,
+        /// Page to fetch, as printed in the "More users are available" hint.
         #[arg(long)]
         page_token: Option<String>,
+        /// Fetch every page instead of one.
+        #[arg(long, conflicts_with = "page_token")]
+        all: bool,
     },
-    /// Get a single user by ID.
+    /// Get a single user by user account ID.
     Get {
-        /// User ID.
+        /// User account ID: the numeric `user_account_id` from search, not the `user_id` UUID.
         user_id: String,
     },
     /// Create user(s) from a JSON definition file [requires --yes].
@@ -2649,7 +3904,7 @@ enum UsersCmd {
     },
     /// Set status for one or more users [requires --yes].
     SetStatus {
-        /// User IDs to update.
+        /// User account IDs to update: the numeric `user_account_id` from search.
         #[arg(long, num_args = 1..)]
         user_ids: Vec<String>,
         /// Status to set (e.g. ACTIVE, INACTIVE).
@@ -2821,6 +4076,41 @@ enum SlosCmd {
         /// SLO ID (UUID).
         id: String,
     },
+    /// Show compliance and remaining error budget for one or more SLOs.
+    #[command(after_help = "\
+Examples:
+  cx slos status <slo-id>
+  cx slos status <slo-id> <slo-id> --last 4h -o json
+  cx slos status <slo-id> --from now-7d --to now-1d
+  cx slos status <slo-id> --grouping-key service,api --target 99.9
+
+Without --last or --from the SLO's own window is used. Times are cut to the whole minute.
+Compliance and remaining budget are the lowest across the matching permutations.")]
+    Status {
+        /// SLO IDs (UUID).
+        #[arg(required = true)]
+        ids: Vec<String>,
+
+        /// Window length back from now, e.g. `4h` or `7d`.
+        #[arg(long, conflicts_with_all = ["from", "to"])]
+        last: Option<String>,
+
+        /// Start of the window. Accepts `now-4h` or ISO-8601.
+        #[arg(long)]
+        from: Option<String>,
+
+        /// End of the window (default: latest available minute). Accepts `now-1d` or ISO-8601.
+        #[arg(long)]
+        to: Option<String>,
+
+        /// Only permutations matching `label,value`. Repeatable.
+        #[arg(long = "grouping-key")]
+        grouping_keys: Vec<String>,
+
+        /// What-if target percentage (0-100) instead of the SLO's own target.
+        #[arg(long, value_parser = parse_target_percentage)]
+        target: Option<f64>,
+    },
     /// Create an SLO from a JSON definition file [requires --yes].
     #[command(after_help = "\
 Examples:
@@ -2844,6 +4134,443 @@ Examples:
     Delete {
         /// SLO ID (UUID).
         id: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProductAnalyticsCmd {
+    #[command(about = "RUM applications with Product Analytics data")]
+    Applications {
+        #[command(subcommand)]
+        cmd: ProductAnalyticsApplicationsCmd,
+    },
+    #[command(about = "Views (pages) of a RUM application and their session counts")]
+    Views {
+        #[command(subcommand)]
+        cmd: ProductAnalyticsViewsCmd,
+    },
+    #[command(about = "Clicks and custom actions of a RUM application")]
+    Actions {
+        #[command(subcommand)]
+        cmd: ProductAnalyticsActionsCmd,
+    },
+    #[command(
+        about = "Values of one session field, most common first, to build filters",
+        after_help = "\
+--field is a session field, in lower case with dashes or upper case with underscores:
+  url-domain, url-path, platform, environment, app-version, browser-name, os, device-type,
+  country-name, city-name, user-id, user-email, account-name, ...
+The full list is under \"Filters\" in the cx-product-analytics skill (references/request-bodies.md).
+
+Examples:
+  cx product-analytics filter-values --app web-shop --field browser-name
+  cx product-analytics filter-values --app web-shop --field country-name --start now-7d"
+    )]
+    FilterValues {
+        #[arg(long, help = "RUM application name")]
+        app: String,
+        #[arg(
+            long,
+            help = "Session field, e.g. browser-name, country-name or url-domain (see below)"
+        )]
+        field: String,
+        #[command(flatten)]
+        time: commands::product_analytics::TimeRangeArgs,
+        #[arg(long, help = "Rows to skip, for paging past the server's page size")]
+        offset: Option<u32>,
+        #[arg(
+            long,
+            help = "JSON request body with extra fields such as filters; flags override its values. '-' for stdin"
+        )]
+        from_file: Option<String>,
+    },
+    #[command(about = "Saved funnels, funnel conversion, and who converted or dropped")]
+    Funnels {
+        #[command(subcommand)]
+        cmd: ProductAnalyticsFunnelsCmd,
+    },
+    #[command(about = "Saved pathways and the most common page paths from or to a view")]
+    Pathways {
+        #[command(subcommand)]
+        cmd: ProductAnalyticsPathwaysCmd,
+    },
+    #[command(about = "Saved heatmaps, the most clicked elements and scroll depth of a view")]
+    Heatmaps {
+        #[command(subcommand)]
+        cmd: ProductAnalyticsHeatmapsCmd,
+    },
+    #[command(about = "Whether Product Analytics is enabled for the team")]
+    Settings {
+        #[command(subcommand)]
+        cmd: ProductAnalyticsSettingsCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProductAnalyticsApplicationsCmd {
+    #[command(about = "List RUM applications with their session and user counts")]
+    List {
+        #[command(flatten)]
+        time: commands::product_analytics::TimeRangeArgs,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProductAnalyticsViewsCmd {
+    #[command(
+        about = "List the views of an application, most visited first",
+        after_help = "\
+Examples:
+  cx product-analytics views list --app web-shop
+  cx product-analytics views list --app web-shop --start 2026-11-01T00:00:00Z --end 2026-11-08T00:00:00Z
+  cx product-analytics views list --app web-shop --from-file filters.json   # {\"filters\": [...]}"
+    )]
+    List {
+        #[arg(long, help = "RUM application name")]
+        app: String,
+        #[command(flatten)]
+        time: commands::product_analytics::TimeRangeArgs,
+        #[arg(long, help = "Rows to skip, for paging past the server's page size")]
+        offset: Option<u32>,
+        #[arg(
+            long,
+            help = "JSON request body with extra fields such as filters; flags override its values. '-' for stdin"
+        )]
+        from_file: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProductAnalyticsActionsCmd {
+    #[command(
+        about = "List the clicks or custom actions of an application, most sessions first",
+        after_help = "\
+Examples:
+  cx product-analytics actions list --app web-shop
+  cx product-analytics actions list --app web-shop --type custom --start now-7d
+  cx product-analytics actions list --app web-shop --action-name-filter named"
+    )]
+    List {
+        #[arg(long, help = "RUM application name")]
+        app: String,
+        #[arg(
+            long = "type",
+            value_enum,
+            default_value = "click",
+            help = "click: clicks the RUM SDK captured; custom: actions the application sends"
+        )]
+        action_type: commands::product_analytics::api::ActionType,
+        #[arg(long, value_enum, help = "Which clicks to include (default: all)")]
+        action_name_filter: Option<commands::product_analytics::api::ActionNameFilter>,
+        #[command(flatten)]
+        time: commands::product_analytics::TimeRangeArgs,
+        #[arg(long, help = "Rows to skip, for paging past the server's page size")]
+        offset: Option<u32>,
+        #[arg(
+            long,
+            help = "JSON request body with extra fields such as filters; flags override its values. '-' for stdin"
+        )]
+        from_file: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProductAnalyticsSavedCmd {
+    #[command(about = "List saved definitions")]
+    List {
+        #[arg(long = "app", help = "Only these applications. Repeatable")]
+        apps: Vec<String>,
+    },
+    #[command(about = "Get a saved definition by ID")]
+    Get {
+        #[arg(help = "Saved ID, a decimal number")]
+        id: String,
+    },
+    #[command(
+        about = "Create a saved definition from a JSON file [requires --yes]",
+        after_help = "\
+The file is the definition itself (name, timeRange, ...), not wrapped in a key.
+
+Examples:
+  cx product-analytics funnels create --from-file funnel.json
+  cat heatmap.json | cx product-analytics heatmaps create"
+    )]
+    Create {
+        #[arg(
+            long,
+            default_value = "-",
+            help = "JSON file with the definition. '-' for stdin"
+        )]
+        from_file: String,
+    },
+    #[command(
+        about = "Replace a saved definition with a JSON file [requires --yes]",
+        after_help = "\
+The file replaces the whole definition: a field missing from it is cleared. id, appName and
+createdAt are dropped from the file, so the output of `get` can be edited and sent back.
+
+Examples:
+  cx product-analytics funnels update 42 --from-file funnel.json"
+    )]
+    Update {
+        #[arg(help = "Saved ID, a decimal number")]
+        id: String,
+        #[arg(
+            long,
+            default_value = "-",
+            help = "JSON file with the full definition. '-' for stdin"
+        )]
+        from_file: String,
+    },
+    #[command(about = "Delete a saved definition [requires --yes]")]
+    Delete {
+        #[arg(help = "Saved ID, a decimal number")]
+        id: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProductAnalyticsFunnelsCmd {
+    #[command(flatten)]
+    Saved(ProductAnalyticsSavedCmd),
+    #[command(
+        about = "Run a saved or inline funnel: count and conversion of each step",
+        after_help = "\
+Pass a saved funnel ID, or an inline request in --from-file:
+  {\"query\": {\"appNames\": [\"web-shop\"], \"steps\": [...], \"filters\": [...]}, \"breakdown\": {\"field\": \"PLATFORM\", \"limit\": 5}}
+The time range always comes from --start/--end, or from the saved funnel when running one without them.
+
+Examples:
+  cx product-analytics funnels query 42
+  cx product-analytics funnels query 42 --start now-30d --group-by users
+  cx product-analytics funnels query --from-file funnel-query.json --app web-shop"
+    )]
+    Query {
+        #[arg(help = "Saved funnel ID. Omit to run an inline request from --from-file")]
+        id: Option<String>,
+        #[arg(
+            long,
+            required_unless_present = "id",
+            conflicts_with = "id",
+            help = "JSON request body with a \"query\" object. '-' for stdin"
+        )]
+        from_file: Option<String>,
+        #[arg(long, help = "RUM application name; overrides the request's appNames")]
+        app: Option<String>,
+        #[command(flatten)]
+        time: commands::product_analytics::TimeRangeArgs,
+        #[arg(
+            long,
+            value_enum,
+            help = "Count sessions (default), users or accounts at each step"
+        )]
+        group_by: Option<commands::product_analytics::api::FunnelGroupBy>,
+    },
+    #[command(
+        about = "List the users who converted through or dropped out of a funnel",
+        after_help = "\
+Takes the same funnel input as `funnels query` and evaluates it from --start-step to the
+last step. The result holds user names and emails: treat it as personal data.
+
+Examples:
+  cx product-analytics funnels matching-users 42 --outcome dropped
+  cx product-analytics funnels matching-users 42 --outcome converted --start-step 2 --limit 100"
+    )]
+    MatchingUsers {
+        #[arg(help = "Saved funnel ID. Omit to run an inline request from --from-file")]
+        id: Option<String>,
+        #[arg(
+            long,
+            value_enum,
+            help = "converted: reached the last step; dropped: reached --start-step but not the last step"
+        )]
+        outcome: commands::product_analytics::api::FunnelOutcome,
+        #[arg(long, help = "1-based step to evaluate from (default 1)")]
+        start_step: Option<u32>,
+        #[arg(long, help = "Maximum users to return (server default and cap apply)")]
+        limit: Option<u32>,
+        #[arg(long, help = "Users to skip, for paging")]
+        offset: Option<u32>,
+        #[arg(
+            long,
+            required_unless_present = "id",
+            conflicts_with = "id",
+            help = "JSON request body with a \"query\" object. '-' for stdin"
+        )]
+        from_file: Option<String>,
+        #[arg(long, help = "RUM application name; overrides the request's appNames")]
+        app: Option<String>,
+        #[command(flatten)]
+        time: commands::product_analytics::TimeRangeArgs,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProductAnalyticsPathwaysCmd {
+    #[command(flatten)]
+    Saved(ProductAnalyticsSavedCmd),
+    #[command(
+        about = "Run a saved or inline pathway: the most common page paths from or to a view",
+        after_help = "\
+Examples:
+  cx product-analytics pathways query 44
+  cx product-analytics pathways query --app web-shop --view /cart --direction backward --pages-count 3"
+    )]
+    Query {
+        #[arg(help = "Saved pathway ID. Omit and pass --app and --view for an inline pathway")]
+        id: Option<String>,
+        #[arg(long, required_unless_present = "id", help = "RUM application name")]
+        app: Option<String>,
+        #[arg(
+            long,
+            required_unless_present = "id",
+            help = "View (page) to trace paths from or to"
+        )]
+        view: Option<String>,
+        #[command(flatten)]
+        time: commands::product_analytics::TimeRangeArgs,
+        #[arg(
+            long,
+            value_enum,
+            help = "Pages after (forward, default) or before (backward) the view"
+        )]
+        direction: Option<commands::product_analytics::api::PathwayDirection>,
+        #[arg(long, help = "Pages in each path (default 5)")]
+        pages_count: Option<u32>,
+        #[arg(long, help = "Number of paths, most common first (default 20)")]
+        limit: Option<u32>,
+        #[arg(
+            long,
+            conflicts_with = "id",
+            help = "JSON request body with extra fields such as filters. '-' for stdin"
+        )]
+        from_file: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProductAnalyticsHeatmapsCmd {
+    #[command(flatten)]
+    Saved(ProductAnalyticsSavedCmd),
+    #[command(
+        about = "Run a saved or inline heatmap: the most clicked elements on a view (web only)",
+        after_help = "\
+Examples:
+  cx product-analytics heatmaps query 43
+  cx product-analytics heatmaps query --app web-shop --view /checkout --action-name-filter named --top-n 10"
+    )]
+    Query {
+        #[arg(help = "Saved heatmap ID. Omit and pass --app and --view for an inline heatmap")]
+        id: Option<String>,
+        #[arg(long, required_unless_present = "id", help = "RUM application name")]
+        app: Option<String>,
+        #[arg(long, required_unless_present = "id", help = "View (page) to query")]
+        view: Option<String>,
+        #[command(flatten)]
+        time: commands::product_analytics::TimeRangeArgs,
+        #[arg(
+            long,
+            value_enum,
+            help = "Which clicks to include (default: all, or the saved value)"
+        )]
+        action_name_filter: Option<commands::product_analytics::api::ActionNameFilter>,
+        #[arg(long, help = "Number of elements, most clicked first (default 10)")]
+        top_n: Option<u32>,
+        #[arg(
+            long,
+            conflicts_with = "id",
+            help = "JSON request body with extra fields such as filters. '-' for stdin"
+        )]
+        from_file: Option<String>,
+    },
+    #[command(
+        about = "Run a saved or inline scroll map: how many users scrolled to each depth of a view (web only)",
+        after_help = "\
+Examples:
+  cx product-analytics heatmaps scroll-map 43
+  cx product-analytics heatmaps scroll-map --app web-shop --view /pricing --start now-7d"
+    )]
+    ScrollMap {
+        #[arg(help = "Saved heatmap ID. Omit and pass --app and --view for an inline scroll map")]
+        id: Option<String>,
+        #[arg(long, required_unless_present = "id", help = "RUM application name")]
+        app: Option<String>,
+        #[arg(long, required_unless_present = "id", help = "View (page) to query")]
+        view: Option<String>,
+        #[command(flatten)]
+        time: commands::product_analytics::TimeRangeArgs,
+        #[arg(
+            long,
+            conflicts_with = "id",
+            help = "JSON request body with extra fields such as filters. '-' for stdin"
+        )]
+        from_file: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProductAnalyticsSettingsCmd {
+    #[command(about = "Show whether Product Analytics is enabled for the team")]
+    Get,
+    #[command(
+        about = "Turn Product Analytics on or off for the whole team [requires --yes]",
+        after_help = "\
+Needs the product-analytics:Enable permission.
+
+Examples:
+  cx product-analytics settings update --enabled true"
+    )]
+    Update {
+        #[arg(long, required = true, action = clap::ArgAction::Set, help = "true to enable, false to disable")]
+        enabled: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum RumCmd {
+    /// List releases with uploaded source maps.
+    SourceMaps {
+        #[command(subcommand)]
+        cmd: RumSourceMapsCmd,
+    },
+    /// Map a minified stack trace to original files, lines, and code.
+    ///
+    /// Reads source maps on every call: run it when fixing an error or finding its source,
+    /// not for routine error triage.
+    #[command(after_help = "\
+Frames come from --frame, or from a JSON array read with --from-file (use '-' for stdin).
+The array is RUM's error_context.original_stacktrace as-is: [{fileName, lineNumber, columnNumber}].
+
+Examples:
+  cx rum stacktrace --application shop --version 1.2.3 --frame https://shop.com/main.js:153:398981
+  cx rum stacktrace --application shop --version 1.2.3 --platform android --from-file stack.json
+  cat stack.json | cx rum stacktrace --application shop --version 1.2.3 --from-file -")]
+    Stacktrace {
+        /// RUM application name (version_metadata.app_name).
+        #[arg(long)]
+        application: String,
+        /// Application version the source maps were uploaded for (version_metadata.app_version).
+        #[arg(long)]
+        version: String,
+        /// Platform the source maps were uploaded for: web, android, or ios.
+        #[arg(long, default_value = "web")]
+        platform: String,
+        /// A minified frame as <file>:<line>[:<column>]. Repeat for each frame, top first.
+        #[arg(long = "frame")]
+        frames: Vec<String>,
+        /// JSON file with the frames. Use '-' for stdin.
+        #[arg(long, conflicts_with = "frames", required_unless_present = "frames")]
+        from_file: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum RumSourceMapsCmd {
+    /// List source map releases, newest first (the API's order).
+    List {
+        /// Only releases of this RUM application.
+        #[arg(long)]
+        application: Option<String>,
     },
 }
 
@@ -3054,85 +4781,354 @@ Examples:
   cx service-catalog data service --start now-1h --end now --column latency_p99 \\
     --filter environment=prod --aggregation table --sort-column latency_p99 --sort-order desc --limit 10
   cx service-catalog data service --start now-1h --end now --column latency_p99 --aggregation timeseries")]
-    Data {
-        /// Entity type (see `schema` for accepted values).
-        entity_type: String,
-
-        /// Start of the time range: `now`, `now-1h`, `now - 3d`, or ISO-8601.
-        #[arg(long)]
-        start: String,
-
-        /// End of the time range: `now`, `now-1h`, `now - 3d`, or ISO-8601.
-        #[arg(long)]
-        end: String,
-
-        /// Column id to fetch. Repeatable; at least one required. Discover
-        /// valid ids with `cx service-catalog schema <entity-type>`.
-        #[arg(long = "column", required = true)]
-        columns: Vec<String>,
-
-        /// Label to group rows by, on top of the entity identity. Repeatable.
-        #[arg(long = "group-by")]
-        group_by: Vec<String>,
-
-        /// Filter as label=value1,value2; repeatable across different labels,
-        /// at most once per label. Multiple labels combine with AND.
-        #[arg(long = "filter")]
-        filters: Vec<String>,
-
-        /// Response shape: `table` (default) or `timeseries`.
-        #[arg(long, default_value = "table")]
-        aggregation: String,
-
-        /// Max rows to return. `table` aggregation only.
-        #[arg(long)]
-        limit: Option<i32>,
-
-        /// Column id to sort by. `table` aggregation only.
-        #[arg(long)]
-        sort_column: Option<String>,
-
-        /// Sort direction: `asc` or `desc`. `table` aggregation only.
-        #[arg(long)]
-        sort_order: Option<String>,
-    },
+    Data(ServiceCatalogDataArgs),
     /// Get column data for exactly one named entity (drilldown).
     #[command(after_help = "\
 Examples:
   cx service-catalog entity-data service checkout --start now-1h --end now --column latency_p99")]
-    EntityData {
-        /// Entity type (see `schema` for accepted values).
-        entity_type: String,
-
-        /// Entity id, exactly as returned by `cx service-catalog entities`.
-        entity_id: String,
-
-        /// Start of the time range: `now`, `now-1h`, `now - 3d`, or ISO-8601.
-        #[arg(long)]
-        start: String,
-
-        /// End of the time range: `now`, `now-1h`, `now - 3d`, or ISO-8601.
-        #[arg(long)]
-        end: String,
-
-        /// Column id to fetch. Repeatable; at least one required. Discover
-        /// valid ids with `cx service-catalog schema <entity-type>`.
-        #[arg(long = "column", required = true)]
-        columns: Vec<String>,
-
-        /// Label to group rows by, on top of the entity identity. Repeatable.
-        #[arg(long = "group-by")]
-        group_by: Vec<String>,
-
-        /// Filter as label=value1,value2; repeatable across different labels,
-        /// at most once per label. Multiple labels combine with AND.
-        #[arg(long = "filter")]
-        filters: Vec<String>,
-
-        /// Response shape: `table` (default) or `timeseries`.
-        #[arg(long, default_value = "table")]
-        aggregation: String,
+    EntityData(ServiceCatalogEntityDataArgs),
+    /// List insights over every entity of one or more types: setup gaps
+    /// (missing spans, SLOs, profiling), catalog limits, and behavior changes
+    /// after recent deployments.
+    ///
+    /// Deployment insights currently compare only
+    /// the most recently deployed services (by default up to 50, deployed
+    /// within 7 days and at least 1 hour ago, skipping very low-traffic
+    /// environments); the "eligible changes compared" line shows how many.
+    /// Use `entity-insights` to check one service. Deployment insights are
+    /// enabled per account; when they are off, none are returned and there is
+    /// no coverage line.
+    #[command(after_help = "\
+Examples:
+  cx service-catalog insights service
+  cx service-catalog insights service --filter deployment_environment_name=prod \\
+    --exclude-category deployment
+  cx service-catalog insights service --category deployment
+  cx service-catalog insights service database --breakdown environment --top-values 5
+  cx service-catalog insights service --archived include")]
+    Insights(InsightsArgs),
+    /// List the insights of one entity, with the environments each fired in.
+    /// For a service, deployment insights also judge its operations and
+    /// dependencies.
+    #[command(after_help = "\
+Examples:
+  cx service-catalog entity-insights service checkout
+  cx service-catalog entity-insights service checkout --category deployment --environment prod
+  cx service-catalog entity-insights database orders --system postgresql")]
+    EntityInsights(EntityInsightsArgs),
+    /// List the entities behind one insight from `insights`, each with the
+    /// environments it is affected in.
+    #[command(after_help = "\
+Examples:
+  cx service-catalog insight-drilldown no-slo service
+  cx service-catalog insight-drilldown latency-regression service --scope request-kind=server
+  cx service-catalog insight-drilldown missing-runtime-metrics service --scope language=java \\
+    --sort name --sort-order asc --page-size 20")]
+    InsightDrilldown(InsightDrilldownArgs),
+    /// Show one entity's values of a dimension (environments by default)
+    /// under one insight from `entity-insights`.
+    #[command(after_help = "\
+Examples:
+  cx service-catalog entity-insight-drilldown no-spans service checkout
+  cx service-catalog entity-insight-drilldown operation-regression service checkout \\
+    --scope 'operation=GET /cart'
+  cx service-catalog entity-insight-drilldown dependency-regression service checkout \\
+    --scope database=postgresql/orders")]
+    EntityInsightDrilldown(EntityInsightDrilldownArgs),
+    /// Archive or unarchive insight types for the whole company.
+    #[command(after_help = "\
+Examples:
+  cx service-catalog insight-types archive --type no-slo --type no-owner --yes
+  cx service-catalog insight-types unarchive --type no-slo --yes")]
+    InsightTypes {
+        #[command(subcommand)]
+        cmd: InsightTypesCmd,
     },
+}
+
+#[derive(Subcommand)]
+enum InsightTypesCmd {
+    /// Archive insight types for the whole company [requires --yes].
+    ///
+    /// `insights` and `entity-insights` then hide them unless `--archived`
+    /// asks for them. Prints the company's archived types after the change.
+    /// Needs the service-catalog:Update permission.
+    Archive(InsightTypesArgs),
+    /// Unarchive insight types, so they are shown by default again [requires --yes].
+    ///
+    /// Prints the company's archived types after the change. Needs the
+    /// service-catalog:Update permission.
+    Unarchive(InsightTypesArgs),
+}
+
+#[derive(Args)]
+struct InsightTypesArgs {
+    /// Insight type, e.g. `no-slo` or `latency-regression` (also accepts the
+    /// full INSIGHT_TYPE_* proto name). Repeatable; at least one required.
+    #[arg(long = "type", required = true)]
+    types: Vec<String>,
+}
+
+#[derive(Args)]
+struct ServiceCatalogDataArgs {
+    /// Entity type (see `schema` for accepted values).
+    entity_type: String,
+
+    /// Start of the time range: `now`, `now-1h`, `now - 3d`, or ISO-8601.
+    #[arg(long)]
+    start: String,
+
+    /// End of the time range: `now`, `now-1h`, `now - 3d`, or ISO-8601.
+    #[arg(long)]
+    end: String,
+
+    /// Column id to fetch. Repeatable; at least one required. Discover
+    /// valid ids with `cx service-catalog schema <entity-type>`.
+    #[arg(long = "column", required = true)]
+    columns: Vec<String>,
+
+    /// Label to group rows by, on top of the entity identity. Repeatable.
+    #[arg(long = "group-by")]
+    group_by: Vec<String>,
+
+    /// Filter as label=value1,value2; repeatable across different labels,
+    /// at most once per label. Multiple labels combine with AND.
+    #[arg(long = "filter")]
+    filters: Vec<String>,
+
+    /// Response shape: `table` (default) or `timeseries`.
+    #[arg(long, default_value = "table")]
+    aggregation: String,
+
+    /// Max rows to return. `table` aggregation only.
+    #[arg(long)]
+    limit: Option<i32>,
+
+    /// Column id to sort by. `table` aggregation only.
+    #[arg(long)]
+    sort_column: Option<String>,
+
+    /// Sort direction: `asc` or `desc`. `table` aggregation only.
+    #[arg(long)]
+    sort_order: Option<String>,
+}
+
+#[derive(Args)]
+struct ServiceCatalogEntityDataArgs {
+    /// Entity type (see `schema` for accepted values).
+    entity_type: String,
+
+    /// Entity id, exactly as returned by `cx service-catalog entities`.
+    entity_id: String,
+
+    /// Start of the time range: `now`, `now-1h`, `now - 3d`, or ISO-8601.
+    #[arg(long)]
+    start: String,
+
+    /// End of the time range: `now`, `now-1h`, `now - 3d`, or ISO-8601.
+    #[arg(long)]
+    end: String,
+
+    /// Column id to fetch. Repeatable; at least one required. Discover
+    /// valid ids with `cx service-catalog schema <entity-type>`.
+    #[arg(long = "column", required = true)]
+    columns: Vec<String>,
+
+    /// Label to group rows by, on top of the entity identity. Repeatable.
+    #[arg(long = "group-by")]
+    group_by: Vec<String>,
+
+    /// Filter as label=value1,value2; repeatable across different labels,
+    /// at most once per label. Multiple labels combine with AND.
+    #[arg(long = "filter")]
+    filters: Vec<String>,
+
+    /// Response shape: `table` (default) or `timeseries`.
+    #[arg(long, default_value = "table")]
+    aggregation: String,
+}
+
+/// `--filter` of `insights` and `insight-drilldown`, which accept a fixed
+/// label set rather than the `schema` labels.
+const INSIGHT_FILTER_HELP: &str = "Filter as label=value1,value2; repeatable across different \
+labels, at most once per label. Multiple labels combine with AND. Accepted labels: \
+deployment_environment_name, deployment_environment_type, k8s_cluster_name, service_name, \
+service.name, service_namespace, tenant_name; for databases also db_system, db.system, \
+db_name, db_namespace";
+
+#[derive(Args)]
+struct InsightsArgs {
+    /// Entity type(s) (see `schema` for accepted values).
+    #[arg(required = true)]
+    entity_types: Vec<String>,
+
+    #[arg(long = "filter", help = INSIGHT_FILTER_HELP)]
+    filters: Vec<String>,
+
+    #[command(flatten)]
+    selection: InsightSelectionArgs,
+
+    /// Break each insight down by a dimension: environment, owner,
+    /// language, db-system, missing-compact-metric, or
+    /// missing-runtime-metric. Repeatable.
+    #[arg(long = "breakdown")]
+    breakdowns: Vec<String>,
+
+    /// Values to return per breakdown (1-50).
+    #[arg(long, value_parser = clap::value_parser!(i32).range(1..=50))]
+    top_values: Option<i32>,
+
+    /// Order of breakdown values: `percentage` (default) or `count`.
+    #[arg(long)]
+    breakdown_sort: Option<String>,
+}
+
+#[derive(Args)]
+struct EntityInsightsArgs {
+    /// Entity type (see `schema` for accepted values).
+    entity_type: String,
+
+    /// Entity id, exactly as returned by `cx service-catalog entities`.
+    entity_id: String,
+
+    /// The entity's system, e.g. `postgresql`. Required for databases.
+    #[arg(long)]
+    system: Option<String>,
+
+    /// Environment to consider. Repeatable; all environments when omitted.
+    #[arg(long = "environment")]
+    environments: Vec<String>,
+
+    #[command(flatten)]
+    selection: InsightSelectionArgs,
+
+    /// Environments to list per insight (1-50).
+    #[arg(long, value_parser = clap::value_parser!(i32).range(1..=50))]
+    top_values: Option<i32>,
+
+    /// Order of breakdown values: `percentage` (default) or `count`.
+    #[arg(long)]
+    breakdown_sort: Option<String>,
+}
+
+#[derive(Args)]
+struct InsightDrilldownArgs {
+    /// Insight type, e.g. `no-slo` or `latency-regression` (also accepts
+    /// the full INSIGHT_TYPE_* proto name).
+    insight_type: String,
+
+    /// Entity type (see `schema` for accepted values).
+    entity_type: String,
+
+    #[arg(long = "filter", help = INSIGHT_FILTER_HELP)]
+    filters: Vec<String>,
+
+    /// The insight's scope, as `insights` prints it: `language=<name>` or
+    /// `request-kind=server|consumer`. Required for insights listed once
+    /// per language or request kind.
+    #[arg(long)]
+    scope: Option<String>,
+
+    /// Which entities count as affected: `at-least-one` environment or
+    /// `every` environment.
+    #[arg(long)]
+    environment_match: Option<String>,
+
+    /// Sort: percentage, affected-environments, name, or severity.
+    #[arg(long)]
+    sort: Option<String>,
+
+    /// Sort direction: `asc` or `desc`.
+    #[arg(long)]
+    sort_order: Option<String>,
+
+    /// Zero-based page index.
+    #[arg(long, value_parser = clap::value_parser!(i32).range(0..))]
+    page_index: Option<i32>,
+
+    /// Entities per page (1-200; 100 when omitted).
+    #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(i32).range(1..=200))]
+    page_size: i32,
+
+    /// Case-insensitive substring the entity name must contain.
+    #[arg(long)]
+    name_search: Option<String>,
+}
+
+#[derive(Args)]
+struct EntityInsightDrilldownArgs {
+    /// Insight type, e.g. `no-spans` or `operation-regression`.
+    insight_type: String,
+
+    /// Entity type (see `schema` for accepted values).
+    entity_type: String,
+
+    /// Entity id, exactly as returned by `cx service-catalog entities`.
+    entity_id: String,
+
+    /// The entity's system, e.g. `postgresql`. Required for databases.
+    #[arg(long)]
+    system: Option<String>,
+
+    /// Dimension to list: environment, owner, language, db-system,
+    /// missing-compact-metric, or missing-runtime-metric.
+    #[arg(long, default_value = "environment")]
+    dimension: String,
+
+    /// Environment to consider. Repeatable; all environments when omitted.
+    #[arg(long = "environment")]
+    environments: Vec<String>,
+
+    /// The insight's scope, as `entity-insights` prints it:
+    /// `operation=<span name>`, `request-kind=server|consumer`,
+    /// `database=<db-system>/<db-namespace>`, or `external-services`.
+    /// Required for deployment insights. `language=` scopes are for
+    /// `insight-drilldown` only; omit `--scope` here for those.
+    #[arg(long)]
+    scope: Option<String>,
+}
+
+/// Which insights to compute, shared by `insights` and `entity-insights`.
+#[derive(Args)]
+struct InsightSelectionArgs {
+    /// Only this insight type, e.g. `no-slo` or `latency-regression`. Repeatable.
+    /// `traffic-drop`, `mix-shift` and `dependency-regression` are opt-in:
+    /// returned only when named here, never for `--category deployment`.
+    #[arg(long = "type")]
+    types: Vec<String>,
+
+    /// Only this category: instrumentation, enablement, configuration,
+    /// limits, or deployment. Repeatable. Deployment insights are slower;
+    /// request them separately from the others. On `insights` they cover only
+    /// the most recently deployed services, not every service.
+    #[arg(long = "category")]
+    categories: Vec<String>,
+
+    /// Leave out this insight type. Repeatable.
+    #[arg(long = "exclude-type")]
+    exclude_types: Vec<String>,
+
+    /// Leave out this category. Repeatable.
+    #[arg(long = "exclude-category")]
+    exclude_categories: Vec<String>,
+
+    /// Archived (dismissed) insight types: `exclude` (default) hides them,
+    /// `only` returns just them, `include` returns them with the rest. The
+    /// response lists the company's archived types either way.
+    #[arg(long)]
+    archived: Option<String>,
+}
+
+impl InsightSelectionArgs {
+    fn as_input(&self) -> commands::service_catalog::InsightSelectionInput<'_> {
+        commands::service_catalog::InsightSelectionInput {
+            types: &self.types,
+            categories: &self.categories,
+            excluded_types: &self.exclude_types,
+            excluded_categories: &self.exclude_categories,
+            archived: self.archived.as_deref(),
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -3328,6 +5324,484 @@ struct ProfilingFlameGraphArgs {
     top_functions: usize,
 }
 
+fn run_product_analytics(
+    targets: &[std::sync::Arc<coralogix_cli::execution::ExecutionTarget>],
+    cmd: ProductAnalyticsCmd,
+    yes: bool,
+    agent_mode: bool,
+    output: OutputFormat,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + '_>> {
+    Box::pin(async move {
+        use commands::product_analytics::api::{QueryInput, QueryKind, SavedObjectKind};
+        use commands::product_analytics::{run_list_query, run_query};
+        match cmd {
+            ProductAnalyticsCmd::Applications {
+                cmd: ProductAnalyticsApplicationsCmd::List { time },
+            } => {
+                let (start, end) = time.resolve(false)?;
+                let input = QueryInput {
+                    start,
+                    end,
+                    ..Default::default()
+                };
+                run_list_query(targets, QueryKind::Applications, None, None, &input, output)
+                    .await?;
+            }
+            ProductAnalyticsCmd::Views {
+                cmd:
+                    ProductAnalyticsViewsCmd::List {
+                        app,
+                        time,
+                        offset,
+                        from_file,
+                    },
+            } => {
+                let (start, end) = time.resolve(false)?;
+                let input = QueryInput {
+                    app_name: Some(app),
+                    offset,
+                    start,
+                    end,
+                    ..Default::default()
+                };
+                run_list_query(
+                    targets,
+                    QueryKind::Views,
+                    None,
+                    from_file.as_deref(),
+                    &input,
+                    output,
+                )
+                .await?;
+            }
+            ProductAnalyticsCmd::Actions {
+                cmd:
+                    ProductAnalyticsActionsCmd::List {
+                        app,
+                        action_type,
+                        action_name_filter,
+                        time,
+                        offset,
+                        from_file,
+                    },
+            } => {
+                if action_type == commands::product_analytics::api::ActionType::Custom
+                    && action_name_filter.is_some()
+                {
+                    anyhow::bail!("--action-name-filter only applies to --type click");
+                }
+                let (start, end) = time.resolve(false)?;
+                let input = QueryInput {
+                    app_name: Some(app),
+                    action_type: Some(action_type),
+                    action_name_filter,
+                    offset,
+                    start,
+                    end,
+                    ..Default::default()
+                };
+                run_list_query(
+                    targets,
+                    QueryKind::Actions,
+                    None,
+                    from_file.as_deref(),
+                    &input,
+                    output,
+                )
+                .await?;
+            }
+            ProductAnalyticsCmd::FilterValues {
+                app,
+                field,
+                time,
+                offset,
+                from_file,
+            } => {
+                let (start, end) = time.resolve(false)?;
+                let input = QueryInput {
+                    app_name: Some(app),
+                    offset,
+                    filter_field: Some(commands::product_analytics::api::filter_field_wire(&field)),
+                    start,
+                    end,
+                    ..Default::default()
+                };
+                run_list_query(
+                    targets,
+                    QueryKind::FilterValues,
+                    None,
+                    from_file.as_deref(),
+                    &input,
+                    output,
+                )
+                .await?;
+            }
+            ProductAnalyticsCmd::Funnels { cmd } => match cmd {
+                ProductAnalyticsFunnelsCmd::Saved(cmd) => {
+                    run_product_analytics_saved(
+                        targets,
+                        SavedObjectKind::Funnel,
+                        cmd,
+                        yes,
+                        agent_mode,
+                        output,
+                    )
+                    .await?;
+                }
+                ProductAnalyticsFunnelsCmd::Query {
+                    id,
+                    from_file,
+                    app,
+                    time,
+                    group_by,
+                } => {
+                    let (start, end) = time.resolve(id.is_some())?;
+                    let input = QueryInput {
+                        start,
+                        end,
+                        app_name: app,
+                        group_by,
+                        ..Default::default()
+                    };
+                    run_query(
+                        targets,
+                        QueryKind::Funnel,
+                        id.as_deref(),
+                        from_file.as_deref(),
+                        &input,
+                        output,
+                    )
+                    .await?;
+                }
+                ProductAnalyticsFunnelsCmd::MatchingUsers {
+                    id,
+                    outcome,
+                    start_step,
+                    limit,
+                    offset,
+                    from_file,
+                    app,
+                    time,
+                } => {
+                    let (start, end) = time.resolve(id.is_some())?;
+                    let input = QueryInput {
+                        start,
+                        end,
+                        app_name: app,
+                        outcome: Some(outcome),
+                        start_step,
+                        limit,
+                        offset,
+                        ..Default::default()
+                    };
+                    run_list_query(
+                        targets,
+                        QueryKind::MatchingUsers,
+                        id.as_deref(),
+                        from_file.as_deref(),
+                        &input,
+                        output,
+                    )
+                    .await?;
+                }
+            },
+            ProductAnalyticsCmd::Pathways { cmd } => match cmd {
+                ProductAnalyticsPathwaysCmd::Saved(cmd) => {
+                    run_product_analytics_saved(
+                        targets,
+                        SavedObjectKind::Pathway,
+                        cmd,
+                        yes,
+                        agent_mode,
+                        output,
+                    )
+                    .await?;
+                }
+                ProductAnalyticsPathwaysCmd::Query {
+                    id,
+                    app,
+                    view,
+                    time,
+                    direction,
+                    pages_count,
+                    limit,
+                    from_file,
+                } => {
+                    let (start, end) = time.resolve(id.is_some())?;
+                    let input = QueryInput {
+                        start,
+                        end,
+                        app_name: app,
+                        view,
+                        direction,
+                        pages_count,
+                        limit,
+                        ..Default::default()
+                    };
+                    run_list_query(
+                        targets,
+                        QueryKind::Pathways,
+                        id.as_deref(),
+                        from_file.as_deref(),
+                        &input,
+                        output,
+                    )
+                    .await?;
+                }
+            },
+            ProductAnalyticsCmd::Heatmaps { cmd } => match cmd {
+                ProductAnalyticsHeatmapsCmd::Saved(cmd) => {
+                    run_product_analytics_saved(
+                        targets,
+                        SavedObjectKind::Heatmap,
+                        cmd,
+                        yes,
+                        agent_mode,
+                        output,
+                    )
+                    .await?;
+                }
+                ProductAnalyticsHeatmapsCmd::Query {
+                    id,
+                    app,
+                    view,
+                    time,
+                    action_name_filter,
+                    top_n,
+                    from_file,
+                } => {
+                    let (start, end) = time.resolve(id.is_some())?;
+                    let input = QueryInput {
+                        start,
+                        end,
+                        app_name: app,
+                        view,
+                        action_name_filter,
+                        top_n,
+                        ..Default::default()
+                    };
+                    run_list_query(
+                        targets,
+                        QueryKind::Clicks,
+                        id.as_deref(),
+                        from_file.as_deref(),
+                        &input,
+                        output,
+                    )
+                    .await?;
+                }
+                ProductAnalyticsHeatmapsCmd::ScrollMap {
+                    id,
+                    app,
+                    view,
+                    time,
+                    from_file,
+                } => {
+                    let (start, end) = time.resolve(id.is_some())?;
+                    let input = QueryInput {
+                        start,
+                        end,
+                        app_name: app,
+                        view,
+                        ..Default::default()
+                    };
+                    run_query(
+                        targets,
+                        QueryKind::ScrollMap,
+                        id.as_deref(),
+                        from_file.as_deref(),
+                        &input,
+                        output,
+                    )
+                    .await?;
+                }
+            },
+            ProductAnalyticsCmd::Settings { cmd } => match cmd {
+                ProductAnalyticsSettingsCmd::Get => {
+                    commands::product_analytics::run_settings_get(targets, output).await?;
+                }
+                ProductAnalyticsSettingsCmd::Update { enabled } => {
+                    let action = if enabled { "on" } else { "off" };
+                    confirm_destructive(
+                        &format!("Turn Product Analytics {action} for the whole team?"),
+                        yes,
+                        agent_mode,
+                    )?;
+                    commands::product_analytics::run_settings_update(targets, enabled, output)
+                        .await?;
+                }
+            },
+        }
+        Ok(())
+    })
+}
+
+async fn run_product_analytics_saved(
+    targets: &[std::sync::Arc<coralogix_cli::execution::ExecutionTarget>],
+    kind: commands::product_analytics::api::SavedObjectKind,
+    cmd: ProductAnalyticsSavedCmd,
+    yes: bool,
+    agent_mode: bool,
+    output: OutputFormat,
+) -> Result<()> {
+    let label = kind.label();
+    match cmd {
+        ProductAnalyticsSavedCmd::List { apps } => {
+            commands::product_analytics::run_saved_list(targets, kind, &apps, output).await
+        }
+        ProductAnalyticsSavedCmd::Get { id } => {
+            commands::product_analytics::run_saved_get(targets, kind, &id, output).await
+        }
+        ProductAnalyticsSavedCmd::Create { from_file } => {
+            confirm_destructive(
+                &format!("Create a Product Analytics {label}?"),
+                yes,
+                agent_mode,
+            )?;
+            commands::product_analytics::run_saved_write(targets, kind, &from_file, None, output)
+                .await
+        }
+        ProductAnalyticsSavedCmd::Update { id, from_file } => {
+            commands::product_analytics::require_single_target(targets, &id)?;
+            confirm_destructive(
+                &format!("Replace Product Analytics {label} '{id}'?"),
+                yes,
+                agent_mode,
+            )?;
+            commands::product_analytics::run_saved_write(
+                targets,
+                kind,
+                &from_file,
+                Some(&id),
+                output,
+            )
+            .await
+        }
+        ProductAnalyticsSavedCmd::Delete { id } => {
+            commands::product_analytics::require_single_target(targets, &id)?;
+            confirm_destructive(
+                &format!("Delete Product Analytics {label} '{id}'?"),
+                yes,
+                agent_mode,
+            )?;
+            commands::product_analytics::run_saved_delete(targets, kind, &id).await
+        }
+    }
+}
+
+/// True when a `--label` (or `--label=...`) appears before the `profiles`
+/// token on the command line, where clap may overwrite it with the
+/// subcommand's own `--label`.
+fn label_flag_precedes_profiles(args: impl IntoIterator<Item = String>) -> bool {
+    let args: Vec<String> = args.into_iter().collect();
+    let Some(profiles_at) = args
+        .iter()
+        .position(|arg| arg == "profiles" || arg == "profile")
+    else {
+        return false;
+    };
+    args[..profiles_at]
+        .iter()
+        .any(|arg| arg == "--label" || arg.starts_with("--label="))
+}
+
+#[cfg(test)]
+mod label_position_tests {
+    use super::label_flag_precedes_profiles;
+
+    fn argv(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn label_before_profiles_is_detected_in_both_spellings() {
+        assert!(label_flag_precedes_profiles(argv(&[
+            "--label", "prod", "profiles", "list"
+        ])));
+        assert!(label_flag_precedes_profiles(argv(&[
+            "--label=prod",
+            "profiles",
+            "add",
+            "x"
+        ])));
+        assert!(label_flag_precedes_profiles(argv(&[
+            "-p", "a", "--label", "b", "profile", "list"
+        ])));
+    }
+
+    #[test]
+    fn label_after_profiles_or_absent_is_not_flagged() {
+        assert!(!label_flag_precedes_profiles(argv(&[
+            "profiles", "list", "--label", "prod"
+        ])));
+        assert!(!label_flag_precedes_profiles(argv(&[
+            "profiles", "labels", "add", "x", "--label", "y"
+        ])));
+        assert!(!label_flag_precedes_profiles(argv(&[
+            "--read-only",
+            "profiles",
+            "list"
+        ])));
+        assert!(!label_flag_precedes_profiles(argv(&[
+            "alerts", "list", "--label", "prod"
+        ])));
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod profile_migration_tests {
+    use clap::Parser;
+
+    use super::{ProfilesCli, ProfilesCmd, ProfilesTopLevel};
+
+    #[test]
+    fn profiles_migrate_is_available_on_macos() {
+        let cli = ProfilesCli::try_parse_from(["cx", "profiles", "migrate"])
+            .expect("migrate command should parse on macOS");
+        let ProfilesTopLevel::Profiles { cmd } = cli.command;
+        assert!(matches!(cmd, ProfilesCmd::Migrate));
+    }
+}
+
+fn should_migrate_profiles_command(command: &ProfilesCmd) -> bool {
+    !matches!(command, ProfilesCmd::Delete { .. })
+}
+
+fn should_migrate_command(command: &Commands) -> bool {
+    !matches!(
+        command,
+        Commands::Profiles {
+            cmd: ProfilesCmd::Delete { .. }
+        }
+    )
+}
+
+#[cfg(test)]
+mod managed_profile_migration_tests {
+    use clap::Parser;
+
+    use super::{
+        should_migrate_command, should_migrate_profiles_command, Cli, ProfilesCli, ProfilesTopLevel,
+    };
+
+    #[test]
+    fn profiles_delete_skips_the_startup_migration_with_and_without_global_flags() {
+        let plain = Cli::try_parse_from(["cx", "profiles", "delete", "broken"])
+            .expect("plain profiles delete parses");
+        let with_global_flag =
+            Cli::try_parse_from(["cx", "--read-only", "profiles", "delete", "broken"])
+                .expect("profiles delete with a global flag parses");
+
+        assert!(!should_migrate_command(&plain.command));
+        assert!(!should_migrate_command(&with_global_flag.command));
+
+        let early = ProfilesCli::try_parse_from(["cx", "profiles", "delete", "broken"])
+            .expect("early profiles delete parses");
+        let ProfilesTopLevel::Profiles { cmd } = early.command;
+        assert!(!should_migrate_profiles_command(&cmd));
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     // Handle shell completions before any stdout output.
@@ -3355,8 +5829,12 @@ async fn main() -> Result<()> {
         let profile_matches = ProfilesCli::command().get_matches();
         let profiles_cli = ProfilesCli::from_arg_matches(&profile_matches)?;
         let ProfilesTopLevel::Profiles { cmd } = profiles_cli.command;
+        // Deleting is how a user removes a profile that cannot be migrated.
+        if should_migrate_profiles_command(&cmd) {
+            config::migrate_managed_profiles_to_os_store()?;
+        }
         let result = match cmd {
-            ProfilesCmd::List => commands::profiles::run_list(),
+            ProfilesCmd::List { label } => commands::profiles::run_list(label),
             ProfilesCmd::Add {
                 name,
                 name_flag,
@@ -3368,6 +5846,7 @@ async fn main() -> Result<()> {
                 force,
                 set_default,
                 disable_olly,
+                label,
             } => {
                 commands::profiles::run_add(commands::profiles::AddArgs {
                     name: name.or(name_flag),
@@ -3380,12 +5859,16 @@ async fn main() -> Result<()> {
                     set_default,
                     disable_olly,
                     quick: false,
+                    labels: (!label.is_empty()).then_some(label),
                 })
                 .await
             }
             ProfilesCmd::Refresh { name } => commands::profiles::run_refresh(name).await,
             ProfilesCmd::Delete { name, force } => commands::profiles::run_delete(name, force),
             ProfilesCmd::SetDefault { name } => commands::profiles::run_set_default(name),
+            #[cfg(target_os = "macos")]
+            ProfilesCmd::Migrate => commands::profiles::run_migrate(),
+            ProfilesCmd::Labels { cmd } => cmd.run(),
         };
         update_check::maybe_print_notice(OutputFormat::Text);
         return result;
@@ -3402,12 +5885,35 @@ async fn main() -> Result<()> {
 
     let matches = cmd.get_matches();
     let cli = Cli::from_arg_matches(&matches)?;
+    // A managed credential-storage policy applies before every executed CLI
+    // command, including local commands that do not otherwise resolve API
+    // credentials (such as `cx profiles list`). `cx profiles delete` is
+    // exempt: it is how a user removes a profile that cannot be migrated.
+    if should_migrate_command(&cli.command) {
+        config::migrate_managed_profiles_to_os_store()?;
+    }
     let yes = cli.yes;
     // Load global config early for read-only / risky / olly gating.
     let global_cfg_early = config::load_config().unwrap_or_default();
 
-    let read_only =
-        cli.read_only || safety::env_is_truthy("CX_READ_ONLY") || global_cfg_early.read_only;
+    let managed_read_only = managed_policy::requires_read_only()?;
+    let mut read_only_sources = Vec::new();
+    if cli.read_only {
+        read_only_sources.push("the --read-only flag".to_string());
+    }
+    if safety::env_is_truthy("CX_READ_ONLY") {
+        read_only_sources.push("the CX_READ_ONLY environment variable".to_string());
+    }
+    if global_cfg_early.read_only {
+        let path = config::config_file()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|_| "~/.cx/config.toml".to_string());
+        read_only_sources.push(format!("read_only = true in {path}"));
+    }
+    if managed_read_only {
+        read_only_sources.push("a managed administrator policy".to_string());
+    }
+    let read_only = !read_only_sources.is_empty();
     let no_console_link = cli.no_console_link
         || safety::env_is_truthy("CX_NO_CONSOLE_LINK")
         || global_cfg_early.no_console_link;
@@ -3424,7 +5930,7 @@ async fn main() -> Result<()> {
         );
         if !is_local {
             if let Some(leaf) = safety::get_leaf_subcommand_name(&matches) {
-                safety::enforce_read_only(&leaf)?;
+                safety::enforce_read_only_with_reason(&leaf, &read_only_sources.join("; "))?;
             }
         }
     }
@@ -3441,7 +5947,7 @@ async fn main() -> Result<()> {
         }
     }
 
-    // Olly gating (olly ask).
+    // Olly gating (every `cx olly` subcommand).
     if cli.command.is_olly() && !global_cfg_early.olly_enabled {
         bail!(
             "The Olly AI assistant is currently disabled in your global configuration.\n\
@@ -3453,8 +5959,37 @@ async fn main() -> Result<()> {
     // but when global flags precede `profiles` (e.g. `cx --read-only profiles list`),
     // it falls through to here.
     if let Commands::Profiles { cmd } = cli.command {
+        // `list`, `add` and the `labels` verbs define their own `--label`, with
+        // the same id as the global selector. Clap fills the global value from
+        // the deepest subcommand, so a `--label` typed before `profiles` is
+        // overwritten whenever the subcommand also gets one, and ignored by the
+        // subcommands that have no use for it. Refuse both cases with the fix
+        // instead of dropping a label silently.
+        let label_before_profiles = label_flag_precedes_profiles(std::env::args().skip(1));
+        // Only the subcommands that own a `--label` may see `cli.label` set:
+        // for them it is their own value, copied up by clap. `labels get` and
+        // `labels clear` have none, so a `--label` there is a stray global.
+        let owns_label_flag = matches!(
+            cmd,
+            ProfilesCmd::List { .. }
+                | ProfilesCmd::Add { .. }
+                | ProfilesCmd::Labels {
+                    cmd: ProfileLabelsCmd::Add { .. }
+                        | ProfileLabelsCmd::Remove { .. }
+                        | ProfileLabelsCmd::Set { .. }
+                }
+        );
+        if label_before_profiles || (!cli.label.is_empty() && !owns_label_flag) {
+            bail!(
+                "`--label` selects profiles for fan-out and does not apply to `cx profiles` itself.\n\
+                 Put it after the subcommand to filter or tag:\n\
+                   cx profiles list --label <label>\n\
+                   cx profiles add <name> --label <label>\n\
+                   cx profiles labels add <name> --label <label>"
+            );
+        }
         let result = match cmd {
-            ProfilesCmd::List => commands::profiles::run_list(),
+            ProfilesCmd::List { label } => commands::profiles::run_list(label),
             ProfilesCmd::Add {
                 name,
                 name_flag,
@@ -3466,6 +6001,7 @@ async fn main() -> Result<()> {
                 force,
                 set_default,
                 disable_olly,
+                label,
             } => {
                 commands::profiles::run_add(commands::profiles::AddArgs {
                     name: name.or(name_flag),
@@ -3478,12 +6014,16 @@ async fn main() -> Result<()> {
                     set_default,
                     disable_olly,
                     quick: false,
+                    labels: (!label.is_empty()).then_some(label),
                 })
                 .await
             }
             ProfilesCmd::Refresh { name } => commands::profiles::run_refresh(name).await,
             ProfilesCmd::Delete { name, force } => commands::profiles::run_delete(name, force),
             ProfilesCmd::SetDefault { name } => commands::profiles::run_set_default(name),
+            #[cfg(target_os = "macos")]
+            ProfilesCmd::Migrate => commands::profiles::run_migrate(),
+            ProfilesCmd::Labels { cmd } => cmd.run(),
         };
         update_check::maybe_print_notice(OutputFormat::Text);
         return result;
@@ -3524,6 +6064,7 @@ async fn main() -> Result<()> {
         install_completions,
     } = cli.command
     {
+        update_check::suppress_skills_refresh();
         let scope = if global_skills {
             Some(commands::skills::SkillsScope::Global)
         } else if local_skills {
@@ -3549,12 +6090,17 @@ async fn main() -> Result<()> {
 
     // Skills install shells out to npx locally - no API credentials.
     if let Commands::Skills { cmd } = cli.command {
+        update_check::suppress_skills_refresh();
         let SkillsCmd::Install {
             global,
             local,
             agents,
             interactive,
-        } = cmd;
+        } = cmd
+        else {
+            // No notice: this runs detached, with no terminal.
+            return commands::skills::run_auto_refresh();
+        };
         let result = if interactive {
             commands::skills::run_advanced_install()
         } else {
@@ -3626,7 +6172,8 @@ async fn main() -> Result<()> {
     // --api-key / --region on the command line, suppress the corresponding
     // env-var value (CX_API_KEY / CX_REGION) so the profile's own stored
     // credentials and region are used instead.
-    let profile_from_cli = matches.value_source("profile") == Some(ValueSource::CommandLine);
+    let profile_from_cli = matches.value_source("profile") == Some(ValueSource::CommandLine)
+        || matches.value_source("label") == Some(ValueSource::CommandLine);
     let api_key_from_cli = matches.value_source("api_key") == Some(ValueSource::CommandLine);
     let region_from_cli = matches.value_source("region") == Some(ValueSource::CommandLine);
     let effective_api_key: Option<&str> = if profile_from_cli && !api_key_from_cli {
@@ -3640,11 +6187,108 @@ async fn main() -> Result<()> {
         cli.region.as_deref()
     };
 
-    // Reject --api-key / --region when more than one --profile is supplied,
+    // Turn --profile and --label into the list of profile names to run
+    // against. Empty means "the default profile". A `--label` on the command
+    // line chooses the targets by itself: a CX_PROFILE from the environment
+    // must not sneak in as an extra target, the same way it must not override
+    // an explicit `-p`.
+    let label_from_cli = matches.value_source("label") == Some(ValueSource::CommandLine);
+    // `--label ""` (an unset shell variable) must not fall back to the
+    // default profile, which may be the wrong team.
+    let wanted_labels = config::parse_given_label_args(&cli.label)?;
+    let profile_from_env = matches.value_source("profile") == Some(ValueSource::EnvVariable);
+    let explicit_profiles: &[String] = if label_from_cli && profile_from_env {
+        &[]
+    } else {
+        &cli.profile
+    };
+    let selected_profiles = match config::select_profile_names(explicit_profiles, &wanted_labels) {
+        Ok(names) => names,
+        Err(error) => {
+            // The message already names the fix (`cx profiles list`, `cx
+            // profiles add --label`); exit here so it is not printed twice.
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+
+    // Per-profile read-only mode rejects writes only for that profile. Keep
+    // executing against the writable targets, matching normal fan-out partial
+    // failure behavior. A profile that cannot be loaded is left to
+    // `resolve_all` below, which reports its configuration error with the
+    // usual guidance.
+    let leaf = safety::get_leaf_subcommand_name(&matches);
+    let is_write = leaf.as_deref().is_some_and(safety::is_write_verb);
+    let mut execution_profiles = selected_profiles.clone();
+    let mut read_only_profiles = Vec::new();
+    if is_write {
+        if execution_profiles.is_empty() {
+            execution_profiles.push(global_cfg_early.default_profile.clone());
+        }
+        execution_profiles.retain(|name| {
+            let is_read_only = config::load_profile(name)
+                .map(|profile| profile.read_only)
+                .unwrap_or(false);
+            if is_read_only {
+                read_only_profiles.push(name.clone());
+            }
+            !is_read_only
+        });
+
+        if execution_profiles.is_empty() {
+            let blocked_profiles = read_only_profiles
+                .iter()
+                .map(|profile| {
+                    let path = config::profile_file(profile)
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_else(|_| format!("~/.cx/profiles/{profile}.toml"));
+                    format!("{profile} ({path})")
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            bail!(
+                "Write operation '{}' is blocked in read-only mode: read_only = true in profile TOML for profile{}: {}.",
+                leaf.as_deref().expect("write command has a leaf"),
+                if read_only_profiles.len() == 1 {
+                    ""
+                } else {
+                    "s"
+                },
+                blocked_profiles,
+            );
+        }
+        for profile in &read_only_profiles {
+            let path = config::profile_file(profile)
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|_| format!("~/.cx/profiles/{profile}.toml"));
+            eprintln!(
+                "error from profile '{profile}': Write operation '{}' is blocked in read-only mode: read_only = true in {path}.",
+                leaf.as_deref().expect("write command has a leaf"),
+            );
+        }
+    }
+
+    // A write that reaches several profiles says so up front, on stderr, so
+    // stdout stays clean for scripts. The per-command confirmation still
+    // follows; this only makes the blast radius visible.
+    if let Some(notice) = safety::multi_profile_write_notice(
+        &safety::get_subcommand_path(&matches),
+        &execution_profiles,
+    ) {
+        eprintln!("{notice}");
+    } else if is_write && selected_profiles.len() > 1 && execution_profiles.len() == 1 {
+        eprintln!(
+            "Running '{}' against 1 profile: {}",
+            safety::get_subcommand_path(&matches).join(" "),
+            execution_profiles[0],
+        );
+    }
+
+    // Reject --api-key / --region when more than one profile is selected,
     // because it would be ambiguous which profile the override targets.
-    if cli.profile.len() > 1 && (effective_api_key.is_some() || effective_region.is_some()) {
+    if selected_profiles.len() > 1 && (effective_api_key.is_some() || effective_region.is_some()) {
         bail!(
-            "Cannot combine multiple --profile values with --api-key or --region overrides.\n\
+            "Cannot combine multiple --profile or --label values with --api-key or --region overrides.\n\
              Store per-profile credentials with `cx profiles add <name>`."
         );
     }
@@ -3653,13 +6297,28 @@ async fn main() -> Result<()> {
     let global_config = config::load_config().unwrap_or_default();
     let output = cli
         .output
-        .or_else(|| config::first_profile_output_format(&cli.profile))
+        .or_else(|| config::first_profile_output_format(&selected_profiles))
         .unwrap_or(global_config.default_output_format);
     let max_direct = global_config.max_dataprime_direct_output_size;
     let temp_dir = global_config.temp_dir.clone();
 
     // Resolve one or more profiles into execution targets.
-    let configs = match config::resolve_all(&cli.profile, effective_api_key, effective_region).await
+    let sandbox_credential_hint = if profile_from_cli {
+        if selected_profiles.len() > 1 {
+            config::SandboxCredentialHint::ExplicitMultipleProfiles
+        } else {
+            config::SandboxCredentialHint::ExplicitSingleProfile
+        }
+    } else {
+        config::SandboxCredentialHint::DefaultProfile
+    };
+    let configs = match config::resolve_all_with_credential_hint(
+        &execution_profiles,
+        effective_api_key,
+        effective_region,
+        sandbox_credential_hint,
+    )
+    .await
     {
         Ok(configs) => configs,
         Err(error) => {
@@ -3994,19 +6653,42 @@ async fn main() -> Result<()> {
             },
 
             Commands::Cases { cmd } => match cmd {
+                CasesCmd::Create {
+                    title,
+                    description,
+                    priority,
+                    labels,
+                    assignee,
+                    status,
+                } => {
+                    let args = commands::cases::CreateCaseArgs {
+                        title: &title,
+                        description: &description,
+                        priority: &priority,
+                        labels: &labels,
+                        assignee: assignee.as_deref(),
+                        status: status.as_deref(),
+                    };
+                    commands::cases::run_create(&targets, &args, output).await?;
+                }
                 CasesCmd::Get { id } => {
                     commands::cases::run_get(&targets, &id, output).await?;
+                }
+                CasesCmd::DeepLinks { id } => {
+                    commands::cases::run_deep_links(&targets, &id, output).await?;
                 }
                 CasesCmd::Update {
                     id,
                     title,
                     resolution_reason,
+                    description,
                 } => {
                     commands::cases::run_update(
                         &targets,
                         &id,
                         title.as_deref(),
                         resolution_reason.as_deref(),
+                        description.as_deref(),
                         output,
                     )
                     .await?;
@@ -4073,9 +6755,39 @@ async fn main() -> Result<()> {
                 CasesCmd::ClearPriority { id } => {
                     commands::cases::run_clear_priority(&targets, &id, output).await?;
                 }
+                CasesCmd::Mute { id } => {
+                    commands::cases::run_mute(&targets, &id, output).await?;
+                }
+                CasesCmd::Unmute { id } => {
+                    commands::cases::run_unmute(&targets, &id, output).await?;
+                }
+                CasesCmd::SetParent {
+                    id,
+                    parent,
+                    mute_child,
+                    no_mute_child: _,
+                } => {
+                    commands::cases::run_set_parent(&targets, &id, &parent, mute_child, output)
+                        .await?;
+                }
+                CasesCmd::Unlink { id, linked } => {
+                    commands::cases::run_unlink(&targets, &id, &linked, output).await?;
+                }
+                CasesCmd::Linked { id } => {
+                    commands::cases::run_linked(&targets, &id, output).await?;
+                }
                 CasesCmd::Events { cmd } => match cmd {
-                    CasesEventsCmd::List { case_id } => {
-                        commands::cases::run_events_list(&targets, &case_id, output).await?;
+                    CasesEventsCmd::List {
+                        case_id,
+                        include_children_events,
+                    } => {
+                        commands::cases::run_events_list(
+                            &targets,
+                            &case_id,
+                            include_children_events,
+                            output,
+                        )
+                        .await?;
                     }
                     CasesEventsCmd::Get { event_id } => {
                         commands::cases::run_event_get(&targets, &event_id, output).await?;
@@ -4361,7 +7073,12 @@ async fn main() -> Result<()> {
                     commands::e2m::run_delete(&targets, &id).await?;
                 }
                 E2mCmd::LabelsCardinality => {
-                    commands::e2m::run_labels_cardinality(&targets, output).await?;
+                    anyhow::bail!(
+                        "`cx e2m labels-cardinality` is not available through the REST API yet: \
+                         the gateway cannot accept the draft's metric labels, so the forecast \
+                         would always be empty. Forecast cardinality in the Coralogix UI \
+                         (Events2Metrics create flow) for now."
+                    );
                 }
                 E2mCmd::Limits => {
                     commands::e2m::run_limits(&targets, output).await?;
@@ -4426,6 +7143,128 @@ async fn main() -> Result<()> {
                 }
             },
 
+            Commands::ConfigurationGroups { cmd } => match cmd {
+                ConfigurationGroupsCmd::List {
+                    include_archived,
+                    page_size,
+                    page_token,
+                } => {
+                    commands::configuration_groups::run_list(
+                        &targets,
+                        include_archived,
+                        page_size,
+                        page_token.as_deref(),
+                        output,
+                    )
+                    .await?;
+                }
+                ConfigurationGroupsCmd::Get {
+                    id,
+                    include_archived,
+                } => {
+                    commands::configuration_groups::run_get(
+                        &targets,
+                        &id,
+                        include_archived,
+                        output,
+                    )
+                    .await?;
+                }
+                ConfigurationGroupsCmd::Create { from_file } => {
+                    confirm_destructive("Create a new configuration group?", yes, agent_mode)?;
+                    commands::configuration_groups::run_create(&targets, &from_file, output)
+                        .await?;
+                }
+                ConfigurationGroupsCmd::Update {
+                    id,
+                    update_mask,
+                    from_file,
+                } => {
+                    confirm_destructive(
+                        &format!("Update configuration group '{id}'?"),
+                        yes,
+                        agent_mode,
+                    )?;
+                    commands::configuration_groups::run_update(
+                        &targets,
+                        &id,
+                        &update_mask,
+                        &from_file,
+                        output,
+                    )
+                    .await?;
+                }
+                ConfigurationGroupsCmd::Archive { id } => {
+                    confirm_destructive(
+                        &format!("Archive configuration group '{id}'?"),
+                        yes,
+                        agent_mode,
+                    )?;
+                    commands::configuration_groups::run_archive(&targets, &id).await?;
+                }
+            },
+
+            Commands::ConfigurationOverlays { cmd } => match cmd {
+                ConfigurationOverlaysCmd::List {
+                    include_archived,
+                    page_size,
+                    page_token,
+                } => {
+                    commands::configuration_overlays::run_list(
+                        &targets,
+                        include_archived,
+                        page_size,
+                        page_token.as_deref(),
+                        output,
+                    )
+                    .await?;
+                }
+                ConfigurationOverlaysCmd::Get {
+                    id,
+                    include_archived,
+                } => {
+                    commands::configuration_overlays::run_get(
+                        &targets,
+                        &id,
+                        include_archived,
+                        output,
+                    )
+                    .await?;
+                }
+                ConfigurationOverlaysCmd::Create { from_file } => {
+                    confirm_destructive("Create a new configuration overlay?", yes, agent_mode)?;
+                    commands::configuration_overlays::run_create(&targets, &from_file, output)
+                        .await?;
+                }
+                ConfigurationOverlaysCmd::Update {
+                    id,
+                    update_mask,
+                    from_file,
+                } => {
+                    confirm_destructive(
+                        &format!("Update configuration overlay '{id}'?"),
+                        yes,
+                        agent_mode,
+                    )?;
+                    commands::configuration_overlays::run_update(
+                        &targets,
+                        &id,
+                        &update_mask,
+                        &from_file,
+                        output,
+                    )
+                    .await?;
+                }
+                ConfigurationOverlaysCmd::Archive { id } => {
+                    confirm_destructive(
+                        &format!("Archive configuration overlay '{id}'?"),
+                        yes,
+                        agent_mode,
+                    )?;
+                    commands::configuration_overlays::run_archive(&targets, &id).await?;
+                }
+            },
+
             Commands::Enrichments { cmd } => match cmd {
                 EnrichmentsCmd::List => {
                     commands::enrichments::run_list(&targets, output).await?;
@@ -4439,7 +7278,11 @@ async fn main() -> Result<()> {
                     commands::enrichments::run_remove(&targets, &from_file, output).await?;
                 }
                 EnrichmentsCmd::Overwrite { from_file } => {
-                    confirm_destructive("Overwrite enrichment rules?", yes, agent_mode)?;
+                    confirm_destructive(
+                        "Overwrite ALL enrichment rules? Custom enrichment tables the file does not reference are deleted too.",
+                        yes,
+                        agent_mode,
+                    )?;
                     commands::enrichments::run_overwrite(&targets, &from_file, output).await?;
                 }
                 EnrichmentsCmd::Limit => {
@@ -4515,8 +7358,9 @@ async fn main() -> Result<()> {
                     )
                     .await?;
                 }
-                IntegrationsCmd::Template => {
-                    commands::integrations::run_template(&targets, output).await?;
+                IntegrationsCmd::Template { integration_id } => {
+                    commands::integrations::run_template(&targets, &integration_id, output)
+                        .await?;
                 }
                 IntegrationsCmd::Extensions { cmd } => match cmd {
                     ExtensionsCmd::List => {
@@ -4933,13 +7777,15 @@ async fn main() -> Result<()> {
                         status,
                         page_size,
                         page_token,
+                        all,
                     } => {
                         commands::users::run_search(
                             &targets,
                             query.as_deref(),
                             status.as_deref(),
-                            page_size.as_deref(),
+                            page_size,
                             page_token.as_deref(),
+                            all,
                             output,
                         )
                         .await?;
@@ -5076,6 +7922,23 @@ async fn main() -> Result<()> {
                 SlosCmd::Get { id } => {
                     commands::slos::run_get(&targets, &id, output).await?;
                 }
+                SlosCmd::Status {
+                    ids,
+                    last,
+                    from,
+                    to,
+                    grouping_keys,
+                    target,
+                } => {
+                    let query = commands::slos::api::SloStatusQuery::from_flags(
+                        last.as_deref(),
+                        from.as_deref(),
+                        to.as_deref(),
+                        grouping_keys,
+                        target,
+                    )?;
+                    commands::slos::run_status(&targets, &ids, &query, output).await?;
+                }
                 SlosCmd::Create { from_file } => {
                     confirm_destructive("Create a new SLO?", yes, agent_mode)?;
                     commands::slos::run_create(&targets, &from_file, output).await?;
@@ -5089,6 +7952,10 @@ async fn main() -> Result<()> {
                     commands::slos::run_delete(&targets, &id).await?;
                 }
             },
+
+            Commands::ProductAnalytics { cmd } => {
+                run_product_analytics(&targets, cmd, yes, agent_mode, output).await?;
+            }
 
             Commands::Infra { cmd } => match cmd {
                 InfraCmd::Resources { cmd } => match cmd {
@@ -5196,18 +8063,18 @@ async fn main() -> Result<()> {
                     commands::service_catalog::run_entities(&targets, &entity_type, output)
                         .await?;
                 }
-                ServiceCatalogCmd::Data {
-                    entity_type,
-                    start,
-                    end,
-                    columns,
-                    group_by,
-                    filters,
-                    aggregation,
-                    limit,
-                    sort_column,
-                    sort_order,
-                } => {
+                ServiceCatalogCmd::Data(ServiceCatalogDataArgs {
+                        entity_type,
+                        start,
+                        end,
+                        columns,
+                        group_by,
+                        filters,
+                        aggregation,
+                        limit,
+                        sort_column,
+                        sort_order,
+                }) => {
                     commands::service_catalog::run_data(
                         &targets,
                         &entity_type,
@@ -5224,16 +8091,16 @@ async fn main() -> Result<()> {
                     )
                     .await?;
                 }
-                ServiceCatalogCmd::EntityData {
-                    entity_type,
-                    entity_id,
-                    start,
-                    end,
-                    columns,
-                    group_by,
-                    filters,
-                    aggregation,
-                } => {
+                ServiceCatalogCmd::EntityData(ServiceCatalogEntityDataArgs {
+                        entity_type,
+                        entity_id,
+                        start,
+                        end,
+                        columns,
+                        group_by,
+                        filters,
+                        aggregation,
+                }) => {
                     commands::service_catalog::run_entity_data(
                         &targets,
                         &entity_type,
@@ -5244,6 +8111,146 @@ async fn main() -> Result<()> {
                         &group_by,
                         &filters,
                         &aggregation,
+                        output,
+                    )
+                    .await?;
+                }
+                ServiceCatalogCmd::Insights(InsightsArgs {
+                        entity_types,
+                        filters,
+                        selection,
+                        breakdowns,
+                        top_values,
+                        breakdown_sort,
+                }) => {
+                    commands::service_catalog::run_insights(
+                        &targets,
+                        &entity_types,
+                        &filters,
+                        &selection.as_input(),
+                        &breakdowns,
+                        top_values,
+                        breakdown_sort.as_deref(),
+                        output,
+                    )
+                    .await?;
+                }
+                ServiceCatalogCmd::EntityInsights(EntityInsightsArgs {
+                        entity_type,
+                        entity_id,
+                        system,
+                        environments,
+                        selection,
+                        top_values,
+                        breakdown_sort,
+                }) => {
+                    commands::service_catalog::run_entity_insights(
+                        &targets,
+                        &entity_type,
+                        &entity_id,
+                        system.as_deref(),
+                        &environments,
+                        &selection.as_input(),
+                        top_values,
+                        breakdown_sort.as_deref(),
+                        output,
+                    )
+                    .await?;
+                }
+                ServiceCatalogCmd::InsightDrilldown(InsightDrilldownArgs {
+                        insight_type,
+                        entity_type,
+                        filters,
+                        scope,
+                        environment_match,
+                        sort,
+                        sort_order,
+                        page_index,
+                        page_size,
+                        name_search,
+                }) => {
+                    commands::service_catalog::run_insight_drilldown(
+                        &targets,
+                        &insight_type,
+                        &entity_type,
+                        &filters,
+                        scope.as_deref(),
+                        environment_match.as_deref(),
+                        sort.as_deref(),
+                        sort_order.as_deref(),
+                        page_index,
+                        page_size,
+                        name_search.as_deref(),
+                        output,
+                    )
+                    .await?;
+                }
+                ServiceCatalogCmd::EntityInsightDrilldown(EntityInsightDrilldownArgs {
+                        insight_type,
+                        entity_type,
+                        entity_id,
+                        system,
+                        dimension,
+                        environments,
+                        scope,
+                }) => {
+                    commands::service_catalog::run_entity_insight_drilldown(
+                        &targets,
+                        &insight_type,
+                        &entity_type,
+                        &entity_id,
+                        system.as_deref(),
+                        &dimension,
+                        &environments,
+                        scope.as_deref(),
+                        output,
+                    )
+                    .await?;
+                }
+                ServiceCatalogCmd::InsightTypes { cmd } => {
+                    let (archive, InsightTypesArgs { types }) = match cmd {
+                        InsightTypesCmd::Archive(args) => (true, args),
+                        InsightTypesCmd::Unarchive(args) => (false, args),
+                    };
+                    let insight_types =
+                        commands::service_catalog::normalize_insight_types(&types)?;
+                    let verb = if archive { "Archive" } else { "Unarchive" };
+                    confirm_destructive(
+                        &format!("{verb} insight types {} for the whole company?", types.join(", ")),
+                        yes,
+                        agent_mode,
+                    )?;
+                    commands::service_catalog::run_archive_insight_types(
+                        &targets,
+                        &insight_types,
+                        archive,
+                        output,
+                    )
+                    .await?;
+                }
+            },
+
+            Commands::Rum { cmd } => match cmd {
+                RumCmd::SourceMaps {
+                    cmd: RumSourceMapsCmd::List { application },
+                } => {
+                    commands::rum::run_source_maps_list(&targets, application.as_deref(), output)
+                        .await?;
+                }
+                RumCmd::Stacktrace {
+                    application,
+                    version,
+                    platform,
+                    frames,
+                    from_file,
+                } => {
+                    let frames = commands::rum::collect_frames(&frames, from_file.as_deref())?;
+                    commands::rum::run_stacktrace(
+                        &targets,
+                        &application,
+                        &version,
+                        &platform,
+                        frames,
                         output,
                     )
                     .await?;
@@ -5391,28 +8398,272 @@ async fn main() -> Result<()> {
                 }
             },
 
+            Commands::Datasets { cmd } => match cmd {
+                DatasetsCmd::List { filter } => {
+                    commands::datasets::run_list(&targets, filter.as_deref(), output).await?;
+                }
+                DatasetsCmd::Fields(FieldsSearchArgs {
+                    datasets,
+                    exact,
+                    prefix,
+                    contains,
+                    labels,
+                    start,
+                    end,
+                    limit,
+                }) => {
+                    let request = commands::datasets::fields_api::SearchKeypathsRequest {
+                        datasets: commands::datasets::fields::parse_datasets(&datasets)?,
+                        time_range: commands::datasets::fields::time_range(&start, &end)?,
+                        keypath_filter: commands::datasets::fields::text_filter(exact, prefix, contains),
+                        dimension_filter: commands::datasets::fields::parse_labels(&labels)?,
+                        limit,
+                    };
+                    commands::datasets::fields::run_search(&targets, &request, output).await?;
+                }
+                DatasetsCmd::FieldValues(FieldValuesArgs {
+                    keypath,
+                    datasets,
+                    exact,
+                    prefix,
+                    contains,
+                    labels,
+                    start,
+                    end,
+                    limit,
+                }) => {
+                    let request = commands::datasets::fields_api::GetKeypathSamplesRequest {
+                        datasets: commands::datasets::fields::parse_datasets(&datasets)?,
+                        keypath,
+                        time_range: commands::datasets::fields::time_range(&start, &end)?,
+                        dimension_filter: commands::datasets::fields::parse_labels(&labels)?,
+                        limit,
+                        value_filter: commands::datasets::fields::text_filter(exact, prefix, contains),
+                    };
+                    commands::datasets::fields::run_samples(&targets, &request, output).await?;
+                }
+            },
+
             Commands::Olly { cmd } => match cmd {
                 OllyCmd::Ask {
                     message,
                     chat_id,
                     model,
                     timeout,
+                    files,
+                    no_wait,
                     agent_to_agent_mode,
                 } => {
                     commands::olly::run_ask(
                         &targets,
                         &message,
+                        &files,
                         chat_id.as_deref(),
                         &model,
-                        timeout,
+                        (!no_wait).then_some(timeout),
                         agent_to_agent_mode,
+                        selected_profiles.first().map(String::as_str),
                         output,
                     )
                     .await?;
                 }
+                OllyCmd::ScheduledTasks { cmd } => match cmd {
+                    OllyScheduledTasksCmd::List {
+                        kind,
+                        shared,
+                        dashboard,
+                    } => {
+                        commands::olly::run_tasks_list(
+                            &targets,
+                            kind.as_deref(),
+                            shared,
+                            dashboard.as_deref(),
+                            output,
+                        )
+                        .await?;
+                    }
+                    OllyScheduledTasksCmd::Get { task_id } => {
+                        commands::olly::run_tasks_get(
+                            &targets,
+                            &task_id,
+                            output,
+                            max_direct,
+                            &temp_dir,
+                        )
+                        .await?;
+                    }
+                    OllyScheduledTasksCmd::Create {
+                        from_file,
+                        title,
+                        prompt,
+                        model,
+                        reasoning_effort,
+                        start_at,
+                        every,
+                        monthly,
+                    } => {
+                        commands::olly::run_tasks_create(
+                            &targets,
+                            from_file.as_deref(),
+                            commands::olly::TaskContentFlags {
+                                title,
+                                prompt,
+                                model,
+                                reasoning_effort,
+                            },
+                            start_at.map(|start_at| commands::olly::ScheduleFlags {
+                                start_at,
+                                every,
+                                monthly,
+                            }),
+                            |action| confirm_destructive(action, yes, agent_mode),
+                            output,
+                        )
+                        .await?;
+                    }
+                    OllyScheduledTasksCmd::Update {
+                        task_id,
+                        from_file,
+                        title,
+                        prompt,
+                        model,
+                        reasoning_effort,
+                    } => {
+                        commands::olly::run_tasks_update(
+                            &targets,
+                            &task_id,
+                            from_file.as_deref(),
+                            commands::olly::TaskContentFlags {
+                                title,
+                                prompt,
+                                model,
+                                reasoning_effort,
+                            },
+                            |action| confirm_destructive(action, yes, agent_mode),
+                            output,
+                        )
+                        .await?;
+                    }
+                    OllyScheduledTasksCmd::SetSchedule {
+                        task_id,
+                        start_at,
+                        every,
+                        monthly,
+                    } => {
+                        confirm_destructive(
+                            &format!("Replace the schedule of scheduled task '{task_id}'?"),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::olly::run_tasks_set_schedule(
+                            &targets,
+                            &task_id,
+                            commands::olly::ScheduleFlags {
+                                start_at,
+                                every,
+                                monthly,
+                            },
+                            output,
+                        )
+                        .await?;
+                    }
+                    OllyScheduledTasksCmd::Enable { task_id } => {
+                        confirm_destructive(
+                            &format!("Enable scheduled task '{task_id}'?"),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::olly::run_tasks_set_enabled(&targets, &task_id, true, output)
+                            .await?;
+                    }
+                    OllyScheduledTasksCmd::Disable { task_id } => {
+                        confirm_destructive(
+                            &format!("Disable scheduled task '{task_id}'?"),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::olly::run_tasks_set_enabled(&targets, &task_id, false, output)
+                            .await?;
+                    }
+                    OllyScheduledTasksCmd::Share {
+                        task_id,
+                        with,
+                        entity_id,
+                    } => {
+                        if with != "entities" && !entity_id.is_empty() {
+                            bail!("--entity-id is only allowed with `--with entities`.");
+                        }
+                        confirm_destructive(
+                            &format!("Share scheduled task '{task_id}' with: {with}?"),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::olly::run_tasks_share(
+                            &targets, &task_id, &with, &entity_id, output,
+                        )
+                        .await?;
+                    }
+                    OllyScheduledTasksCmd::Delete { task_id } => {
+                        confirm_destructive(
+                            &format!("Delete scheduled task '{task_id}'?"),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::olly::run_tasks_delete(&targets, &task_id).await?;
+                    }
+                    OllyScheduledTasksCmd::Run { task_id } => {
+                        confirm_destructive(
+                            &format!(
+                                "Run scheduled task '{task_id}' now? It sends the task's \
+                                 notifications like a scheduled run."
+                            ),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::olly::run_tasks_run(
+                            &targets,
+                            &task_id,
+                            selected_profiles.first().map(String::as_str),
+                            output,
+                        )
+                        .await?;
+                    }
+                    OllyScheduledTasksCmd::Runs { task_id } => {
+                        commands::olly::run_tasks_runs(&targets, &task_id, output).await?;
+                    }
+                },
+                OllyCmd::Interactions { cmd } => match cmd {
+                    OllyInteractionsCmd::Get {
+                        chat_id,
+                        interaction_id,
+                    } => {
+                        commands::olly::run_interactions_get(
+                            &targets,
+                            &chat_id,
+                            &interaction_id,
+                            output,
+                        )
+                        .await?;
+                    }
+                },
                 OllyCmd::Artifacts { cmd } => match cmd {
-                    OllyArtifactsCmd::List => {
-                        commands::olly::run_artifacts_list(&targets, output).await?;
+                    OllyArtifactsCmd::List {
+                        chat_id,
+                        artifact_type,
+                        start,
+                        end,
+                        limit,
+                        offset,
+                    } => {
+                        let filters = commands::olly::api::ArtifactListFilters {
+                            chat_id,
+                            artifact_type,
+                            start,
+                            end,
+                            limit,
+                            offset,
+                        };
+                        commands::olly::run_artifacts_list(&targets, filters, output).await?;
                     }
                     OllyArtifactsCmd::Get { artifact_id } => {
                         commands::olly::run_artifacts_get(
@@ -5425,6 +8676,165 @@ async fn main() -> Result<()> {
                         .await?;
                     }
                 },
+                OllyCmd::Chats { cmd } => match cmd {
+                    OllyChatsCmd::List {
+                        chat_type,
+                        metadata,
+                        limit,
+                        offset,
+                    } => {
+                        commands::olly::run_chats_list(
+                            &targets,
+                            chat_type.as_deref(),
+                            metadata.as_deref(),
+                            limit,
+                            offset,
+                            output,
+                        )
+                        .await?;
+                    }
+                    OllyChatsCmd::Get { chat_id } => {
+                        commands::olly::run_chats_get(
+                            &targets,
+                            &chat_id,
+                            output,
+                            max_direct,
+                            &temp_dir,
+                        )
+                        .await?;
+                    }
+                    OllyChatsCmd::Rename { chat_id, title } => {
+                        confirm_destructive(
+                            &format!("Rename chat '{chat_id}' to '{title}'?"),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::olly::run_chats_rename(&targets, &chat_id, &title).await?;
+                    }
+                    OllyChatsCmd::Delete { chat_id } => {
+                        confirm_destructive(
+                            &format!(
+                                "Delete chat '{chat_id}'? Its interactions, artifacts and \
+                                 uploaded files are deleted too."
+                            ),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::olly::run_chats_delete(&targets, &chat_id).await?;
+                    }
+                    OllyChatsCmd::Share {
+                        chat_id,
+                        with,
+                        entity_id,
+                    } => {
+                        if with != "entities" && !entity_id.is_empty() {
+                            bail!("--entity-id is only allowed with `--with entities`.");
+                        }
+                        confirm_destructive(
+                            &format!(
+                                "Share chat '{chat_id}' with: {}?",
+                                commands::olly::share_audience(&with, &entity_id)
+                            ),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::olly::run_chats_share(&targets, &chat_id, &with, &entity_id)
+                            .await?;
+                    }
+                    // Stopping is urgent and only ends a running answer, so it
+                    // does not prompt. `--read-only` still blocks it.
+                    OllyChatsCmd::Stop {
+                        chat_id,
+                        interaction_id,
+                    } => {
+                        commands::olly::run_chats_stop(&targets, &chat_id, &interaction_id)
+                            .await?;
+                    }
+                },
+                OllyCmd::Models => {
+                    commands::olly::run_models(&targets, output).await?;
+                }
+                OllyCmd::Rules { team, cmd } => {
+                    use commands::olly::api::RuleScope;
+                    let scope = RuleScope::from_team_flag(team);
+                    let kind = scope.label();
+                    match cmd {
+                        OllyRulesCmd::List => {
+                            commands::olly::run_rules_list(&targets, scope, output).await?;
+                        }
+                        OllyRulesCmd::Get { rule_id } => {
+                            commands::olly::run_rules_get(&targets, scope, &rule_id, output)
+                                .await?;
+                        }
+                        OllyRulesCmd::Create { rule } => {
+                            let text = commands::olly::read_rule_text(&rule)?;
+                            confirm_destructive(
+                                &format!("Create a {kind} rule?"),
+                                yes,
+                                agent_mode,
+                            )?;
+                            commands::olly::run_rules_create(&targets, scope, &text, output)
+                                .await?;
+                        }
+                        OllyRulesCmd::Update { rule_id, rule } => {
+                            let text = commands::olly::read_rule_text(&rule)?;
+                            confirm_destructive(
+                                &format!("Replace the text of {kind} rule '{rule_id}'?"),
+                                yes,
+                                agent_mode,
+                            )?;
+                            commands::olly::run_rules_update(
+                                &targets,
+                                scope,
+                                &rule_id,
+                                Some(&text),
+                                None,
+                                output,
+                            )
+                            .await?;
+                        }
+                        OllyRulesCmd::Enable { rule_id } => {
+                            confirm_destructive(
+                                &format!("Enable {kind} rule '{rule_id}'?"),
+                                yes,
+                                agent_mode,
+                            )?;
+                            commands::olly::run_rules_update(
+                                &targets,
+                                scope,
+                                &rule_id,
+                                None,
+                                Some(true),
+                                output,
+                            )
+                            .await?;
+                        }
+                        OllyRulesCmd::Disable { rule_id } => {
+                            confirm_destructive(
+                                &format!("Disable {kind} rule '{rule_id}'?"),
+                                yes,
+                                agent_mode,
+                            )?;
+                            commands::olly::run_rules_update(
+                                &targets,
+                                scope,
+                                &rule_id,
+                                None,
+                                Some(false),
+                                output,
+                            )
+                            .await?;
+                        }
+                        OllyRulesCmd::Delete { rule_id } => {
+                            confirm_destructive(
+                                &format!("Delete {kind} rule '{rule_id}'?"),
+                                yes,
+                                agent_mode,
+                            )?;
+                            commands::olly::run_rules_delete(&targets, scope, &rule_id).await?;
+                        }
+                    }
+                }
             },
         } // end match cli.command
         Ok::<(), anyhow::Error>(())
@@ -5449,6 +8859,15 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_target_percentage_keeps_decimals_and_rejects_out_of_range() {
+        assert_eq!(parse_target_percentage("99.9").unwrap(), 99.9);
+        assert_eq!(parse_target_percentage("100").unwrap(), 100.0);
+        assert!(parse_target_percentage("100.1").is_err());
+        assert!(parse_target_percentage("-1").is_err());
+        assert!(parse_target_percentage("NaN").is_err());
+    }
 
     #[test]
     fn parse_completions_shell_accepts_supported_shells() {
@@ -5480,5 +8899,88 @@ mod tests {
     #[test]
     fn parse_completions_shell_rejects_garbage() {
         assert!(parse_completions_shell("not-a-shell").is_err());
+    }
+
+    #[test]
+    fn users_search_caps_page_size_and_keeps_page_token_apart() {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(["cx", "iam", "users", "search"].iter().chain(args)).map(|_| ())
+        };
+        assert!(parse(&["--page-size", "300"]).is_ok());
+        assert!(parse(&["--page-size", "301"]).is_err());
+        assert!(parse(&["--query", "a", "--page-token", "300"]).is_err());
+        assert!(parse(&["--all", "--page-token", "300"]).is_err());
+    }
+
+    fn datasets_command(args: &[&str]) -> Result<DatasetsCmd, clap::Error> {
+        let cli = Cli::try_parse_from(["cx", "datasets"].iter().chain(args))?;
+        match cli.command {
+            Commands::Datasets { cmd } => Ok(cmd),
+            _ => panic!("not a datasets command"),
+        }
+    }
+
+    #[test]
+    fn datasets_fields_takes_the_search_flags() {
+        match datasets_command(&["fields", "--contains", "pod"]).unwrap() {
+            DatasetsCmd::Fields(search) => assert_eq!(search.contains, ["pod"]),
+            _ => panic!("not a search"),
+        }
+    }
+
+    #[test]
+    fn datasets_field_values_takes_the_field() {
+        match datasets_command(&["field-values", "$m.severity"]).unwrap() {
+            DatasetsCmd::FieldValues(values) => assert_eq!(values.keypath, "$m.severity"),
+            _ => panic!("not field values"),
+        }
+    }
+
+    #[test]
+    fn global_options_work_before_a_datasets_subcommand() {
+        for args in [
+            &["-o", "json", "field-values", "$m.severity"][..],
+            &["--read-only", "fields", "--contains", "pod"],
+        ] {
+            assert!(datasets_command(args).is_ok(), "{args:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod cli_definition_tests {
+    use clap::{CommandFactory, Parser};
+
+    use super::{CasesCmd, Cli, Commands};
+
+    #[test]
+    fn cli_definition_is_valid() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn cases_create_case_label_does_not_select_profiles() {
+        let cli = Cli::try_parse_from([
+            "cx",
+            "cases",
+            "create",
+            "--title",
+            "t",
+            "--priority",
+            "P5",
+            "--description",
+            "d",
+            "--case-label",
+            "routing.team=payments",
+        ])
+        .expect("cases create parses");
+        assert!(cli.label.is_empty());
+        let Commands::Cases {
+            cmd: CasesCmd::Create { labels, .. },
+        } = cli.command
+        else {
+            panic!("expected cases create");
+        };
+        assert_eq!(labels, ["routing.team=payments"]);
     }
 }

@@ -449,14 +449,11 @@ pub async fn run_evaluations_list(
         for item in &custom {
             custom_rows.push(custom_evaluation_row(&profile, item));
         }
-        let mut val = serde_json::json!({
+        let val = serde_json::json!({
             "prebuilt_evaluations": prebuilt,
             "custom_evaluations": custom,
         });
-        if include_profile {
-            render::tag_get_result(&mut val, &profile);
-        }
-        all_json.push(val);
+        all_json.push(tag_item(val, include_profile, &profile));
     }
 
     match output {

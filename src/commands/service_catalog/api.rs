@@ -11,6 +11,7 @@ use crate::error::Result;
 const BASE_PATH: &str = "/v2/entities";
 
 pub const ENTITY_TYPE_PREFIX: &str = "ENTITY_TYPE_";
+pub const SERVICE_ENTITY_TYPE: &str = "ENTITY_TYPE_SERVICE";
 
 /// Full proto enum names accepted by the service-catalog v2 HTTP API, in the
 /// same order as `com.coralogix.catalog.v2.EntityType`. `ENTITY_TYPE_UNSPECIFIED`
@@ -18,7 +19,7 @@ pub const ENTITY_TYPE_PREFIX: &str = "ENTITY_TYPE_";
 /// entity type to query.
 const VALID_ENTITY_TYPES: &[&str] = &[
     "ENTITY_TYPE_TRANSACTION",
-    "ENTITY_TYPE_SERVICE",
+    SERVICE_ENTITY_TYPE,
     "ENTITY_TYPE_DATABASE",
     "ENTITY_TYPE_OPERATION",
     "ENTITY_TYPE_DATABASE_OPERATION",
@@ -214,6 +215,32 @@ pub struct ApmFilterInput {
     pub label_values: Vec<String>,
 }
 
+pub const SPAN_KIND_CATEGORY_PREFIX: &str = "SPAN_KIND_CATEGORY_";
+pub const SERVICE_SOURCE_PREFIX: &str = "SERVICE_SOURCE_";
+pub const EVALUATION_STATUS_PREFIX: &str = "EVALUATION_STATUS_";
+
+pub const VALID_SPAN_KIND_CATEGORIES: &[&str] = &[
+    "SPAN_KIND_CATEGORY_INCOMING",
+    "SPAN_KIND_CATEGORY_OUTGOING",
+    "SPAN_KIND_CATEGORY_INTERNAL",
+    "SPAN_KIND_CATEGORY_ALL",
+    "SPAN_KIND_CATEGORY_WEB",
+];
+
+pub const VALID_SERVICE_SOURCES: &[&str] = &[
+    "SERVICE_SOURCE_SPANS",
+    "SERVICE_SOURCE_MESSAGING_CLIENT_METRICS",
+];
+
+/// `com.coralogixapis.apm.health.v1.EvaluationStatus`, without `UNSPECIFIED`.
+pub const VALID_HEALTH_STATUSES: &[&str] = &[
+    "EVALUATION_STATUS_OK",
+    "EVALUATION_STATUS_WARNING",
+    "EVALUATION_STATUS_CRITICAL",
+    "EVALUATION_STATUS_NOT_AVAILABLE",
+    "EVALUATION_STATUS_UNMONITORED",
+];
+
 /// Parameters for [`ServiceCatalogApi::entities_data`] / [`ServiceCatalogApi::entity_data`].
 ///
 /// `limit` / `sort_column` / `sort_order` only apply to `entities_data` (TABLE
@@ -224,6 +251,7 @@ pub struct DataParams<'p> {
     pub columns: &'p [String],
     pub group_by: &'p [String],
     pub filters: &'p [ApmFilterInput],
+    pub structured_filters: Option<&'p Value>,
     /// Full proto enum name, e.g. `DATA_AGGREGATION_TYPE_TABLE`.
     pub data_aggregation_type: &'p str,
     pub limit: Option<i32>,
@@ -255,6 +283,11 @@ fn build_data_body(params: &DataParams<'_>) -> Value {
     if let Some(sort_order) = params.sort_order {
         obj.insert("sortOrder".to_string(), json!(sort_order));
     }
+    insert_if_some(
+        &mut body,
+        "structuredFilters",
+        params.structured_filters.cloned(),
+    );
     body
 }
 
@@ -375,6 +408,7 @@ pub struct EntitiesInsightsParams<'p> {
     /// Full proto enum names.
     pub entity_types: &'p [String],
     pub filters: &'p [ApmFilterInput],
+    pub structured_filters: Option<&'p Value>,
     pub selection: &'p InsightSelection,
     /// Full `INSIGHT_DIMENSION_*` names.
     pub breakdowns: &'p [String],
@@ -395,8 +429,12 @@ pub struct EntitiesInsightDrilldownParams<'p> {
     pub insight_type: &'p str,
     pub entity_type: &'p str,
     pub filters: &'p [ApmFilterInput],
+    pub structured_filters: Option<&'p Value>,
     pub scope: Option<&'p InsightScope>,
     pub environment_match: Option<&'p str>,
+    /// Full `INSIGHT_DIMENSION_*` names.
+    pub breakdowns: &'p [String],
+    pub breakdown_sort: Option<&'p str>,
     pub sort: Option<&'p str>,
     pub sort_order: Option<&'p str>,
     pub page_index: Option<i32>,
@@ -464,6 +502,11 @@ fn build_entities_insights_body(params: &EntitiesInsightsParams<'_>) -> Value {
         "filters": filters_to_json(params.filters),
         "breakdowns": params.breakdowns,
     });
+    insert_if_some(
+        &mut body,
+        "structuredFilters",
+        params.structured_filters.cloned(),
+    );
     insert_selection_and_breakdown_options(
         &mut body,
         params.selection,
@@ -492,9 +535,16 @@ fn build_entities_insight_drilldown_body(params: &EntitiesInsightDrilldownParams
         "type": params.insight_type,
         "entityType": params.entity_type,
         "filters": filters_to_json(params.filters),
+        "breakdowns": params.breakdowns,
     });
+    insert_if_some(
+        &mut body,
+        "structuredFilters",
+        params.structured_filters.cloned(),
+    );
     insert_scope(&mut body, params.scope);
     insert_if_some(&mut body, "environmentMatch", params.environment_match);
+    insert_if_some(&mut body, "breakdownSort", params.breakdown_sort);
     insert_if_some(&mut body, "sort", params.sort);
     insert_if_some(&mut body, "sortOrder", params.sort_order);
     insert_if_some(&mut body, "nameSearch", params.name_search);
@@ -512,6 +562,82 @@ fn build_entity_insight_drilldown_body(params: &EntityInsightDrilldownParams<'_>
         "environments": params.environments,
     });
     insert_scope(&mut body, params.scope);
+    body
+}
+
+// ── Facets ──────────────────────────────────────────────────────────────────────
+
+const FACETS_PATH: &str = "/v2/entities/facets";
+
+pub const FACET_ID_PREFIX: &str = "FACET_ID_";
+
+/// The entity types `GetEntityFacets` answers among those the CLI queries
+/// (messaging destinations are the third).
+pub const FACETED_ENTITY_TYPES: &[&str] = &[SERVICE_ENTITY_TYPE, "ENTITY_TYPE_DATABASE"];
+
+/// `com.coralogix.catalog.v2.FacetId` by CLI name, without the deprecated ones
+/// and `PRODUCING_SERVICE`, which only messaging destinations offer.
+pub const VALID_FACETS: &[(&str, &str)] = &[
+    ("environment", "FACET_ID_ENVIRONMENT"),
+    ("health", "FACET_ID_HEALTH"),
+    ("language", "FACET_ID_LANGUAGE"),
+    ("owner", "FACET_ID_METADATA_OWNER"),
+    ("system", "FACET_ID_SYSTEM"),
+    ("related-service", "FACET_ID_RELATED_SERVICE"),
+    ("environment-type", "FACET_ID_ENVIRONMENT_TYPE"),
+    ("namespace", "FACET_ID_NAMESPACE"),
+    ("cluster", "FACET_ID_CLUSTER"),
+    ("tenant", "FACET_ID_TENANT"),
+];
+
+/// The facets read from metric labels, the only ones `valuesQueries` apply to.
+pub const DIMENSION_FACETS: &[&str] = &[
+    "FACET_ID_ENVIRONMENT_TYPE",
+    "FACET_ID_NAMESPACE",
+    "FACET_ID_CLUSTER",
+    "FACET_ID_TENANT",
+];
+
+pub struct EntityFacetsParams<'p> {
+    /// Full proto enum names.
+    pub entity_types: &'p [String],
+    pub filters: &'p [ApmFilterInput],
+    pub structured_filters: Option<&'p Value>,
+    /// Full `FACET_ID_*` names; empty asks for the server's default facets.
+    pub facets: &'p [String],
+    pub start: i64,
+    pub end: i64,
+    /// Sent as a values query for each dimension facet in `facets`.
+    pub values_search: Option<&'p str>,
+    pub values_limit: Option<i32>,
+}
+
+fn build_entity_facets_body(params: &EntityFacetsParams<'_>) -> Value {
+    let mut body = json!({
+        "entityTypes": params.entity_types,
+        "filters": filters_to_json(params.filters),
+        "facets": params.facets,
+        "timeRange": { "start": params.start, "end": params.end },
+    });
+    insert_if_some(
+        &mut body,
+        "structuredFilters",
+        params.structured_filters.cloned(),
+    );
+    if params.values_search.is_some() || params.values_limit.is_some() {
+        let values_queries: Vec<Value> = params
+            .facets
+            .iter()
+            .filter(|facet| DIMENSION_FACETS.contains(&facet.as_str()))
+            .map(|facet| {
+                let mut query = json!({ "facetId": facet });
+                insert_if_some(&mut query, "search", params.values_search);
+                insert_if_some(&mut query, "limit", params.values_limit);
+                query
+            })
+            .collect();
+        body["valuesQueries"] = json!(values_queries);
+    }
     body
 }
 
@@ -605,6 +731,13 @@ impl<'a> ServiceCatalogApi<'a> {
         let path = format!("{INSIGHTS_PATH}/drilldown/entity");
         self.client
             .post(&path, &build_entity_insight_drilldown_body(params))
+            .await
+    }
+
+    /// `GetEntityFacets` - how many entities carry each value of a facet.
+    pub async fn entity_facets(&self, params: &EntityFacetsParams<'_>) -> Result<Value> {
+        self.client
+            .post(FACETS_PATH, &build_entity_facets_body(params))
             .await
     }
 
@@ -836,6 +969,7 @@ mod tests {
             columns: &columns,
             group_by: &group_by,
             filters: &filters,
+            structured_filters: None,
             data_aggregation_type: "DATA_AGGREGATION_TYPE_TABLE",
             limit: None,
             sort_column: None,
@@ -849,10 +983,30 @@ mod tests {
         assert!(body.get("limit").is_none());
         assert!(body.get("sortColumn").is_none());
         assert!(body.get("sortOrder").is_none());
+        assert!(body.get("structuredFilters").is_none());
         assert!(
             body.get("entityType").is_none(),
             "entityType travels in the URL path, not the body"
         );
+    }
+
+    #[test]
+    fn build_data_body_sends_structured_filters_when_set() {
+        let structured_filters = json!({ "metadata": { "owners": ["team-a"] } });
+        let columns = vec!["latency_p99".to_string()];
+        let body = build_data_body(&DataParams {
+            start: 1000,
+            end: 2000,
+            columns: &columns,
+            group_by: &[],
+            filters: &[],
+            structured_filters: Some(&structured_filters),
+            data_aggregation_type: "DATA_AGGREGATION_TYPE_TABLE",
+            limit: None,
+            sort_column: None,
+            sort_order: None,
+        });
+        assert_eq!(body["structuredFilters"], structured_filters);
     }
 
     #[test]
@@ -869,6 +1023,7 @@ mod tests {
             columns: &columns,
             group_by: &group_by,
             filters: &filters,
+            structured_filters: None,
             data_aggregation_type: "DATA_AGGREGATION_TYPE_TABLE",
             limit: Some(10),
             sort_column: Some("latency_p99"),
@@ -957,6 +1112,7 @@ mod tests {
         let body = build_entities_insights_body(&EntitiesInsightsParams {
             entity_types: &entity_types,
             filters: &filters,
+            structured_filters: None,
             selection: &selection,
             breakdowns: &[],
             top_values_per_breakdown: None,
@@ -1014,8 +1170,11 @@ mod tests {
             insight_type: "INSIGHT_TYPE_LATENCY_REGRESSION",
             entity_type: "ENTITY_TYPE_SERVICE",
             filters: &[],
+            structured_filters: None,
             scope: Some(&scope),
             environment_match: None,
+            breakdowns: &[],
+            breakdown_sort: None,
             sort: Some("INSIGHT_DRILLDOWN_SORT_SEVERITY"),
             sort_order: None,
             page_index: None,
@@ -1028,6 +1187,7 @@ mod tests {
                 "type": "INSIGHT_TYPE_LATENCY_REGRESSION",
                 "entityType": "ENTITY_TYPE_SERVICE",
                 "filters": [],
+                "breakdowns": [],
                 "requestKind": { "kind": "REQUEST_KIND_SERVER" },
                 "sort": "INSIGHT_DRILLDOWN_SORT_SEVERITY",
                 "nameSearch": "check",
@@ -1042,8 +1202,11 @@ mod tests {
             insight_type: "INSIGHT_TYPE_NO_SLO",
             entity_type: "ENTITY_TYPE_SERVICE",
             filters: &[],
+            structured_filters: None,
             scope: None,
             environment_match: None,
+            breakdowns: &[],
+            breakdown_sort: None,
             sort: None,
             sort_order: None,
             page_index: Some(2),
@@ -1053,6 +1216,135 @@ mod tests {
         assert_eq!(
             body["pagination"],
             json!({ "pageSize": 100, "pageIndex": 2 })
+        );
+    }
+
+    #[test]
+    fn build_entities_insight_drilldown_body_sends_breakdowns_and_structured_filters() {
+        let structured_filters = json!({ "metadata": { "owners": ["team-a"] } });
+        let breakdowns = vec!["INSIGHT_DIMENSION_ENVIRONMENT".to_string()];
+        let body = build_entities_insight_drilldown_body(&EntitiesInsightDrilldownParams {
+            insight_type: "INSIGHT_TYPE_NO_SLO",
+            entity_type: "ENTITY_TYPE_SERVICE",
+            filters: &[],
+            structured_filters: Some(&structured_filters),
+            scope: None,
+            environment_match: None,
+            breakdowns: &breakdowns,
+            breakdown_sort: Some("INSIGHT_BREAKDOWN_SORT_COUNT"),
+            sort: None,
+            sort_order: None,
+            page_index: None,
+            page_size: 100,
+            name_search: None,
+        });
+        assert_eq!(
+            body,
+            json!({
+                "type": "INSIGHT_TYPE_NO_SLO",
+                "entityType": "ENTITY_TYPE_SERVICE",
+                "filters": [],
+                "breakdowns": ["INSIGHT_DIMENSION_ENVIRONMENT"],
+                "breakdownSort": "INSIGHT_BREAKDOWN_SORT_COUNT",
+                "structuredFilters": { "metadata": { "owners": ["team-a"] } },
+                "pagination": { "pageSize": 100 }
+            })
+        );
+    }
+
+    // ── facets request body ───────────────────────────────────────────────────
+
+    fn facets_params<'p>(
+        entity_types: &'p [String],
+        facets: &'p [String],
+        filters: &'p [ApmFilterInput],
+    ) -> EntityFacetsParams<'p> {
+        EntityFacetsParams {
+            entity_types,
+            filters,
+            structured_filters: None,
+            facets,
+            start: 1000,
+            end: 2000,
+            values_search: None,
+            values_limit: None,
+        }
+    }
+
+    #[test]
+    fn build_entity_facets_body_omits_unset_options() {
+        let entity_types = vec!["ENTITY_TYPE_SERVICE".to_string()];
+        let body = build_entity_facets_body(&facets_params(&entity_types, &[], &[]));
+        assert_eq!(
+            body,
+            json!({
+                "entityTypes": ["ENTITY_TYPE_SERVICE"],
+                "filters": [],
+                "facets": [],
+                "timeRange": { "start": 1000, "end": 2000 }
+            })
+        );
+    }
+
+    #[test]
+    fn build_entity_facets_body_sends_facets_filters_and_structured_filters() {
+        let entity_types = vec![
+            "ENTITY_TYPE_SERVICE".to_string(),
+            "ENTITY_TYPE_DATABASE".to_string(),
+        ];
+        let facets = vec![
+            "FACET_ID_ENVIRONMENT".to_string(),
+            "FACET_ID_METADATA_OWNER".to_string(),
+        ];
+        let filters = vec![ApmFilterInput {
+            label_name: "tenant_name".to_string(),
+            label_values: vec!["acme".to_string()],
+        }];
+        let structured_filters = json!({ "metadata": { "owners": ["team-a"] } });
+        let body = build_entity_facets_body(&EntityFacetsParams {
+            structured_filters: Some(&structured_filters),
+            ..facets_params(&entity_types, &facets, &filters)
+        });
+        assert_eq!(
+            body,
+            json!({
+                "entityTypes": ["ENTITY_TYPE_SERVICE", "ENTITY_TYPE_DATABASE"],
+                "filters": [{ "labelName": "tenant_name", "labelValues": ["acme"] }],
+                "facets": ["FACET_ID_ENVIRONMENT", "FACET_ID_METADATA_OWNER"],
+                "timeRange": { "start": 1000, "end": 2000 },
+                "structuredFilters": { "metadata": { "owners": ["team-a"] } }
+            })
+        );
+    }
+
+    #[test]
+    fn build_entity_facets_body_sends_values_queries_for_dimension_facets_only() {
+        let entity_types = vec!["ENTITY_TYPE_SERVICE".to_string()];
+        let facets = vec![
+            "FACET_ID_ENVIRONMENT".to_string(),
+            "FACET_ID_CLUSTER".to_string(),
+            "FACET_ID_TENANT".to_string(),
+        ];
+        let body = build_entity_facets_body(&EntityFacetsParams {
+            values_search: Some("prod"),
+            values_limit: Some(50),
+            ..facets_params(&entity_types, &facets, &[])
+        });
+        assert_eq!(
+            body["valuesQueries"],
+            json!([
+                { "facetId": "FACET_ID_CLUSTER", "search": "prod", "limit": 50 },
+                { "facetId": "FACET_ID_TENANT", "search": "prod", "limit": 50 }
+            ])
+        );
+
+        let body = build_entity_facets_body(&EntityFacetsParams {
+            values_limit: Some(5),
+            ..facets_params(&entity_types, &facets, &[])
+        });
+        assert_eq!(
+            body["valuesQueries"][0],
+            json!({ "facetId": "FACET_ID_CLUSTER", "limit": 5 })
         );
     }
 

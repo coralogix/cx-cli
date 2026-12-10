@@ -15,7 +15,7 @@ description: >
   "which clusters / tenants / environments do my services run in",
   or wants to explore APM entities, their metrics, and their insights.
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 # Service Catalog Skill

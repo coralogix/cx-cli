@@ -1,6 +1,6 @@
 # OpenAI API Platform
 
-This is the org's **api.openai.com** usage: apps and services calling the OpenAI API with project API keys. It is **not** Codex and not ChatGPT seats (see codex.md). Never mix its numbers with Codex or ChatGPT numbers.
+This is the org's **api.openai.com** usage: apps and services calling the OpenAI API with project API keys. It is **not** Codex and not the ChatGPT workspace (codex.md, chatgpt.md). Never mix its numbers with Codex or ChatGPT numbers.
 
 ## Integration types
 

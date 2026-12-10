@@ -2,7 +2,7 @@
 
 Two modes: **the queue** (no case named: what should I look at next?) and **one case** (is its priority right, who can help, what next?). Triage only reads. Changing a priority or an assignee goes through the `cx-cases` skill and its confirmation.
 
-Every query follows [`case-analytics.md`](case-analytics.md): the `system/labs.cases.state_updates` dataset, an explicit `--start` and one row per `caseId`. A readable ID `CASE-391946` is `caseNumber == 391946`. Person fields (`assignee.coralogixUser.id`, `acknowledgedBy.coralogixUser.userEmail`) hold a user UUID. Show people by email: match it to `user_id` in `cx iam users search --all -o json`. If that lookup is denied, show the UUID; never guess a name.
+Every query follows [`case-analytics.md`](case-analytics.md): the `system/labs.cases.state_updates` dataset, an explicit `--start` and one row per `caseId`. A readable ID `CASE-391946` is `caseNumber == 391946`. Person fields (`assignee.coralogixUser.id`, `acknowledgedBy.coralogixUser.userEmail`) hold a user UUID. Show people by email: match it to `user_id` in `cx iam users search --all -o json`. If that lookup is denied, show the UUID; never guess a name. Cases of the same alert share `indicators.alerts[].alertDefinitionId`: match them by that ID, never by title, because different alerts can share a title.
 
 ## The queue — "what should I look at next?"
 
@@ -38,6 +38,23 @@ source system/labs.cases.state_updates
 Drop the second `filter` when triaging everything.
 
 **3. Answer** with the top 3 to 5, one line each: readable ID, title, priority, why it ranks there (open KPI breaches by type, impacted entities, affected services and environments), status and assignee. Order ties as the query does, then prefer `ACTIVE` over `ACKNOWLEDGED` and unassigned over assigned: a case someone already owns is theirs. A `PARENT` row also stands for its open children, which the query leaves out: count them with the parent-and-children query in [`case-analytics.md`](case-analytics.md#case-relationships-parent--child) and rank it with them. Recommend one case to take first and say why. Confirm it live with `cx cases get <id>` before recommending it, because the dataset lags.
+
+**Nothing open** in scope: say so. If the scope matched no case at all, name the teams that do have open cases. Then show the scope's recurring alerts over the last 7 days, worth fixing at the source:
+
+```
+source system/labs.cases.state_updates
+| dedupeby caseId orderby $m.timestamp desc
+| filter contextValues.teams.arrayContains('payments') || labels['routing.team'].arrayContains('payments')
+| explode indicators.alerts into alert original preserve
+| filter alert.alertDefinitionId != null
+| groupby alert.alertDefinitionId as alertDefinitionId aggregate
+    any_value(alert.title) as alert,
+    distinct_count(caseId) as cases,
+    min(priority) as topPriority,
+    max(updatedAt:timestamp) as lastSeen
+| orderby cases desc
+| limit 5
+```
 
 ## One case — priority, who can help, what next
 

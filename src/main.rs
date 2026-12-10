@@ -4965,8 +4965,7 @@ struct ServiceCatalogDataArgs {
     sort_order: Option<String>,
 
     /// Case-insensitive substring the entity name must contain (2-256
-    /// characters). `operation` and `transaction` only, which also need
-    /// `--filter service_name=<service>`.
+    /// characters). `operation` and `transaction` only.
     #[arg(long)]
     name_search: Option<String>,
 }

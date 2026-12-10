@@ -51,6 +51,9 @@ usage, etc.) via the v2 Service Catalog API.
   RFC3339 timestamps.
 - `--column` is **required** and repeatable — discover valid column ids with
   `cx service-catalog schema <entity-type>` first; the API rejects unknown ones.
+- `data operation` and `data transaction` need `--filter service_name=<service>`,
+  `data database-operation` needs `--filter db_namespace=<namespace>` (the
+  `required_filters` that `schema` lists).
 - `--filter label=value1,value2` is repeatable **across distinct labels only**
   (filters AND together); combine multiple values for the same label with commas
   rather than repeating the flag — repeating a label is rejected client-side.
@@ -84,8 +87,7 @@ usage, etc.) via the v2 Service Catalog API.
 - `--page-index` (zero-based) is only for listing every row; the text footer
   shows the page within the total (`51-100 of 409 rows`).
 - `--name-search <text>` (2-256 characters, case-insensitive) keeps entities
-  whose name contains the text. `operation` and `transaction` only, which also
-  need `--filter service_name=<service>`.
+  whose name contains the text. `operation` and `transaction` only.
 - `entity-data` percent-encodes the entity id for you — pass it as returned by
   `entities` (e.g. `checkout/api`), quoted if it contains `/`.
 

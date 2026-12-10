@@ -317,18 +317,37 @@ pub fn api_name<T: ValueEnum>(value: &T) -> String {
         .unwrap_or_default()
 }
 
+const APP_PAGE_SIZE: usize = 200;
+/// Backstop for a server that ignores `pageOffset` (10k apps).
+const APP_MAX_PAGES: usize = 50;
+
 /// Resolve an (application, subsystem) pair to its app UUID: custom evaluations are
-/// linked by app id, prebuilt ones by name.
+/// linked by app id, prebuilt ones by name. Pages until an empty page, so a missed app
+/// can't silently return no custom evaluations.
 async fn resolve_application_id(
     api: &AiCenterApi<'_>,
     application: &str,
     subsystem: &str,
 ) -> Result<Option<String>> {
-    let apps = api.list_applications(&[]).await?;
-    Ok(apps
-        .iter()
-        .find(|a| col(a, "application") == application && col(a, "subsystem") == subsystem)
-        .map(|a| col(a, "id").to_string()))
+    let size = APP_PAGE_SIZE.to_string();
+    let mut offset = 0;
+    for _ in 0..APP_MAX_PAGES {
+        let off = offset.to_string();
+        let page = api
+            .list_applications(&[("pageSize", size.as_str()), ("pageOffset", off.as_str())])
+            .await?;
+        if page.is_empty() {
+            return Ok(None);
+        }
+        if let Some(app) = page
+            .iter()
+            .find(|a| col(a, "application") == application && col(a, "subsystem") == subsystem)
+        {
+            return Ok(Some(col(app, "id").to_string()));
+        }
+        offset += page.len();
+    }
+    Ok(None)
 }
 
 /// Lists prebuilt and custom evaluations as `{prebuilt_evaluations, custom_evaluations}`.

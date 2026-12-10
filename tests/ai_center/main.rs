@@ -206,6 +206,59 @@ async fn evaluations_list_unknown_app_has_no_custom_lookup() {
 }
 
 #[tokio::test]
+async fn evaluations_list_finds_app_on_a_later_page() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/evaluations/v3")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "aiEvaluations": [] })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/applications/v3")))
+        .and(query_param("pageSize", "200"))
+        .and(query_param("pageOffset", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "aiApplications": [
+                { "id": "a-0", "application": "Prod", "subsystem": "Other" },
+                { "id": "a-1", "application": "Dev", "subsystem": "Advisor" }
+            ]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/applications/v3")))
+        .and(query_param("pageOffset", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "aiApplications": [{ "id": "a-2", "application": "Prod", "subsystem": "Advisor" }]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "{AI}/custom-evaluations/v3/by-application/a-2"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [] })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    run_evaluations_list(
+        &targets,
+        Some("Prod"),
+        Some("Advisor"),
+        None,
+        None,
+        None,
+        OutputFormat::Json,
+    )
+    .await
+    .expect("an app on the second page should be found");
+}
+
+#[tokio::test]
 async fn coverage_hits_per_type_endpoint() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

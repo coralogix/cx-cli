@@ -144,6 +144,7 @@ Each reference lists the exact metric, label and field names, how to read them, 
 | OpenAI API Platform (`API_PLATFORM`, `API_PLATFORM_COMPLIANCE`): the org's api.openai.com usage, cost and keys, not Codex or ChatGPT seats | [openai-api-platform.md](references/openai-api-platform.md) |
 | Cursor | [cursor.md](references/cursor.md) |
 | ChatGPT workspace (`CHATGPT`, `CHATGPT_COMPLIANCE`): credits, USD, tokens, models, messages, members | [chatgpt.md](references/chatgpt.md) |
+| OpenAI Compliance governance (ChatGPT and Codex): raw compliance log, active users, per-person cost, apps and connectors, plugins, skills, library, devices, environments, sign-ins, source IPs | [openai-compliance.md](references/openai-compliance.md) |
 | GitHub Copilot | [github-copilot.md](references/github-copilot.md) |
 | ROI: cost and merged PRs by ticket, epic, project and developer (Jira/Linear, GitHub, Claude Code hook) | [roi.md](references/roi.md) |
 | Gemini CLI (CLI only: `gemini_cli_*` metrics, not part of the shared Code Agents list) | [gemini-cli.md](references/gemini-cli.md) |

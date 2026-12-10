@@ -865,7 +865,6 @@ Examples:
   cx ai-center applications list
   cx ai-center evaluations list --application <app> --subsystem <sub>
   cx ai-center coverage
-  cx ai-center custom-evaluations list
   cx ai-center model-pricing get
   cx ai-center insights --area code-agents --dashboard cursor --tab cost -o json"
     )]
@@ -3510,10 +3509,10 @@ Examples:
         cmd: EvaluationsCmd,
     },
     /// Manage custom evaluation policies and their application links.
+    ///
+    /// To list them, use `cx ai-center evaluations list`.
     #[command(after_help = "\
 Examples:
-  cx ai-center custom-evaluations list
-  cx ai-center custom-evaluations list-for-application <application-id>
   cx ai-center custom-evaluations create --from-file policy.json
   cx ai-center custom-evaluations add <evaluation-id> <application-id>
   cx ai-center custom-evaluations remove <evaluation-id> <application-id>")]
@@ -3583,10 +3582,10 @@ enum ApplicationsCmd {
         /// Number of applications to skip for pagination.
         #[arg(long)]
         page_offset: Option<u32>,
-        /// Filter to apps using this evaluation type, as the API enum (e.g. PII,
-        /// TOXICITY, PROMPT_INJECTION — the keys from `coverage`). Repeatable.
-        #[arg(long = "evaluation-type")]
-        evaluation_type: Vec<String>,
+        /// Filter to apps using this prebuilt evaluation type (the keys from
+        /// `coverage`). Repeatable.
+        #[arg(long = "evaluation-type", value_enum)]
+        evaluation_type: Vec<commands::ai_center::PrebuiltEvaluationType>,
     },
     /// Get one AI application by UUID.
     Get {
@@ -3597,22 +3596,24 @@ enum ApplicationsCmd {
 
 #[derive(Subcommand)]
 enum EvaluationsCmd {
-    /// List configured evaluations (optionally scoped to one app).
+    /// List prebuilt and custom evaluations (optionally scoped to one app).
+    ///
+    /// JSON and TOON output is `{prebuilt_evaluations, custom_evaluations}`.
     List {
-        /// Scope to one application (pair with --subsystem).
-        #[arg(long)]
+        /// Scope to one application (requires --subsystem).
+        #[arg(long, requires = "subsystem")]
         application: Option<String>,
-        /// Scope to one subsystem (pair with --application).
-        #[arg(long)]
+        /// Scope to one subsystem (requires --application).
+        #[arg(long, requires = "application")]
         subsystem: Option<String>,
-        /// Filter by evaluation type, as the API enum (e.g. PII, TOXICITY,
-        /// PROMPT_INJECTION — the keys returned by `coverage`).
-        #[arg(long = "evaluation-type")]
-        evaluation_type: Option<String>,
-        /// Maximum number of evaluations to return.
+        /// Filter by evaluation type (the keys from `coverage`). A prebuilt type
+        /// returns no custom evaluations; CUSTOM_EVALUATION returns only custom ones.
+        #[arg(long = "evaluation-type", value_enum)]
+        evaluation_type: Option<commands::ai_center::EvaluationType>,
+        /// Maximum number of prebuilt evaluations to return.
         #[arg(long)]
         page_size: Option<u32>,
-        /// Number of evaluations to skip for pagination.
+        /// Number of prebuilt evaluations to skip for pagination.
         #[arg(long)]
         page_offset: Option<u32>,
     },
@@ -3644,13 +3645,6 @@ enum EvaluationsCmd {
 
 #[derive(Subcommand)]
 enum CustomEvaluationsCmd {
-    /// List all custom evaluation policies.
-    List,
-    /// List custom evaluations linked to an application (by UUID).
-    ListForApplication {
-        /// Application UUID.
-        application_id: String,
-    },
     /// Create a custom evaluation policy from a JSON file [requires --yes].
     Create {
         /// Path to JSON file with the custom evaluation body. Use '-' for stdin.
@@ -7582,7 +7576,7 @@ async fn main() -> Result<()> {
                             &targets,
                             application.as_deref(),
                             subsystem.as_deref(),
-                            evaluation_type.as_deref(),
+                            evaluation_type,
                             page_size,
                             page_offset,
                             output,
@@ -7618,17 +7612,6 @@ async fn main() -> Result<()> {
                     }
                 },
                 AiCenterCmd::CustomEvaluations { cmd } => match cmd {
-                    CustomEvaluationsCmd::List => {
-                        commands::ai_center::run_custom_evaluations_list(&targets, output).await?;
-                    }
-                    CustomEvaluationsCmd::ListForApplication { application_id } => {
-                        commands::ai_center::run_custom_evaluations_for_application(
-                            &targets,
-                            &application_id,
-                            output,
-                        )
-                        .await?;
-                    }
                     CustomEvaluationsCmd::Create { from_file } => {
                         confirm_destructive("Create a new custom evaluation?", yes, agent_mode)?;
                         commands::ai_center::run_custom_evaluations_create(

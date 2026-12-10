@@ -5,13 +5,13 @@ use serde_json::json;
 use wiremock::matchers::{body_json, method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use clap::ValueEnum;
 use coralogix_cli::commands::ai_center::api::AiCenterApi;
 use coralogix_cli::commands::ai_center::insights::{InsightArea, InsightDashboard, InsightTab};
 use coralogix_cli::commands::ai_center::{
-    run_add_policy, run_applications_get, run_applications_list, run_coverage,
-    run_custom_evaluations_for_application, run_custom_evaluations_list, run_evaluations_delete,
-    run_evaluations_list, run_insights, run_model_pricing_get, run_model_pricing_set,
-    run_remove_policy,
+    api_name, run_add_policy, run_applications_get, run_applications_list, run_coverage,
+    run_evaluations_delete, run_evaluations_list, run_insights, run_model_pricing_get,
+    run_model_pricing_set, run_remove_policy, EvaluationType, PrebuiltEvaluationType,
 };
 use coralogix_cli::config::OutputFormat;
 
@@ -79,6 +79,25 @@ async fn evaluations_list_forwards_scope_params() {
         .expect(1)
         .mount(&server)
         .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/applications/v3")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "aiApplications": [
+                { "id": "a-0", "application": "Prod", "subsystem": "Other" },
+                { "id": "a-1", "application": "Prod", "subsystem": "Advisor" }
+            ]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "{AI}/custom-evaluations/v3/by-application/a-1"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [] })))
+        .expect(1)
+        .mount(&server)
+        .await;
 
     let targets = vec![common::test_target("test-profile", &server.uri())];
     run_evaluations_list(
@@ -92,6 +111,151 @@ async fn evaluations_list_forwards_scope_params() {
     )
     .await
     .expect("evaluations list should succeed");
+}
+
+#[tokio::test]
+async fn evaluations_list_prebuilt_type_skips_custom() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/evaluations/v3")))
+        .and(query_param("evaluationType", "PII"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "aiEvaluations": [] })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/custom-evaluations/v3")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [] })))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    run_evaluations_list(
+        &targets,
+        None,
+        None,
+        Some(EvaluationType::Prebuilt(PrebuiltEvaluationType::Pii)),
+        None,
+        None,
+        OutputFormat::Text,
+    )
+    .await
+    .expect("evaluations list by prebuilt type should succeed");
+}
+
+#[tokio::test]
+async fn evaluations_list_custom_type_skips_prebuilt() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/evaluations/v3")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "aiEvaluations": [] })))
+        .expect(0)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/custom-evaluations/v3")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "items": [{ "id": "c-1", "name": "Tone", "applicationIds": ["a-1"] }]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    run_evaluations_list(
+        &targets,
+        None,
+        None,
+        Some(EvaluationType::CustomEvaluation),
+        None,
+        None,
+        OutputFormat::Text,
+    )
+    .await
+    .expect("evaluations list of custom evaluations should succeed");
+}
+
+#[tokio::test]
+async fn evaluations_list_unknown_app_has_no_custom_lookup() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/evaluations/v3")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "aiEvaluations": [] })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/applications/v3")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "aiApplications": [] })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    run_evaluations_list(
+        &targets,
+        Some("Missing"),
+        Some("App"),
+        None,
+        None,
+        None,
+        OutputFormat::Json,
+    )
+    .await
+    .expect("evaluations list for an unknown app should succeed with no custom evaluations");
+}
+
+#[tokio::test]
+async fn evaluations_list_finds_app_on_a_later_page() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/evaluations/v3")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "aiEvaluations": [] })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/applications/v3")))
+        .and(query_param("pageSize", "200"))
+        .and(query_param("pageOffset", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "aiApplications": [
+                { "id": "a-0", "application": "Prod", "subsystem": "Other" },
+                { "id": "a-1", "application": "Dev", "subsystem": "Advisor" }
+            ]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/applications/v3")))
+        .and(query_param("pageOffset", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "aiApplications": [{ "id": "a-2", "application": "Prod", "subsystem": "Advisor" }]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "{AI}/custom-evaluations/v3/by-application/a-2"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [] })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    run_evaluations_list(
+        &targets,
+        Some("Prod"),
+        Some("Advisor"),
+        None,
+        None,
+        None,
+        OutputFormat::Json,
+    )
+    .await
+    .expect("an app on the second page should be found");
 }
 
 #[tokio::test]
@@ -110,34 +274,6 @@ async fn coverage_hits_per_type_endpoint() {
     run_coverage(&targets, OutputFormat::Json)
         .await
         .expect("coverage should succeed");
-}
-
-#[tokio::test]
-async fn custom_evaluations_list_and_for_application() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path(format!("{AI}/custom-evaluations/v3")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "items": [ { "id": "c-1", "name": "No PII", "applicationIds": ["a-1"] } ]
-        })))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path(format!(
-            "{AI}/custom-evaluations/v3/by-application/app-9"
-        )))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [] })))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let targets = vec![common::test_target("test-profile", &server.uri())];
-    run_custom_evaluations_list(&targets, OutputFormat::Json)
-        .await
-        .expect("custom-evaluations list should succeed");
-    run_custom_evaluations_for_application(&targets, "app-9", OutputFormat::Json)
-        .await
-        .expect("custom-evaluations for-application should succeed");
 }
 
 #[tokio::test]
@@ -220,6 +356,52 @@ async fn add_and_remove_policy_use_link_routes() {
     run_remove_policy(&targets, "c-1", "a-1", OutputFormat::Json)
         .await
         .expect("remove-policy should succeed");
+}
+
+#[tokio::test]
+async fn applications_list_forwards_evaluation_types() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/applications/v3")))
+        .and(query_param("evaluationTypes", "SQL_READ_ONLY"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "aiApplications": [] })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    run_applications_list(
+        &targets,
+        None,
+        None,
+        &[PrebuiltEvaluationType::SqlReadOnly],
+        OutputFormat::Json,
+    )
+    .await
+    .expect("applications list by evaluation type should succeed");
+}
+
+#[test]
+fn evaluation_type_values_are_the_api_enum() {
+    let prebuilt: Vec<String> = PrebuiltEvaluationType::value_variants()
+        .iter()
+        .map(api_name)
+        .collect();
+    assert_eq!(prebuilt.len(), 18);
+    assert!(prebuilt.contains(&"HALLUCINATION_CONTEXT_ADHERENCE".to_string()));
+    assert!(PrebuiltEvaluationType::from_str("CUSTOM_EVALUATION", false).is_err());
+    assert!(PrebuiltEvaluationType::from_str("pii", false).is_err());
+
+    let all: Vec<String> = EvaluationType::value_variants()
+        .iter()
+        .map(api_name)
+        .collect();
+    assert_eq!(all.len(), 19);
+    assert_eq!(all.last().map(String::as_str), Some("CUSTOM_EVALUATION"));
+    assert_eq!(
+        EvaluationType::from_str("CUSTOM_EVALUATION", false),
+        Ok(EvaluationType::CustomEvaluation)
+    );
 }
 
 // ── Insights ─────────────────────────────────────────────────────────

@@ -4783,7 +4783,11 @@ Examples:
   cx service-catalog data service --start now-1h --end now --column p99 --column errorRate
   cx service-catalog data k8s-pod --start now-1h --end now --column cpuUtilizationProm --column oomKilled
   cx service-catalog data service --start now-1h --end now --column p99 \\
-    --environment prod --aggregation table --sort-column p99 --sort-order desc --limit 10
+    --environment prod --sort-column p99 --sort-order desc --page-size 10
+  cx service-catalog data service --start now-1h --end now --column p99 \\
+    --sort-column p99 --page-size 50 --page-index 1
+  cx service-catalog data operation --start now-1h --end now --column p99 \\
+    --filter service_name=<service> --sort-column p99 --page-size 20 --name-search checkout
   cx service-catalog data service --start now-1h --end now --column totalRequests --cluster eu-1,eu-2
   cx service-catalog data service --start now-1h --end now --column p99 --aggregation timeseries
   cx service-catalog data service --start now-1h --end now --column p99 --owner team-a
@@ -4937,17 +4941,33 @@ struct ServiceCatalogDataArgs {
     #[arg(long, default_value = "table")]
     aggregation: String,
 
-    /// Max rows to return. `table` aggregation only.
-    #[arg(long)]
-    limit: Option<i32>,
+    /// Rows per page (1-200), ranked by `--sort-column`. `table` aggregation
+    /// only.
+    #[arg(
+        long,
+        alias = "limit",
+        requires = "sort_column",
+        value_parser = clap::value_parser!(i32).range(1..=200)
+    )]
+    page_size: Option<i32>,
 
-    /// Column id to sort by. `table` aggregation only.
-    #[arg(long)]
+    /// Zero-based page index. Needs `--page-size`.
+    #[arg(long, requires = "page_size", value_parser = clap::value_parser!(i32).range(0..))]
+    page_index: Option<i32>,
+
+    /// Column id to sort by (one of the `--column` ids, or `name`). Needs
+    /// `--page-size`. `table` aggregation only.
+    #[arg(long, requires = "page_size")]
     sort_column: Option<String>,
 
-    /// Sort direction: `asc` or `desc`. `table` aggregation only.
-    #[arg(long)]
+    /// Sort direction: `asc` or `desc` (`desc` when omitted). Needs `--sort-column`.
+    #[arg(long, requires = "sort_column")]
     sort_order: Option<String>,
+
+    /// Case-insensitive substring the entity name must contain (2-256
+    /// characters). `operation` and `transaction` only.
+    #[arg(long)]
+    name_search: Option<String>,
 }
 
 #[derive(Args)]
@@ -8207,9 +8227,11 @@ async fn main() -> Result<()> {
                         sources,
                         span_kind,
                         aggregation,
-                        limit,
+                        page_size,
+                        page_index,
                         sort_column,
                         sort_order,
+                        name_search,
                 }) => {
                     commands::service_catalog::run_data(
                         &targets,
@@ -8223,9 +8245,13 @@ async fn main() -> Result<()> {
                         &sources,
                         span_kind.as_deref(),
                         &aggregation,
-                        limit,
-                        sort_column.as_deref(),
-                        sort_order.as_deref(),
+                        &commands::service_catalog::DataControls {
+                            page_size,
+                            page_index,
+                            sort_column: sort_column.as_deref(),
+                            sort_order: sort_order.as_deref(),
+                            name_search: name_search.as_deref(),
+                        },
                         output,
                     )
                     .await?;
@@ -9076,6 +9102,56 @@ mod tests {
         match datasets_command(&["field-values", "$m.severity"]).unwrap() {
             DatasetsCmd::FieldValues(values) => assert_eq!(values.keypath, "$m.severity"),
             _ => panic!("not field values"),
+        }
+    }
+
+    fn service_catalog_data(args: &[&str]) -> Result<ServiceCatalogDataArgs, clap::Error> {
+        let base = [
+            "cx",
+            "service-catalog",
+            "data",
+            "service",
+            "--start",
+            "now-1h",
+            "--end",
+            "now",
+            "--column",
+            "p99",
+        ];
+        let cli = Cli::try_parse_from(base.iter().chain(args))?;
+        match cli.command {
+            Commands::ServiceCatalog {
+                cmd: ServiceCatalogCmd::Data(data),
+            } => Ok(data),
+            _ => panic!("not service-catalog data"),
+        }
+    }
+
+    #[test]
+    fn service_catalog_data_limit_is_the_page_size() {
+        let Ok(data) = service_catalog_data(&["--limit", "10", "--sort-column", "p99"]) else {
+            panic!("--limit with --sort-column should parse");
+        };
+        assert_eq!(data.page_size, Some(10));
+        assert_eq!(data.sort_column.as_deref(), Some("p99"));
+    }
+
+    #[test]
+    fn service_catalog_data_rejects_paging_flags_without_what_they_need() {
+        for (args, missing) in [
+            (&["--limit", "10"][..], "--sort-column"),
+            (&["--page-index", "1"], "--page-size"),
+            (&["--sort-order", "asc"], "--sort-column"),
+        ] {
+            let Err(err) = service_catalog_data(args) else {
+                panic!("{args:?} parsed");
+            };
+            assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::MissingRequiredArgument,
+                "{args:?}"
+            );
+            assert!(err.to_string().contains(missing), "{args:?}: {err}");
         }
     }
 

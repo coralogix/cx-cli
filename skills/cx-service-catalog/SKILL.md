@@ -15,7 +15,7 @@ description: >
   "which clusters / tenants / environments do my services run in",
   or wants to explore APM entities, their metrics, and their insights.
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 # Service Catalog Skill
@@ -33,7 +33,7 @@ usage, etc.) via the v2 Service Catalog API.
 | `cx service-catalog schema <entity-type>` | Columns/labels schema for one entity type | - |
 | `cx service-catalog entities <entity-type>` | Known entities of one type (e.g. service names) | - |
 | `cx service-catalog facets <service\|database>...` | How many entities carry each value of a facet (environment, cluster, tenant, owner, ...) | `--facet` (repeatable), `--filter`, filter flags, `--start`/`--end`, `--search`, `--top-values` |
-| `cx service-catalog data <entity-type>` | Aggregated column data across every entity of a type | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, filter flags, `--source`, `--span-kind`, `--aggregation`, `--limit`, `--sort-column`, `--sort-order` |
+| `cx service-catalog data <entity-type>` | Aggregated column data across every entity of a type | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, filter flags, `--source`, `--span-kind`, `--aggregation`, `--sort-column`, `--sort-order`, `--page-size`, `--page-index`, `--name-search` |
 | `cx service-catalog entity-data <entity-type> <entity-id>` | Column data for one named entity (drilldown) | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, filter flags, `--span-kind`, `--aggregation` |
 | `cx service-catalog insights <entity-type>...` | Insights over every entity of the given types, plus company-wide limits | `--filter`, filter flags, `--type`, `--category`, `--exclude-type`, `--exclude-category`, `--archived`, `--breakdown`, `--top-values`, `--breakdown-sort` |
 | `cx service-catalog entity-insights <entity-type> <entity-id>` | Insights of one entity, with the environments each fired in | `--system` (databases), `--environment`, `--type`, `--category`, `--exclude-type`, `--exclude-category`, `--archived`, `--top-values`, `--breakdown-sort` |
@@ -51,6 +51,9 @@ usage, etc.) via the v2 Service Catalog API.
   RFC3339 timestamps.
 - `--column` is **required** and repeatable — discover valid column ids with
   `cx service-catalog schema <entity-type>` first; the API rejects unknown ones.
+- `data operation` and `data transaction` need `--filter service_name=<service>`,
+  `data database-operation` needs `--filter db_namespace=<namespace>` (the
+  `required_filters` that `schema` lists).
 - `--filter label=value1,value2` is repeatable **across distinct labels only**
   (filters AND together); combine multiple values for the same label with commas
   rather than repeating the flag — repeating a label is rejected client-side.
@@ -70,11 +73,21 @@ usage, etc.) via the v2 Service Catalog API.
   check that `facets --facet <name>` lists the value.
 - With a dimension filter, `data` lists only the entities that have a value
   for the requested column; `facets` counts every entity the filter matches.
-- `--aggregation` is `table` (default behavior when combined with `--limit`/
-  `--sort-column`/`--sort-order`) or `timeseries`. **`--limit`, `--sort-column`,
-  and `--sort-order` only apply to `table`** — the backend silently ignores them
-  for `timeseries`, so the CLI rejects that combination up front rather than
-  sending a request whose flags are quietly dropped.
+- `--aggregation` is `table` (default) or `timeseries`. **`--page-size`,
+  `--page-index`, `--sort-column`, and `--sort-order` are `table` only**; the CLI
+  rejects them with `timeseries`.
+- Narrow first, with `--name-search`, `--filter` and the filter flags, then
+  rank: `--sort-column` (one of the `--column` ids, or `name`) with
+  `--page-size` (1-200) returns the top N. `--sort-order` defaults to `desc`
+  (`--sort-column name` alone lists Z to A); `asc` gives the bottom N. Rows with
+  no value for the sort column come last in either order.
+- `total_row_count` counts every row the ranking covers, including entities
+  with no value for the sort column, so it can exceed the rows of an unranked
+  `data` call.
+- `--page-index` (zero-based) is only for listing every row; the text footer
+  shows the page within the total (`51-100 of 409 rows`).
+- `--name-search <text>` (2-256 characters, case-insensitive) keeps entities
+  whose name contains the text. `operation` and `transaction` only.
 - `entity-data` percent-encodes the entity id for you — pass it as returned by
   `entities` (e.g. `checkout/api`), quoted if it contains `/`.
 
@@ -243,7 +256,16 @@ assume a column or label from one entity type exists on another.
 cx service-catalog schema service -o json  # discover column ids first
 cx service-catalog data service --start now-1h --end now \
   --column <column-id> --aggregation table \
-  --sort-column <column-id> --sort-order desc --limit 5 -o json
+  --sort-column <column-id> --sort-order desc --page-size 5 -o json
+```
+
+`--sort-order asc` gives the bottom 5. Operations of one service whose name
+contains `checkout`:
+
+```bash
+cx service-catalog data operation --start now-1h --end now \
+  --column <column-id> --filter service_name=<service> \
+  --sort-column <column-id> --page-size 50 --name-search checkout -o json
 ```
 
 ### Filter to one label value

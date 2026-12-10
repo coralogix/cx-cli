@@ -220,6 +220,16 @@ pub async fn run_entities(
     Ok(())
 }
 
+/// The paging, sorting and name-search flags of `data`, as typed.
+#[derive(Default)]
+pub struct DataControls<'a> {
+    pub page_size: Option<i32>,
+    pub page_index: Option<i32>,
+    pub sort_column: Option<&'a str>,
+    pub sort_order: Option<&'a str>,
+    pub name_search: Option<&'a str>,
+}
+
 /// `--owner`, `--language` and `--health` of `data`, `insights`, `insight-drilldown`
 /// and `facets`.
 #[derive(clap::Args, Debug, Default)]
@@ -510,9 +520,7 @@ pub async fn run_data(
     sources: &[String],
     span_kind: Option<&str>,
     aggregation: &str,
-    limit: Option<i32>,
-    sort_column: Option<&str>,
-    sort_order: Option<&str>,
+    controls: &DataControls<'_>,
     output: OutputFormat,
 ) -> Result<()> {
     let normalized_entity_type = normalize_entity_type(entity_type)?;
@@ -527,14 +535,9 @@ pub async fn run_data(
         std::slice::from_ref(&normalized_entity_type),
     )?;
     let aggregation_enum = parse_aggregation(aggregation)?;
-    validate_table_controls_scope(
-        aggregation_enum,
-        limit,
-        sort_column,
-        sort_order,
-        structured_filters.as_ref(),
-    )?;
-    let sort_order_enum = sort_order.map(parse_sort_order).transpose()?;
+    validate_table_controls_scope(aggregation_enum, controls, structured_filters.as_ref())?;
+    let name_search = validate_name_search(&normalized_entity_type, controls.name_search)?;
+    let sort_order_enum = controls.sort_order.map(parse_sort_order).transpose()?;
 
     eprintln!(
         "{}",
@@ -559,9 +562,11 @@ pub async fn run_data(
                 filters: &validated_filters,
                 structured_filters,
                 data_aggregation_type: aggregation_enum,
-                limit,
-                sort_column,
+                page_size: controls.page_size,
+                page_index: controls.page_index,
+                sort_column: controls.sort_column,
                 sort_order: sort_order_enum,
+                name_search,
             };
             Ok(api.entities_data(&normalized_entity_type, &params).await?)
         }
@@ -569,7 +574,10 @@ pub async fn run_data(
     .await;
 
     let results = report_errors_and_collect_successes(per_profile)?;
-    render_entities_data_results(results, include_profile, output)
+    let page = controls
+        .page_size
+        .map(|size| (i64::from(controls.page_index.unwrap_or(0)), i64::from(size)));
+    render_entities_data_results(results, include_profile, output, page)
 }
 
 /// `cx service-catalog entity-data <entity-type> <entity-id>` - column data for one entity.
@@ -625,9 +633,11 @@ pub async fn run_entity_data(
                 filters: &validated_filters,
                 structured_filters,
                 data_aggregation_type: aggregation_enum,
-                limit: None,
+                page_size: None,
+                page_index: None,
                 sort_column: None,
                 sort_order: None,
+                name_search: None,
             };
             Ok(api
                 .entity_data(&normalized_entity_type, &entity_id, &params)
@@ -637,7 +647,7 @@ pub async fn run_entity_data(
     .await;
 
     let results = report_errors_and_collect_successes(per_profile)?;
-    render_entities_data_results(results, include_profile, output)
+    render_entities_data_results(results, include_profile, output, None)
 }
 
 /// Raw `--type` / `--category` / `--exclude-type` / `--exclude-category` /
@@ -1057,26 +1067,26 @@ fn parse_sort_order(sort_order: &str) -> Result<&'static str> {
     }
 }
 
-/// `--limit`/`--sort-column`/`--sort-order` are TABLE-only: the backend silently
-/// ignores them for TIMESERIES (CX-52920), so the CLI rejects the combination
-/// up front rather than sending a request whose flags are quietly dropped.
+/// The ranked-page flags are TABLE-only. The API rejects them for TIMESERIES in
+/// terms of its own fields, so the CLI names the flags instead, before any request.
+/// `--page-index` needs `--page-size` (clap), so checking the size covers it.
 /// The owner, language, health and non-spans source filters are TABLE-only
 /// too (the backend rejects them for TIMESERIES).
 fn validate_table_controls_scope(
     aggregation: &str,
-    limit: Option<i32>,
-    sort_column: Option<&str>,
-    sort_order: Option<&str>,
+    controls: &DataControls<'_>,
     structured_filters: Option<&Value>,
 ) -> Result<()> {
     if aggregation != DATA_AGGREGATION_TIMESERIES {
         return Ok(());
     }
-    if limit.is_some() || sort_column.is_some() || sort_order.is_some() {
+    if controls.page_size.is_some()
+        || controls.sort_column.is_some()
+        || controls.sort_order.is_some()
+    {
         bail!(
-            "--limit, --sort-column, and --sort-order only apply to --aggregation table; \
-             the backend ignores them for timeseries, so they must be omitted rather than \
-             silently dropped"
+            "--page-size, --page-index, --sort-column, and --sort-order only apply to \
+             --aggregation table"
         );
     }
     let filter = |pointer: &str| structured_filters.and_then(|filters| filters.pointer(pointer));
@@ -1096,6 +1106,32 @@ fn validate_table_controls_scope(
     Ok(())
 }
 
+/// The entity types with a searchable name label in the API.
+const NAME_SEARCH_ENTITY_TYPES: &[&str] = &["ENTITY_TYPE_OPERATION", "ENTITY_TYPE_TRANSACTION"];
+/// The API's bounds on the trimmed `entityNameContains`.
+const NAME_SEARCH_LENGTH: std::ops::RangeInclusive<usize> = 2..=256;
+
+/// `--name-search`, trimmed, checked the way the API checks `entityNameContains`
+/// so an error names the flag rather than the API field.
+fn validate_name_search<'s>(
+    entity_type: &str,
+    name_search: Option<&'s str>,
+) -> Result<Option<&'s str>> {
+    let Some(text) = name_search.map(str::trim) else {
+        return Ok(None);
+    };
+    if !NAME_SEARCH_ENTITY_TYPES.contains(&entity_type) {
+        bail!("--name-search applies to operation and transaction only");
+    }
+    if !NAME_SEARCH_LENGTH.contains(&text.chars().count()) {
+        bail!(
+            "--name-search must be {}-{} characters",
+            NAME_SEARCH_LENGTH.start(),
+            NAME_SEARCH_LENGTH.end()
+        );
+    }
+    Ok(Some(text))
+}
 const SERVICE_SOURCE_SPANS: &str = "SERVICE_SOURCE_SPANS";
 
 // ── Validation helpers ────────────────────────────────────────────────────────
@@ -1267,6 +1303,7 @@ fn format_entities_data_response(result: EntitiesDataResult) -> Result<Value> {
         return Ok(json!({
             "rows": rows?,
             "columns": table.columns.iter().map(column_metadata_to_json).collect::<Vec<_>>(),
+            "total_row_count": table.total_row_count,
         }));
     }
     if let Some(timeseries) = result.timeseries {
@@ -1295,10 +1332,14 @@ fn format_entities_data_response(result: EntitiesDataResult) -> Result<Value> {
 /// the same `report_errors_and_collect_successes` semantics as the HTTP
 /// fan-out: total failure bails, partial failure prints the bad profile and
 /// renders the survivors.
+///
+/// `page` is the requested `(page_index, page_size)`, used to print where the
+/// rows sit within `total_row_count`.
 fn render_entities_data_results(
     results: Vec<(String, EntitiesDataResult)>,
     include_profile: bool,
     output: OutputFormat,
+    page: Option<(i64, i64)>,
 ) -> Result<()> {
     let per_profile_formatted: Vec<(String, Result<Value>)> = results
         .into_iter()
@@ -1339,11 +1380,18 @@ fn render_entities_data_results(
             "columns": columns,
             "total_series_count": total_series_count,
         });
-        return render_data_envelope(output, &envelope, include_profile);
+        return render_data_envelope(output, &envelope, include_profile, None);
     }
 
+    let envelope = table_envelope(&formatted, columns, include_profile);
+    render_data_envelope(output, &envelope, include_profile, page)
+}
+
+/// Every profile's rows under one `columns`. Merged profiles have no single
+/// ranking, so only a single profile's `total_row_count` is kept.
+fn table_envelope(formatted: &[(String, Value)], columns: Value, include_profile: bool) -> Value {
     let mut rows: Vec<Value> = Vec::new();
-    for (profile, val) in &formatted {
+    for (profile, val) in formatted {
         for item in val
             .get("rows")
             .and_then(|v| v.as_array())
@@ -1353,14 +1401,22 @@ fn render_entities_data_results(
             rows.push(tag_profile(item, include_profile, profile));
         }
     }
-    let envelope = json!({ "rows": rows, "columns": columns });
-    render_data_envelope(output, &envelope, include_profile)
+    let mut envelope = json!({ "rows": rows, "columns": columns });
+    let total_row_count = formatted
+        .first()
+        .and_then(|(_, val)| val["total_row_count"].as_i64())
+        .filter(|_| !include_profile);
+    if let Some(total_row_count) = total_row_count {
+        envelope["total_row_count"] = json!(total_row_count);
+    }
+    envelope
 }
 
 fn render_data_envelope(
     output: OutputFormat,
     envelope: &Value,
     include_profile: bool,
+    page: Option<(i64, i64)>,
 ) -> Result<()> {
     match output {
         OutputFormat::Json => render::render_json_auto(std::slice::from_ref(envelope)),
@@ -1390,13 +1446,44 @@ fn render_data_envelope(
                 .and_then(|v| v.as_array())
                 .cloned()
                 .unwrap_or_default();
+            let footer = data_page_footer(
+                page,
+                envelope["total_row_count"].as_i64(),
+                rows.len() as i64,
+            );
             if rows.is_empty() {
-                render::print_no_results("No data found.");
+                render::print_no_results(footer.as_deref().unwrap_or("No data found."));
                 return Ok(());
             }
             render_table_rows(&rows, include_profile);
+            if let Some(footer) = footer {
+                println!("{}", footer.dimmed());
+            }
             Ok(())
         }
+    }
+}
+
+/// The line under a ranked `data` page: its rows within `total_row_count`, or,
+/// past the last page, the last `--page-index`. `None` when unpaged, when the
+/// whole result is empty, or without a total (merged profiles).
+fn data_page_footer(
+    page: Option<(i64, i64)>,
+    total_row_count: Option<i64>,
+    shown: i64,
+) -> Option<String> {
+    let ((page_index, page_size), total) = page.zip(total_row_count)?;
+    if shown > 0 {
+        Some(format_page_range(
+            page_index * page_size,
+            shown,
+            total,
+            "rows",
+        ))
+    } else if total > 0 {
+        Some(format_empty_page(page_index, page_size, total, "rows"))
+    } else {
+        None
     }
 }
 
@@ -1962,7 +2049,7 @@ fn print_entities_insight_drilldown(
 
     let total = json_i64(response, "totalEntities");
     if entity_rows.is_empty() && total > 0 {
-        render::print_no_results(&format_empty_page(page_index, page_size, total));
+        render::print_no_results(&format_empty_page(page_index, page_size, total, "entities"));
     } else if entity_rows.is_empty() {
         render::print_no_results("No affected entities found.");
     } else {
@@ -1980,7 +2067,7 @@ fn print_entities_insight_drilldown(
         );
         println!(
             "{}",
-            format_page_range(page_index * page_size, shown, total).dimmed()
+            format_page_range(page_index * page_size, shown, total, "entities").dimmed()
         );
     }
     if let Some(insight) = response.get("insight") {
@@ -2007,20 +2094,16 @@ fn keep_top_breakdown_values(response: &mut Value, top_values: i32) {
 
 /// A page past the last one, named by `--page-index` (zero-based) so the
 /// last page can be requested as printed.
-fn format_empty_page(page_index: i64, page_size: i64, total: i64) -> String {
+fn format_empty_page(page_index: i64, page_size: i64, total: i64, noun: &str) -> String {
     format!(
-        "No entities on --page-index {page_index}: {total} in total, the last page is --page-index {}.",
+        "No {noun} on --page-index {page_index}: {total} in total, the last page is --page-index {}.",
         (total - 1) / page_size
     )
 }
 
 /// The rows on screen within the whole result, e.g. `201-300 of 977 entities`.
-fn format_page_range(first_row: i64, shown: i64, total: i64) -> String {
-    format!(
-        "{}-{} of {total} entities",
-        first_row + 1,
-        first_row + shown
-    )
+fn format_page_range(first_row: i64, shown: i64, total: i64, noun: &str) -> String {
+    format!("{}-{} of {total} {noun}", first_row + 1, first_row + shown)
 }
 
 /// How many service changes the deployment insights compared, when they were
@@ -2361,21 +2444,26 @@ mod tests {
 
     #[test]
     fn table_controls_allowed_for_table_aggregation() {
-        assert!(validate_table_controls_scope(
-            DATA_AGGREGATION_TABLE,
-            Some(10),
-            Some("latency"),
-            Some(SORT_ORDER_ASC),
-            Some(&json!({ "metadata": { "owners": ["team-a"] } }))
-        )
-        .is_ok());
+        let controls = DataControls {
+            page_size: Some(10),
+            sort_column: Some("latency"),
+            sort_order: Some("asc"),
+            ..DataControls::default()
+        };
+        let owners = json!({ "metadata": { "owners": ["team-a"] } });
+        assert!(
+            validate_table_controls_scope(DATA_AGGREGATION_TABLE, &controls, Some(&owners)).is_ok()
+        );
     }
 
     #[test]
     fn table_controls_rejected_for_timeseries_aggregation() {
-        let err =
-            validate_table_controls_scope(DATA_AGGREGATION_TIMESERIES, Some(10), None, None, None)
-                .unwrap_err();
+        let controls = DataControls {
+            page_size: Some(10),
+            ..DataControls::default()
+        };
+        let err = validate_table_controls_scope(DATA_AGGREGATION_TIMESERIES, &controls, None)
+            .unwrap_err();
         assert!(err
             .to_string()
             .contains("only apply to --aggregation table"));
@@ -2383,19 +2471,19 @@ mod tests {
 
     #[test]
     fn timeseries_without_table_controls_is_fine() {
-        assert!(
-            validate_table_controls_scope(DATA_AGGREGATION_TIMESERIES, None, None, None, None)
-                .is_ok()
-        );
+        assert!(validate_table_controls_scope(
+            DATA_AGGREGATION_TIMESERIES,
+            &DataControls::default(),
+            None
+        )
+        .is_ok());
         let spans_and_span_kind = json!({
             "spanKindCategory": "SPAN_KIND_CATEGORY_INTERNAL",
             "service": { "sources": ["SERVICE_SOURCE_SPANS", "SERVICE_SOURCE_MESSAGING_CLIENT_METRICS"] }
         });
         assert!(validate_table_controls_scope(
             DATA_AGGREGATION_TIMESERIES,
-            None,
-            None,
-            None,
+            &DataControls::default(),
             Some(&spans_and_span_kind)
         )
         .is_ok());
@@ -2411,9 +2499,7 @@ mod tests {
         ] {
             let err = validate_table_controls_scope(
                 DATA_AGGREGATION_TIMESERIES,
-                None,
-                None,
-                None,
+                &DataControls::default(),
                 Some(&filters),
             )
             .unwrap_err();
@@ -2422,6 +2508,45 @@ mod tests {
                 "--owner, --language, --health and a --source without spans only apply to \
                  --aggregation table",
                 "{filters}"
+            );
+        }
+    }
+
+    #[test]
+    fn name_search_is_trimmed_and_checked_like_the_api() {
+        assert_eq!(
+            validate_name_search("ENTITY_TYPE_OPERATION", Some(" check ")).unwrap(),
+            Some("check")
+        );
+        assert_eq!(
+            validate_name_search("ENTITY_TYPE_TRANSACTION", Some("ab")).unwrap(),
+            Some("ab")
+        );
+        assert_eq!(
+            validate_name_search("ENTITY_TYPE_SERVICE", None).unwrap(),
+            None
+        );
+
+        let longest = "a".repeat(256);
+        assert!(validate_name_search("ENTITY_TYPE_OPERATION", Some(&longest)).is_ok());
+        for (entity_type, text, expected) in [
+            (
+                "ENTITY_TYPE_SERVICE",
+                "checkout",
+                "applies to operation and transaction only",
+            ),
+            ("ENTITY_TYPE_OPERATION", " a ", "must be 2-256 characters"),
+            (
+                "ENTITY_TYPE_OPERATION",
+                &"a".repeat(257),
+                "must be 2-256 characters",
+            ),
+        ] {
+            let err = validate_name_search(entity_type, Some(text)).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                format!("--name-search {expected}"),
+                "{text}"
             );
         }
     }
@@ -2590,7 +2715,8 @@ mod tests {
                         "values": { "latency_p99": { "value": { "metric": 42.0 } } }
                     }
                 ],
-                "columns": [{ "id": "latency_p99", "displayName": "P99 Latency" }]
+                "columns": [{ "id": "latency_p99", "displayName": "P99 Latency" }],
+                "totalRowCount": 977
             }
         }))
         .unwrap();
@@ -2599,6 +2725,7 @@ mod tests {
         assert_eq!(formatted["rows"][0]["name"], json!("checkout"));
         assert_eq!(formatted["rows"][0]["latency_p99"], json!(42.0));
         assert_eq!(formatted["columns"][0]["id"], json!("latency_p99"));
+        assert_eq!(formatted["total_row_count"], json!(977));
     }
 
     #[test]
@@ -2808,18 +2935,66 @@ mod tests {
 
     #[test]
     fn format_page_range_counts_from_the_page_offset() {
-        assert_eq!(format_page_range(0, 3, 77), "1-3 of 77 entities");
-        assert_eq!(format_page_range(200, 100, 977), "201-300 of 977 entities");
+        assert_eq!(
+            format_page_range(0, 3, 77, "entities"),
+            "1-3 of 77 entities"
+        );
+        assert_eq!(
+            format_page_range(200, 100, 977, "entities"),
+            "201-300 of 977 entities"
+        );
+    }
+
+    #[test]
+    fn table_envelope_keeps_the_total_of_a_single_profile_only() {
+        let page = |name: &str, total: Value| json!({ "rows": [{ "name": name }], "total_row_count": total });
+        let single = vec![("prod".to_string(), page("checkout", json!(409)))];
+        assert_eq!(
+            table_envelope(&single, json!([]), false)["total_row_count"],
+            json!(409)
+        );
+
+        let merged = vec![
+            ("prod".to_string(), page("checkout", json!(409))),
+            ("staging".to_string(), page("cart", json!(12))),
+        ];
+        let envelope = table_envelope(&merged, json!([]), true);
+        assert!(envelope.get("total_row_count").is_none(), "{envelope}");
+        assert_eq!(envelope["rows"][1]["profile"], json!("staging"));
+
+        let unranked = vec![("prod".to_string(), page("checkout", Value::Null))];
+        assert!(table_envelope(&unranked, json!([]), false)
+            .get("total_row_count")
+            .is_none());
+    }
+
+    #[test]
+    fn data_page_footer_places_the_page_in_the_row_total() {
+        assert_eq!(
+            data_page_footer(Some((1, 50)), Some(409), 50).as_deref(),
+            Some("51-100 of 409 rows")
+        );
+        assert_eq!(
+            data_page_footer(Some((7, 4)), Some(11), 0).as_deref(),
+            Some("No rows on --page-index 7: 11 in total, the last page is --page-index 2.")
+        );
+        assert_eq!(data_page_footer(Some((0, 10)), Some(0), 0), None);
+        assert_eq!(
+            data_page_footer(Some((0, 50)), None, 50),
+            None,
+            "merged profiles have no total"
+        );
+        assert_eq!(data_page_footer(None, None, 3), None, "unpaged");
     }
 
     #[test]
     fn format_empty_page_names_the_last_page_index() {
         assert_eq!(
-            format_empty_page(5, 50, 74),
+            format_empty_page(5, 50, 74, "entities"),
             "No entities on --page-index 5: 74 in total, the last page is --page-index 1."
         );
         assert_eq!(
-            format_empty_page(1, 50, 50),
+            format_empty_page(1, 50, 50, "entities"),
             "No entities on --page-index 1: 50 in total, the last page is --page-index 0."
         );
     }

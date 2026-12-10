@@ -6,10 +6,11 @@ description: >
   "re-prioritize a case", "check case status", "see a case timeline", "check case
   notifications", "create a case", "open a case", "mute a case", "link cases",
   "make this a child of", "unlink a case", "find the parent case", "find child
-  cases", "find where a case came from", or wants to inspect or drive Coralogix Cases through their lifecycle using
+  cases", "find where a case came from", "which cases should be linked", "find
+  related cases", "group cases under a parent", or wants to inspect or drive Coralogix Cases through their lifecycle using
   the cx CLI.
 metadata:
-  version: "0.4.0"
+  version: "0.5.0"
 ---
 
 # Cases Management Skill
@@ -55,7 +56,7 @@ that does not exist.
 |---|---|
 | **Attaching indicators to a case** | A case created with `cx cases create` has no indicators, and none can be added later. If the issue should be tracked by an alert, fix or create the alert (`cx-alerts`) and let the Cases service open its own case. |
 | **Listing / searching cases** | `cx cases list` was removed. Case discovery lives in the dataset: run `cx dataprime query "source system/labs.cases.state_updates \| ..." --start now-24h` (there is no `--from`; the window is `--start`/`--end`). See [`references/case-analytics.md`](references/case-analytics.md). |
-| **"Related" or "duplicate" links** | Only parent-child links exist. To tie two cases together, make one the child of the other (`cx cases set-parent`). |
+| **"Related" or "duplicate" links** | Only parent-child links exist. To tie two cases together, make one the child of the other (`cx cases set-parent`). To find which cases belong together, see [`references/link-suggestions.md`](references/link-suggestions.md). |
 | **Changing labels** | Labels are fixed when the case is created. `cx cases update` patches only the title, resolution reason and description. |
 | **Reopening** | `RESOLVED` → `CLOSED` only. A recurrence of the same underlying indicator reopens the case automatically; a person cannot. |
 
@@ -188,8 +189,7 @@ link), use `cx cases update`.
 Cases can be linked into a **one-level** parent-child hierarchy: the parent is the
 incident of record and children hang under it. Every case is exactly one of
 **standalone**, **parent** or **child**, never both a parent and a child. A case has at most one
-parent, and a parent has at most 100 children,
-so there are no grandparents and no cycles. There is no "related" or "duplicate"
+parent, so there are no grandparents and no cycles. There is no "related" or "duplicate"
 link type.
 
 A child is usually **muted**, so the parent becomes the single notifying case.
@@ -213,13 +213,15 @@ there. When resolving a parent, check its children: they do not resolve with it.
 **`cx cases set-parent <id> --parent <parent-id>` makes `<id>` the child.**
 `cx cases set-parent CASE-390 --parent CASE-383` makes **CASE-390 the child** and
 **CASE-383 the parent** — always this direction. To make CASE-383 the child instead,
-swap them. Both accept a readable ID or a UUID.
+swap them. Both accept a readable ID or a UUID. To link several children under one
+parent, run `set-parent` once per child, each with its own mute flag, and stop at the
+first failure.
 
 Before linking:
 
 - Read the current hierarchy with `cx cases linked` for both cases.
-- Restate the result as a sentence — "CASE-390 becomes the child of CASE-383" — and
-  have the user confirm that sentence.
+- Restate the result as one sentence per link — "CASE-390 becomes the child of
+  CASE-383" — and have the user confirm those sentences.
 - **Choose the mute explicitly**: `--mute-child` or `--no-mute-child` is required.
   `--mute-child` stops the child notifying so the parent is the incident of record;
   `--no-mute-child` leaves both notifying. If the child is notifying today, say so in
@@ -230,13 +232,17 @@ The backend enforces the shape, each with a clear error:
 
 | Error | Meaning | Do |
 |---|---|---|
+| The cases are already linked | The link exists | Run `cx cases linked` and report the hierarchy; nothing to do |
 | `Case is already a child of another case` | One parent maximum | Report the existing parent; offer to unlink first |
+| The case already has children and cannot become a child | A parent cannot also be a child | Report its children; offer the reverse direction |
 | `Target case is already a child…` | No grandparents | The target cannot be a parent; offer the top of the chain |
+| A case cannot be linked to itself | The same case is on both sides | Re-check the IDs with the user |
 | `Cannot detach from parent: case is not a child` | Nothing to unlink | Run `cx cases linked` and report the real hierarchy |
 | `Cases are not linked in a parent-child relationship` | Already unlinked | Nothing to do; report the current hierarchy |
 | `Cannot mute an already-muted case` / `Cannot unmute an already-unmuted case` | Already in that state | Nothing to do; don't retry |
 
-A parent takes at most 100 children. Linking a resolved or closed case is allowed.
+There is no cap on children for a manual link; only automatic linking has a limit.
+Linking a resolved or closed case is allowed.
 `cx cases unlink <id> --linked <other-id>` removes a link; the two cases can be
 given in either order. Unlinking also unmutes the child, so it notifies again; if it
 should stay quiet, run `cx cases mute` on it afterwards.
@@ -246,6 +252,13 @@ To read a parent's timeline together with its children's, run
 the `caseId` it belongs to (shown as a Case ID column in text output), so you can
 tell parent events from child events. Child events are subject to the caller's
 access checks.
+
+### Suggesting links
+
+When the user asks which cases are related, should be linked, or belong under one
+parent, follow [`references/link-suggestions.md`](references/link-suggestions.md).
+It finds candidates in the dataset, proposes groups with a parent and a mute choice
+per child, and stays read-only until the user confirms a group.
 
 ## Where a case came from
 
@@ -319,6 +332,7 @@ There are no bulk endpoints. To act on many cases, pipe IDs through a loop, e.g.
 
 - Case analytics: [`references/case-analytics.md`](references/case-analytics.md)
 - Single case investigation: [`references/single-case.md`](references/single-case.md)
+- Case link suggestions: [`references/link-suggestions.md`](references/link-suggestions.md)
 
 ## Related Skills
 

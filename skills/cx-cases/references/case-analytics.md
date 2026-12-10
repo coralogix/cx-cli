@@ -1,6 +1,6 @@
 ---
 name: case-analytics
-description: Fleet/aggregate analytics across many cases via the `system/labs.cases.state_updates` DataPrime dataset. Load when the user asks counts, trends, distributions or rates across cases — e.g. "MTTR last week", "how many P1 cases today", "active case count per team", "list active cases", "how long until activation on average". Do NOT load for one specific case ID - that's `single-case`. The `alerts` and `dataprime` skills should be loaded alongside this skill.
+description: Fleet/aggregate analytics across many cases via the `system/labs.cases.state_updates` DataPrime dataset. Load when the user asks counts, trends, distributions or rates across cases — e.g. "MTTR last week", "how many P1 cases today", "active case count per team", "list active cases", "how long until activation on average". Do NOT load for one specific case ID - that's `single-case`. Also load it to find which cases are related and should be linked. The `alerts` and `dataprime` skills should be loaded alongside this skill.
 ---
 
 # Case Analytics Skill — Fleet-level DataPrime queries over cases
@@ -9,6 +9,8 @@ description: Fleet/aggregate analytics across many cases via the `system/labs.ca
 
 This skill covers two things and only two things: (1) the schema of `system/labs.cases.state_updates`, and (2) the case-counting conventions (1h minimum window, dedupe per `caseId`).
 Use the schema in this skill to know **what fields exist and what they mean**, and use `dataprime` to know **how to shape the query around them**.
+
+To suggest which cases are related and should be linked under a parent, read [link suggestions](link-suggestions.md).
 
 ## Running these queries with the CLI
 
@@ -72,7 +74,7 @@ A single events dataset that captures every state-change emitted by the Cases se
     "acknowledgedBy": null,
     "assignedAt": null,
     "firstInteractedAt": null,
-    "firstTriggerAt": 1754817240000000000,
+    "firstTriggeredAt": 1754817240000000000,
     "resolvedAt": 1754903700000000000,
     "closedAt": 1754904300000000000,
     "closedBy": {
@@ -148,7 +150,19 @@ A single events dataset that captures every state-change emitted by the Cases se
     "impactedEntities": [
       { "kind": "apmService",  "name": "payment-api", "language": "go" },
       { "kind": "apmDatabase", "name": "orders_db",   "system": "postgresql", "source": "db.name" }
-    ]
+    ],
+    "relationship": { "type": "CHILD", "parentCaseId": "5d0b6a52-3c1e-4d9a-8f57-0a1b2c3d4e5f" },
+    "muteStatus": { "MUTED": { "muteSource": "AUTOMATIC_LINKING" } },
+    "context": {
+      "services": [{ "value": "payment-api", "origin": "APM_SERVICE" }],
+      "environments": [{ "value": "production", "origin": "APM_SERVICE" }],
+      "teams": [{ "value": "platform", "origin": "OWNERSHIP_LABEL" }]
+    },
+    "contextValues": {
+      "services": ["payment-api"],
+      "environments": ["production"],
+      "teams": ["platform"]
+    }
   }
 }
 ```
@@ -163,6 +177,8 @@ The dataset is one row per *state-update event* for a case. Because heartbeats f
 |---|---|---|
 | `caseId` | UUID string | **Primary key.** All `groupby` / `dedupeby` operations key on this. |
 | `caseNumber` | integer | Readable number behind the `CASE-<n>` ID shown in the UI. Useful for human-facing listings. |
+| `title` | string | The case title. |
+| `description` | string, optional | The case description written at creation. Compare it to find cases with the same error text. |
 
 #### Event metadata (this specific state-update)
 
@@ -193,7 +209,7 @@ The dataset is one row per *state-update event* for a case. Because heartbeats f
 | `acknowledgedAt` / `acknowledgedBy` | First acknowledge timestamp + actor. |
 | `assignedAt` | First assignment timestamp. |
 | `firstInteractedAt` | First human interaction (comment, status change by a person). |
-| `firstTriggerAt` | When the underlying alert first fired. May be *earlier* than `createdAt`. |
+| `firstTriggeredAt` | When the underlying alert first fired. May be *earlier* than `createdAt`. |
 | `resolvedAt` | Case resolved |
 | `closedAt` / `closedBy` | Case closed (post-resolution). |
 
@@ -266,14 +282,15 @@ Confirm the path on a sample row first, as with any metadata key.
 
 `relationship` — the case's place in a parent-child hierarchy. **Absent entirely for a standalone case**, so test for null before reading it.
 
-| Shape | Meaning |
-|---|---|
-| `{"type": "PARENT"}` | This case is a parent. Its children are **not** inlined — find them by querying for cases whose `relationship.parentCaseId` is this `caseId`. |
-| `{"type": "CHILD", "parentCaseId": "<uuid>"}` | This case is a child of that case. |
+| Shape | Filter | Meaning |
+|---|---|---|
+| absent | `$d.relationship == null` | Standalone case. |
+| `{"type": "PARENT"}` | `$d.relationship.type == 'PARENT'` | This case is a parent. Its children are **not** inlined — find them by querying for cases whose `relationship.parentCaseId` is this `caseId`. |
+| `{"type": "CHILD", "parentCaseId": "<uuid>"}` | `$d.relationship.type == 'CHILD'` | This case is a child of that case. |
 
 Note the discriminator is **`type`**, not `$type` — unlike `metadata.change`, `assignee` and `closedBy`, which use `$type`. This is the easiest thing to get wrong here.
 
-Structural guarantees, which make these queries simpler than they look: a case has **at most one parent**, is **either a parent or a child but never both**, and a parent has **at most 100 children**. The hierarchy is therefore exactly one level deep and cannot contain cycles.
+Structural guarantees, which make these queries simpler than they look: a case has **at most one parent**, is **either a parent or a child but never both**, and there is no cap on children for a manual link (only automatic linking has a limit). The hierarchy is therefore exactly one level deep and cannot contain cycles.
 
 **A parent and its children in one result:**
 
@@ -295,6 +312,22 @@ The filter appears twice on purpose. The first one narrows the scan to rows that
 **Linking is not visible as its own event.** A link emits a state-update on both cases with `metadata.trigger == 'caseUpdated'` and no `metadata.change`, so you cannot find "when was this linked" by filtering on a trigger. Detect links from the current `relationship` value, or by diffing it across rows ordered by `$m.timestamp`.
 
 `muteStatus` is the related signal: a child linked with muting (the default in the UI, `--mute-child` in `cx cases set-parent`) records a mute source of `AUTOMATIC_LINKING`.
+
+#### Mute status
+
+`muteStatus` — whether the case's notifications are suppressed. The variant is the key: `{"MUTED": {"muteSource": "AUTOMATIC_LINKING" | "USER", ...}}` or `{"UNMUTED": {}}`. Filter muted cases with `$d.muteStatus.MUTED != null`.
+
+`muteSource` is `USER` when a person muted the case directly and `AUTOMATIC_LINKING` otherwise. A child muted by linking it under a parent with the mute option on also shows `AUTOMATIC_LINKING`, whether the link was made by hand or automatically.
+
+#### Case context (service / environment / team)
+
+`context.services`, `context.environments` and `context.teams` — what the case is about, as arrays of `{value, origin}` (at most 10 each). `origin` is `OWNERSHIP_LABEL`, `LABEL_HEURISTIC`, `APM_SERVICE` or `APM_DATABASE`.
+
+`contextValues.services`, `contextValues.environments` and `contextValues.teams` — the same values as plain string arrays. Filter and group on these, with `explode` for one row per value.
+
+- **Services and environments come only from a match in the APM service catalog**, so for many cases these arrays are empty. Empty means unknown, not "none".
+- **Teams** come from the `routing.team` label or a label heuristic.
+- Present only on rows published since late November 2026; older rows have neither field.
 
 #### Permutations & labels (routing / attribution)
 
@@ -331,7 +364,7 @@ Also present on every row, and worth knowing because they are easy to miss:
 |---|---|
 | `caseUrl` | Deep link to the case in the console. Prefer it over building a URL by hand. |
 | `labelsFlat` | The case's labels as flat `key=value` strings, which is usually easier to filter on than the nested `labels` map. |
-| `muteStatus` | Whether notifications are suppressed, and why. A child case muted by linking records a source of `AUTOMATIC_LINKING`. |
+| `muteStatus` | Whether notifications are suppressed, and why. See [Mute status](#mute-status). |
 | `resolutionCode` | The structured reason a case was resolved, alongside the free-text `resolutionDetails.resolutionReason`. |
 | `lastReactivatedAt` | Set when a resolved case was reopened by a recurrence of the same indicator. Non-null means this case has fired more than once. |
 | `ollyAnalysis` | Olly's stored analysis of the case, when one has been generated. |

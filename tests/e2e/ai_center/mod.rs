@@ -103,25 +103,14 @@ fn ai_center_insights() {
     if harness::require_creds("ai_center_insights").is_none() {
         return;
     }
-    let args = [
+    let v = harness::run_ok_json(&[
         "ai-center",
         "insights",
         "--area",
         "code-agents",
         "-o",
         "json",
-    ];
-    let output = harness::run_raw(&args);
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        // Access depends on the key's AI Center permissions.
-        if stderr.contains("Permission denied") || stderr.contains("Authentication failed") {
-            eprintln!("[e2e] skipping ai_center_insights: key cannot read insights");
-            return;
-        }
-        panic!("`cx {}` failed: {stderr}", args.join(" "));
-    }
-    let v = harness::parse_json(&output.stdout).expect("insights output should be JSON");
+    ]);
     harness::assert_object_with_keys(&v, &["insights", "computedAt"]);
     // A never-computed dashboard returns {}, so only the shape is checked.
     let v = harness::run_ok_json(&[
@@ -136,7 +125,7 @@ fn ai_center_insights() {
     ]);
     harness::assert_object_with_keys(&v, &[]);
     harness::run_ok_nonempty(&["ai-center", "insights", "--area", "code-agents"]);
-    harness::run_fail(&[
+    let stderr = harness::run_fail(&[
         "ai-center",
         "insights",
         "--area",
@@ -144,6 +133,7 @@ fn ai_center_insights() {
         "--dashboard",
         "cursor",
     ]);
+    assert!(stderr.contains("not served"), "{stderr}");
 }
 
 // ── Write lifecycles (writable e2e team) ─────────────────────────────────────

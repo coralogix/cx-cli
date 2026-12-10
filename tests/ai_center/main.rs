@@ -5,9 +5,8 @@ use serde_json::json;
 use wiremock::matchers::{body_json, method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use coralogix_cli::commands::ai_center::insights::{
-    get_insights, InsightArea, InsightDashboard, InsightTab,
-};
+use coralogix_cli::commands::ai_center::api::AiCenterApi;
+use coralogix_cli::commands::ai_center::insights::{InsightArea, InsightDashboard, InsightTab};
 use coralogix_cli::commands::ai_center::{
     run_add_policy, run_applications_get, run_applications_list, run_coverage,
     run_custom_evaluations_for_application, run_custom_evaluations_list, run_evaluations_delete,
@@ -273,7 +272,8 @@ async fn insights_area_is_one_get_passed_through() {
         .await;
 
     let targets = vec![common::test_target("test-profile", &server.uri())];
-    let got = get_insights(&targets[0].client, InsightArea::Compliance, None, None)
+    let got = AiCenterApi::new(&targets[0].client)
+        .get_insights(InsightArea::Compliance, None, None)
         .await
         .expect("insights should succeed");
     assert_eq!(got, body);
@@ -315,14 +315,10 @@ async fn insights_sends_dashboard_and_tab() {
         .await
         .expect("insights should succeed");
     }
-    let got = get_insights(
-        &targets[0].client,
-        InsightArea::CodeAgents,
-        Some(InsightDashboard::Kiro),
-        None,
-    )
-    .await
-    .expect("a never-computed dashboard should succeed");
+    let got = AiCenterApi::new(&targets[0].client)
+        .get_insights(InsightArea::CodeAgents, Some(InsightDashboard::Kiro), None)
+        .await
+        .expect("a never-computed dashboard should succeed");
     assert_eq!(got, json!({}));
     run_insights(
         &targets,
@@ -369,5 +365,5 @@ async fn insights_surfaces_api_errors() {
     let err = run_insights(&targets, InsightArea::AiSpm, None, None, OutputFormat::Json)
         .await
         .expect_err("HTTP 403 must fail");
-    assert!(format!("{err:#}").contains("Permission denied"), "{err:#}");
+    assert!(format!("{err:#}").contains("`ai-spm:Read`"), "{err:#}");
 }

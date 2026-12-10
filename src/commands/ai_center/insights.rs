@@ -1,14 +1,11 @@
-//! Read-only client for the AI Center insights HTTP API: one GET per call, returning the
-//! daily-computed insights with the org's threshold overrides. Without a dashboard the server
-//! merges the whole area; the response is passed through unchanged.
+//! Flag values, permissions and text rendering for `cx ai-center insights`; the GET is
+//! [`super::api::AiCenterApi::get_insights`].
 
 use clap::ValueEnum;
 use serde_json::Value;
 
-use crate::api_client::CxClient;
-use crate::error::{CxError, Result};
-
-const INSIGHTS_BASE: &str = "/mgmt/api/ai-center/insights/v1";
+use super::col;
+use crate::commands::service_catalog::api::short_enum_name;
 
 /// Which part of AI Center to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -57,78 +54,100 @@ pub enum InsightTab {
     Impact,
 }
 
-fn flag_name<T: ValueEnum>(value: &T) -> String {
+pub(super) fn flag_name<T: ValueEnum>(value: &T) -> String {
     value
         .to_possible_value()
-        .map(|v| v.get_name().to_string())
-        .unwrap_or_default()
+        .expect("every variant has a flag value")
+        .get_name()
+        .to_string()
 }
 
 /// The enum value the API takes: `cursor` -> `INSIGHT_DASHBOARD_CURSOR`.
-fn api_enum<T: ValueEnum>(prefix: &str, value: &T) -> String {
+pub(super) fn api_enum<T: ValueEnum>(prefix: &str, value: &T) -> String {
     format!(
         "{prefix}{}",
         flag_name(value).replace('-', "_").to_uppercase()
     )
 }
 
-pub async fn get_insights(
-    client: &CxClient,
-    area: InsightArea,
-    dashboard: Option<InsightDashboard>,
-    tab: Option<InsightTab>,
-) -> Result<Value> {
-    let path = format!("{INSIGHTS_BASE}/{}", flag_name(&area));
-    let mut params = Vec::new();
-    if let Some(d) = dashboard {
-        params.push(("dashboard", api_enum("INSIGHT_DASHBOARD_", &d)));
-    }
-    if let Some(t) = tab {
-        params.push(("tab", api_enum("INSIGHT_TAB_", &t)));
-    }
-    let params: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    client.get(&path, &params).await.map_err(|e| match e {
-        CxError::Permission(msg) => CxError::Permission(format!(
-            "{msg} This area needs `{}`. An API key that is not valid also gets 403, so check the key too.",
-            permission(area)
-        )),
-        other => other,
-    })
-}
-
 /// From the insights subResources in the server's networking config.
-fn permission(area: InsightArea) -> &'static str {
+pub(super) fn permission(area: InsightArea) -> &'static str {
     match area {
-        InsightArea::AiApps => "ai-overview:Read",
-        InsightArea::AiAppDrilldown => "ai-overview:Read or ai-app-catalog:Read",
-        InsightArea::CodeAgents => "ai-code-agents:Read or ai-code-agents:Manage",
-        InsightArea::AiSpm => "ai-spm:Read",
-        InsightArea::Compliance => "ai-spm:Read and ai-code-agents:Read",
+        InsightArea::AiApps => "`ai-overview:Read`",
+        InsightArea::AiAppDrilldown => "`ai-overview:Read` or `ai-app-catalog:Read`",
+        InsightArea::CodeAgents => "`ai-code-agents:Read` or `ai-code-agents:Manage`",
+        InsightArea::AiSpm => "`ai-spm:Read`",
+        InsightArea::Compliance => "`ai-spm:Read` and `ai-code-agents:Read`",
     }
 }
 
-const SUMMARY_MAX_CHARS: usize = 120;
-
-/// Compact `k=v` rendering of an insight's output fields for the text table, cut at
-/// [`SUMMARY_MAX_CHARS`]; `-o json` has the full output.
+/// Compact `k=v` rendering of an insight's output fields for the text table, arrays as
+/// their length; `-o json` has the full output.
 pub fn output_summary(output: &Value) -> String {
-    let full = output
+    output
         .as_object()
         .map(|m| {
             m.iter()
                 .map(|(k, v)| match v {
                     Value::String(s) => format!("{k}={s}"),
+                    Value::Array(a) => format!("{k}={}", a.len()),
                     other => format!("{k}={other}"),
                 })
                 .collect::<Vec<_>>()
                 .join(", ")
         })
-        .unwrap_or_default();
-    if full.chars().count() <= SUMMARY_MAX_CHARS {
-        return full;
+        .unwrap_or_default()
+        .chars()
+        .take(120)
+        .collect()
+}
+
+fn state(item: &Value) -> String {
+    let mut parts = Vec::new();
+    if item.get("hidden").is_some_and(|h| !h.is_null()) {
+        parts.push("hidden");
     }
-    let cut: String = full.chars().take(SUMMARY_MAX_CHARS - 3).collect();
-    format!("{cut}...")
+    if item["filteredByThreshold"].as_bool() == Some(true) {
+        parts.push("not fired");
+    }
+    parts.join(", ")
+}
+
+/// The "Computed at" line and the table rows (profile first) of one insights response.
+pub fn text_rows(val: &Value, profile: &str) -> (String, Vec<Vec<String>>) {
+    let never = "never computed";
+    let computed_at = match &val["computedAt"] {
+        Value::Object(runs) => runs
+            .iter()
+            .map(|(d, at)| {
+                format!(
+                    "{} {}",
+                    short_enum_name(d, "INSIGHT_DASHBOARD_"),
+                    at.as_str().unwrap_or(never)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+        at => at.as_str().unwrap_or(never).to_string(),
+    };
+    let rows = val["insights"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|item| {
+            vec![
+                profile.to_string(),
+                col(item, "ruleId").to_string(),
+                short_enum_name(col(item, "dashboard"), "INSIGHT_DASHBOARD_"),
+                short_enum_name(col(&item["meta"], "tab"), "INSIGHT_TAB_"),
+                short_enum_name(col(&item["meta"], "severity"), "INSIGHT_SEVERITY_"),
+                state(item),
+                output_summary(&item["output"]),
+                col(&item["alert"], "alertId").to_string(),
+            ]
+        })
+        .collect();
+    (computed_at, rows)
 }
 
 #[cfg(test)]
@@ -150,13 +169,97 @@ mod tests {
     }
 
     #[test]
+    fn permission_ticks_each_permission() {
+        assert_eq!(
+            permission(InsightArea::Compliance),
+            "`ai-spm:Read` and `ai-code-agents:Read`"
+        );
+        assert_eq!(permission(InsightArea::AiSpm), "`ai-spm:Read`");
+    }
+
+    #[test]
     fn output_summary_is_compact_and_capped() {
         assert_eq!(
             output_summary(&json!({ "idle_share": 0.25, "plan": "team" })),
             "idle_share=0.25, plan=team"
         );
-        let long = output_summary(&json!({ "items": "x".repeat(500) }));
-        assert_eq!(long.chars().count(), SUMMARY_MAX_CHARS);
-        assert!(long.ends_with("..."));
+        assert_eq!(
+            output_summary(&json!({ "items": [{ "tool": "a" }, { "tool": "b" }], "total": 2 })),
+            "items=2, total=2"
+        );
+        let long = output_summary(&json!({ "note": "x".repeat(500) }));
+        assert_eq!(long.chars().count(), 120);
+    }
+
+    #[test]
+    fn text_rows_per_dashboard_computed_at() {
+        let (at, rows) = text_rows(
+            &json!({
+                "insights": [],
+                "computedAt": {
+                    "INSIGHT_DASHBOARD_CODE_AGENTS_OVERVIEW": "2026-12-08T03:00:00.000Z",
+                    "INSIGHT_DASHBOARD_OPENAI_ADMIN": null
+                }
+            }),
+            "p",
+        );
+        assert_eq!(
+            at,
+            "code-agents-overview 2026-12-08T03:00:00.000Z, openai-admin never computed"
+        );
+        assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn text_rows_single_and_absent_computed_at() {
+        let (at, _) = text_rows(&json!({ "computedAt": "2026-12-08T03:00:00.000Z" }), "p");
+        assert_eq!(at, "2026-12-08T03:00:00.000Z");
+        let (at, rows) = text_rows(&json!({}), "p");
+        assert_eq!(at, "never computed");
+        assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn text_rows_columns_and_state() {
+        let (_, rows) = text_rows(
+            &json!({
+                "insights": [
+                    {
+                        "ruleId": "cursor.unusedSeats",
+                        "dashboard": "INSIGHT_DASHBOARD_CURSOR",
+                        "meta": { "tab": "INSIGHT_TAB_COST", "severity": "INSIGHT_SEVERITY_MEDIUM" },
+                        "output": { "idle_share": 0.25 },
+                        "alert": { "alertId": "al-1" },
+                        "filteredByThreshold": false
+                    },
+                    {
+                        "ruleId": "cursor.hiddenRule",
+                        "dashboard": "INSIGHT_DASHBOARD_CURSOR",
+                        "output": { "n": 1 },
+                        "hidden": { "by": "u" }
+                    },
+                    { "ruleId": "cursor.quiet", "output": {}, "filteredByThreshold": true },
+                    { "ruleId": "cursor.both", "hidden": { "by": "u" }, "filteredByThreshold": true }
+                ]
+            }),
+            "p",
+        );
+        assert_eq!(
+            rows[0],
+            [
+                "p",
+                "cursor.unusedSeats",
+                "cursor",
+                "cost",
+                "medium",
+                "",
+                "idle_share=0.25",
+                "al-1"
+            ]
+        );
+        assert_eq!(rows[1][5], "hidden");
+        assert_eq!(rows[2][5], "not fired");
+        assert_eq!(rows[2][6], "");
+        assert_eq!(rows[3][5], "hidden, not fired");
     }
 }

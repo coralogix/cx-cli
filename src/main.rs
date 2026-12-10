@@ -867,7 +867,7 @@ Examples:
   cx ai-center coverage
   cx ai-center custom-evaluations list
   cx ai-center model-pricing get
-  cx ai-center insights --area ai-apps --dashboard mcp-overview --tab cost"
+  cx ai-center insights --area code-agents --dashboard cursor --tab cost -o json"
     )]
     AiCenter {
         #[command(subcommand)]
@@ -3534,30 +3534,41 @@ Examples:
     },
     /// Show the team's insights from the last daily run (read only).
     #[command(after_help = "\
-The API's JSON is printed as returned. Each insight has its rule ID, dashboard, meta (tab,
-severity, window), output fields, thresholds (with the org's overrides) and linked alert.
-Without --dashboard the server merges every dashboard of the area: each rule appears once,
-insights the org hid or held back with its own threshold are left out, and
-computedAt maps each dashboard to its last daily run (null if never computed).
-With --dashboard you get that dashboard's insights, hidden and held-back ones included with
-their flags, and computedAt is its last daily run (absent if never computed).
-ai-app-drilldown returns every app's insights; each output item names its
-application and subsystem.
+With `-o json` the API's JSON is printed as returned; the default table is a short form.
+State marks `hidden` insights and `not fired` ones: rules that did not fire at the last run
+(with `--dashboard` they come back only when the org changed that rule's threshold, flagged
+`filteredByThreshold: true`).
 
 Examples:
-  cx ai-center insights --area code-agents
-  cx ai-center insights --area code-agents --dashboard cursor --tab cost
-  cx ai-center insights --area ai-apps --dashboard mcp-overview -o json
-  cx ai-center insights --area compliance")]
+  cx ai-center insights --area code-agents -o json
+  cx ai-center insights --area code-agents --dashboard cursor --tab cost -o json
+  cx ai-center insights --area code-agents --dashboard code-agents-overview
+  cx ai-center insights --area compliance -o json")]
     Insights {
-        /// Which part of AI Center to read.
-        #[arg(long, value_enum)]
+        #[arg(
+            long,
+            value_enum,
+            help = "Which part of AI Center to read: ai-apps, ai-app-drilldown, code-agents, ai-spm or compliance"
+        )]
         area: commands::ai_center::insights::InsightArea,
-        /// Only this dashboard of the area (default: every dashboard of the area).
-        #[arg(long, value_enum)]
+        #[arg(
+            long,
+            value_enum,
+            help = "Only this dashboard of the area (default: every dashboard of the area). \
+ai-apps: ai-apps-overview, mcp-overview, mcp-server; \
+ai-app-drilldown: ai-apps-application; \
+code-agents: code-agents-overview, claude-code, claude-products, copilot-cli, cursor, codex, openai-admin, chatgpt, kiro; \
+ai-spm: aispm; \
+compliance: openai-compliance, codex-compliance, cursor-compliance, chatgpt-compliance"
+        )]
         dashboard: Option<commands::ai_center::insights::InsightDashboard>,
-        /// Only one tab's insights (default: every tab).
-        #[arg(long, value_enum)]
+        #[arg(
+            long,
+            value_enum,
+            help = "Only one tab's insights: activity, cost or impact (default: every tab). \
+Tabs are set on code-agents-overview and the per-agent code-agents dashboards such as cursor, codex, \
+claude-products and copilot-cli; openai-admin, chatgpt and the other areas have none, so --tab returns nothing there"
+        )]
         tab: Option<commands::ai_center::insights::InsightTab>,
     },
 }

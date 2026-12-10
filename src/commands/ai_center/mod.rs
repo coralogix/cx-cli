@@ -791,7 +791,8 @@ pub async fn run_insights(
     let include_profile = targets.len() > 1;
 
     let per_profile = fan_out(targets, |t| async move {
-        Ok(insights::get_insights(&t.client, area, dashboard, tab).await?)
+        let api = AiCenterApi::new(&t.client);
+        Ok(api.get_insights(area, dashboard, tab).await?)
     })
     .await;
 
@@ -799,54 +800,34 @@ pub async fn run_insights(
     if output != OutputFormat::Text {
         return emit_objects(&all, include_profile, output, "No insights.");
     }
-    let short = |value: &str, prefix: &str| {
-        value
-            .trim_start_matches(prefix)
-            .to_lowercase()
-            .replace('_', "-")
-    };
-    let never = "never computed";
     let mut rows: Vec<Vec<String>> = Vec::new();
     for val in &all {
-        let profile = col(val, "_profile").to_string();
+        let profile = col(val, "_profile");
+        let (computed_at, profile_rows) = insights::text_rows(val, profile);
         let prefix = if include_profile {
             format!("[{profile}] ")
         } else {
             String::new()
         };
-        let computed_at = match &val["computedAt"] {
-            Value::Object(runs) => runs
-                .iter()
-                .map(|(d, at)| {
-                    format!(
-                        "{} {}",
-                        short(d, "INSIGHT_DASHBOARD_"),
-                        at.as_str().unwrap_or(never)
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(", "),
-            at => at.as_str().unwrap_or(never).to_string(),
-        };
         eprintln!("{}", format!("{prefix}Computed at: {computed_at}").dimmed());
-        for item in val["insights"].as_array().into_iter().flatten() {
-            rows.push(vec![
-                profile.clone(),
-                col(item, "ruleId").to_string(),
-                short(col(item, "dashboard"), "INSIGHT_DASHBOARD_"),
-                short(col(&item["meta"], "tab"), "INSIGHT_TAB_"),
-                short(col(&item["meta"], "severity"), "INSIGHT_SEVERITY_"),
-                insights::output_summary(&item["output"]),
-                col(&item["alert"], "alertId").to_string(),
-            ]);
-        }
+        rows.extend(profile_rows);
     }
-    emit_table(
-        &all,
-        rows,
-        &["Rule", "Dashboard", "Tab", "Severity", "Output", "Alert"],
-        include_profile,
-        output,
-        "No insights.",
-    )
+    if rows.is_empty() {
+        render::print_no_results("No insights.");
+    } else {
+        render::render_table(
+            &[
+                "Rule",
+                "Dashboard",
+                "Tab",
+                "Severity",
+                "State",
+                "Output",
+                "Alert",
+            ],
+            rows,
+            include_profile,
+        );
+    }
+    Ok(())
 }

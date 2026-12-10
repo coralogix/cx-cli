@@ -59,6 +59,22 @@ struct CustomEvaluationItems {
 
 // --- API ---
 
+/// `GET /ai/code-agents/v3` response: the product/integration-type pairs marked as integrated.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CodeAgentsResponse {
+    #[serde(default)]
+    code_agents: Vec<CodeAgentEntry>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeAgentEntry {
+    pub product: String,
+    #[serde(default)]
+    pub integration_types: Vec<String>,
+}
+
 pub struct AiCenterApi<'a> {
     client: &'a CxClient,
 }
@@ -166,6 +182,22 @@ impl<'a> AiCenterApi<'a> {
     }
 
     // ── Writes ───────────────────────────────────────────────────────
+
+    /// GET /ai/code-agents/v3 - the marked code agent integrations.
+    pub async fn get_code_agents(&self) -> Result<Vec<CodeAgentEntry>> {
+        let resp: CodeAgentsResponse = self
+            .client
+            .get(&format!("{AI_BASE}/code-agents/v3"), &[])
+            .await?;
+        Ok(resp.code_agents)
+    }
+
+    /// PromQL instant query, raw response (used by the code agents detection probes).
+    pub async fn promql_instant(&self, query: &str) -> Result<Value> {
+        self.client
+            .get("/metrics/api/v1/query", &[("query", query)])
+            .await
+    }
 
     /// POST /ai/evaluations/v3 — create (enable) an evaluation on an application.
     pub async fn create_evaluation(&self, body: &Value) -> Result<Value> {
@@ -286,6 +318,27 @@ mod tests {
         assert_eq!(eval_config_type(&resp.ai_evaluations[0]), "toxicity");
         assert_eq!(resp.ai_evaluations[0]["isEnabled"], true);
         assert_eq!(eval_config_type(&resp.ai_evaluations[1]), "-");
+    }
+
+    #[test]
+    fn code_agents_response_deserializes() {
+        let body = json!({
+            "codeAgents": [
+                { "product": "CURSOR", "integrationTypes": ["CORALOGIX_HOOK", "VENDOR_TEAM_API"] },
+                { "product": "CODEX" }
+            ]
+        });
+        let resp: CodeAgentsResponse = serde_json::from_value(body).unwrap();
+        assert_eq!(resp.code_agents.len(), 2);
+        assert_eq!(resp.code_agents[0].product, "CURSOR");
+        assert_eq!(
+            resp.code_agents[0].integration_types,
+            ["CORALOGIX_HOOK", "VENDOR_TEAM_API"]
+        );
+        assert!(resp.code_agents[1].integration_types.is_empty());
+
+        let empty: CodeAgentsResponse = serde_json::from_value(json!({})).unwrap();
+        assert!(empty.code_agents.is_empty());
     }
 
     #[test]

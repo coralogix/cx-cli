@@ -6,12 +6,13 @@ use wiremock::matchers::{body_json, method, path, query_param, query_param_is_mi
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use coralogix_cli::commands::ai_center::api::AiCenterApi;
+use coralogix_cli::commands::ai_center::code_agents::list_integrations;
 use coralogix_cli::commands::ai_center::insights::{InsightArea, InsightDashboard, InsightTab};
 use coralogix_cli::commands::ai_center::{
-    run_add_policy, run_applications_get, run_applications_list, run_coverage,
-    run_custom_evaluations_for_application, run_custom_evaluations_list, run_evaluations_delete,
-    run_evaluations_list, run_insights, run_model_pricing_get, run_model_pricing_set,
-    run_remove_policy,
+    run_add_policy, run_applications_get, run_applications_list, run_code_agents_integrations,
+    run_coverage, run_custom_evaluations_for_application, run_custom_evaluations_list,
+    run_evaluations_delete, run_evaluations_list, run_insights, run_model_pricing_get,
+    run_model_pricing_set, run_remove_policy,
 };
 use coralogix_cli::config::OutputFormat;
 
@@ -366,4 +367,205 @@ async fn insights_surfaces_api_errors() {
         .await
         .expect_err("HTTP 403 must fail");
     assert!(format!("{err:#}").contains("`ai-spm:Read`"), "{err:#}");
+}
+
+const PROMQL: &str = "/metrics/api/v1/query";
+
+fn vector(result: serde_json::Value) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({
+        "status": "success",
+        "data": { "resultType": "vector", "result": result }
+    }))
+}
+
+async fn mount_code_agents(server: &MockServer, marks: ResponseTemplate, times: u64) {
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/code-agents/v3")))
+        .respond_with(marks)
+        .expect(times)
+        .mount(server)
+        .await;
+}
+
+async fn mount_probe(server: &MockServer, query: &str, resp: ResponseTemplate, times: u64) {
+    Mock::given(method("GET"))
+        .and(path(PROMQL))
+        .and(query_param("query", query))
+        .respond_with(resp)
+        .with_priority(1)
+        .expect(times)
+        .mount(server)
+        .await;
+}
+
+async fn mount_empty_probes(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path(PROMQL))
+        .respond_with(vector(json!([])))
+        .with_priority(10)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn code_agents_integrations_merge_marks_and_probe_evidence() {
+    let server = MockServer::start().await;
+    mount_code_agents(
+        &server,
+        ResponseTemplate::new(200).set_body_json(json!({
+            "codeAgents": [
+                { "product": "CURSOR", "integrationTypes": ["CORALOGIX_HOOK", "VENDOR_TEAM_API"] },
+                { "product": "OPENCLAW", "integrationTypes": ["NATIVE_OTLP"] }
+            ]
+        })),
+        1,
+    )
+    .await;
+    mount_probe(
+        &server,
+        "count(max_over_time(cursor_member_info[10d]))",
+        vector(json!([])),
+        0,
+    )
+    .await;
+    mount_probe(
+        &server,
+        "count(max_over_time(claude_code_session_repo_info[10d]))",
+        vector(json!([{ "metric": {}, "value": [1, "4"] }])),
+        1,
+    )
+    .await;
+    mount_probe(
+        &server,
+        "count(max_over_time(openai_analytics_codex_credits[10d]))",
+        ResponseTemplate::new(500).set_body_string("boom"),
+        1,
+    )
+    .await;
+    mount_empty_probes(&server).await;
+
+    let target = common::test_target("test-profile", &server.uri());
+    let v = list_integrations(&target.client, "test-profile")
+        .await
+        .expect("code agents integrations should succeed");
+    assert_eq!(
+        v,
+        json!({
+            "integrations": [
+                { "product": "CLAUDE_CODE", "integration_types": ["CORALOGIX_HOOK"] },
+                { "product": "CURSOR", "integration_types": ["CORALOGIX_HOOK", "VENDOR_TEAM_API"] }
+            ],
+            "unverified": [
+                { "product": "CODEX", "integration_type": "VENDOR_ANALYTICS_API" }
+            ]
+        })
+    );
+}
+
+#[tokio::test]
+async fn code_agents_integrations_warn_when_marks_unreadable() {
+    let server = MockServer::start().await;
+    mount_code_agents(
+        &server,
+        ResponseTemplate::new(500).set_body_string("down"),
+        1,
+    )
+    .await;
+    mount_probe(
+        &server,
+        "count(max_over_time(cursor_org_members[10d]))",
+        vector(json!([{ "metric": {}, "value": [1, "12"] }])),
+        1,
+    )
+    .await;
+    mount_empty_probes(&server).await;
+
+    let target = common::test_target("test-profile", &server.uri());
+    let v = list_integrations(&target.client, "test-profile")
+        .await
+        .expect("a marks failure alone is only a warning");
+    assert_eq!(
+        v["integrations"],
+        json!([{ "product": "CURSOR", "integration_types": ["VENDOR_ORG_API"] }])
+    );
+    assert_eq!(v["unverified"], json!([]));
+    assert!(v["warnings"][0]
+        .as_str()
+        .unwrap()
+        .contains("detection probes"));
+}
+
+#[tokio::test]
+async fn code_agents_integrations_fail_when_nothing_is_readable() {
+    let server = MockServer::start().await;
+    mount_code_agents(
+        &server,
+        ResponseTemplate::new(401).set_body_string("nope"),
+        1,
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path(PROMQL))
+        .respond_with(ResponseTemplate::new(401).set_body_string("nope"))
+        .expect(14)
+        .mount(&server)
+        .await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    assert!(run_code_agents_integrations(&targets, OutputFormat::Json)
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn code_agents_integrations_fan_out_across_profiles() {
+    let a = MockServer::start().await;
+    let b = MockServer::start().await;
+    for server in [&a, &b] {
+        mount_code_agents(
+            server,
+            ResponseTemplate::new(200).set_body_json(json!({
+                "codeAgents": [{ "product": "CODEX", "integrationTypes": ["NATIVE_OTLP"] }]
+            })),
+            3,
+        )
+        .await;
+        mount_empty_probes(server).await;
+    }
+
+    let targets = vec![
+        common::test_target("prod", &a.uri()),
+        common::test_target("staging", &b.uri()),
+    ];
+    for output in [OutputFormat::Json, OutputFormat::Toon, OutputFormat::Text] {
+        run_code_agents_integrations(&targets, output)
+            .await
+            .expect("multi-profile render should succeed");
+    }
+}
+
+#[tokio::test]
+async fn code_agents_integrations_text_shows_unverified_and_warnings() {
+    let server = MockServer::start().await;
+    mount_code_agents(&server, ResponseTemplate::new(503), 1).await;
+    mount_probe(
+        &server,
+        "count(max_over_time(cursor_org_members[10d]))",
+        vector(json!([{ "metric": {}, "value": [1, "12"] }])),
+        1,
+    )
+    .await;
+    mount_probe(
+        &server,
+        "count(max_over_time(openai_analytics_codex_credits[10d]))",
+        ResponseTemplate::new(500),
+        1,
+    )
+    .await;
+    mount_empty_probes(&server).await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    run_code_agents_integrations(&targets, OutputFormat::Text)
+        .await
+        .expect("text render should succeed");
 }

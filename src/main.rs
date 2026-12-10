@@ -867,7 +867,8 @@ Examples:
   cx ai-center coverage
   cx ai-center custom-evaluations list
   cx ai-center model-pricing get
-  cx ai-center insights --area code-agents --dashboard cursor --tab cost -o json"
+  cx ai-center insights --area code-agents --dashboard cursor --tab cost -o json
+  cx ai-center code-agents integrations"
     )]
     AiCenter {
         #[command(subcommand)]
@@ -3571,6 +3572,22 @@ other dashboards have none, so --tab returns nothing there"
         )]
         tab: Option<commands::ai_center::insights::InsightTab>,
     },
+    /// Inspect Code Agents (coding assistant) integrations.
+    #[command(after_help = "\
+Examples:
+  cx ai-center code-agents integrations
+  cx ai-center code-agents integrations -o json")]
+    CodeAgents {
+        #[command(subcommand)]
+        cmd: CodeAgentsCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum CodeAgentsCmd {
+    /// List the Code Agents integrations a team has, per product and integration type
+    /// (marked in AI Center, or detected from the last 10 days of metrics).
+    Integrations,
 }
 
 #[derive(Subcommand)]
@@ -7707,6 +7724,12 @@ async fn main() -> Result<()> {
                     commands::ai_center::run_insights(&targets, area, dashboard, tab, output)
                         .await?;
                 }
+                AiCenterCmd::CodeAgents { cmd } => match cmd {
+                    CodeAgentsCmd::Integrations => {
+                        commands::ai_center::run_code_agents_integrations(&targets, output)
+                            .await?;
+                    }
+                },
             },
             Commands::Iam { cmd } => match cmd {
                 IamCmd::ApiKeys { cmd } => match cmd {

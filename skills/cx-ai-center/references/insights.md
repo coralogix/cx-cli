@@ -20,8 +20,9 @@ A permission error names the permission the area needs; say which one is missing
 
 The response is the API's JSON, unchanged.
 
-- **Without a dashboard:** `{insights, computedAt}`. `computedAt` maps each `INSIGHT_DASHBOARD_<NAME>` to its last daily run (`null`: never computed). Each rule appears once. Hidden insights and rules that did not fire at the last run are already left out.
-- **With a dashboard:** `{insights, computedAt}` with `computedAt` one time; both are absent when the dashboard was never computed. Hidden insights (`hidden` set) and rules that did not fire (`filteredByThreshold: true`) are included: skip them when you report what the user sees. `code-agents-overview` also returns its agents' insights.
+- **Without a dashboard:** `{insights, computedAt}`. `computedAt` maps each dashboard read (`INSIGHT_DASHBOARD_<NAME>`) to its last daily run (`null`: never computed). For `code-agents`, the `INSIGHT_DASHBOARD_CODE_AGENTS_OVERVIEW` entry covers the agents' dashboards (Cursor, Codex, Claude Code, Claude Products, Copilot CLI, Kiro), which have no key of their own. Each rule appears once. Hidden insights and rules that did not fire at the last run are already left out.
+- **With a dashboard:** `{insights, computedAt}` with `computedAt` one time; both are absent when the dashboard was never computed. Hidden insights (`hidden` set) are included, and so are rules that did not fire when the organization changed their threshold (`filteredByThreshold: true`): skip them unless the user asks for them. `code-agents-overview` also returns its agents' insights.
+- **Claude Code and Claude Products:** `claude-products` covers Claude Code usage too. When both `claude_code.*` and `claude_products.*` insights come back, report the `claude_products` ones and skip a `claude_code` one that repeats a finding.
 - **Each insight** has `ruleId`, `dashboard`, `meta` (`tab`, `severity`, `window`), `output` (the rule's values), `thresholds`, `alert` (the linked alert, absent when none) and `canCreateAlert`.
 
 ## Narrowing to one app or one server

@@ -3566,8 +3566,8 @@ compliance: openai-compliance, codex-compliance, cursor-compliance, chatgpt-comp
             long,
             value_enum,
             help = "Only one tab's insights: activity, cost or impact (default: every tab). \
-Tabs are set on code-agents-overview and the per-agent code-agents dashboards such as cursor, codex, \
-claude-products and copilot-cli; openai-admin, chatgpt and the other areas have none, so --tab returns nothing there"
+Tabs are set on code-agents-overview, cursor, codex, claude-products and copilot-cli; \
+other dashboards have none, so --tab returns nothing there"
         )]
         tab: Option<commands::ai_center::insights::InsightTab>,
     },

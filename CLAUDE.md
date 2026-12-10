@@ -45,7 +45,7 @@ Observe:
   product-analytics  Query RUM product analytics: funnels, pathways, heatmaps, views, actions
 
 AI:
-  ai-center (risky)  Manage AI Center applications, evaluations, policies, and pricing
+  ai-center (risky)  Manage AI Center applications, evaluations, policies, pricing, and insights
 
 Detect & Respond:
   alerts             Manage alert definitions and suppression rules

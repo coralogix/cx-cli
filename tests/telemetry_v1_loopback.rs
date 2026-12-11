@@ -8,6 +8,41 @@ use tempfile::TempDir;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+async fn wait_for_requests(server: &MockServer, expected: usize) -> Vec<wiremock::Request> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        let requests = server.received_requests().await.expect("captured requests");
+        if requests.len() >= expected {
+            return requests;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "expected {expected} telemetry requests, got {}",
+            requests.len()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+async fn wait_for_traces(server: &MockServer, expected: usize) -> Vec<wiremock::Request> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        let requests = server.received_requests().await.expect("captured requests");
+        let traces = requests
+            .iter()
+            .filter(|request| request.url.path() == "/v1/traces")
+            .count();
+        if traces >= expected {
+            return requests;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "expected {expected} traces, got {traces}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
 fn base_command(home: &TempDir) -> Command {
     let mut cx = Command::new(env!("CARGO_BIN_EXE_cx"));
     cx.env_clear()
@@ -52,7 +87,7 @@ async fn telemetry_v1_posts_single_span_to_loopback() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    let requests = server.received_requests().await.expect("captured requests");
+    let requests = wait_for_requests(&server, 1).await;
     assert_eq!(requests.len(), 1);
     let request = &requests[0];
     assert!(!request.headers.contains_key("authorization"));
@@ -180,7 +215,7 @@ async fn telemetry_ignores_generic_otel_transport_settings() {
         .output()
         .expect("run cx");
     assert!(output.status.success());
-    let requests = collector.received_requests().await.unwrap();
+    let requests = wait_for_requests(&collector, 1).await;
     assert!(!requests[0].headers.contains_key("authorization"));
     ExportTraceServiceRequest::decode(requests[0].body.as_slice())
         .expect("valid uncompressed trace");
@@ -245,7 +280,7 @@ async fn telemetry_classifies_help_version_and_invalid_arguments() {
             Some(expected_exit),
             "argument: {argument}"
         );
-        let requests = server.received_requests().await.expect("captured requests");
+        let requests = wait_for_requests(&server, if is_error { 2 } else { 1 }).await;
         assert_eq!(requests.len(), if is_error { 2 } else { 1 });
         let trace_request = requests
             .iter()
@@ -338,7 +373,7 @@ async fn parse_exits_keep_safe_command_names_without_argument_values() {
             Some(if is_error { 2 } else { 0 }),
             "args={args:?}"
         );
-        let requests = server.received_requests().await.unwrap();
+        let requests = wait_for_requests(&server, if is_error { 2 } else { 1 }).await;
         let request = requests
             .iter()
             .find(|request| request.url.path() == "/v1/traces")
@@ -421,7 +456,7 @@ async fn installation_identity_connects_runs_and_failure_logs() {
         .output()
         .unwrap();
     assert!(!result.status.success());
-    let requests = server.received_requests().await.unwrap();
+    let requests = wait_for_requests(&server, 6).await;
     let mut identities = Vec::new();
     let mut log_identity = None;
     for request in &requests {
@@ -491,7 +526,7 @@ async fn unwritable_identity_is_omitted_from_export() {
         .output()
         .unwrap();
     assert!(result.status.success());
-    let requests = server.received_requests().await.unwrap();
+    let requests = wait_for_requests(&server, 1).await;
     let trace = ExportTraceServiceRequest::decode(requests[0].body.as_slice()).unwrap();
     let attrs = &trace.resource_spans[0]
         .resource
@@ -525,7 +560,7 @@ async fn missing_profile_error_exports_failure_telemetry() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("No Coralogix profile is configured."));
-    let requests = server.received_requests().await.unwrap();
+    let requests = wait_for_requests(&server, 2).await;
     let trace = requests
         .iter()
         .find(|r| r.url.path() == "/v1/traces")
@@ -610,7 +645,7 @@ async fn credential_storage_is_exported_only_for_used_profile_credentials() {
             None,
         ),
     ];
-    for (args, expected) in cases {
+    for (index, (args, expected)) in cases.iter().enumerate() {
         let output = base_command(&home)
             .env("CX_OTLP_ENDPOINT", &endpoint)
             .env("CX_NO_CONSOLE_LINK", "1")
@@ -618,7 +653,7 @@ async fn credential_storage_is_exported_only_for_used_profile_credentials() {
             .output()
             .unwrap();
         assert!(!output.status.success());
-        let requests = collector.received_requests().await.unwrap();
+        let requests = wait_for_traces(&collector, index + 1).await;
         let latest = requests
             .iter()
             .rev()
@@ -766,7 +801,7 @@ async fn env_only_credentials_omit_storage_field() {
         .output()
         .unwrap();
     assert!(!output.status.success());
-    let requests = collector.received_requests().await.unwrap();
+    let requests = wait_for_traces(&collector, 1).await;
     let request = requests
         .iter()
         .find(|r| r.url.path() == "/v1/traces")
@@ -880,7 +915,8 @@ exit 1
             None,
         ),
     ];
-    for (mode, args, trigger, scope, outcome, expected_version) in cases {
+    for (index, (mode, args, trigger, scope, outcome, expected_version)) in cases.iter().enumerate()
+    {
         let home = TempDir::new().unwrap();
         let path = if *mode == "missing" {
             home.path()
@@ -898,7 +934,7 @@ exit 1
             output.status.success(),
             matches!(*mode, "success" | "fallback") || args.contains(&"auto-refresh")
         );
-        let requests = collector.received_requests().await.unwrap();
+        let requests = wait_for_traces(&collector, index + 1).await;
         let trace = requests
             .iter()
             .rev()
@@ -968,10 +1004,13 @@ async fn init_skills_skip_and_already_installed_are_exported() {
     let npx = bin.path().join("npx");
     std::fs::write(&npx, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 1; exit 0; fi\nif [ \"$3\" = \"ls\" ]; then echo '[{\"name\":\"cx-alerts\",\"source\":\"coralogix/cx-cli\"}]'; exit 0; fi\nexit 0\n").unwrap();
     std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
-    for (flag, expected) in [
+    for (index, (flag, expected)) in [
         ("--no-skills", "skipped"),
         ("--global-skills", "already_installed"),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let home = TempDir::new().unwrap();
         let output = base_command(&home)
             .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", collector.uri()))
@@ -992,7 +1031,7 @@ async fn init_skills_skip_and_already_installed_are_exported() {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let requests = collector.received_requests().await.unwrap();
+        let requests = wait_for_traces(&collector, index + 1).await;
         let trace =
             ExportTraceServiceRequest::decode(requests.last().unwrap().body.as_slice()).unwrap();
         let span = &trace.resource_spans[0].scope_spans[0].spans[0];
@@ -1044,7 +1083,7 @@ async fn skills_interactive_success_does_not_claim_install_or_scope() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    let requests = collector.received_requests().await.unwrap();
+    let requests = wait_for_traces(&collector, 1).await;
     let trace = ExportTraceServiceRequest::decode(requests[0].body.as_slice()).unwrap();
     let attrs = &trace.resource_spans[0].scope_spans[0].spans[0].attributes;
     assert!(attrs.iter().any(|kv| kv.key == "cx.skills.trigger" && matches!(kv.value.as_ref().and_then(|v| v.value.as_ref()), Some(Value::StringValue(value)) if value == "install")));
@@ -1163,7 +1202,7 @@ async fn agent_sessions_are_hashed_per_installation_in_exported_spans() {
     ];
     let raw = "private-session-sentinel-123";
     let mut hashes = Vec::new();
-    for (home, variable) in cases {
+    for (index, (home, variable)) in cases.into_iter().enumerate() {
         let output = base_command(home)
             .env("CX_OTLP_ENDPOINT", &endpoint)
             .env(variable, raw)
@@ -1171,7 +1210,7 @@ async fn agent_sessions_are_hashed_per_installation_in_exported_spans() {
             .output()
             .unwrap();
         assert!(output.status.success());
-        let requests = collector.received_requests().await.unwrap();
+        let requests = wait_for_traces(&collector, index + 1).await;
         let trace =
             ExportTraceServiceRequest::decode(requests.last().unwrap().body.as_slice()).unwrap();
         let span = &trace.resource_spans[0].scope_spans[0].spans[0];
@@ -1246,7 +1285,7 @@ async fn api_failure_categories_are_safe_in_spans_and_logs() {
             .output()
             .unwrap();
         assert!(!output.status.success());
-        let requests = collector.received_requests().await.unwrap();
+        let requests = wait_for_requests(&collector, 2).await;
         let trace_request = requests
             .iter()
             .find(|r| r.url.path() == "/v1/traces")
@@ -1313,7 +1352,7 @@ async fn network_and_timeout_failures_use_bounded_categories() {
             .output()
             .unwrap();
         assert!(!output.status.success());
-        let requests = collector.received_requests().await.unwrap();
+        let requests = wait_for_requests(&collector, 2).await;
         let trace_request = requests
             .iter()
             .find(|r| r.url.path() == "/v1/traces")
@@ -1366,7 +1405,7 @@ async fn multi_profile_total_failure_uses_generic_category() {
         .output()
         .unwrap();
     assert!(!output.status.success());
-    let requests = collector.received_requests().await.unwrap();
+    let requests = wait_for_requests(&collector, 2).await;
     let trace = requests
         .iter()
         .find(|r| r.url.path() == "/v1/traces")
@@ -1374,4 +1413,142 @@ async fn multi_profile_total_failure_uses_generic_category() {
     let trace = ExportTraceServiceRequest::decode(trace.body.as_slice()).unwrap();
     let attrs = &trace.resource_spans[0].scope_spans[0].spans[0].attributes;
     assert!(attrs.iter().any(|kv| kv.key == "error.type" && matches!(kv.value.as_ref().and_then(|v| v.value.as_ref()), Some(Value::StringValue(value)) if value == "error")));
+}
+
+#[tokio::test]
+async fn background_export_does_not_delay_help_or_failure_output() {
+    let collector = MockServer::start().await;
+    for path in ["/v1/traces", "/v1/logs"] {
+        Mock::given(method("POST"))
+            .and(path_matcher(path))
+            .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(15)))
+            .expect(if path == "/v1/traces" { 2 } else { 1 })
+            .mount(&collector)
+            .await;
+    }
+    let home = TempDir::new().unwrap();
+    for (args, expected_exit) in [
+        (vec!["init", "--help"], 0),
+        (vec!["init", "--unknown-private-sentinel"], 2),
+    ] {
+        let mut command = base_command(&home);
+        command
+            .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", collector.uri()))
+            .args(args);
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(12),
+            tokio::process::Command::from(command).output(),
+        )
+        .await
+        .expect("cx waited for the collector")
+        .unwrap();
+        assert_eq!(output.status.code(), Some(expected_exit));
+    }
+    let requests = wait_for_requests(&collector, 3).await;
+    let traces: Vec<_> = requests
+        .iter()
+        .filter(|r| r.url.path() == "/v1/traces")
+        .map(|r| ExportTraceServiceRequest::decode(r.body.as_slice()).unwrap())
+        .collect();
+    assert_eq!(traces.len(), 2);
+    assert!(traces
+        .iter()
+        .all(|trace| trace.resource_spans[0].scope_spans[0].spans.len() == 1));
+    assert!(!format!("{traces:?}").contains("private-sentinel"));
+    let log = requests
+        .iter()
+        .find(|r| r.url.path() == "/v1/logs")
+        .unwrap();
+    let logs = ExportLogsServiceRequest::decode(log.body.as_slice()).unwrap();
+    let record = &logs.resource_logs[0].scope_logs[0].log_records[0];
+    assert!(traces.iter().any(|trace| {
+        let span = &trace.resource_spans[0].scope_spans[0].spans[0];
+        record.trace_id == span.trace_id && record.span_id == span.span_id
+    }));
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+}
+
+// Avoid shadowing the imported `path` matcher in the loop above.
+fn path_matcher(value: &str) -> impl wiremock::Match {
+    path(value.to_owned())
+}
+
+#[tokio::test]
+async fn background_worker_drops_incomplete_and_invalid_frames() {
+    use std::io::Write;
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&collector)
+        .await;
+    let home = TempDir::new().unwrap();
+    for frame in [
+        vec![0, 0, 0, 5, 1, 2],
+        vec![255, 255, 255, 255],
+        vec![0, 0, 0, 1, 255],
+    ] {
+        let mut child = base_command(&home)
+            .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", collector.uri()))
+            .arg("__cx_telemetry_sender")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(&frame).unwrap();
+        assert!(child.wait().unwrap().success());
+    }
+}
+
+#[tokio::test]
+async fn background_worker_stops_waiting_after_ten_seconds() {
+    use std::io::Write;
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(14)))
+        .expect(1)
+        .mount(&collector)
+        .await;
+    let endpoint = format!("{}/v1/traces", collector.uri());
+    let config = cli_otel::Config::from_env("test-cli")
+        .with_endpoint(cli_otel::Endpoint::new(endpoint.parse().unwrap()))
+        .with_telemetry_enabled(true);
+    let session = cli_otel::CommandSession::start(config);
+    let payload = session
+        .prepare_background(cli_otel::Outcome::completed(0))
+        .await
+        .unwrap();
+    let home = TempDir::new().unwrap();
+    let mut child = base_command(&home)
+        .env("CX_OTLP_ENDPOINT", &endpoint)
+        .arg("__cx_telemetry_sender")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input
+        .write_all(&(payload.len() as u32).to_be_bytes())
+        .unwrap();
+    input.write_all(&payload).unwrap();
+    drop(input);
+    wait_for_requests(&collector, 1).await;
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success());
+            break;
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(12),
+            "sender failed to time out; collector received {} requests",
+            collector.received_requests().await.unwrap().len()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(start.elapsed() >= std::time::Duration::from_secs(7));
+    wait_for_requests(&collector, 1).await;
 }

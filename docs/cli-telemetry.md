@@ -3,7 +3,7 @@
 `cx` uses the Coralogix-owned `cli-otel` crate for one execution span per command and a
 correlated failure log when a command fails. The
 generic crate owns isolated telemetry configuration, HTTPS checks, host fields, CI
-and caller detection, safe-field filtering, and the one-second default export deadline.
+and caller detection, safe-field filtering, and OTLP export.
 Its optional Coralogix feature supplies the application and subsystem routing values.
 
 ## Telemetry settings
@@ -29,9 +29,13 @@ For testing, `CX_OTLP_ENDPOINT` overrides the embedded destination with an exact
 traces URL. `CX_OTLP_API_KEY`, when provided, is its Bearer token. The embedded key is never
 sent to an overridden endpoint. These runtime overrides are under review for public rollout.
 Remote destinations require HTTPS; HTTP is accepted only for loopback and credentials are
-removed from loopback requests. The timeout defaults to one second and can be set with
-`CX_OTLP_TIMEOUT` in milliseconds. Generic `OTEL_EXPORTER_OTLP_*` transport variables do
+removed from loopback requests. Generic `OTEL_EXPORTER_OTLP_*` transport variables do
 not configure cx telemetry.
+
+Telemetry is sent by a detached cx process after the command finishes. The sender attempts
+export for up to ten seconds; cx does not wait for the collector. The handoff is best effort:
+if it cannot complete immediately, the data is dropped. A sender can also be stopped by the
+operating system or a short-lived container. No disk queue or retry is used.
 
 Failure logs use the same consent and export timeout as spans. When the trace endpoint's
 path is exactly `/v1/traces`, a failed command also sends a generic `CLI command failed`
@@ -85,5 +89,5 @@ credentials are exported.
 
 ## Deferred work
 
-There is no detached sender, disk spool, or retry queue. Export is inline, best-effort,
-and bounded by the configured deadline.
+There is no disk spool or retry queue. Export is best-effort and bounded by the
+background sender's ten-second deadline.

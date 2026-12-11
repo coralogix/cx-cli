@@ -394,7 +394,7 @@ async fn missing_profile_error_exports_failure_telemetry() {
     assert!(!span
         .attributes
         .iter()
-        .any(|kv| kv.key == "cx.credential.storage"));
+        .any(|kv| kv.key == "cli.credential.storage"));
     assert!(span
         .attributes
         .iter()
@@ -479,7 +479,7 @@ async fn credential_storage_is_exported_only_for_used_profile_credentials() {
         let value = span
             .attributes
             .iter()
-            .find(|kv| kv.key == "cx.credential.storage")
+            .find(|kv| kv.key == "cli.credential.storage")
             .and_then(|kv| kv.value.as_ref())
             .and_then(|v| v.value.as_ref());
         match expected {
@@ -488,6 +488,11 @@ async fn credential_storage_is_exported_only_for_used_profile_credentials() {
             }
             None => assert!(value.is_none()),
         }
+        assert!(span.attributes.iter().any(|kv| kv.key == "cli.auth.method" && matches!(kv.value.as_ref().and_then(|v| v.value.as_ref()), Some(Value::StringValue(value)) if value == "api_key")));
+        assert!(!span
+            .attributes
+            .iter()
+            .any(|kv| kv.key == "cx.credential.storage"));
         let data = format!("{trace:?}");
         for secret in [
             "private-key-sentinel",
@@ -549,12 +554,16 @@ async fn credential_storage_values_on_decoded_command_spans() {
             .with_telemetry_enabled(true)
             .with_endpoint(endpoint)
             .with_bounded_command_attribute(
-                "cx.credential.storage",
+                cli_otel::CLI_CREDENTIAL_STORAGE,
                 &["file", "os_store", "mixed"],
+            )
+            .with_bounded_command_attribute(
+                cli_otel::CLI_AUTH_METHOD,
+                &["api_key", "oauth", "mixed"],
             );
         let session = cli_otel::CommandSession::start(config);
         session
-            .in_context(async { coralogix_cli::telemetry::record_credential_storage(&configs) })
+            .in_context(async { coralogix_cli::telemetry::record_authentication(&configs) })
             .await;
         session.finish(cli_otel::Outcome::completed(0)).await;
         let requests = collector.received_requests().await.unwrap();
@@ -564,7 +573,7 @@ async fn credential_storage_values_on_decoded_command_spans() {
         let actual = span
             .attributes
             .iter()
-            .find(|kv| kv.key == "cx.credential.storage")
+            .find(|kv| kv.key == "cli.credential.storage")
             .and_then(|kv| kv.value.as_ref())
             .and_then(|v| v.value.as_ref());
         match expected {
@@ -616,7 +625,8 @@ async fn env_only_credentials_omit_storage_field() {
     assert!(!trace.resource_spans[0].scope_spans[0].spans[0]
         .attributes
         .iter()
-        .any(|kv| kv.key == "cx.credential.storage"));
+        .any(|kv| kv.key == "cli.credential.storage"));
+    assert!(trace.resource_spans[0].scope_spans[0].spans[0].attributes.iter().any(|kv| kv.key == "cli.auth.method" && matches!(kv.value.as_ref().and_then(|v| v.value.as_ref()), Some(Value::StringValue(value)) if value == "api_key")));
     assert!(!format!("{trace:?}").contains("env-key-sentinel"));
 }
 
@@ -924,5 +934,58 @@ async fn skills_telemetry_respects_both_opt_outs() {
             .output()
             .unwrap();
         assert!(output.status.success());
+    }
+}
+
+#[tokio::test]
+async fn auth_methods_are_recorded_on_command_spans() {
+    use coralogix_cli::config::{AuthKind, ResolvedConfig};
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(3)
+        .mount(&collector)
+        .await;
+    for (methods, expected) in [
+        (vec![AuthKind::ApiKey], "api_key"),
+        (vec![AuthKind::OAuth], "oauth"),
+        (vec![AuthKind::ApiKey, AuthKind::OAuth], "mixed"),
+    ] {
+        let configs: Vec<_> = methods
+            .into_iter()
+            .map(|auth_kind| ResolvedConfig {
+                profile_name: "private-profile-sentinel".into(),
+                api_key: "private-key-sentinel".into(),
+                auth_kind,
+                endpoint: "https://example.com".into(),
+                default_tier: coralogix_cli::Tier::Archive,
+                console_url: None,
+                credentials_overridden: false,
+                credential_storage: None,
+            })
+            .collect();
+        let endpoint =
+            cli_otel::Endpoint::new(format!("{}/v1/traces", collector.uri()).parse().unwrap());
+        let config = cli_otel::Config::from_env("cx")
+            .with_service_version("test")
+            .with_telemetry_enabled(true)
+            .with_endpoint(endpoint)
+            .with_bounded_command_attribute(
+                cli_otel::CLI_AUTH_METHOD,
+                &["api_key", "oauth", "mixed"],
+            );
+        let session = cli_otel::CommandSession::start(config);
+        session
+            .in_context(async { coralogix_cli::telemetry::record_authentication(&configs) })
+            .await;
+        session.finish(cli_otel::Outcome::completed(0)).await;
+        let requests = collector.received_requests().await.unwrap();
+        let trace =
+            ExportTraceServiceRequest::decode(requests.last().unwrap().body.as_slice()).unwrap();
+        let attrs = &trace.resource_spans[0].scope_spans[0].spans[0].attributes;
+        assert!(attrs.iter().any(|kv| kv.key == "cli.auth.method" && matches!(kv.value.as_ref().and_then(|v| v.value.as_ref()), Some(Value::StringValue(value)) if value == expected)));
+        assert!(!format!("{trace:?}").contains("private-key-sentinel"));
+        assert!(!format!("{trace:?}").contains("private-profile-sentinel"));
     }
 }

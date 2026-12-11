@@ -60,9 +60,10 @@ existing cx installation ID when available, and is omitted if it cannot be persi
 this file may reset the telemetry ID; cx reuses the historical ID if it is still available.
 These resource fields accompany both spans and failure logs.
 
-After profile credentials are resolved, the command span may include `cx.credential.storage`:
-`file`, `os_store`, or `mixed` when multiple profiles use different stores. It is omitted
-for API-key overrides, env-only credentials, and commands whose profile resolution fails.
+After credentials are resolved, the command span may include `cli.auth.method`: `api_key`,
+`oauth`, or `mixed` when profiles use different methods. `cli.credential.storage` is `file`,
+`os_store`, or `mixed` when profiles use different stores; it is omitted for API-key overrides
+and env-only credentials. Both are absent if profile resolution fails.
 
 Skills installation commands may also report bounded `cx.skills.trigger`, `cx.skills.scope`,
 `cx.skills.outcome`, `cx.skills.version`, and `cx.skills.agents` attributes. Agent names are

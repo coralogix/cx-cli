@@ -13,7 +13,8 @@ fn base_command(home: &TempDir) -> Command {
     cx.env_clear()
         .env("CX_HOME", home.path())
         .env("CX_NO_UPDATE_NOTIFIER", "1")
-        .env("CX_NO_SKILLS_AUTO_UPDATE", "1");
+        .env("CX_NO_SKILLS_AUTO_UPDATE", "1")
+        .env("CX_TELEMETRY", "1");
     #[cfg(windows)]
     if let Some(system_root) = std::env::var_os("SystemRoot") {
         cx.env("SystemRoot", system_root);
@@ -112,12 +113,12 @@ async fn telemetry_v1_skips_export_when_do_not_track() {
 }
 
 #[tokio::test]
-async fn telemetry_v1_exports_by_default_when_endpoint_configured() {
+async fn telemetry_v1_does_not_export_by_default_when_endpoint_configured() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/traces"))
         .respond_with(ResponseTemplate::new(200))
-        .expect(1)
+        .expect(0)
         .mount(&server)
         .await;
     Mock::given(method("POST"))
@@ -129,8 +130,8 @@ async fn telemetry_v1_exports_by_default_when_endpoint_configured() {
 
     let home = TempDir::new().expect("temp home");
     let mut cx = base_command(&home);
-    // A configured endpoint enables export unless the user opts out.
-    cx.env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", server.uri()))
+    cx.env_remove("CX_TELEMETRY")
+        .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", server.uri()))
         .env("CX_OTLP_API_KEY", "local-test-key")
         .arg("schema");
 
@@ -141,6 +142,48 @@ async fn telemetry_v1_exports_by_default_when_endpoint_configured() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[tokio::test]
+async fn telemetry_ignores_generic_otel_transport_settings() {
+    let collector = MockServer::start().await;
+    let unrelated = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&collector)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&unrelated)
+        .await;
+    let home = TempDir::new().unwrap();
+    let output = base_command(&home)
+        .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", collector.uri()))
+        .env("CX_OTLP_API_KEY", "private-key-sentinel")
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", unrelated.uri())
+        .env(
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+            format!("{}/v1/traces", unrelated.uri()),
+        )
+        .env(
+            "OTEL_EXPORTER_OTLP_HEADERS",
+            "authorization=Bearer unrelated",
+        )
+        .env("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
+        .env("OTEL_EXPORTER_OTLP_COMPRESSION", "invalid")
+        .env("OTEL_EXPORTER_OTLP_TIMEOUT", "99999")
+        .env("OTEL_EXPORTER_OTLP_CERTIFICATE", "/nonexistent/ca.pem")
+        .arg("schema")
+        .output()
+        .expect("run cx");
+    assert!(output.status.success());
+    let requests = collector.received_requests().await.unwrap();
+    assert!(!requests[0].headers.contains_key("authorization"));
+    ExportTraceServiceRequest::decode(requests[0].body.as_slice())
+        .expect("valid uncompressed trace");
 }
 
 #[tokio::test]

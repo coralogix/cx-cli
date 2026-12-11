@@ -16,7 +16,11 @@ where
         .with_telemetry_enabled(true)
         .with_coralogix_application("cx-cli", "usage")
         .with_command_failure_logs(true)
-        .with_bounded_command_attribute("cx.credential.storage", &["file", "os_store", "mixed"])
+        .with_bounded_command_attribute(
+            cli_otel::CLI_CREDENTIAL_STORAGE,
+            &["file", "os_store", "mixed"],
+        )
+        .with_bounded_command_attribute(cli_otel::CLI_AUTH_METHOD, &["api_key", "oauth", "mixed"])
         .with_bounded_command_attribute("cx.skills.trigger", &["init", "install", "auto_refresh"])
         .with_bounded_command_attribute("cx.skills.scope", &["global", "local"])
         .with_bounded_command_attribute(
@@ -78,11 +82,29 @@ pub enum ReportedFailure {
 }
 
 /// Record only bounded credential-storage types after all selected profiles resolve.
-pub fn record_credential_storage(configs: &[crate::config::ResolvedConfig]) {
+pub fn record_authentication(configs: &[crate::config::ResolvedConfig]) {
+    if let Some(value) = auth_method_value(configs.iter().map(|config| config.auth_kind)) {
+        cli_otel::record_attribute(cli_otel::KeyValue::new(cli_otel::CLI_AUTH_METHOD, value));
+    }
     if let Some(value) =
         credential_storage_value(configs.iter().map(|config| config.credential_storage))
     {
-        cli_otel::record_attribute(cli_otel::KeyValue::new("cx.credential.storage", value));
+        cli_otel::record_attribute(cli_otel::KeyValue::new(
+            cli_otel::CLI_CREDENTIAL_STORAGE,
+            value,
+        ));
+    }
+}
+
+fn auth_method_value(
+    values: impl IntoIterator<Item = crate::config::AuthKind>,
+) -> Option<&'static str> {
+    let mut values = values.into_iter();
+    let first = values.next()?;
+    if values.any(|value| value != first) {
+        Some("mixed")
+    } else {
+        Some(first.as_str())
     }
 }
 
@@ -110,6 +132,15 @@ fn credential_storage_value(
 mod tests {
     use super::*;
     use crate::config::CredentialStorage::{File, OsStore};
+
+    #[test]
+    fn auth_method_tracks_actual_resolved_credentials() {
+        use crate::config::AuthKind::{ApiKey, OAuth};
+        assert_eq!(auth_method_value([ApiKey]), Some("api_key"));
+        assert_eq!(auth_method_value([OAuth, OAuth]), Some("oauth"));
+        assert_eq!(auth_method_value([ApiKey, OAuth]), Some("mixed"));
+        assert_eq!(auth_method_value([]), None);
+    }
 
     #[test]
     fn credential_storage_is_bounded_and_omits_overrides() {

@@ -285,6 +285,102 @@ async fn telemetry_classifies_help_version_and_invalid_arguments() {
 }
 
 #[tokio::test]
+async fn parse_exits_keep_safe_command_names_without_argument_values() {
+    for (args, expected_name, expected_command, is_error) in [
+        (vec!["init", "--help"], "cx init", Some("init"), false),
+        (
+            vec!["init", "--unknown-private-sentinel"],
+            "cx init",
+            Some("init"),
+            true,
+        ),
+        (
+            vec!["skills", "install", "--help"],
+            "cx skills install",
+            Some("skills install"),
+            false,
+        ),
+        (
+            vec!["--profile", "private-sentinel", "init", "--help"],
+            "cx init",
+            Some("init"),
+            false,
+        ),
+        (
+            vec!["--profile", "init", "skills", "install", "--help"],
+            "cx skills install",
+            Some("skills install"),
+            false,
+        ),
+        (vec!["private-sentinel", "init", "--help"], "cx", None, true),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/traces"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/logs"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(if is_error { 1 } else { 0 })
+            .mount(&server)
+            .await;
+        let home = TempDir::new().unwrap();
+        let output = base_command(&home)
+            .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", server.uri()))
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(if is_error { 2 } else { 0 }),
+            "args={args:?}"
+        );
+        let requests = server.received_requests().await.unwrap();
+        let request = requests
+            .iter()
+            .find(|request| request.url.path() == "/v1/traces")
+            .unwrap();
+        let trace = ExportTraceServiceRequest::decode(request.body.as_slice()).unwrap();
+        let span = &trace.resource_spans[0].scope_spans[0].spans[0];
+        assert_eq!(span.name, expected_name, "args={args:?}");
+        let command = span
+            .attributes
+            .iter()
+            .find(|kv| kv.key == "cli.command")
+            .and_then(|kv| kv.value.as_ref())
+            .and_then(|value| value.value.as_ref());
+        match expected_command {
+            Some(expected) => assert!(
+                matches!(command, Some(Value::StringValue(value)) if value == expected),
+                "args={args:?}"
+            ),
+            None => assert!(command.is_none(), "args={args:?}"),
+        }
+        let error = span
+            .attributes
+            .iter()
+            .find(|kv| kv.key == "error.type")
+            .and_then(|kv| kv.value.as_ref())
+            .and_then(|value| value.value.as_ref());
+        if is_error {
+            assert!(matches!(error, Some(Value::StringValue(value)) if value == "argument_parse"));
+            let log = requests
+                .iter()
+                .find(|request| request.url.path() == "/v1/logs")
+                .unwrap();
+            let logs = ExportLogsServiceRequest::decode(log.body.as_slice()).unwrap();
+            assert!(!format!("{logs:?}").contains("private-sentinel"));
+        } else {
+            assert!(error.is_none());
+        }
+        assert!(!format!("{trace:?}").contains("private-sentinel"));
+    }
+}
+
+#[tokio::test]
 async fn installation_identity_connects_runs_and_failure_logs() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

@@ -2,7 +2,7 @@
 
 use std::future::Future;
 
-use cli_otel::{ClassifyOutcome, CommandSession, Config, Outcome};
+use cli_otel::{CommandSession, Config, Outcome};
 
 pub async fn run<F>(
     build_command: impl FnOnce() -> clap::Command,
@@ -16,6 +16,16 @@ where
         .with_telemetry_enabled(true)
         .with_coralogix_application("cx-cli", "usage")
         .with_command_failure_logs(true)
+        .with_error_categories(&[
+            "auth",
+            "permission",
+            "api_not_found",
+            "api",
+            "timeout",
+            "network",
+            "invalid_argument",
+            "no_profile",
+        ])
         .with_bounded_command_attribute(
             cli_otel::CLI_CREDENTIAL_STORAGE,
             &["file", "os_store", "mixed"],
@@ -65,7 +75,7 @@ where
         }
     };
     let result = session.in_context(dispatch(matches)).await;
-    session.finish(result.classify_outcome()).await;
+    session.finish(classify_result(&result)).await;
     match result {
         Err(error) if error.is::<ReportedFailure>() => std::process::exit(1),
         other => other,
@@ -79,6 +89,53 @@ pub enum ReportedFailure {
     ProfileSelection,
     #[error("Configuration resolution failed")]
     Configuration,
+    #[error("No profile configured")]
+    NoProfile,
+}
+
+fn classify_result(result: &anyhow::Result<()>) -> Outcome {
+    match result {
+        Ok(()) => Outcome::completed(0),
+        Err(error) => Outcome {
+            exit_code: 1,
+            termination: cli_otel::Termination::Completed,
+            error_type: Some(classify_error(error).into()),
+        },
+    }
+}
+
+fn classify_error(error: &anyhow::Error) -> &'static str {
+    use crate::error::CxError;
+    for cause in error.chain() {
+        if cause
+            .downcast_ref::<ReportedFailure>()
+            .is_some_and(|error| matches!(error, ReportedFailure::NoProfile))
+        {
+            return "no_profile";
+        }
+        if let Some(error) = cause.downcast_ref::<CxError>() {
+            match error {
+                CxError::Auth(_) => return "auth",
+                CxError::Permission(_) => return "permission",
+                CxError::Api { status: 404, .. } => return "api_not_found",
+                CxError::Api { .. } => return "api",
+                CxError::Timeout => return "timeout",
+                CxError::InvalidArgument(_) => return "invalid_argument",
+                CxError::Http(error) if error.is_timeout() => return "timeout",
+                CxError::Http(error) if error.is_connect() => return "network",
+                _ => {}
+            }
+        }
+        if let Some(error) = cause.downcast_ref::<reqwest::Error>() {
+            if error.is_timeout() {
+                return "timeout";
+            }
+            if error.is_connect() {
+                return "network";
+            }
+        }
+    }
+    "error"
 }
 
 /// Record only bounded credential-storage types after all selected profiles resolve.
@@ -132,6 +189,47 @@ fn credential_storage_value(
 mod tests {
     use super::*;
     use crate::config::CredentialStorage::{File, OsStore};
+
+    #[test]
+    fn typed_errors_map_to_bounded_categories_without_messages() {
+        use crate::error::CxError;
+        let errors = [
+            (
+                anyhow::Error::new(CxError::Auth("secret".into())).context("outer"),
+                "auth",
+            ),
+            (
+                anyhow::Error::new(CxError::Permission("secret".into())),
+                "permission",
+            ),
+            (
+                anyhow::Error::new(CxError::Api {
+                    status: 404,
+                    message: "secret".into(),
+                }),
+                "api_not_found",
+            ),
+            (
+                anyhow::Error::new(CxError::Api {
+                    status: 500,
+                    message: "secret".into(),
+                }),
+                "api",
+            ),
+            (anyhow::Error::new(CxError::Timeout), "timeout"),
+            (
+                anyhow::Error::new(CxError::InvalidArgument("secret".into())),
+                "invalid_argument",
+            ),
+            (anyhow::Error::new(ReportedFailure::NoProfile), "no_profile"),
+            (anyhow::Error::new(ReportedFailure::Configuration), "error"),
+            (anyhow::anyhow!("private secret"), "error"),
+        ];
+        for (error, expected) in errors {
+            assert_eq!(classify_error(&error), expected);
+        }
+        assert_eq!(classify_result(&Ok(())).error_type, None);
+    }
 
     #[test]
     fn auth_method_tracks_actual_resolved_credentials() {

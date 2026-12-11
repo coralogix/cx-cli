@@ -172,6 +172,7 @@ pub async fn run_init(args: InitArgs) -> Result<()> {
     // the npx/scope diagnostics and fails hard on a missing prerequisite; init
     // downgrades that to a warning and continues, so a working profile still
     // counts as a successful setup.
+    skills::record_skills_field("cx.skills.trigger", "init");
     if install_skills {
         println!("\nInstalling the cx agent skills for coding agents...");
         match skills::run_install(skills::InstallOptions {
@@ -193,6 +194,8 @@ pub async fn run_init(args: InitArgs) -> Result<()> {
             // to start) name their cause and need no retry hint.
             Err(error) => eprintln!("warning: skipped the agent-skills install: {error:#}"),
         }
+    } else {
+        skills::record_skills_field("cx.skills.outcome", "skipped");
     }
 
     // ── Step 4: shell completions ─────────────────────────────────────────────────

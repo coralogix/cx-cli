@@ -1,0 +1,93 @@
+# cx CLI telemetry (v1)
+
+`cx` uses the Coralogix-owned `cli-otel` crate for one execution span per command and a
+correlated failure log when a command fails. The
+generic crate owns isolated telemetry configuration, HTTPS checks, host fields, CI
+and caller detection, safe-field filtering, and OTLP export.
+Its optional Coralogix feature supplies the application and subsystem routing values.
+
+## Telemetry settings
+
+Telemetry is disabled by default. To enable it when a destination is configured, set
+`CX_TELEMETRY=1`. For example:
+
+    CX_TELEMETRY=1 cx schema
+
+To disable it, set `CX_TELEMETRY=0` or `DO_NOT_TRACK=1`. `DO_NOT_TRACK=1` overrides
+`CX_TELEMETRY=1`. These settings are environment-only and are not remembered in
+`~/.cx/config.toml`.
+
+## Export destination
+
+A cx build may embed a dedicated destination and ingestion key using the build-time
+variables `CX_TELEMETRY_BUILD_ENDPOINT` and `CX_TELEMETRY_BUILD_API_KEY`. Both are required;
+without them, the build has no default destination. The key is visible in the binary and
+must be restricted to sending data to the intended dataset. Build-time configuration alone
+does not enable telemetry.
+
+For testing, `CX_OTLP_ENDPOINT` overrides the embedded destination with an exact OTLP/HTTP
+traces URL. `CX_OTLP_API_KEY`, when provided, is its Bearer token. The embedded key is never
+sent to an overridden endpoint. These runtime overrides are under review for public rollout.
+Remote destinations require HTTPS; HTTP is accepted only for loopback and credentials are
+removed from loopback requests. Generic `OTEL_EXPORTER_OTLP_*` transport variables do
+not configure cx telemetry.
+
+Telemetry is sent by a detached cx process after the command finishes. The sender attempts
+export for up to ten seconds; cx does not wait for the collector. The handoff is best effort:
+if it cannot complete immediately, the data is dropped. A sender can also be stopped by the
+operating system or a short-lived container. No disk queue or retry is used.
+
+Failure logs use the same consent and export timeout as spans. When the trace endpoint's
+path is exactly `/v1/traces`, a failed command also sends a generic `CLI command failed`
+log to `/v1/logs` on the same origin. Other trace endpoint paths do not produce failure
+logs. Logs include the safe command name and flag names, exit code, termination reason,
+and error category; they do not include argument values or the error message.
+
+Failures use bounded `error.type` categories: `argument_parse`, `auth`, `permission`,
+`api_not_found`, `api`, `timeout`, `network`, `invalid_argument`, `no_profile`, or `error`
+when the cause is ambiguous. Multi-profile total failures remain generic. No error messages
+are used as categories.
+
+Each command starts a new root trace, independently of inherited trace context. Export
+failures never change the command result or exit status.
+
+## Attributes and privacy
+
+The shared library emits standard process, service, OS, and host fields, plus generic
+`cli.ci.provider` and `cli.agent.name` fields when it detects known environments. The cx
+integration adds `cx.application.name` and `cx.subsystem.name`, plus Coralogix ingress headers.
+The shared library records a detected coding agent with both
+`cli.agent.name` and the current `gen_ai.agent.id` semantic-convention key. For Claude Code
+and Codex, an available session/thread ID is hashed together with the installation ID as
+`cli.agent.session.id`. This pseudonymous field groups commands within one installation;
+raw agent session identifiers are not exported. The field is omitted if the installation ID
+is unavailable or the session ID is invalid.
+It also records the canonical subcommand path as `cli.command`, flag names as `cli.flags`,
+and whether stdin is a terminal as `process.interactive`.
+
+When telemetry is enabled, cx sends a random persistent `app.installation.id` to connect
+commands from the same configuration home, and `cli.installation.method` (`brew`, `curl`,
+or `unknown`). The ID is stored in `~/.cx/installation-id` (or under `CX_HOME`), reuses the
+existing cx installation ID when available, and is omitted if it cannot be persisted. Removing
+this file may reset the telemetry ID; cx reuses the historical ID if it is still available.
+These resource fields accompany both spans and failure logs.
+
+After credentials are resolved, the command span may include `cli.auth.method`: `api_key`,
+`oauth`, or `mixed` when profiles use different methods. `cli.credential.storage` is `file`,
+`os_store`, or `mixed` when profiles use different stores; it is omitted for API-key overrides
+and env-only credentials. Both are absent if profile resolution fails.
+
+Skills installation commands may also report bounded `cx.skills.trigger`, `cx.skills.scope`,
+`cx.skills.outcome`, `cx.skills.version`, and `cx.skills.agents` attributes. Agent names are
+restricted to known explicitly selected agents; installer-detected or interactive choices are
+omitted when unknown. Automatic refresh runs as a separate command span. The advanced installer
+may exit successfully after cancellation, so cx does not claim an installation outcome in that
+case. Installer output and paths are not exported.
+
+No raw command argument values, profile names, query text, request/response bodies, or
+credentials are exported.
+
+## Deferred work
+
+There is no disk spool or retry queue. Export is best-effort and bounded by the
+background sender's ten-second deadline.

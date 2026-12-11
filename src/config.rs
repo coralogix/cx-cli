@@ -691,6 +691,8 @@ pub struct ResolvedConfig {
     /// written, since they were resolved against a different team's
     /// credentials than the ones actually in use for this run.
     pub credentials_overridden: bool,
+    /// Storage used by the profile credentials, absent for per-command overrides.
+    pub credential_storage: Option<CredentialStorage>,
 }
 
 /// Returns the cx config directory: `~/.cx/`
@@ -1342,6 +1344,7 @@ async fn resolve_single_with_credential_hint(
                 default_tier: crate::Tier::Archive,
                 console_url: None,
                 credentials_overridden: true,
+                credential_storage: None,
             });
         }
     }
@@ -1517,6 +1520,9 @@ async fn resolve_single_with_credential_hint(
             .as_deref()
             .map(|s| s.trim_end_matches('/').to_string()),
         credentials_overridden: api_key_override.is_some(),
+        credential_storage: api_key_override
+            .is_none()
+            .then_some(profile.credential_storage),
     })
 }
 
@@ -1847,6 +1853,7 @@ default_profile = "my-profile"
             default_tier: crate::Tier::Archive,
             console_url: None,
             credentials_overridden: false,
+            credential_storage: None,
         };
         assert_eq!(cfg.profile_name, "prod");
     }

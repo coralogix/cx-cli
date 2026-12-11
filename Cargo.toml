@@ -16,6 +16,9 @@ path = "src/main.rs"
 clap = { version = "=4.5.37", features = ["derive", "env", "color"] }
 clap_complete = { version = "4.5", features = ["unstable-dynamic"] }
 
+# CLI execution telemetry
+cli-otel = { git = "https://github.com/coralogix/coralogix-opentelemetry-rust", rev = "b3460fb7583bfa470ab1a5322d3262588d971015", features = ["clap", "coralogix", "command-failure-logs", "background-export"] }
+
 # Async runtime
 tokio = { version = "1", features = ["full"] }
 
@@ -85,12 +88,16 @@ security-framework = "3"
 core-foundation = "0.10"
 core-foundation-sys = "0.8"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # Windows: Credential Manager and the machine-managed registry policy
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_System_Registry",
+    "Win32_System_Pipes",
 ] }
 
 # Linux (glibc): D-Bus Secret Service (GNOME Keyring, KWallet, etc.)
@@ -99,9 +106,12 @@ windows-sys = { version = "0.61", features = [
 keyring = { version = "3", features = ["sync-secret-service"] }
 
 [dev-dependencies]
+opentelemetry-proto = { version = "0.32", default-features = false, features = ["gen-tonic-messages", "trace", "logs"] }
+prost = "0.14"
 wiremock = "0.6"
 assert_cmd = "2"
 dotenvy = "0.15"
+tempfile = "3"
 
 [profile.release]
 strip = true

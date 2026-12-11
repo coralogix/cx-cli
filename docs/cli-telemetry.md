@@ -2,37 +2,36 @@
 
 `cx` uses the Coralogix-owned `cli-otel` crate for one execution span per command and a
 correlated failure log when a command fails. The
-generic crate owns OpenTelemetry environment configuration, HTTPS checks, host fields, CI
+generic crate owns isolated telemetry configuration, HTTPS checks, host fields, CI
 and caller detection, safe-field filtering, and the one-second default export deadline.
 Its optional Coralogix feature supplies the application and subsystem routing values.
 
 ## Telemetry settings
 
-Telemetry is enabled by default when a destination is configured. No telemetry is sent
-without a destination. To disable it for one command, prefix the command with
-`DO_NOT_TRACK=1`, for example:
+Telemetry is disabled by default. To enable it when a destination is configured, set
+`CX_TELEMETRY=1`. For example:
 
-    DO_NOT_TRACK=1 cx schema
+    CX_TELEMETRY=1 cx schema
 
-To disable it for the current Bash or Zsh session, run `export DO_NOT_TRACK=1`. In
-PowerShell, run `$env:DO_NOT_TRACK = "1"`. To keep it disabled in future sessions, add the
-variable to your shell profile. `DO_NOT_TRACK=1` overrides `CX_TELEMETRY` when both are set.
-You can also set `CX_TELEMETRY=0` to disable cx telemetry. These settings are
-environment-only and are not remembered in `~/.cx/config.toml`.
+To disable it, set `CX_TELEMETRY=0` or `DO_NOT_TRACK=1`. `DO_NOT_TRACK=1` overrides
+`CX_TELEMETRY=1`. These settings are environment-only and are not remembered in
+`~/.cx/config.toml`.
 
 ## Export destination
 
-The standard `OTEL_EXPORTER_OTLP_*` settings are supported. `OTEL_EXPORTER_OTLP_ENDPOINT`
-is a base URL and receives the `/v1/traces` suffix; `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`
-is used as the exact traces URL. Traces-specific headers, timeout, protocol, compression,
-and certificate settings override general OTLP settings. Only `http/protobuf` is supported.
-Remote endpoints must use HTTPS. HTTP is accepted only for loopback; credentials are
-removed from loopback HTTP requests.
+A cx build may embed a dedicated destination and ingestion key using the build-time
+variables `CX_TELEMETRY_BUILD_ENDPOINT` and `CX_TELEMETRY_BUILD_API_KEY`. Both are required;
+without them, the build has no default destination. The key is visible in the binary and
+must be restricted to sending data to the intended dataset. Build-time configuration alone
+does not enable telemetry.
 
-For cx-only setup, `CX_OTLP_ENDPOINT` is the exact traces URL and `CX_OTLP_API_KEY` is
-sent as a Bearer token. The Coralogix application and subsystem headers are supplied by
-the library's Coralogix feature. The export timeout defaults to one second and can be
-changed with the supported timeout environment variables.
+For testing, `CX_OTLP_ENDPOINT` overrides the embedded destination with an exact OTLP/HTTP
+traces URL. `CX_OTLP_API_KEY`, when provided, is its Bearer token. The embedded key is never
+sent to an overridden endpoint. These runtime overrides are under review for public rollout.
+Remote destinations require HTTPS; HTTP is accepted only for loopback and credentials are
+removed from loopback requests. The timeout defaults to one second and can be set with
+`CX_OTLP_TIMEOUT` in milliseconds. Generic `OTEL_EXPORTER_OTLP_*` transport variables do
+not configure cx telemetry.
 
 Failure logs use the same consent and export timeout as spans. When the trace endpoint's
 path is exactly `/v1/traces`, a failed command also sends a generic `CLI command failed`

@@ -11,9 +11,12 @@ pub async fn run<F>(
 where
     F: Future<Output = anyhow::Result<()>>,
 {
-    let config = Config::from_env("cx")
+    // These values are public once compiled into cx; use an ingestion-only key.
+    let default_endpoint =
+        option_env!("CX_TELEMETRY_BUILD_ENDPOINT").zip(option_env!("CX_TELEMETRY_BUILD_API_KEY"));
+    // TODO: Review whether CX_OTLP_* runtime overrides are needed for the public rollout.
+    let config = Config::from_cli_env("cx", default_endpoint)
         .with_service_version(env!("CARGO_PKG_VERSION"))
-        .with_telemetry_enabled(true)
         .with_coralogix_application("cx-cli", "usage")
         .with_command_failure_logs(true)
         .with_error_categories(&[

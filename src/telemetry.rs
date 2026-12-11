@@ -16,7 +16,27 @@ where
         .with_telemetry_enabled(true)
         .with_coralogix_application("cx-cli", "usage")
         .with_command_failure_logs(true)
-        .with_bounded_command_attribute("cx.credential.storage", &["file", "os_store", "mixed"]);
+        .with_bounded_command_attribute("cx.credential.storage", &["file", "os_store", "mixed"])
+        .with_bounded_command_attribute("cx.skills.trigger", &["init", "install", "auto_refresh"])
+        .with_bounded_command_attribute("cx.skills.scope", &["global", "local"])
+        .with_bounded_command_attribute(
+            "cx.skills.outcome",
+            &[
+                "installed",
+                "already_installed",
+                "npx_missing",
+                "installer_failed",
+                "skipped",
+            ],
+        )
+        .with_bounded_command_attribute(
+            "cx.skills.version",
+            &["default_branch", &format!("v{}", env!("CARGO_PKG_VERSION"))],
+        )
+        .with_bounded_command_attribute(
+            "cx.skills.agents",
+            crate::commands::skills::TELEMETRY_AGENTS,
+        );
     let config = if config.is_enabled() {
         let method = match crate::install_method::detect() {
             crate::install_method::InstallMethod::Brew => "brew",

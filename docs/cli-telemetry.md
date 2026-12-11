@@ -64,6 +64,13 @@ After profile credentials are resolved, the command span may include `cx.credent
 `file`, `os_store`, or `mixed` when multiple profiles use different stores. It is omitted
 for API-key overrides, env-only credentials, and commands whose profile resolution fails.
 
+Skills installation commands may also report bounded `cx.skills.trigger`, `cx.skills.scope`,
+`cx.skills.outcome`, `cx.skills.version`, and `cx.skills.agents` attributes. Agent names are
+restricted to known explicitly selected agents; installer-detected or interactive choices are
+omitted when unknown. Automatic refresh runs as a separate command span. The advanced installer
+may exit successfully after cancellation, so cx does not claim an installation outcome in that
+case. Installer output and paths are not exported.
+
 No raw command argument values, profile names, query text, request/response bodies, or
 credentials are exported.
 

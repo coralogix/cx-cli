@@ -6053,6 +6053,7 @@ async fn run(matches: clap::ArgMatches) -> Result<()> {
             // No notice: this runs detached, with no terminal.
             return commands::skills::run_auto_refresh();
         };
+        commands::skills::record_skills_field("cx.skills.trigger", "install");
         let result = if interactive {
             commands::skills::run_advanced_install()
         } else {

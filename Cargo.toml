@@ -17,7 +17,7 @@ clap = { version = "=4.5.37", features = ["derive", "env", "color"] }
 clap_complete = { version = "4.5", features = ["unstable-dynamic"] }
 
 # CLI execution telemetry
-cli-otel = { git = "https://github.com/coralogix/coralogix-opentelemetry-rust", rev = "5c62c160a7142cec90a48163cc6e61416bee095b", features = ["clap", "coralogix", "command-failure-logs"] }
+cli-otel = { git = "https://github.com/coralogix/coralogix-opentelemetry-rust", rev = "4fe66664cc32228f2bb56f52217323f3493d659e", features = ["clap", "coralogix", "command-failure-logs", "background-export"] }
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }
@@ -88,12 +88,16 @@ security-framework = "3"
 core-foundation = "0.10"
 core-foundation-sys = "0.8"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # Windows: Credential Manager and the machine-managed registry policy
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_System_Registry",
+    "Win32_System_Pipes",
 ] }
 
 # Linux (glibc): D-Bus Secret Service (GNOME Keyring, KWallet, etc.)

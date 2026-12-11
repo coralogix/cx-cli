@@ -15,7 +15,8 @@ where
         .with_service_version(env!("CARGO_PKG_VERSION"))
         .with_telemetry_enabled(true)
         .with_coralogix_application("cx-cli", "usage")
-        .with_command_failure_logs(true);
+        .with_command_failure_logs(true)
+        .with_allowed_command_attribute("cx.credential.storage", &["file", "os_store", "mixed"]);
     let config = if config.is_enabled() {
         let method = match crate::install_method::detect() {
             crate::install_method::InstallMethod::Brew => "brew",
@@ -54,4 +55,55 @@ pub enum ReportedFailure {
     ProfileSelection,
     #[error("Configuration resolution failed")]
     Configuration,
+}
+
+/// Record only bounded credential-storage types after all selected profiles resolve.
+pub fn record_credential_storage(configs: &[crate::config::ResolvedConfig]) {
+    if let Some(value) =
+        credential_storage_value(configs.iter().map(|config| config.credential_storage))
+    {
+        cli_otel::record_attribute(cli_otel::KeyValue::new("cx.credential.storage", value));
+    }
+}
+
+fn credential_storage_value(
+    values: impl IntoIterator<Item = Option<crate::config::CredentialStorage>>,
+) -> Option<&'static str> {
+    use crate::config::CredentialStorage;
+    let mut values = values.into_iter();
+    let first = values.next()??;
+    let mut mixed = false;
+    for value in values {
+        mixed |= value? != first;
+    }
+    Some(if mixed {
+        "mixed"
+    } else {
+        match first {
+            CredentialStorage::File => "file",
+            CredentialStorage::OsStore => "os_store",
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::CredentialStorage::{File, OsStore};
+
+    #[test]
+    fn credential_storage_is_bounded_and_omits_overrides() {
+        for (values, expected) in [
+            (vec![Some(File)], Some("file")),
+            (vec![Some(OsStore)], Some("os_store")),
+            (vec![Some(File), Some(File)], Some("file")),
+            (vec![Some(OsStore), Some(OsStore)], Some("os_store")),
+            (vec![Some(File), Some(OsStore)], Some("mixed")),
+            (vec![Some(File), None], None),
+            (vec![None], None),
+            (vec![], None),
+        ] {
+            assert_eq!(credential_storage_value(values), expected);
+        }
+    }
 }

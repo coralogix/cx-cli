@@ -397,6 +397,15 @@ async fn missing_profile_error_exports_failure_telemetry() {
         .attributes
         .iter()
         .any(|kv| kv.key == "cli.credential.storage"));
+    assert!(span.attributes.iter().any(|kv| kv.key == "error.type" && matches!(kv.value.as_ref().and_then(|v| v.value.as_ref()), Some(Value::StringValue(value)) if value == "no_profile")));
+    let log_request = requests
+        .iter()
+        .find(|r| r.url.path() == "/v1/logs")
+        .unwrap();
+    let logs = ExportLogsServiceRequest::decode(log_request.body.as_slice()).unwrap();
+    let attrs = &logs.resource_logs[0].scope_logs[0].log_records[0].attributes;
+    assert!(attrs.iter().any(|kv| kv.key == "error.type" && matches!(kv.value.as_ref().and_then(|v| v.value.as_ref()), Some(Value::StringValue(value)) if value == "no_profile")));
+
     assert!(span
         .attributes
         .iter()
@@ -1057,4 +1066,173 @@ async fn agent_sessions_are_hashed_per_installation_in_exported_spans() {
     assert_ne!(hashes[0], hashes[2]);
     assert_ne!(hashes[0], hashes[3]);
     assert!(hashes[4].is_none());
+}
+
+#[tokio::test]
+async fn api_failure_categories_are_safe_in_spans_and_logs() {
+    for (status, expected) in [
+        (401, "auth"),
+        (403, "permission"),
+        (404, "api_not_found"),
+        (500, "api"),
+    ] {
+        let collector = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/traces"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&collector)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/logs"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&collector)
+            .await;
+        let api = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(
+                ResponseTemplate::new(status).set_body_string("private-response-sentinel"),
+            )
+            .mount(&api)
+            .await;
+        let home = TempDir::new().unwrap();
+        let profiles = home.path().join(".cx/profiles");
+        std::fs::create_dir_all(&profiles).unwrap();
+        std::fs::write(profiles.join("private-profile-sentinel.toml"), format!("auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"private-key-sentinel\"\nregion = \"{}\"\n", api.uri())).unwrap();
+        let output = base_command(&home)
+            .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", collector.uri()))
+            .env("CX_NO_CONSOLE_LINK", "1")
+            .args(["--profile", "private-profile-sentinel", "alerts", "list"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let requests = collector.received_requests().await.unwrap();
+        let trace_request = requests
+            .iter()
+            .find(|r| r.url.path() == "/v1/traces")
+            .unwrap();
+        let log_request = requests
+            .iter()
+            .find(|r| r.url.path() == "/v1/logs")
+            .unwrap();
+        let trace = ExportTraceServiceRequest::decode(trace_request.body.as_slice()).unwrap();
+        let logs = ExportLogsServiceRequest::decode(log_request.body.as_slice()).unwrap();
+        let span = &trace.resource_spans[0].scope_spans[0].spans[0];
+        let log = &logs.resource_logs[0].scope_logs[0].log_records[0];
+        for attrs in [&span.attributes, &log.attributes] {
+            assert!(attrs.iter().any(|kv| kv.key == "error.type" && matches!(kv.value.as_ref().and_then(|v| v.value.as_ref()), Some(Value::StringValue(value)) if value == expected)), "status={status} expected={expected} attrs={attrs:?}");
+        }
+        let output = format!("{trace:?}{logs:?}");
+        for secret in [
+            "private-profile-sentinel",
+            "private-key-sentinel",
+            "private-response-sentinel",
+        ] {
+            assert!(!output.contains(secret));
+        }
+    }
+}
+
+#[tokio::test]
+async fn network_and_timeout_failures_use_bounded_categories() {
+    for (timeout, expected) in [(false, "network"), (true, "timeout")] {
+        let collector = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/traces"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&collector)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/logs"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&collector)
+            .await;
+        let api = MockServer::start().await;
+        if timeout {
+            Mock::given(wiremock::matchers::any())
+                .respond_with(
+                    ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(3)),
+                )
+                .mount(&api)
+                .await;
+        }
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let unavailable = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+        let address = if timeout { api.uri() } else { unavailable };
+        let home = TempDir::new().unwrap();
+        let profiles = home.path().join(".cx/profiles");
+        std::fs::create_dir_all(&profiles).unwrap();
+        std::fs::write(profiles.join("test.toml"), format!("auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"private-key-sentinel\"\nregion = \"{address}\"\n")).unwrap();
+        let output = base_command(&home)
+            .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", collector.uri()))
+            .env("CX_NO_CONSOLE_LINK", "1")
+            .args(["--profile", "test", "--http-timeout", "1", "alerts", "list"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let requests = collector.received_requests().await.unwrap();
+        let trace_request = requests
+            .iter()
+            .find(|r| r.url.path() == "/v1/traces")
+            .unwrap();
+        let log_request = requests
+            .iter()
+            .find(|r| r.url.path() == "/v1/logs")
+            .unwrap();
+        let trace = ExportTraceServiceRequest::decode(trace_request.body.as_slice()).unwrap();
+        let logs = ExportLogsServiceRequest::decode(log_request.body.as_slice()).unwrap();
+        let attrs = &trace.resource_spans[0].scope_spans[0].spans[0].attributes;
+        let log_attrs = &logs.resource_logs[0].scope_logs[0].log_records[0].attributes;
+        for attrs in [attrs, log_attrs] {
+            assert!(attrs.iter().any(|kv| kv.key == "error.type" && matches!(kv.value.as_ref().and_then(|v| v.value.as_ref()), Some(Value::StringValue(value)) if value == expected)), "expected {expected}: {attrs:?}");
+        }
+        assert!(!format!("{trace:?}{logs:?}").contains("private-key-sentinel"));
+    }
+}
+
+#[tokio::test]
+async fn multi_profile_total_failure_uses_generic_category() {
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&collector)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/logs"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&collector)
+        .await;
+    let api = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&api)
+        .await;
+    let home = TempDir::new().unwrap();
+    let profiles = home.path().join(".cx/profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    for name in ["alpha", "beta"] {
+        std::fs::write(profiles.join(format!("{name}.toml")), format!("auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"private-key\"\nregion = \"{}\"\n", api.uri())).unwrap();
+    }
+    let output = base_command(&home)
+        .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", collector.uri()))
+        .env("CX_NO_CONSOLE_LINK", "1")
+        .args(["--profile", "alpha", "--profile", "beta", "alerts", "list"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let requests = collector.received_requests().await.unwrap();
+    let trace = requests
+        .iter()
+        .find(|r| r.url.path() == "/v1/traces")
+        .unwrap();
+    let trace = ExportTraceServiceRequest::decode(trace.body.as_slice()).unwrap();
+    let attrs = &trace.resource_spans[0].scope_spans[0].spans[0].attributes;
+    assert!(attrs.iter().any(|kv| kv.key == "error.type" && matches!(kv.value.as_ref().and_then(|v| v.value.as_ref()), Some(Value::StringValue(value)) if value == "error")));
 }

@@ -40,6 +40,11 @@ log to `/v1/logs` on the same origin. Other trace endpoint paths do not produce 
 logs. Logs include the safe command name and flag names, exit code, termination reason,
 and error category; they do not include argument values or the error message.
 
+Failures use bounded `error.type` categories: `argument_parse`, `auth`, `permission`,
+`api_not_found`, `api`, `timeout`, `network`, `invalid_argument`, `no_profile`, or `error`
+when the cause is ambiguous. Multi-profile total failures remain generic. No error messages
+are used as categories.
+
 Each command starts a new root trace, independently of inherited trace context. Export
 failures never change the command result or exit status.
 

@@ -619,3 +619,310 @@ async fn env_only_credentials_omit_storage_field() {
         .any(|kv| kv.key == "cx.credential.storage"));
     assert!(!format!("{trace:?}").contains("env-key-sentinel"));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn skills_outcomes_are_bounded_on_exported_spans() {
+    use std::os::unix::fs::PermissionsExt;
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(6)
+        .mount(&collector)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/logs"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&collector)
+        .await;
+    let endpoint = format!("{}/v1/traces", collector.uri());
+    let bin = TempDir::new().unwrap();
+    let script = r##"#!/bin/sh
+case "$*" in
+  --version) echo v1; exit 0 ;;
+  *" ls "*) echo '[]'; exit 0 ;;
+  *" add "*)
+    case "$FAKE_MODE:$*" in
+      fail:*) echo 'private-installer-output-sentinel' >&2; exit 1 ;;
+      fallback:*'#v'*) echo "couldn't find remote ref" >&2; exit 1 ;;
+      *) exit 0 ;;
+    esac ;;
+esac
+exit 1
+"##;
+    let npx = bin.path().join("npx");
+    std::fs::write(&npx, script).unwrap();
+    std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
+    type SkillsCase<'a> = (
+        &'a str,
+        &'a [&'a str],
+        &'a str,
+        Option<&'a str>,
+        Option<&'a str>,
+        Option<&'a str>,
+    );
+    let cases: &[SkillsCase<'_>] = &[
+        (
+            "success",
+            &[
+                "skills",
+                "install",
+                "--local",
+                "--agent",
+                "claude-code",
+                "--agent",
+                "unknown-secret-agent",
+            ],
+            "install",
+            Some("local"),
+            Some("installed"),
+            None,
+        ),
+        (
+            "fallback",
+            &["skills", "install", "--global"],
+            "install",
+            Some("global"),
+            Some("installed"),
+            Some("default_branch"),
+        ),
+        (
+            "fail",
+            &["skills", "install", "--global"],
+            "install",
+            Some("global"),
+            Some("installer_failed"),
+            None,
+        ),
+        (
+            "missing",
+            &["skills", "install", "--global"],
+            "install",
+            Some("global"),
+            Some("npx_missing"),
+            None,
+        ),
+        (
+            "success",
+            &["skills", "auto-refresh"],
+            "auto_refresh",
+            Some("global"),
+            Some("installed"),
+            None,
+        ),
+        (
+            "fail",
+            &["skills", "auto-refresh"],
+            "auto_refresh",
+            Some("global"),
+            Some("installer_failed"),
+            None,
+        ),
+    ];
+    for (mode, args, trigger, scope, outcome, expected_version) in cases {
+        let home = TempDir::new().unwrap();
+        let path = if *mode == "missing" {
+            home.path()
+        } else {
+            bin.path()
+        };
+        let output = base_command(&home)
+            .env("CX_OTLP_ENDPOINT", &endpoint)
+            .env("PATH", path)
+            .env("FAKE_MODE", mode)
+            .args(*args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.success(),
+            matches!(*mode, "success" | "fallback") || args.contains(&"auto-refresh")
+        );
+        let requests = collector.received_requests().await.unwrap();
+        let trace = requests
+            .iter()
+            .rev()
+            .find(|r| r.url.path() == "/v1/traces")
+            .unwrap();
+        let trace = ExportTraceServiceRequest::decode(trace.body.as_slice()).unwrap();
+        let span = &trace.resource_spans[0].scope_spans[0].spans[0];
+        let field = |key: &str| {
+            span.attributes
+                .iter()
+                .find(|v| v.key == key)
+                .and_then(|v| v.value.as_ref())
+                .and_then(|v| v.value.as_ref())
+        };
+        assert!(
+            matches!(field("cx.skills.trigger"), Some(Value::StringValue(value)) if value == trigger)
+        );
+        assert!(
+            matches!(field("cx.skills.scope"), Some(Value::StringValue(value)) if Some(value.as_str()) == *scope)
+        );
+        assert!(
+            matches!(field("cx.skills.outcome"), Some(Value::StringValue(value)) if Some(value.as_str()) == *outcome)
+        );
+        if *mode == "missing" {
+            assert!(field("cx.skills.version").is_none());
+        } else {
+            let release = format!("v{}", env!("CARGO_PKG_VERSION"));
+            let expected = expected_version.unwrap_or(&release);
+            assert!(
+                matches!(field("cx.skills.version"), Some(Value::StringValue(value)) if value == expected),
+                "mode={mode} actual={:?} expected={expected} attrs={:?}",
+                field("cx.skills.version"),
+                span.attributes
+            );
+        }
+        if *mode == "success" && args.contains(&"--agent") {
+            let Some(Value::ArrayValue(agents)) = field("cx.skills.agents") else {
+                panic!("missing agents")
+            };
+            assert_eq!(agents.values.len(), 1);
+            assert!(
+                matches!(&agents.values[0].value, Some(Value::StringValue(value)) if value == "claude-code")
+            );
+        } else {
+            assert!(field("cx.skills.agents").is_none());
+        }
+        let serialized = format!("{trace:?}");
+        assert!(!serialized.contains("unknown-secret-agent"));
+        assert!(!serialized.contains("private-installer-output-sentinel"));
+        assert!(!serialized.contains(&home.path().display().to_string()));
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn init_skills_skip_and_already_installed_are_exported() {
+    use std::os::unix::fs::PermissionsExt;
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(2)
+        .mount(&collector)
+        .await;
+    let api = MockServer::start().await;
+    let bin = TempDir::new().unwrap();
+    let npx = bin.path().join("npx");
+    std::fs::write(&npx, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 1; exit 0; fi\nif [ \"$3\" = \"ls\" ]; then echo '[{\"name\":\"cx-alerts\",\"source\":\"coralogix/cx-cli\"}]'; exit 0; fi\nexit 0\n").unwrap();
+    std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for (flag, expected) in [
+        ("--no-skills", "skipped"),
+        ("--global-skills", "already_installed"),
+    ] {
+        let home = TempDir::new().unwrap();
+        let output = base_command(&home)
+            .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", collector.uri()))
+            .env("CX_CREDENTIAL_STORAGE", "file")
+            .env("PATH", bin.path())
+            .args([
+                "init",
+                "--url",
+                &api.uri(),
+                "--api-key",
+                "private-init-secret",
+                flag,
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let requests = collector.received_requests().await.unwrap();
+        let trace =
+            ExportTraceServiceRequest::decode(requests.last().unwrap().body.as_slice()).unwrap();
+        let span = &trace.resource_spans[0].scope_spans[0].spans[0];
+        let field = |key: &str| {
+            span.attributes
+                .iter()
+                .find(|kv| kv.key == key)
+                .and_then(|kv| kv.value.as_ref())
+                .and_then(|v| v.value.as_ref())
+        };
+        assert!(
+            matches!(field("cx.skills.trigger"), Some(Value::StringValue(value)) if value == "init")
+        );
+        assert!(
+            matches!(field("cx.skills.outcome"), Some(Value::StringValue(value)) if value == expected)
+        );
+        if flag == "--global-skills" {
+            assert!(
+                matches!(field("cx.skills.scope"), Some(Value::StringValue(value)) if value == "global")
+            );
+        } else {
+            assert!(field("cx.skills.scope").is_none());
+        }
+        assert!(field("cx.skills.version").is_none());
+        assert!(!format!("{trace:?}").contains("private-init-secret"));
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn skills_interactive_success_does_not_claim_install_or_scope() {
+    use std::os::unix::fs::PermissionsExt;
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&collector)
+        .await;
+    let home = TempDir::new().unwrap();
+    let bin = TempDir::new().unwrap();
+    let npx = bin.path().join("npx");
+    std::fs::write(&npx, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = base_command(&home)
+        .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", collector.uri()))
+        .env("PATH", bin.path())
+        .args(["skills", "install", "--interactive"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let requests = collector.received_requests().await.unwrap();
+    let trace = ExportTraceServiceRequest::decode(requests[0].body.as_slice()).unwrap();
+    let attrs = &trace.resource_spans[0].scope_spans[0].spans[0].attributes;
+    assert!(attrs.iter().any(|kv| kv.key == "cx.skills.trigger" && matches!(kv.value.as_ref().and_then(|v| v.value.as_ref()), Some(Value::StringValue(value)) if value == "install")));
+    for key in ["cx.skills.scope", "cx.skills.outcome", "cx.skills.agents"] {
+        assert!(!attrs.iter().any(|kv| kv.key == key));
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn skills_telemetry_respects_both_opt_outs() {
+    use std::os::unix::fs::PermissionsExt;
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&collector)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/logs"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&collector)
+        .await;
+    let bin = TempDir::new().unwrap();
+    let npx = bin.path().join("npx");
+    std::fs::write(&npx, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 1; elif [ \"$3\" = \"ls\" ]; then echo '[]'; fi\nexit 0\n").unwrap();
+    std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for (name, value) in [("DO_NOT_TRACK", "1"), ("CX_TELEMETRY", "0")] {
+        let home = TempDir::new().unwrap();
+        let output = base_command(&home)
+            .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", collector.uri()))
+            .env(name, value)
+            .env("PATH", bin.path())
+            .args(["skills", "install", "--global"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+    }
+}

@@ -60,6 +60,10 @@ existing cx installation ID when available, and is omitted if it cannot be persi
 this file may reset the telemetry ID; cx reuses the historical ID if it is still available.
 These resource fields accompany both spans and failure logs.
 
+After profile credentials are resolved, the command span may include `cx.credential.storage`:
+`file`, `os_store`, or `mixed` when multiple profiles use different stores. It is omitted
+for API-key overrides, env-only credentials, and commands whose profile resolution fails.
+
 No raw command argument values, profile names, query text, request/response bodies, or
 credentials are exported.
 

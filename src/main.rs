@@ -6301,6 +6301,7 @@ async fn run(matches: clap::ArgMatches) -> Result<()> {
         }
     };
 
+    telemetry::record_credential_storage(&configs);
     let targets = build_targets(
         configs,
         no_console_link,

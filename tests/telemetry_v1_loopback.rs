@@ -391,6 +391,10 @@ async fn missing_profile_error_exports_failure_telemetry() {
         .unwrap();
     let trace = ExportTraceServiceRequest::decode(trace.body.as_slice()).unwrap();
     let span = &trace.resource_spans[0].scope_spans[0].spans[0];
+    assert!(!span
+        .attributes
+        .iter()
+        .any(|kv| kv.key == "cx.credential.storage"));
     assert!(span
         .attributes
         .iter()
@@ -399,4 +403,219 @@ async fn missing_profile_error_exports_failure_telemetry() {
                 kv.value.as_ref().and_then(|v| v.value.as_ref()),
                 Some(Value::IntValue(1))
             )));
+}
+
+#[tokio::test]
+async fn credential_storage_is_exported_only_for_used_profile_credentials() {
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(3)
+        .mount(&collector)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/logs"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&collector)
+        .await;
+    let api = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&api)
+        .await;
+    let home = TempDir::new().unwrap();
+    let profiles = home.path().join(".cx/profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    for name in ["private-profile-one", "private-profile-two"] {
+        std::fs::write(profiles.join(format!("{name}.toml")), format!(
+            "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"private-key-sentinel\"\nregion = \"{}\"\n", api.uri())).unwrap();
+    }
+    let endpoint = format!("{}/v1/traces", collector.uri());
+    let cases: &[(&[&str], Option<&str>)] = &[
+        (
+            &["--profile", "private-profile-one", "alerts", "list"],
+            Some("file"),
+        ),
+        (
+            &[
+                "--profile",
+                "private-profile-one",
+                "--profile",
+                "private-profile-two",
+                "alerts",
+                "list",
+            ],
+            Some("file"),
+        ),
+        (
+            &[
+                "--profile",
+                "private-profile-one",
+                "--api-key",
+                "private-override-sentinel",
+                "alerts",
+                "list",
+            ],
+            None,
+        ),
+    ];
+    for (args, expected) in cases {
+        let output = base_command(&home)
+            .env("CX_OTLP_ENDPOINT", &endpoint)
+            .env("CX_NO_CONSOLE_LINK", "1")
+            .args(*args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let requests = collector.received_requests().await.unwrap();
+        let latest = requests
+            .iter()
+            .rev()
+            .find(|request| request.url.path() == "/v1/traces")
+            .unwrap();
+        let trace = ExportTraceServiceRequest::decode(latest.body.as_slice()).unwrap();
+        let span = &trace.resource_spans[0].scope_spans[0].spans[0];
+        let value = span
+            .attributes
+            .iter()
+            .find(|kv| kv.key == "cx.credential.storage")
+            .and_then(|kv| kv.value.as_ref())
+            .and_then(|v| v.value.as_ref());
+        match expected {
+            Some(expected) => {
+                assert!(matches!(value, Some(Value::StringValue(actual)) if actual == expected))
+            }
+            None => assert!(value.is_none()),
+        }
+        let data = format!("{trace:?}");
+        for secret in [
+            "private-key-sentinel",
+            "private-profile-one",
+            "private-profile-two",
+            "private-override-sentinel",
+        ] {
+            assert!(!data.contains(secret));
+        }
+    }
+}
+
+#[tokio::test]
+async fn credential_storage_values_on_decoded_command_spans() {
+    use coralogix_cli::config::{AuthKind, CredentialStorage, ResolvedConfig};
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(4)
+        .mount(&collector)
+        .await;
+    let cases: &[(Vec<Option<CredentialStorage>>, Option<&str>)] = &[
+        (vec![Some(CredentialStorage::OsStore)], Some("os_store")),
+        (
+            vec![
+                Some(CredentialStorage::OsStore),
+                Some(CredentialStorage::OsStore),
+            ],
+            Some("os_store"),
+        ),
+        (
+            vec![
+                Some(CredentialStorage::File),
+                Some(CredentialStorage::OsStore),
+            ],
+            Some("mixed"),
+        ),
+        (vec![None], None),
+    ];
+    for (storage, expected) in cases {
+        let configs: Vec<_> = storage
+            .iter()
+            .map(|value| ResolvedConfig {
+                profile_name: "private-profile-sentinel".into(),
+                api_key: "private-key-sentinel".into(),
+                auth_kind: AuthKind::ApiKey,
+                endpoint: "https://example.com".into(),
+                default_tier: coralogix_cli::Tier::Archive,
+                console_url: None,
+                credentials_overridden: value.is_none(),
+                credential_storage: *value,
+            })
+            .collect();
+        let endpoint =
+            cli_otel::Endpoint::new(format!("{}/v1/traces", collector.uri()).parse().unwrap());
+        let config = cli_otel::Config::from_env("cx")
+            .with_service_version("test")
+            .with_telemetry_enabled(true)
+            .with_endpoint(endpoint)
+            .with_allowed_command_attribute(
+                "cx.credential.storage",
+                &["file", "os_store", "mixed"],
+            );
+        let session = cli_otel::CommandSession::start(config);
+        session
+            .in_context(async { coralogix_cli::telemetry::record_credential_storage(&configs) })
+            .await;
+        session.finish(cli_otel::Outcome::completed(0)).await;
+        let requests = collector.received_requests().await.unwrap();
+        let trace =
+            ExportTraceServiceRequest::decode(requests.last().unwrap().body.as_slice()).unwrap();
+        let span = &trace.resource_spans[0].scope_spans[0].spans[0];
+        let actual = span
+            .attributes
+            .iter()
+            .find(|kv| kv.key == "cx.credential.storage")
+            .and_then(|kv| kv.value.as_ref())
+            .and_then(|v| v.value.as_ref());
+        match expected {
+            Some(expected) => {
+                assert!(matches!(actual, Some(Value::StringValue(value)) if value == expected))
+            }
+            None => assert!(actual.is_none()),
+        }
+        assert!(!format!("{trace:?}").contains("private-key-sentinel"));
+        assert!(!format!("{trace:?}").contains("private-profile-sentinel"));
+    }
+}
+
+#[tokio::test]
+async fn env_only_credentials_omit_storage_field() {
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&collector)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/logs"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&collector)
+        .await;
+    let api = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&api)
+        .await;
+    let home = TempDir::new().unwrap();
+    let output = base_command(&home)
+        .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", collector.uri()))
+        .env("CX_API_KEY", "env-key-sentinel")
+        .env("CX_REGION", api.uri())
+        .env("CX_NO_CONSOLE_LINK", "1")
+        .args(["alerts", "list"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let requests = collector.received_requests().await.unwrap();
+    let request = requests
+        .iter()
+        .find(|r| r.url.path() == "/v1/traces")
+        .unwrap();
+    let trace = ExportTraceServiceRequest::decode(request.body.as_slice()).unwrap();
+    assert!(!trace.resource_spans[0].scope_spans[0].spans[0]
+        .attributes
+        .iter()
+        .any(|kv| kv.key == "cx.credential.storage"));
+    assert!(!format!("{trace:?}").contains("env-key-sentinel"));
 }

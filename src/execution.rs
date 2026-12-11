@@ -302,6 +302,7 @@ mod tests {
             default_tier: crate::Tier::Archive,
             console_url: console_url.map(str::to_string),
             credentials_overridden: false,
+            credential_storage: None,
         }
     }
 

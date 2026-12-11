@@ -31,6 +31,7 @@ pub fn test_target_with_token(
         default_tier: coralogix_cli::Tier::Archive,
         console_url: None,
         credentials_overridden: false,
+        credential_storage: None,
     };
     Arc::new(ExecutionTarget::new(cfg).expect("test_target: failed to build ExecutionTarget"))
 }

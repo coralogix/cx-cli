@@ -6289,7 +6289,12 @@ async fn run(matches: clap::ArgMatches) -> Result<()> {
                 // would dump the anyhow config-resolution chain (with a second,
                 // contradicting `cx profiles add` instruction) after the
                 // guidance. The two lines above are the entire first-run story.
-                return Err(telemetry::ReportedFailure::Configuration.into());
+                let failure = if effective_api_key.is_none() || effective_region.is_none() {
+                    telemetry::ReportedFailure::NoProfile
+                } else {
+                    telemetry::ReportedFailure::Configuration
+                };
+                return Err(failure.into());
             }
             // The error already names the fix (for example `cx profiles add
             // <name>`). Exit here instead of returning it: propagating it

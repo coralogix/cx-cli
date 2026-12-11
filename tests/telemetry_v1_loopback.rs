@@ -548,7 +548,7 @@ async fn credential_storage_values_on_decoded_command_spans() {
             .with_service_version("test")
             .with_telemetry_enabled(true)
             .with_endpoint(endpoint)
-            .with_allowed_command_attribute(
+            .with_bounded_command_attribute(
                 "cx.credential.storage",
                 &["file", "os_store", "mixed"],
             );

@@ -16,7 +16,7 @@ where
         .with_telemetry_enabled(true)
         .with_coralogix_application("cx-cli", "usage")
         .with_command_failure_logs(true)
-        .with_allowed_command_attribute("cx.credential.storage", &["file", "os_store", "mixed"]);
+        .with_bounded_command_attribute("cx.credential.storage", &["file", "os_store", "mixed"]);
     let config = if config.is_enabled() {
         let method = match crate::install_method::detect() {
             crate::install_method::InstallMethod::Brew => "brew",

@@ -49,7 +49,11 @@ The shared library emits standard process, service, OS, and host fields, plus ge
 `cli.ci.provider` and `cli.agent.name` fields when it detects known environments. The cx
 integration adds `cx.application.name` and `cx.subsystem.name`, plus Coralogix ingress headers.
 The shared library records a detected coding agent with both
-`cli.agent.name` and the current `gen_ai.agent.id` semantic-convention key.
+`cli.agent.name` and the current `gen_ai.agent.id` semantic-convention key. For Claude Code
+and Codex, an available session/thread ID is hashed together with the installation ID as
+`cli.agent.session.id`. This pseudonymous field groups commands within one installation;
+raw agent session identifiers are not exported. The field is omitted if the installation ID
+is unavailable or the session ID is invalid.
 It also records the canonical subcommand path as `cli.command`, flag names as `cli.flags`,
 and whether stdin is a terminal as `process.interactive`.
 

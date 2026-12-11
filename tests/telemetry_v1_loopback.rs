@@ -101,6 +101,7 @@ async fn telemetry_v1_skips_export_when_do_not_track() {
     let mut cx = base_command(&home);
     cx.env("CX_TELEMETRY", "1")
         .env("DO_NOT_TRACK", "1")
+        .env("CODEX_THREAD_ID", "private-session-sentinel")
         .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", server.uri()))
         .env("CX_OTLP_API_KEY", "local-test-key")
         .arg("schema");
@@ -160,6 +161,7 @@ async fn telemetry_v1_skips_export_when_explicitly_disabled() {
     let home = TempDir::new().expect("temp home");
     let output = base_command(&home)
         .env("CX_TELEMETRY", "0")
+        .env("CLAUDE_CODE_SESSION_ID", "private-session-sentinel")
         .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", server.uri()))
         .arg("schema")
         .output()
@@ -988,4 +990,71 @@ async fn auth_methods_are_recorded_on_command_spans() {
         assert!(!format!("{trace:?}").contains("private-key-sentinel"));
         assert!(!format!("{trace:?}").contains("private-profile-sentinel"));
     }
+}
+
+#[tokio::test]
+async fn agent_sessions_are_hashed_per_installation_in_exported_spans() {
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(5)
+        .mount(&collector)
+        .await;
+    let home = TempDir::new().unwrap();
+    let other_home = TempDir::new().unwrap();
+    let invalid_home = TempDir::new().unwrap();
+    std::fs::create_dir_all(invalid_home.path().join(".cx/installation-id")).unwrap();
+    let endpoint = format!("{}/v1/traces", collector.uri());
+    let cases = [
+        (&home, "CODEX_THREAD_ID"),
+        (&home, "CODEX_THREAD_ID"),
+        (&home, "CLAUDE_CODE_SESSION_ID"),
+        (&other_home, "CODEX_THREAD_ID"),
+        (&invalid_home, "CODEX_THREAD_ID"),
+    ];
+    let raw = "private-session-sentinel-123";
+    let mut hashes = Vec::new();
+    for (home, variable) in cases {
+        let output = base_command(home)
+            .env("CX_OTLP_ENDPOINT", &endpoint)
+            .env(variable, raw)
+            .arg("schema")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let requests = collector.received_requests().await.unwrap();
+        let trace =
+            ExportTraceServiceRequest::decode(requests.last().unwrap().body.as_slice()).unwrap();
+        let span = &trace.resource_spans[0].scope_spans[0].spans[0];
+        let value = |key: &str| {
+            span.attributes
+                .iter()
+                .find(|kv| kv.key == key)
+                .and_then(|kv| kv.value.as_ref())
+                .and_then(|v| v.value.as_ref())
+        };
+        let expected_agent = if variable == "CODEX_THREAD_ID" {
+            "codex"
+        } else {
+            "claude-code"
+        };
+        assert!(
+            matches!(value("cli.agent.name"), Some(Value::StringValue(agent)) if agent == expected_agent)
+        );
+        hashes.push(match value("cli.agent.session.id") {
+            Some(Value::StringValue(hash)) => {
+                assert_eq!(hash.len(), 64);
+                Some(hash.clone())
+            }
+            None => None,
+            other => panic!("unexpected session attribute: {other:?}"),
+        });
+        assert!(!format!("{trace:?}").contains(raw));
+    }
+    assert!(hashes[0].is_some());
+    assert_eq!(hashes[0], hashes[1]);
+    assert_ne!(hashes[0], hashes[2]);
+    assert_ne!(hashes[0], hashes[3]);
+    assert!(hashes[4].is_none());
 }

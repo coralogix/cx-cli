@@ -11,14 +11,8 @@ pub async fn run<F>(
 where
     F: Future<Output = anyhow::Result<()>>,
 {
-    // These values are public once compiled into cx; use an ingestion-only key.
-    let default_endpoint =
-        option_env!("CX_TELEMETRY_BUILD_ENDPOINT").zip(option_env!("CX_TELEMETRY_BUILD_API_KEY"));
-    // TODO: Review whether CX_OTLP_* runtime overrides are needed for the public rollout.
-    let config = Config::from_cli_env("cx", default_endpoint)
+    let config = exporter_config()
         .with_service_version(env!("CARGO_PKG_VERSION"))
-        .with_coralogix_application("cx-cli", "usage")
-        .with_command_failure_logs(true)
         .with_error_categories(&[
             "auth",
             "permission",
@@ -73,16 +67,136 @@ where
     let matches = match session.parse(build_command()) {
         Ok(matches) => matches,
         Err(error) => {
-            session.finish(Outcome::from_parse_error(&error)).await;
+            handoff(
+                session
+                    .prepare_background(Outcome::from_parse_error(&error))
+                    .await,
+            );
+
             error.exit();
         }
     };
     let result = session.in_context(dispatch(matches)).await;
-    session.finish(classify_result(&result)).await;
+    handoff(session.prepare_background(classify_result(&result)).await);
     match result {
         Err(error) if error.is::<ReportedFailure>() => std::process::exit(1),
         other => other,
     }
+}
+
+const WORKER_ARG: &str = "__cx_telemetry_sender";
+
+fn exporter_config() -> Config {
+    // These values are public once compiled into cx; use an ingestion-only key.
+    let default_endpoint =
+        option_env!("CX_TELEMETRY_BUILD_ENDPOINT").zip(option_env!("CX_TELEMETRY_BUILD_API_KEY"));
+    // TODO: Review whether CX_OTLP_* runtime overrides are needed for the public rollout.
+    Config::from_cli_env("cx", default_endpoint)
+        .with_coralogix_application("cx-cli", "usage")
+        .with_command_failure_logs(true)
+}
+
+/// The internal sender never starts a telemetry session or runs ordinary CLI startup.
+pub fn is_worker() -> bool {
+    std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(WORKER_ARG))
+}
+
+pub async fn run_worker() {
+    use std::io::Read;
+    let mut frame = Vec::new();
+    let read = std::io::stdin()
+        .lock()
+        .take((cli_otel::MAX_BACKGROUND_PAYLOAD + 5) as u64)
+        .read_to_end(&mut frame);
+    if read.is_err() || frame.len() < 4 {
+        return;
+    }
+    let length = u32::from_be_bytes(frame[..4].try_into().unwrap()) as usize;
+    if length == 0 || length > cli_otel::MAX_BACKGROUND_PAYLOAD || frame.len() != 4 + length {
+        return;
+    }
+    let config = exporter_config().with_timeout(std::time::Duration::from_secs(10));
+    cli_otel::export_background(config, &frame[4..]).await;
+}
+
+fn handoff(payload: Option<Vec<u8>>) {
+    let Some(payload) = payload else { return };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    handoff_to(&exe, &payload);
+}
+
+fn handoff_to(exe: &std::path::Path, payload: &[u8]) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    if payload.is_empty() || payload.len() > cli_otel::MAX_BACKGROUND_PAYLOAD {
+        return;
+    }
+    let mut command = Command::new(exe);
+    command
+        .arg(WORKER_ARG)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+    let Ok(mut child) = command.spawn() else {
+        return;
+    };
+    let Some(mut pipe) = child.stdin.take() else {
+        return;
+    };
+    if !set_nonblocking(&pipe) {
+        return;
+    }
+    let mut frame = Vec::with_capacity(4 + payload.len());
+    frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    frame.extend_from_slice(payload);
+    // A partial write is deliberately discarded; the worker rejects incomplete frames.
+    let _complete = matches!(pipe.write(&frame), Ok(written) if written == frame.len());
+}
+
+#[cfg(unix)]
+fn set_nonblocking(pipe: &std::process::ChildStdin) -> bool {
+    use std::os::fd::AsRawFd;
+    let fd = pipe.as_raw_fd();
+    // SAFETY: fd is a valid, owned pipe handle for the duration of both calls.
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFL);
+        flags >= 0 && libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) >= 0
+    }
+}
+
+#[cfg(windows)]
+fn set_nonblocking(pipe: &std::process::ChildStdin) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Pipes::{SetNamedPipeHandleState, PIPE_NOWAIT};
+    let mode = PIPE_NOWAIT;
+    // SAFETY: the handle is a valid anonymous pipe and mode points to a live value.
+    unsafe {
+        SetNamedPipeHandleState(
+            pipe.as_raw_handle().cast(),
+            &mode,
+            std::ptr::null(),
+            std::ptr::null(),
+        ) != 0
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn set_nonblocking(_: &std::process::ChildStdin) -> bool {
+    false
 }
 
 /// A failure whose complete diagnostic has already been printed by cx.
@@ -192,6 +306,37 @@ fn credential_storage_value(
 mod tests {
     use super::*;
     use crate::config::CredentialStorage::{File, OsStore};
+
+    #[test]
+    fn sender_spawn_failure_is_ignored() {
+        let missing =
+            std::env::temp_dir().join(format!("cx-missing-sender-{}", std::process::id()));
+        handoff_to(&missing, b"test");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn full_sender_pipe_does_not_block() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut pipe = child.stdin.take().unwrap();
+        assert!(set_nonblocking(&pipe));
+        let payload = vec![0u8; cli_otel::MAX_BACKGROUND_PAYLOAD];
+        let start = std::time::Instant::now();
+        let written = pipe.write(&payload).unwrap_or(0);
+        assert!(written < payload.len());
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        drop(pipe);
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
 
     #[test]
     fn typed_errors_map_to_bounded_categories_without_messages() {

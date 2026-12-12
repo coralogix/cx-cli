@@ -59,9 +59,11 @@ Linking takes the policy ID and the app ID; linking twice fails as already linke
 Custom prices per model, for the whole team, not per app. How they reach the cost tags on spans is in data-model.md.
 
 - Each model name maps to four prices in USD per million tokens: `inputPricePerMillionTokens`, `outputPricePerMillionTokens`, `cacheReadPricePerMillionTokens`, `cacheWritePricePerMillionTokens`, none negative.
-- Setting replaces the whole set: to change one model, read the current set and send it back with the change. An empty set clears every custom price.
+- An update changes only the models it names: the given prices are merged into each one, and every other model and price stays. A model with no custom price yet takes its missing prices from the default price, and fails if it has none.
+- A remove drops the named models' custom prices and keeps the rest. An unknown model name fails, and nothing is changed.
+- If the current prices cannot be read, nothing is changed.
 - With no custom pricing the set is empty, and costs use the default prices.
-- Reading and setting it need the `ai-custom-model-pricing:Manage` permission.
+- Reading and changing it need the `ai-custom-model-pricing:Manage` permission.
 
 ## Changing configuration
 

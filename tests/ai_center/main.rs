@@ -10,8 +10,8 @@ use coralogix_cli::commands::ai_center::insights::{InsightArea, InsightDashboard
 use coralogix_cli::commands::ai_center::{
     run_add_policy, run_applications_get, run_applications_list, run_coverage,
     run_custom_evaluations_for_application, run_custom_evaluations_list, run_evaluations_delete,
-    run_evaluations_list, run_insights, run_model_pricing_get, run_model_pricing_set,
-    run_remove_policy,
+    run_evaluations_list, run_insights, run_model_pricing_get, run_model_pricing_remove,
+    run_model_pricing_update, run_remove_policy,
 };
 use coralogix_cli::config::OutputFormat;
 
@@ -140,21 +140,89 @@ async fn custom_evaluations_list_and_for_application() {
         .expect("custom-evaluations for-application should succeed");
 }
 
+// ── Model pricing ────────────────────────────────────────────────────
+
+const PRICING: &str = "/mgmt/openapi/5/ai/model-pricing/v3";
+
+fn price(input: f64, output: f64, read: f64, write: f64) -> serde_json::Value {
+    json!({
+        "inputPricePerMillionTokens": input,
+        "outputPricePerMillionTokens": output,
+        "cacheReadPricePerMillionTokens": read,
+        "cacheWritePricePerMillionTokens": write
+    })
+}
+
+async fn mock_current(server: &MockServer, prices: serde_json::Value) {
+    Mock::given(method("GET"))
+        .and(path(PRICING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "pricing": { "id": "p-1", "companyId": "1", "prices": prices }
+        })))
+        .mount(server)
+        .await;
+}
+
+async fn mock_put(server: &MockServer, prices: serde_json::Value, times: u64) {
+    Mock::given(method("PUT"))
+        .and(path(PRICING))
+        .and(body_json(json!({ "prices": prices })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "pricing": {} })))
+        .expect(times)
+        .mount(server)
+        .await;
+}
+
+async fn mock_no_put(server: &MockServer) {
+    Mock::given(method("PUT"))
+        .and(path(PRICING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(0)
+        .mount(server)
+        .await;
+}
+
+async fn mock_defaults(server: &MockServer, model: &str, body: serde_json::Value, times: u64) {
+    Mock::given(method("GET"))
+        .and(path(format!("{PRICING}/defaults")))
+        .and(query_param("modelNames", model))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .expect(times)
+        .mount(server)
+        .await;
+}
+
+fn pricing_file(tag: &str, body: serde_json::Value) -> std::path::PathBuf {
+    let file = std::env::temp_dir().join(format!(
+        "cx_ai_center_pricing_{tag}_{}.json",
+        std::process::id()
+    ));
+    std::fs::write(&file, body.to_string()).unwrap();
+    file
+}
+
+async fn update(server: &MockServer, tag: &str, change: serde_json::Value) -> anyhow::Result<()> {
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    let file = pricing_file(tag, change);
+    let res = run_model_pricing_update(&targets, file.to_str().unwrap(), OutputFormat::Json).await;
+    let _ = std::fs::remove_file(&file);
+    res
+}
+
+async fn remove(server: &MockServer, models: &[&str]) -> anyhow::Result<()> {
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    let models: Vec<String> = models.iter().map(|m| m.to_string()).collect();
+    run_model_pricing_remove(&targets, &models, OutputFormat::Json).await
+}
+
 #[tokio::test]
-async fn model_pricing_get_and_set() {
+async fn model_pricing_get_hits_endpoint() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path(format!("{AI}/model-pricing/v3")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "prices": {} })))
-        .mount(&server)
-        .await;
-    // `set` reads the model→price map from stdin and must wrap it as {"prices": …}.
-    Mock::given(method("PUT"))
-        .and(path(format!("{AI}/model-pricing/v3")))
-        .and(body_json(
-            json!({ "prices": { "gpt-4o": { "inputPricePerMillionTokens": 2.5 } } }),
-        ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .and(path(PRICING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "pricing": { "id": "p-1", "companyId": "1", "prices": {} }
+        })))
         .expect(1)
         .mount(&server)
         .await;
@@ -163,18 +231,298 @@ async fn model_pricing_get_and_set() {
     run_model_pricing_get(&targets, OutputFormat::Json)
         .await
         .expect("model-pricing get should succeed");
+}
 
-    let dir = std::env::temp_dir();
-    let file = dir.join("cx_ai_center_pricing_test.json");
-    std::fs::write(
-        &file,
-        json!({ "gpt-4o": { "inputPricePerMillionTokens": 2.5 } }).to_string(),
+#[tokio::test]
+async fn update_merges_fields_and_keeps_other_models() {
+    let server = MockServer::start().await;
+    mock_current(
+        &server,
+        json!({ "model-a": price(1.0, 2.0, 0.5, 0.25), "model-b": price(3.0, 4.0, 0.0, 0.0) }),
     )
-    .unwrap();
-    run_model_pricing_set(&targets, file.to_str().unwrap(), OutputFormat::Json)
+    .await;
+    mock_defaults(&server, "model-a", json!({ "prices": {} }), 0).await;
+    mock_put(
+        &server,
+        json!({ "model-a": price(9.0, 2.0, 0.5, 7.0), "model-b": price(3.0, 4.0, 0.0, 0.0) }),
+        1,
+    )
+    .await;
+
+    update(
+        &server,
+        "merge",
+        json!({ "model-a": { "inputPricePerMillionTokens": 9.0, "cacheWritePricePerMillionTokens": 7.0 } }),
+    )
+    .await
+    .expect("update should succeed");
+}
+
+#[tokio::test]
+async fn update_fills_a_new_model_from_its_default() {
+    let server = MockServer::start().await;
+    mock_current(&server, json!({ "model-a": price(1.0, 2.0, 0.5, 0.25) })).await;
+    // The default leaves out a zero field, as proto3 JSON does.
+    mock_defaults(
+        &server,
+        "model-new",
+        json!({ "prices": { "model-new": {
+            "inputPricePerMillionTokens": 5.0,
+            "outputPricePerMillionTokens": 6.0,
+            "cacheReadPricePerMillionTokens": 0.5
+        } } }),
+        1,
+    )
+    .await;
+    mock_put(
+        &server,
+        json!({
+            "model-a": price(1.0, 2.0, 0.5, 0.25),
+            "model-new": {
+                "inputPricePerMillionTokens": 1.5,
+                "outputPricePerMillionTokens": 6.0,
+                "cacheReadPricePerMillionTokens": 0.5,
+                "cacheWritePricePerMillionTokens": 0
+            }
+        }),
+        1,
+    )
+    .await;
+
+    update(
+        &server,
+        "fill",
+        json!({ "model-new": { "inputPricePerMillionTokens": 1.5 } }),
+    )
+    .await
+    .expect("update should fill the new model from its default");
+}
+
+#[tokio::test]
+async fn update_new_model_with_all_fields_needs_no_default() {
+    let server = MockServer::start().await;
+    mock_current(&server, json!({})).await;
+    mock_defaults(&server, "model-new", json!({ "prices": {} }), 0).await;
+    mock_put(
+        &server,
+        json!({ "model-new": price(1.0, 2.0, 0.0, 0.0) }),
+        1,
+    )
+    .await;
+
+    update(
+        &server,
+        "full",
+        json!({ "model-new": price(1.0, 2.0, 0.0, 0.0) }),
+    )
+    .await
+    .expect("update with all four fields should succeed");
+}
+
+#[tokio::test]
+async fn update_new_model_without_default_writes_nothing() {
+    let server = MockServer::start().await;
+    mock_current(&server, json!({ "model-a": price(1.0, 2.0, 0.5, 0.25) })).await;
+    mock_defaults(&server, "model-new", json!({ "prices": {} }), 1).await;
+    mock_no_put(&server).await;
+
+    let err = update(
+        &server,
+        "nodefault",
+        json!({
+            "model-a": { "inputPricePerMillionTokens": 9.0 },
+            "model-new": { "inputPricePerMillionTokens": 1.0 }
+        }),
+    )
+    .await
+    .expect_err("a new model with no default and missing fields must fail");
+    let msg = format!("{err:#}");
+    assert!(msg.contains("missing fields"), "{msg}");
+    assert!(msg.contains("model-new"), "{msg}");
+    assert!(msg.contains("outputPricePerMillionTokens"), "{msg}");
+}
+
+#[tokio::test]
+async fn update_failed_defaults_get_writes_nothing() {
+    let server = MockServer::start().await;
+    mock_current(&server, json!({})).await;
+    Mock::given(method("GET"))
+        .and(path(format!("{PRICING}/defaults")))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    mock_no_put(&server).await;
+
+    update(
+        &server,
+        "defaultsfail",
+        json!({ "model-new": { "inputPricePerMillionTokens": 1.0 } }),
+    )
+    .await
+    .expect_err("a failed defaults GET must fail");
+}
+
+#[tokio::test]
+async fn update_failed_get_writes_nothing() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(PRICING))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    mock_no_put(&server).await;
+
+    update(
+        &server,
+        "getfail",
+        json!({ "model-a": price(1.0, 2.0, 0.0, 0.0) }),
+    )
+    .await
+    .expect_err("a failed GET must fail");
+}
+
+#[tokio::test]
+async fn update_rejects_a_bad_file_before_any_call() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(0)
+        .mount(&server)
+        .await;
+    mock_no_put(&server).await;
+
+    for (tag, body, want) in [
+        (
+            "unknownfield",
+            json!({ "model-a": { "inputPrice": 1.0 } }),
+            "unknown field(s) inputPrice",
+        ),
+        (
+            "negative",
+            json!({ "model-a": { "inputPricePerMillionTokens": -1.0 } }),
+            "must be a non-negative number",
+        ),
+        ("empty", json!({}), "no models to update"),
+        (
+            "wrapped",
+            json!({ "prices": { "model-a": price(1.0, 1.0, 1.0, 1.0) } }),
+            "unknown field(s)",
+        ),
+    ] {
+        let err = update(&server, tag, body)
+            .await
+            .expect_err("a bad file must fail");
+        assert!(format!("{err:#}").contains(want), "{tag}: {err:#}");
+    }
+}
+
+#[tokio::test]
+async fn remove_keeps_the_other_models() {
+    let server = MockServer::start().await;
+    mock_current(
+        &server,
+        json!({
+            "model-a": price(1.0, 2.0, 0.5, 0.25),
+            "model-b": price(3.0, 4.0, 0.0, 0.0),
+            "model-c": price(5.0, 6.0, 0.0, 0.0)
+        }),
+    )
+    .await;
+    mock_put(&server, json!({ "model-b": price(3.0, 4.0, 0.0, 0.0) }), 1).await;
+
+    remove(&server, &["model-a", "model-c"])
         .await
-        .expect("model-pricing set should succeed");
-    let _ = std::fs::remove_file(&file);
+        .expect("remove should succeed");
+}
+
+#[tokio::test]
+async fn remove_the_last_model_puts_an_empty_map() {
+    let server = MockServer::start().await;
+    mock_current(&server, json!({ "model-a": price(1.0, 2.0, 0.5, 0.25) })).await;
+    mock_put(&server, json!({}), 1).await;
+
+    remove(&server, &["model-a"])
+        .await
+        .expect("removing the last model should succeed");
+}
+
+#[tokio::test]
+async fn remove_unknown_model_writes_nothing() {
+    let server = MockServer::start().await;
+    mock_current(
+        &server,
+        json!({ "model-a": price(1.0, 2.0, 0.5, 0.25), "model-b": price(3.0, 4.0, 0.0, 0.0) }),
+    )
+    .await;
+    mock_no_put(&server).await;
+
+    let err = remove(&server, &["model-a", "model-z"])
+        .await
+        .expect_err("an unknown model must fail");
+    let msg = format!("{err:#}");
+    assert!(msg.contains("unknown model(s) model-z"), "{msg}");
+    assert!(msg.contains("current overrides: model-a, model-b"), "{msg}");
+}
+
+#[tokio::test]
+async fn remove_failed_get_writes_nothing() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(PRICING))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    mock_no_put(&server).await;
+
+    remove(&server, &["model-a"])
+        .await
+        .expect_err("a failed GET must fail");
+}
+
+fn cx_agent(args: &[&str]) -> std::process::Output {
+    let home = std::env::temp_dir().join(format!(
+        "cx_ai_center_cli_{}_{}",
+        std::process::id(),
+        args.join("_").replace(['/', ' '], "_")
+    ));
+    std::fs::create_dir_all(&home).unwrap();
+    let mut cmd = assert_cmd::Command::cargo_bin("cx").expect("cx binary should build");
+    cmd.env("CX_HOME", &home);
+    cmd.env("CX_AGENT_MODE", "1");
+    cmd.args(["--api-key", "fake", "--region", "us1"]);
+    cmd.args(args);
+    let out = cmd.output().expect("failed to run cx");
+    let _ = std::fs::remove_dir_all(&home);
+    out
+}
+
+#[test]
+fn model_pricing_set_no_longer_exists() {
+    let out = cx_agent(&["ai-center", "model-pricing", "set", "--from-file", "x.json"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(stderr.contains("unrecognized subcommand 'set'"), "{stderr}");
+}
+
+#[test]
+fn model_pricing_writes_require_confirmation() {
+    for args in [
+        &[
+            "ai-center",
+            "model-pricing",
+            "update",
+            "--from-file",
+            "x.json",
+        ][..],
+        &["ai-center", "model-pricing", "remove", "--model", "model-a"][..],
+    ] {
+        let out = cx_agent(args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && stderr.contains("requires user confirmation"),
+            "{args:?}: {stderr}"
+        );
+    }
 }
 
 #[tokio::test]

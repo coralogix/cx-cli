@@ -3523,11 +3523,12 @@ Examples:
     },
     /// Show evaluation coverage — AI applications per evaluation type.
     Coverage,
-    /// View and set the team's custom model-pricing overrides.
+    /// View, update, and remove the team's custom model-pricing overrides.
     #[command(after_help = "\
 Examples:
   cx ai-center model-pricing get
-  cx ai-center model-pricing set --from-file pricing.json")]
+  cx ai-center model-pricing update --from-file change.json
+  cx ai-center model-pricing remove --model gpt-4o --model gpt-4o-mini")]
     ModelPricing {
         #[command(subcommand)]
         cmd: ModelPricingCmd,
@@ -3685,11 +3686,32 @@ enum CustomEvaluationsCmd {
 enum ModelPricingCmd {
     /// Get the team's custom per-model pricing overrides.
     Get,
-    /// Set the team's per-model pricing overrides from a JSON file [requires --yes].
-    Set {
-        /// Path to JSON file with the model→price map. Use '-' for stdin.
+    /// Update per-model pricing overrides from a JSON file; other models stay [requires --yes].
+    #[command(after_help = "\
+The file maps model name to the fields to change, for example
+  {\"gpt-4o\": {\"inputPricePerMillionTokens\": 2.5, \"outputPricePerMillionTokens\": 10}}
+Fields: inputPricePerMillionTokens, outputPricePerMillionTokens,
+cacheReadPricePerMillionTokens, cacheWritePricePerMillionTokens (USD per 1M tokens).
+Given fields overwrite that model's values; other fields and models stay. A model with
+no override yet takes its missing fields from its default price; with no default, all
+four fields are required.
+
+Examples:
+  cx ai-center model-pricing update --from-file change.json")]
+    Update {
+        /// Path to JSON file with the model→price changes. Use '-' for stdin.
         #[arg(long, default_value = "-")]
         from_file: String,
+    },
+    /// Remove pricing overrides for the given models; other models stay [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx ai-center model-pricing remove --model gpt-4o
+  cx ai-center model-pricing remove --model gpt-4o --model gpt-4o-mini")]
+    Remove {
+        /// Model whose override to remove (repeatable).
+        #[arg(long = "model", value_name = "NAME", required = true)]
+        models: Vec<String>,
     },
 }
 
@@ -7693,9 +7715,18 @@ async fn main() -> Result<()> {
                     ModelPricingCmd::Get => {
                         commands::ai_center::run_model_pricing_get(&targets, output).await?;
                     }
-                    ModelPricingCmd::Set { from_file } => {
-                        confirm_destructive("Set team model pricing?", yes, agent_mode)?;
-                        commands::ai_center::run_model_pricing_set(&targets, &from_file, output)
+                    ModelPricingCmd::Update { from_file } => {
+                        confirm_destructive("Update team model pricing?", yes, agent_mode)?;
+                        commands::ai_center::run_model_pricing_update(&targets, &from_file, output)
+                            .await?;
+                    }
+                    ModelPricingCmd::Remove { models } => {
+                        confirm_destructive(
+                            &format!("Remove team model pricing for {}?", models.join(", ")),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::ai_center::run_model_pricing_remove(&targets, &models, output)
                             .await?;
                     }
                 },

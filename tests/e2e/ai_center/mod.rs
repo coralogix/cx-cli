@@ -491,8 +491,8 @@ impl Drop for CustomEvaluationCleanup {
     }
 }
 
-/// `model-pricing set` is team-wide: a safe idempotent round-trip writes the
-/// current `prices` map back and asserts nothing changed.
+/// Team-wide, so only round-tripped: `update` with the current map must change nothing.
+/// No `remove` here: parallel PR runs share the team and would race.
 #[test]
 #[ignore]
 fn ai_center_model_pricing_roundtrip() {
@@ -506,23 +506,24 @@ fn ai_center_model_pricing_roundtrip() {
         .unwrap_or_else(|| panic!("model-pricing get should return pricing.prices: {before}"));
     assert!(prices.is_object(), "prices should be a map: {before}");
 
-    let file = harness::JsonFile::new("prices", &prices);
-    harness::run_write_ok(&[
-        "ai-center",
-        "model-pricing",
-        "set",
-        "--from-file",
-        file.path(),
-        "-o",
-        "json",
-    ]);
-
-    let after = harness::run_ok_json(&["ai-center", "model-pricing", "get", "-o", "json"]);
-    assert_eq!(
-        after.pointer("/pricing/prices"),
-        Some(&prices),
-        "writing the same prices back must not change them"
-    );
+    if prices.as_object().is_some_and(|m| !m.is_empty()) {
+        let file = harness::JsonFile::new("prices", &prices);
+        harness::run_write_ok(&[
+            "ai-center",
+            "model-pricing",
+            "update",
+            "--from-file",
+            file.path(),
+            "-o",
+            "json",
+        ]);
+        let after = harness::run_ok_json(&["ai-center", "model-pricing", "get", "-o", "json"]);
+        assert_eq!(
+            after.pointer("/pricing/prices"),
+            Some(&prices),
+            "updating with the same prices must not change them"
+        );
+    }
     harness::run_ok_nonempty(&["ai-center", "model-pricing", "get"]);
     harness::run_ok_nonempty(&["ai-center", "model-pricing", "get", "-o", "toon"]);
 }

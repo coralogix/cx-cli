@@ -11,9 +11,9 @@ pub mod insights;
 
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use colored::Colorize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use toon_format::encode_default as toon_encode;
 
 use crate::config::OutputFormat;
@@ -755,26 +755,200 @@ pub async fn run_model_pricing_get(
     emit_objects(&all, include_profile, output, "No model pricing overrides.")
 }
 
-pub async fn run_model_pricing_set(
+/// The four per-model price fields; the API stores all four for every model.
+const PRICE_FIELDS: [&str; 4] = [
+    "inputPricePerMillionTokens",
+    "outputPricePerMillionTokens",
+    "cacheReadPricePerMillionTokens",
+    "cacheWritePricePerMillionTokens",
+];
+
+type PriceMap = Map<String, Value>;
+
+/// Validate an `update` file: model → object of known price fields, non-negative numbers.
+fn parse_pricing_change(file: &Value) -> Result<PriceMap> {
+    let Some(models) = file.as_object() else {
+        bail!("the pricing file must be a JSON object of model name to price object");
+    };
+    if models.is_empty() {
+        bail!("the pricing file names no models to update");
+    }
+    let mut problems = Vec::new();
+    for (model, price) in models {
+        let Some(fields) = price.as_object() else {
+            problems.push(format!("{model}: the price must be a JSON object"));
+            continue;
+        };
+        let unknown: Vec<&str> = fields
+            .keys()
+            .map(String::as_str)
+            .filter(|k| !PRICE_FIELDS.contains(k))
+            .collect();
+        if !unknown.is_empty() {
+            problems.push(format!(
+                "{model}: unknown field(s) {}; allowed: {}",
+                unknown.join(", "),
+                PRICE_FIELDS.join(", ")
+            ));
+        }
+        for (field, value) in fields {
+            if PRICE_FIELDS.contains(&field.as_str()) && !value.as_f64().is_some_and(|v| v >= 0.0) {
+                problems.push(format!("{model}: {field} must be a non-negative number"));
+            }
+        }
+    }
+    if !problems.is_empty() {
+        bail!("invalid pricing file: {}", problems.join("; "));
+    }
+    Ok(models.clone())
+}
+
+fn current_prices(resp: &Value) -> Result<PriceMap> {
+    match resp.pointer("/pricing/prices") {
+        None | Some(Value::Null) => Ok(PriceMap::new()),
+        Some(Value::Object(m)) => Ok(m.clone()),
+        Some(other) => bail!("unexpected model pricing response: prices is {other}"),
+    }
+}
+
+fn models_needing_defaults(current: &PriceMap, change: &PriceMap) -> Vec<String> {
+    change
+        .iter()
+        .filter(|(model, price)| {
+            !current.contains_key(*model) && PRICE_FIELDS.iter().any(|f| price.get(*f).is_none())
+        })
+        .map(|(model, _)| model.clone())
+        .collect()
+}
+
+/// Field-by-field merge; a new model's missing fields come from `defaults` or fail the merge.
+fn merge_pricing(current: &PriceMap, change: &PriceMap, defaults: &PriceMap) -> Result<PriceMap> {
+    let mut merged = current.clone();
+    let mut missing = Vec::new();
+    for (model, price) in change {
+        let given = price.as_object().cloned().unwrap_or_default();
+        let entry = match current.get(model).and_then(Value::as_object) {
+            Some(existing) => {
+                let mut fields = existing.clone();
+                fields.extend(given);
+                fields
+            }
+            None => {
+                let absent: Vec<&str> = PRICE_FIELDS
+                    .iter()
+                    .copied()
+                    .filter(|f| !given.contains_key(*f))
+                    .collect();
+                if absent.is_empty() {
+                    given
+                } else if let Some(default) = defaults.get(model) {
+                    let mut fields = given;
+                    for f in absent {
+                        let v = default.get(f).cloned().unwrap_or(Value::from(0));
+                        fields.insert(f.to_string(), v);
+                    }
+                    fields
+                } else {
+                    missing.push(format!("{model} ({})", absent.join(", ")));
+                    continue;
+                }
+            }
+        };
+        merged.insert(model.clone(), Value::Object(entry));
+    }
+    if !missing.is_empty() {
+        bail!(
+            "missing fields for new model(s) with no default price: {}; give all four fields",
+            missing.join("; ")
+        );
+    }
+    Ok(merged)
+}
+
+fn remove_models(current: &PriceMap, models: &[String]) -> Result<PriceMap> {
+    let unknown: Vec<&str> = models
+        .iter()
+        .filter(|m| !current.contains_key(*m))
+        .map(String::as_str)
+        .collect();
+    if !unknown.is_empty() {
+        let names: Vec<&str> = current.keys().map(String::as_str).collect();
+        bail!(
+            "unknown model(s) {}; current overrides: {}",
+            unknown.join(", "),
+            if names.is_empty() {
+                "(none)".to_string()
+            } else {
+                names.join(", ")
+            }
+        );
+    }
+    let mut rest = current.clone();
+    for m in models {
+        rest.remove(m);
+    }
+    Ok(rest)
+}
+
+pub async fn run_model_pricing_update(
     targets: &[Arc<ExecutionTarget>],
     from_file: &str,
     output: OutputFormat,
 ) -> Result<()> {
-    let prices = read_from_file(from_file)?;
-    eprintln!("{}", "Setting model pricing...".dimmed());
+    let change = parse_pricing_change(&read_from_file(from_file)?)?;
+    eprintln!("{}", "Updating model pricing...".dimmed());
     let include_profile = targets.len() > 1;
 
     let per_profile = fan_out(targets, |t| {
-        let prices = prices.clone();
+        let change = change.clone();
         async move {
             let api = AiCenterApi::new(&t.client);
-            Ok(api.set_model_pricing(&prices).await?)
+            let current = current_prices(&api.get_model_pricing().await?)?;
+            let need = models_needing_defaults(&current, &change);
+            let defaults = if need.is_empty() {
+                PriceMap::new()
+            } else {
+                let resp = api.get_default_model_pricing(&need).await?;
+                resp.get("prices")
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            let merged = merge_pricing(&current, &change, &defaults)?;
+            Ok(api.set_model_pricing(&Value::Object(merged)).await?)
         }
     })
     .await;
 
     let all = collect_objects(per_profile, include_profile)?;
-    eprintln!("{}", "Set model pricing.".green());
+    eprintln!("{}", "Updated model pricing.".green());
+    emit_objects(&all, include_profile, output, "No result.")
+}
+
+pub async fn run_model_pricing_remove(
+    targets: &[Arc<ExecutionTarget>],
+    models: &[String],
+    output: OutputFormat,
+) -> Result<()> {
+    let mut models = models.to_vec();
+    models.sort();
+    models.dedup();
+    eprintln!("{}", "Removing model pricing...".dimmed());
+    let include_profile = targets.len() > 1;
+
+    let per_profile = fan_out(targets, |t| {
+        let models = models.clone();
+        async move {
+            let api = AiCenterApi::new(&t.client);
+            let current = current_prices(&api.get_model_pricing().await?)?;
+            let rest = remove_models(&current, &models)?;
+            Ok(api.set_model_pricing(&Value::Object(rest)).await?)
+        }
+    })
+    .await;
+
+    let all = collect_objects(per_profile, include_profile)?;
+    eprintln!("{}", "Removed model pricing.".green());
     emit_objects(&all, include_profile, output, "No result.")
 }
 

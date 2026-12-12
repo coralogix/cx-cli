@@ -67,9 +67,9 @@ model pricing — even though the AI v3 API has those delete endpoints, `cx ai-c
 surface them.
 - **Custom-evaluation policy:** can't be deleted; to take it off an app, detach with
   `custom-evaluations remove` (the policy object survives and can be re-attached).
-- **Model pricing:** no delete command. It's **team-wide** (not per-app), so to change or clear
-  it, run `model-pricing set` with a new map (an empty map `{}` clears all overrides) — `set`
-  replaces the whole set.
+- **Model pricing:** no whole-map delete. It's **team-wide** (not per-app). `model-pricing update`
+  changes only the models in its file, and `model-pricing remove --model <name>` drops single
+  models; every other model keeps its override.
 
 ---
 
@@ -134,15 +134,15 @@ matching `list` command (never guess or make the user paste a UUID).
 |---------|---------|
 | `cx ai-center coverage` | Map of each evaluation type → number of apps using it (coverage / gap analysis) |
 | `cx ai-center model-pricing get` | Team's custom per-model pricing overrides |
-| `cx ai-center model-pricing set --from-file prices.json` | Set team pricing (team-wide, new data only) *(write)* |
+| `cx ai-center model-pricing update --from-file change.json` | Change the listed models' prices; other models stay (team-wide, new data only) *(write)* |
+| `cx ai-center model-pricing remove --model <name> [--model <name> ...]` | Remove those models' overrides; other models stay *(write)* |
 
 The `--from-file` bodies for `evaluations` and `custom-evaluations` match the AI v3 API
 shape verbatim; use `-` to read JSON from stdin. For `evaluations create`, `target` is
 **required** and must be uppercase (`PROMPT` or `RESPONSE`); for `custom-evaluations create`,
-`name`, `instructions`, and `policyType` are required. **Exception:** `model-pricing set` takes just
-the raw `model→price` map — cx wraps it as `{"prices": …}` for you, so do **not** include the
-outer `prices` envelope. Each model maps to a price object; all four fields are optional doubles
-(USD per **one million** tokens), omit the ones that don't apply:
+`name`, `instructions`, and `policyType` are required. **Exception:** `model-pricing update` takes
+just the raw `model→price` map of the models to change, with no outer `prices` envelope. Each
+price object holds any of the four fields (USD per **one million** tokens):
 
 ```json
 {
@@ -155,7 +155,11 @@ outer `prices` envelope. Each model maps to a price object; all four fields are 
 }
 ```
 
-An empty map `{}` clears all overrides (set replaces the whole set — it's team-wide, new data only).
+`update` reads the current overrides, overwrites only the fields given for each listed model, and
+writes the full map back; other models and fields stay. A model with no override yet takes its
+missing fields from its default price; if it has no default, give all four fields or the command
+fails and writes nothing. `remove` fails and writes nothing if a name is not a current override
+(the error lists the current ones); removing the last model leaves no overrides.
 `model-pricing get` returns the wrapper `{ "pricing": { "id", "companyId", "prices": { … } } }` — the
 per-model overrides live under `prices` (empty when none are set).
 

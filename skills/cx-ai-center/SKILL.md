@@ -110,13 +110,13 @@ immediately with an error telling you to get the user's approval, then re-run wi
 
 ### No delete commands (by design)
 The CLI intentionally exposes **no delete** for custom-evaluation policies, AI applications, or
-model pricing. The AI v3 API has those delete endpoints, but `cx ai-center` does not
+all model pricing at once. The AI v3 API has those delete endpoints, but `cx ai-center` does not
 surface them.
 - **Custom-evaluation policy:** can't be deleted; to take it off an app, detach with
   `custom-evaluations remove` (the policy object survives and can be re-attached).
-- **Model pricing:** no delete command. It's **team-wide** (not per-app), so to change or clear
-  it, run `model-pricing set` with a new map (an empty map `{}` clears all overrides); `set`
-  replaces the whole set.
+- **Model pricing:** no clear-all. It's **team-wide** (not per-app); `model-pricing update`
+  changes only the models it names, and `model-pricing remove --model <name>` drops a model's
+  custom price.
 
 ---
 
@@ -127,7 +127,7 @@ and evaluations by their human names (application/subsystem, evaluation name), n
 The UUID is only needed to *call* a by-id or write command; resolve it yourself from the
 matching `list` command (never guess or make the user paste a UUID).
 
-**Configuration details:** [references/configuration.md](references/configuration.md) has the evaluation types and their settings (the `config` of `evaluations create`), the filter rules, custom policies and model pricing. Custom policies change with `cx ai-center custom-evaluations create`, `update`, `add` and `remove`, and pricing with `cx ai-center model-pricing set`.
+**Configuration details:** [references/configuration.md](references/configuration.md) has the evaluation types and their settings (the `config` of `evaluations create`), the filter rules, custom policies and model pricing. Custom policies change with `cx ai-center custom-evaluations create`, `update`, `add` and `remove`, and pricing with `cx ai-center model-pricing update` and `remove`.
 
 ### Applications (inventory + guarded status)
 
@@ -174,15 +174,16 @@ List them with `evaluations list` (above).
 |---------|---------|
 | `cx ai-center coverage` | Map of each evaluation type to the number of apps using it (coverage / gap analysis) |
 | `cx ai-center model-pricing get` | Team's custom per-model pricing overrides |
-| `cx ai-center model-pricing set --from-file prices.json` | Set team pricing (team-wide, new data only) *(write)* |
+| `cx ai-center model-pricing update --from-file prices.json` | Change the named models' prices; the rest stay (team-wide, new data only) *(write)* |
+| `cx ai-center model-pricing remove --model <name> [--model ...]` | Drop the named models' custom prices *(write)* |
 
 The `--from-file` bodies for `evaluations` and `custom-evaluations` match the AI v3 API
 shape verbatim; use `-` to read JSON from stdin. For `evaluations create`, `target` is
 **required** and must be uppercase (`PROMPT` or `RESPONSE`); for `custom-evaluations create`,
-`name`, `instructions`, and `policyType` are required. **Exception:** `model-pricing set` takes just
+`name`, `instructions`, and `policyType` are required. **Exception:** `model-pricing update` takes just
 the raw `model→price` map; cx wraps it as `{"prices": …}` for you, so do **not** include the
 outer `prices` envelope. Each model maps to a price object; all four fields are optional doubles
-(USD per **one million** tokens), omit the ones that don't apply:
+(USD per **one million** tokens), give only the ones to change:
 
 ```json
 {
@@ -195,7 +196,7 @@ outer `prices` envelope. Each model maps to a price object; all four fields are 
 }
 ```
 
-An empty map `{}` clears all overrides (set replaces the whole set; it's team-wide, new data only).
+Given fields are merged into the current prices; a model with no custom price takes the rest from the default.
 `model-pricing get` returns the wrapper `{ "pricing": { "id", "companyId", "prices": { … } } }`; the
 per-model overrides live under `prices` (empty when none are set).
 

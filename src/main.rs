@@ -3710,7 +3710,7 @@ Examples:
   cx ai-center model-pricing remove --model gpt-4o --model gpt-4o-mini")]
     Remove {
         /// Model whose override to remove (repeatable).
-        #[arg(long = "model", required = true)]
+        #[arg(long = "model", value_name = "NAME", required = true)]
         models: Vec<String>,
     },
 }

@@ -39,7 +39,7 @@ with telemetry (the PII verdicts + the messages).
 
 ## Destructive Operation Safety
 
-All write operations (`create`, `update`, `delete`, `add`, `remove`, `set`)
+All write operations (`create`, `update`, `delete`, `add`, `remove`)
 require interactive confirmation. `ai-center` is a **risky** command, so writes are also
 gated by `allow_risky_commands` in `~/.cx/config.toml`. To skip the prompt in scripts, pass
 `--yes`.
@@ -63,8 +63,8 @@ immediately with an error telling you to get the user's approval, then re-run wi
 
 ### No delete commands (by design)
 The CLI intentionally exposes **no delete** for custom-evaluation policies, AI applications, or
-model pricing — even though the AI v3 API has those delete endpoints, `cx ai-center` does not
-surface them.
+the whole model-pricing map, even though the AI v3 API has those delete endpoints, `cx ai-center`
+does not surface them.
 - **Custom-evaluation policy:** can't be deleted; to take it off an app, detach with
   `custom-evaluations remove` (the policy object survives and can be re-attached).
 - **Model pricing:** no whole-map delete. It's **team-wide** (not per-app). `model-pricing update`

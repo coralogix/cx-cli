@@ -5073,8 +5073,9 @@ struct FacetsArgs {
     /// Facet to count: environment, environment-type, namespace, cluster,
     /// tenant, owner, language, health (services), system or
     /// related-service (databases); also accepts the full FACET_ID_* name.
-    /// Repeatable; the server's defaults when omitted. A named facet the
-    /// response leaves out gets a note on stderr saying why.
+    /// Repeatable; when omitted, those the types offer but environment-type,
+    /// namespace, cluster, tenant and related-service. A facet the response
+    /// leaves out gets a note on stderr saying why.
     #[arg(long = "facet")]
     facets: Vec<String>,
 

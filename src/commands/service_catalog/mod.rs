@@ -1059,7 +1059,10 @@ pub async fn run_facets(
             )
         })
         .collect::<Result<Vec<_>>>()?;
-    let normalized_facets = normalize_facets(facets)?;
+    let mut normalized_facets = normalize_facets(facets)?;
+    if normalized_facets.is_empty() {
+        normalized_facets = default_facets(&normalized_entity_types);
+    }
     let names_dimension_facet = normalized_facets
         .iter()
         .any(|facet| DIMENSION_FACETS.contains(&facet.as_str()));
@@ -1800,6 +1803,24 @@ fn normalize_facets(facets: &[String]) -> Result<Vec<String>> {
     Ok(normalized)
 }
 
+/// The facets asked for without `--facet`: those the types offer but the
+/// dimension facets and related-service, which each add a metrics query.
+fn default_facets(entity_types: &[String]) -> Vec<String> {
+    VALID_FACETS
+        .iter()
+        .map(|(_, id, _)| *id)
+        .filter(|id| !DIMENSION_FACETS.contains(id) && *id != RELATED_SERVICE_FACET)
+        .filter(|id| {
+            entity_types
+                .iter()
+                .any(|entity_type| offers_facet(entity_type, id))
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+const RELATED_SERVICE_FACET: &str = "FACET_ID_RELATED_SERVICE";
+
 /// `--facet`: the CLI name (`owner`) or the facet's own name in short
 /// (`metadata-owner`) or full (`FACET_ID_METADATA_OWNER`) form.
 fn normalize_facet(facet: &str) -> Result<&'static str> {
@@ -1819,8 +1840,6 @@ fn normalize_facet(facet: &str) -> Result<&'static str> {
 }
 
 // ── Facets rendering ─────────────────────────────────────────────────────────────
-
-const DEPRECATED_DB_SYSTEM_FACET: &str = "FACET_ID_DB_SYSTEM";
 
 /// One block per entity type, one line per facet, e.g.
 /// `  environment: prod (12), staging (5); 2 unattributed`.
@@ -1908,9 +1927,8 @@ fn missing_facets<'f>(per_type: &Value, requested: &'f [String]) -> Vec<&'f str>
         .collect()
 }
 
-/// One line per `--facet` a type's response leaves out (see
-/// [`missing_facets`]), saying why. The server's defaults are its own, so a
-/// request without `--facet` is not checked.
+/// One line per asked facet a type's response leaves out (see
+/// [`missing_facets`]), saying why.
 fn facets_not_returned(response: &Value, requested: &[String]) -> Vec<String> {
     json_array(response, "perType")
         .flat_map(|per_type| {
@@ -1968,14 +1986,8 @@ fn format_facet(facet: &Value) -> String {
     line
 }
 
-/// The `--facet` name of a `FACET_ID_*`. The default database facets still
-/// carry the deprecated `FACET_ID_DB_SYSTEM`, which counts what `system` does.
+/// The `--facet` name of a `FACET_ID_*`.
 fn facet_name(facet_id: &str) -> String {
-    let facet_id = if facet_id == DEPRECATED_DB_SYSTEM_FACET {
-        "FACET_ID_SYSTEM"
-    } else {
-        facet_id
-    };
     VALID_FACETS
         .iter()
         .find(|(_, id, _)| *id == facet_id)
@@ -3529,8 +3541,36 @@ mod tests {
     fn facet_name_prints_the_cli_name() {
         assert_eq!(facet_name("FACET_ID_METADATA_OWNER"), "owner");
         assert_eq!(facet_name("FACET_ID_TENANT"), "tenant");
-        assert_eq!(facet_name("FACET_ID_DB_SYSTEM"), "system");
         assert_eq!(facet_name("FACET_ID_CALLING_SERVICE"), "calling-service");
+    }
+
+    #[test]
+    fn default_facets_are_the_offered_catalog_facets() {
+        let defaults = |entity_types: &[&str]| {
+            let entity_types: Vec<String> = entity_types.iter().map(|t| t.to_string()).collect();
+            default_facets(&entity_types)
+        };
+        assert_eq!(
+            defaults(&["ENTITY_TYPE_SERVICE"]),
+            [
+                "FACET_ID_ENVIRONMENT",
+                "FACET_ID_HEALTH",
+                "FACET_ID_LANGUAGE",
+                "FACET_ID_METADATA_OWNER"
+            ]
+        );
+        assert_eq!(
+            defaults(&["ENTITY_TYPE_DATABASE"]),
+            [
+                "FACET_ID_ENVIRONMENT",
+                "FACET_ID_METADATA_OWNER",
+                "FACET_ID_SYSTEM"
+            ]
+        );
+        assert_eq!(
+            defaults(&["ENTITY_TYPE_SERVICE", "ENTITY_TYPE_DATABASE"]).len(),
+            5
+        );
     }
 
     #[test]

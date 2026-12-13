@@ -71,7 +71,9 @@ usage, etc.) via the v2 Service Catalog API.
   labels) fail when the account's metrics do not carry the label, since the
   API would drop the filter and return every entity: the account does not
   record that dimension.
-- `facets` notes on stderr each `--facet` a type offers but leaves out:
+- `facets` notes on stderr each facet a type offers but leaves out, named
+  with `--facet` or asked by default (environment and owner, plus health and
+  language for services, system for databases):
   `not carried by this account's metrics` (no entity has a value, the filter
   flag cannot narrow by it) or `could not be read` (values unknown, not
   none). Owner, environment and the other catalog facets list at most 100

@@ -2015,7 +2015,12 @@ async fn facets_cli_passes_the_response_through_in_json() {
         .and(body_json(json!({
             "entityTypes": ["ENTITY_TYPE_SERVICE"],
             "filters": [],
-            "facets": [],
+            "facets": [
+                "FACET_ID_ENVIRONMENT",
+                "FACET_ID_HEALTH",
+                "FACET_ID_LANGUAGE",
+                "FACET_ID_METADATA_OWNER"
+            ],
             "timeRange": { "start": 1000, "end": 2000 }
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(facets_response()))
@@ -2041,6 +2046,11 @@ async fn facets_cli_passes_the_response_through_in_json() {
     let printed: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("stdout should be JSON");
     assert_eq!(printed, facets_response());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("service owner: could not be read (values unknown, not none)"),
+        "{stderr}"
+    );
 }
 
 #[tokio::test]

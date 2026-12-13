@@ -575,19 +575,31 @@ pub const FACET_ID_PREFIX: &str = "FACET_ID_";
 /// (messaging destinations are the third).
 pub const FACETED_ENTITY_TYPES: &[&str] = &[SERVICE_ENTITY_TYPE, "ENTITY_TYPE_DATABASE"];
 
-/// `com.coralogix.catalog.v2.FacetId` by CLI name, without the deprecated ones
-/// and `PRODUCING_SERVICE`, which only messaging destinations offer.
-pub const VALID_FACETS: &[(&str, &str)] = &[
-    ("environment", "FACET_ID_ENVIRONMENT"),
-    ("health", "FACET_ID_HEALTH"),
-    ("language", "FACET_ID_LANGUAGE"),
-    ("owner", "FACET_ID_METADATA_OWNER"),
-    ("system", "FACET_ID_SYSTEM"),
-    ("related-service", "FACET_ID_RELATED_SERVICE"),
-    ("environment-type", "FACET_ID_ENVIRONMENT_TYPE"),
-    ("namespace", "FACET_ID_NAMESPACE"),
-    ("cluster", "FACET_ID_CLUSTER"),
-    ("tenant", "FACET_ID_TENANT"),
+const SERVICES_ONLY: &[&str] = &[SERVICE_ENTITY_TYPE];
+const DATABASES_ONLY: &[&str] = &["ENTITY_TYPE_DATABASE"];
+
+/// `com.coralogix.catalog.v2.FacetId` by CLI name, with the entity types that
+/// offer it, without the deprecated ones and `PRODUCING_SERVICE`, which only
+/// messaging destinations offer.
+pub const VALID_FACETS: &[(&str, &str, &[&str])] = &[
+    ("environment", "FACET_ID_ENVIRONMENT", FACETED_ENTITY_TYPES),
+    ("health", "FACET_ID_HEALTH", SERVICES_ONLY),
+    ("language", "FACET_ID_LANGUAGE", SERVICES_ONLY),
+    ("owner", "FACET_ID_METADATA_OWNER", FACETED_ENTITY_TYPES),
+    ("system", "FACET_ID_SYSTEM", DATABASES_ONLY),
+    (
+        "related-service",
+        "FACET_ID_RELATED_SERVICE",
+        DATABASES_ONLY,
+    ),
+    (
+        "environment-type",
+        "FACET_ID_ENVIRONMENT_TYPE",
+        FACETED_ENTITY_TYPES,
+    ),
+    ("namespace", "FACET_ID_NAMESPACE", FACETED_ENTITY_TYPES),
+    ("cluster", "FACET_ID_CLUSTER", FACETED_ENTITY_TYPES),
+    ("tenant", "FACET_ID_TENANT", FACETED_ENTITY_TYPES),
 ];
 
 /// The facets read from metric labels, the only ones `valuesQueries` apply to.

@@ -82,6 +82,14 @@ usage, etc.) via the v2 Service Catalog API.
   last value is at 0, every value left out is at 0 too.
 - With a dimension filter, `data` lists only the entities that have a value
   for the requested column; `facets` counts every entity the filter matches.
+- Before answering "none" for `--environment-type`, `--namespace`,
+  `--cluster` or `--tenant`, check the value with
+  `facets <type> --facet <name> --search <value>` and no other filters: it
+  exists only if listed above 0 exactly as filtered (`--search` matches part
+  of a value and ignores case; a similar value such as `payments-v2` is
+  another value, so retry with it). Not listed while the facet shows
+  `more values`: raise `--top-values`, and if still cut, say only that it
+  was not among the values read.
 - `--aggregation` is `table` (default) or `timeseries`. **`--page-size`,
   `--page-index`, `--sort-column`, and `--sort-order` are `table` only**; the CLI
   rejects them with `timeseries`.

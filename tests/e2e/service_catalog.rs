@@ -1964,16 +1964,12 @@ fn top_facet_value(facet: &serde_json::Value) -> Option<(String, i64)> {
         .max_by_key(|(_, count)| *count)
 }
 
-/// The server's page size when `data` gets no `--limit` (MAX_TABLE_LIMIT).
-const MAX_TABLE_ROWS: usize = 200;
-
 /// A value `facets` lists goes straight into the flag of the same name:
 /// `data --cluster <top cluster>` (and `--namespace`, `--environment`) keeps
-/// at least one row, and, when the unfiltered rows are not capped at one
-/// page, only unfiltered rows and fewer than all of them when not every
-/// service carries the value. `insights --environment` counts fewer entities
-/// than the unfiltered insights when fewer services carry the environment.
-
+/// at least one row, only unfiltered rows, and fewer than all of them when not
+/// every service carries the value. `insights --environment` counts fewer
+/// entities than the unfiltered insights when fewer services carry the
+/// environment.
 #[test]
 #[ignore]
 fn service_catalog_data_dimension_flags_narrow() {
@@ -2031,25 +2027,18 @@ fn service_catalog_data_dimension_flags_narrow() {
         let flag = format!("--{facet}");
         let filtered = service_rows(&[&flag, &value]);
         assert!(!filtered.is_empty(), "{flag} {value} kept no row");
-        if all.len() >= MAX_TABLE_ROWS {
-            eprintln!(
-                "[e2e] not covered: service-catalog data {flag} narrowing - the unfiltered \
-                 rows fill the {MAX_TABLE_ROWS}-row page"
+        for name in &filtered {
+            assert!(
+                all.contains(name),
+                "{flag} {value} kept {name}, absent unfiltered"
             );
-        } else {
-            for name in &filtered {
-                assert!(
-                    all.contains(name),
-                    "{flag} {value} kept {name}, absent unfiltered"
-                );
-            }
-            if carriers < all.len() as i64 {
-                assert!(
-                    filtered.len() < all.len(),
-                    "{flag} {value} kept all {} rows though {carriers} services carry it",
-                    all.len()
-                );
-            }
+        }
+        if carriers < all.len() as i64 {
+            assert!(
+                filtered.len() < all.len(),
+                "{flag} {value} kept all {} rows though {carriers} services carry it",
+                all.len()
+            );
         }
         if facet == "environment" {
             let no_slo_total = |extra_args: &[&str]| -> i64 {

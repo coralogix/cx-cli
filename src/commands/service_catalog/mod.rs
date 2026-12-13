@@ -288,15 +288,15 @@ pub struct DimensionFilterArgs {
 
     /// Environment type (the deployment_environment_type label), as `cx
     /// service-catalog facets --facet environment-type` lists it. Repeatable
-    /// or comma-separated; matches any. When the account's metrics do not
-    /// carry the label, the API drops this filter and returns every entity.
+    /// or comma-separated; matches any. Fails when the account's metrics do
+    /// not carry the label, as the API would drop the filter.
     #[arg(long = "environment-type", value_delimiter = ',')]
     pub environment_types: Vec<String>,
 
     /// Namespace (the service_namespace label), as `cx service-catalog facets
     /// --facet namespace` lists it. Repeatable or comma-separated; matches
-    /// any. When the account's metrics do not carry the label, the API drops
-    /// this filter and returns every entity.
+    /// any. Fails when the account's metrics do not carry the label, as the
+    /// API would drop the filter.
     #[arg(long = "namespace", value_delimiter = ',')]
     pub namespaces: Vec<String>,
 
@@ -307,9 +307,9 @@ pub struct DimensionFilterArgs {
     pub clusters: Vec<String>,
 
     /// Tenant (the tenant_name label), as `cx service-catalog facets --facet
-    /// tenant` lists it. Repeatable or comma-separated; matches any. When the
-    /// account's metrics do not carry the label, the API drops this filter and
-    /// returns every entity.
+    /// tenant` lists it. Repeatable or comma-separated; matches any. Fails
+    /// when the account's metrics do not carry the label, as the API would
+    /// drop the filter.
     #[arg(long = "tenant", value_delimiter = ',')]
     pub tenants: Vec<String>,
 }
@@ -417,6 +417,7 @@ fn push_label_flag(
 }
 
 /// The insights accept the dimension labels but count every entity regardless.
+/// Remove this check once the insights narrow by them (CX-75232).
 fn reject_dimension_filters(filters: &[ApmFilterInput]) -> Result<()> {
     if let Some(filter) = filters
         .iter()
@@ -427,6 +428,87 @@ fn reject_dimension_filters(filters: &[ApmFilterInput]) -> Result<()> {
              service_name or the database labels",
             filter.label_name
         );
+    }
+    Ok(())
+}
+
+/// The dimension labels the API drops, returning every entity, when the
+/// account's metrics do not carry them, with their facets. A cluster filter is
+/// kept and then matches nothing.
+const DROPPED_DIMENSION_FACETS: [(&str, &str); 3] = [
+    (ENVIRONMENT_TYPE_LABEL, "FACET_ID_ENVIRONMENT_TYPE"),
+    (NAMESPACE_LABEL, "FACET_ID_NAMESPACE"),
+    (TENANT_LABEL, "FACET_ID_TENANT"),
+];
+
+/// The faceted entity type whose metrics carry `entity_type`'s dimensions.
+fn faceted_entity_type(entity_type: &str) -> String {
+    match entity_type {
+        "ENTITY_TYPE_DATABASE" | "ENTITY_TYPE_DATABASE_OPERATION" => "ENTITY_TYPE_DATABASE",
+        _ => SERVICE_ENTITY_TYPE,
+    }
+    .to_string()
+}
+
+/// Fails when `filters` name a label of [`DROPPED_DIMENSION_FACETS`] that the
+/// metrics of `faceted_entity_types` do not carry, since the API would drop
+/// the filter and return every entity. One `facets` request, only when such a
+/// filter is set.
+async fn ensure_filtered_dimensions_carried(
+    api: &ServiceCatalogApi<'_>,
+    faceted_entity_types: &[String],
+    filters: &[ApmFilterInput],
+    start: i64,
+    end: i64,
+) -> Result<()> {
+    let facets: Vec<String> = DROPPED_DIMENSION_FACETS
+        .iter()
+        .filter(|(label, _)| filters.iter().any(|filter| filter.label_name == *label))
+        .map(|(_, facet_id)| facet_id.to_string())
+        .collect();
+    if facets.is_empty() {
+        return Ok(());
+    }
+    let response = api
+        .entity_facets(&EntityFacetsParams {
+            entity_types: faceted_entity_types,
+            filters: &[],
+            structured_filters: None,
+            facets: &facets,
+            start,
+            end,
+            values_search: None,
+            values_limit: Some(1),
+        })
+        .await?;
+    for per_type in json_array(&response, "perType") {
+        let entity_type = short_enum_name(json_str(per_type, "entityType"), ENTITY_TYPE_PREFIX);
+        let label_of = |facet_id: &str| {
+            DROPPED_DIMENSION_FACETS
+                .iter()
+                .find(|(_, id)| *id == facet_id)
+                .map_or("", |(label, _)| *label)
+        };
+        if let Some(facet_id) = missing_facets(per_type, &facets).first() {
+            bail!(
+                "this account's {entity_type} metrics do not carry {}, so the API would ignore \
+                 --{} and return every entity",
+                label_of(facet_id),
+                facet_name(facet_id)
+            );
+        }
+        for facet_id in json_array(per_type, "unavailableFacets").filter_map(Value::as_str) {
+            eprintln!(
+                "{}",
+                format!(
+                    "could not check that this account's {entity_type} metrics carry {}; if \
+                     they do not, --{} is ignored and every entity returned",
+                    label_of(facet_id),
+                    facet_name(facet_id)
+                )
+                .yellow()
+            );
+        }
     }
     Ok(())
 }
@@ -554,6 +636,14 @@ pub async fn run_data(
         let validated_filters = clone_filters(&validated_filters);
         async move {
             let api = ServiceCatalogApi::new(&target.client);
+            ensure_filtered_dimensions_carried(
+                &api,
+                &[faceted_entity_type(&normalized_entity_type)],
+                &validated_filters,
+                start_epoch,
+                end_epoch,
+            )
+            .await?;
             let params = DataParams {
                 start: start_epoch,
                 end: end_epoch,
@@ -625,6 +715,14 @@ pub async fn run_entity_data(
         let validated_filters = clone_filters(&validated_filters);
         async move {
             let api = ServiceCatalogApi::new(&target.client);
+            ensure_filtered_dimensions_carried(
+                &api,
+                &[faceted_entity_type(&normalized_entity_type)],
+                &validated_filters,
+                start_epoch,
+                end_epoch,
+            )
+            .await?;
             let params = DataParams {
                 start: start_epoch,
                 end: end_epoch,
@@ -989,7 +1087,17 @@ pub async fn run_facets(
         let params = &params;
         async move {
             let api = ServiceCatalogApi::new(&target.client);
-            Ok(api.entity_facets(params).await?)
+            ensure_filtered_dimensions_carried(
+                &api,
+                params.entity_types,
+                params.filters,
+                params.start,
+                params.end,
+            )
+            .await?;
+            let mut response = api.entity_facets(params).await?;
+            cap_facet_values(&mut response);
+            Ok(response)
         }
     })
     .await;
@@ -1696,10 +1804,10 @@ fn normalize_facet(facet: &str) -> Result<&'static str> {
     let wanted = wanted.strip_prefix("facet-id-").unwrap_or(&wanted);
     VALID_FACETS
         .iter()
-        .find(|(name, id)| *name == wanted || short_enum_name(id, FACET_ID_PREFIX) == wanted)
-        .map(|(_, id)| *id)
+        .find(|(name, id, _)| *name == wanted || short_enum_name(id, FACET_ID_PREFIX) == wanted)
+        .map(|(_, id, _)| *id)
         .ok_or_else(|| {
-            let supported: Vec<&str> = VALID_FACETS.iter().map(|(name, _)| *name).collect();
+            let supported: Vec<&str> = VALID_FACETS.iter().map(|(name, _, _)| *name).collect();
             anyhow!(
                 "unknown --facet '{facet}'; supported: {}",
                 supported.join(", ")
@@ -1745,57 +1853,79 @@ fn print_entity_facets(response: &Value) {
     }
 }
 
-/// The server's facets for an entity type when `--facet` is omitted.
-fn default_facets(entity_type: &str) -> &'static [&'static str] {
-    match entity_type {
-        SERVICE_ENTITY_TYPE => &[
-            "FACET_ID_ENVIRONMENT",
-            "FACET_ID_HEALTH",
-            "FACET_ID_LANGUAGE",
-            "FACET_ID_METADATA_OWNER",
-        ],
-        "ENTITY_TYPE_DATABASE" => &[
-            "FACET_ID_ENVIRONMENT",
-            "FACET_ID_SYSTEM",
-            "FACET_ID_METADATA_OWNER",
-        ],
-        _ => &[],
+/// Values kept of a facet the server returns whole (owner, environment, ...),
+/// the bound the dimension facets get from `--top-values`.
+const MAX_FACET_VALUES: usize = 100;
+
+/// Cuts each facet to its [`MAX_FACET_VALUES`] values with the most entities,
+/// flagged as the server flags a dimension facet it cut.
+fn cap_facet_values(response: &mut Value) {
+    let cap = |facet: &mut Value| {
+        let Some(values) = facet.get_mut("values").and_then(Value::as_array_mut) else {
+            return;
+        };
+        if values.len() > MAX_FACET_VALUES {
+            values.sort_by_key(|value| std::cmp::Reverse(json_i64(value, "entityCount")));
+            values.truncate(MAX_FACET_VALUES);
+            facet["dimensionValuesPaging"] = json!({ "hasMoreValues": true });
+        }
+    };
+    let per_types = response.get_mut("perType").and_then(Value::as_array_mut);
+    for per_type in per_types.into_iter().flatten() {
+        let facets = per_type.get_mut("facets").and_then(Value::as_array_mut);
+        facets.into_iter().flatten().for_each(cap);
+    }
+    if let Some(environments) = response.get_mut("environmentAcrossTypes") {
+        cap(environments);
     }
 }
 
-/// One line per entity type naming the asked-for (or default) facets its
-/// response leaves out. The server drops a facet it could not read (health,
-/// owner, related services) or whose label the metrics do not carry without a
-/// note, so its values are unknown rather than none.
+/// Whether `entity_type` offers `facet_id`: the server answers a facet only for
+/// the requested types that offer it.
+fn offers_facet(entity_type: &str, facet_id: &str) -> bool {
+    VALID_FACETS
+        .iter()
+        .any(|(_, id, entity_types)| *id == facet_id && entity_types.contains(&entity_type))
+}
+
+/// The facets of `requested` that `per_type`'s entity type offers but its
+/// response neither answers nor lists as unavailable. The server leaves out,
+/// without a note, a dimension facet whose label the metrics do not carry and
+/// a health, owner or related-service facet it could not read.
+fn missing_facets<'f>(per_type: &Value, requested: &'f [String]) -> Vec<&'f str> {
+    let entity_type = json_str(per_type, "entityType");
+    let listed: Vec<&str> = json_array(per_type, "facets")
+        .map(|facet| json_str(facet, "facetId"))
+        .chain(json_array(per_type, "unavailableFacets").filter_map(Value::as_str))
+        .collect();
+    requested
+        .iter()
+        .map(String::as_str)
+        .filter(|facet_id| offers_facet(entity_type, facet_id) && !listed.contains(facet_id))
+        .collect()
+}
+
+/// One line per `--facet` a type's response leaves out (see
+/// [`missing_facets`]), saying why. The server's defaults are its own, so a
+/// request without `--facet` is not checked.
 fn facets_not_returned(response: &Value, requested: &[String]) -> Vec<String> {
     json_array(response, "perType")
-        .filter_map(|per_type| {
-            let entity_type = json_str(per_type, "entityType");
-            let returned: Vec<String> = json_array(per_type, "facets")
-                .map(|facet| facet_name(json_str(facet, "facetId")))
-                .chain(
-                    json_array(per_type, "unavailableFacets")
-                        .filter_map(Value::as_str)
-                        .map(facet_name),
-                )
-                .collect();
-            let expected: Vec<&str> = if requested.is_empty() {
-                default_facets(entity_type).to_vec()
-            } else {
-                requested.iter().map(String::as_str).collect()
-            };
-            let missing: Vec<String> = expected
+        .flat_map(|per_type| {
+            let entity_type = short_enum_name(json_str(per_type, "entityType"), ENTITY_TYPE_PREFIX);
+            missing_facets(per_type, requested)
                 .into_iter()
-                .map(facet_name)
-                .filter(|name| !returned.contains(name))
-                .collect();
-            (!missing.is_empty()).then(|| {
-                format!(
-                    "{}: not returned (values unknown, not none): {}",
-                    short_enum_name(entity_type, ENTITY_TYPE_PREFIX),
-                    missing.join(", ")
-                )
-            })
+                .map(move |facet_id| {
+                    let name = facet_name(facet_id);
+                    let reason = if DIMENSION_FACETS.contains(&facet_id) {
+                        format!(
+                            "not carried by this account's metrics; no {entity_type} has a \
+                             value and --{name} cannot filter by it"
+                        )
+                    } else {
+                        "could not be read (values unknown, not none)".to_string()
+                    };
+                    format!("{entity_type} {name}: {reason}")
+                })
         })
         .collect()
 }
@@ -1825,7 +1955,12 @@ fn format_facet(facet: &Value) -> String {
         .and_then(Value::as_bool)
         .unwrap_or(false)
     {
-        line.push_str("; more values (raise --top-values or narrow with --search)");
+        let narrow = if DIMENSION_FACETS.contains(&json_str(facet, "facetId")) {
+            "raise --top-values or narrow with --search"
+        } else {
+            "narrow with the filter flags"
+        };
+        line.push_str(&format!("; more values ({narrow})"));
     }
     line
 }
@@ -1840,10 +1975,10 @@ fn facet_name(facet_id: &str) -> String {
     };
     VALID_FACETS
         .iter()
-        .find(|(_, id)| *id == facet_id)
+        .find(|(_, id, _)| *id == facet_id)
         .map_or_else(
             || short_enum_name(facet_id, FACET_ID_PREFIX),
-            |(name, _)| name.to_string(),
+            |(name, _, _)| name.to_string(),
         )
 }
 
@@ -2076,8 +2211,9 @@ fn print_entities_insight_drilldown(
 }
 
 /// The drilldown API returns every value of a breakdown, already ranked by
-/// `--breakdown-sort`; keep the first `top_values` of each, as `insights` gets
-/// them from the server. `affectedValueCount` still counts them all.
+/// `--breakdown-sort` (by percentage when omitted); keep the first
+/// `top_values` of each, as `insights` gets them from the server.
+/// `affectedValueCount` still counts them all.
 fn keep_top_breakdown_values(response: &mut Value, top_values: i32) {
     let Some(breakdowns) = response
         .pointer_mut("/insight/breakdowns")
@@ -3274,40 +3410,83 @@ mod tests {
     // ── facets ────────────────────────────────────────────────────────────────
 
     #[test]
-    fn facets_not_returned_names_the_missing_asked_or_default_facets() {
+    fn facets_not_returned_names_the_asked_facets_a_type_offers_but_leaves_out() {
         let response = json!({
             "perType": [
                 {
                     "entityType": "ENTITY_TYPE_SERVICE",
-                    "facets": [{ "facetId": "FACET_ID_ENVIRONMENT" }, { "facetId": "FACET_ID_LANGUAGE" }],
-                    "unavailableFacets": ["FACET_ID_TENANT"]
+                    "facets": [{ "facetId": "FACET_ID_ENVIRONMENT" }],
+                    "unavailableFacets": ["FACET_ID_CLUSTER"]
                 },
                 {
                     "entityType": "ENTITY_TYPE_DATABASE",
-                    "facets": [
-                        { "facetId": "FACET_ID_ENVIRONMENT" },
-                        { "facetId": "FACET_ID_DB_SYSTEM" },
-                        { "facetId": "FACET_ID_METADATA_OWNER" }
-                    ]
+                    "facets": [{ "facetId": "FACET_ID_ENVIRONMENT" }, { "facetId": "FACET_ID_TENANT" }]
                 }
             ]
         });
-        assert_eq!(
-            facets_not_returned(&response, &[]),
-            vec!["service: not returned (values unknown, not none): health, owner"]
-        );
+        assert!(facets_not_returned(&response, &[]).is_empty());
         let requested = strings(&[
-            "FACET_ID_TENANT",
-            "FACET_ID_CLUSTER",
             "FACET_ID_ENVIRONMENT",
+            "FACET_ID_HEALTH",
+            "FACET_ID_RELATED_SERVICE",
+            "FACET_ID_CLUSTER",
+            "FACET_ID_TENANT",
         ]);
         assert_eq!(
             facets_not_returned(&response, &requested),
             vec![
-                "service: not returned (values unknown, not none): cluster",
-                "database: not returned (values unknown, not none): tenant, cluster",
+                "service health: could not be read (values unknown, not none)",
+                "service tenant: not carried by this account's metrics; no service has a value \
+                 and --tenant cannot filter by it",
+                "database related-service: could not be read (values unknown, not none)",
+                "database cluster: not carried by this account's metrics; no database has a \
+                 value and --cluster cannot filter by it",
             ]
         );
+    }
+
+    #[test]
+    fn cap_facet_values_keeps_the_values_with_the_most_entities() {
+        let values = |counts: std::ops::Range<i64>| -> Vec<Value> {
+            counts
+                .map(|count| json!({ "text": format!("v{count:03}"), "entityCount": count }))
+                .collect()
+        };
+        let mut response = json!({
+            "perType": [{
+                "entityType": "ENTITY_TYPE_SERVICE",
+                "facets": [
+                    { "facetId": "FACET_ID_METADATA_OWNER", "values": values(0..101) },
+                    { "facetId": "FACET_ID_LANGUAGE", "values": values(0..3) }
+                ]
+            }],
+            "environmentAcrossTypes": { "facetId": "FACET_ID_ENVIRONMENT", "values": values(0..150) }
+        });
+        cap_facet_values(&mut response);
+
+        let owner = &response["perType"][0]["facets"][0];
+        assert_eq!(owner["values"].as_array().unwrap().len(), MAX_FACET_VALUES);
+        assert_eq!(owner["values"][0]["text"], "v100");
+        assert_eq!(owner["values"][99]["text"], "v001");
+        assert_eq!(
+            format_facet(
+                &json!({ "facetId": "FACET_ID_METADATA_OWNER", "values": [], "dimensionValuesPaging": owner["dimensionValuesPaging"] })
+            ),
+            "owner: -; more values (narrow with the filter flags)"
+        );
+        assert_eq!(
+            response["perType"][0]["facets"][1]["values"],
+            json!(values(0..3))
+        );
+        assert!(response["perType"][0]["facets"][1]
+            .get("dimensionValuesPaging")
+            .is_none());
+        let environments = &response["environmentAcrossTypes"];
+        assert_eq!(
+            environments["values"].as_array().unwrap().len(),
+            MAX_FACET_VALUES
+        );
+        assert_eq!(environments["dimensionValuesPaging"]["hasMoreValues"], true);
     }
 
     #[test]

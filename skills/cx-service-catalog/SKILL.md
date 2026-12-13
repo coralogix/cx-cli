@@ -67,10 +67,15 @@ usage, etc.) via the v2 Service Catalog API.
   takes (`--facet owner` for `--owner`). Call it first only when the user's
   value is not exact ("the payments team", "the EU clusters"); pass an exact
   value straight to the flag.
-- `--environment-type`, `--namespace` and `--tenant` filter only when the
-  account's metrics carry the label; otherwise the API drops the filter and
-  returns every entity. Before presenting rows as filtered by one of them,
-  check that `facets --facet <name>` lists the value.
+- `--environment-type`, `--namespace` and `--tenant` (or `--filter` on their
+  labels) fail when the account's metrics do not carry the label, since the
+  API would drop the filter and return every entity: the account does not
+  record that dimension.
+- `facets` notes on stderr each `--facet` a type offers but leaves out:
+  `not carried by this account's metrics` (no entity has a value, the filter
+  flag cannot narrow by it) or `could not be read` (values unknown, not
+  none). Owner, environment and the other catalog facets list at most 100
+  values, those with the most entities; a cut facet ends with `more values`.
 - With a dimension filter, `data` lists only the entities that have a value
   for the requested column; `facets` counts every entity the filter matches.
 - `--aggregation` is `table` (default) or `timeseries`. **`--page-size`,
@@ -217,8 +222,9 @@ cx service-catalog entity-insight-drilldown operation-regression service <entity
   --scope 'operation=GET /cart'
 ```
 
-- `-o json` returns the API response as-is: camelCase fields and full proto
-  enum names, with the before/after measurements of deployment insights
+- `-o json` returns the API response (except that `insight-drilldown` keeps
+  `--top-values` per breakdown and `facets` at most 100 values per facet):
+  camelCase fields and full proto enum names, with the before/after measurements of deployment insights
   (`overall`, `environmentMeasurements`, `serviceMeasurements`) and, for
   `entity-insights`, the `behaviorSummary` of the compared windows. Numeric
   fields equal to 0 are omitted (e.g. a measurement's `before: 0`): read an

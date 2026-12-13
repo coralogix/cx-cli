@@ -1995,10 +1995,15 @@ async fn facets_cli_prints_each_facet_in_text() {
          across types environment: prod (14)\n"
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("service: not returned (values unknown, not none): owner"),
-        "{stderr}"
-    );
+    for line in [
+        "service owner: could not be read (values unknown, not none)",
+        "database cluster: not carried by this account's metrics; no database has a value and \
+         --cluster cannot filter by it",
+        "database tenant: not carried by this account's metrics",
+    ] {
+        assert!(stderr.contains(line), "{line} in {stderr}");
+    }
+    assert!(!stderr.contains("database health"), "{stderr}");
 }
 
 #[tokio::test]
@@ -2067,7 +2072,24 @@ async fn facets_cli_prints_an_empty_response() {
 const ISO_START: &str = "1970-01-01T00:16:40Z";
 const ISO_END: &str = "1970-01-01T00:33:20Z";
 
-/// Mounts one POST on `endpoint` expecting exactly `body`, runs `args`
+/// A facets response in which the metrics of both faceted types carry the
+/// labels the API drops when they are not carried.
+fn carried_dimensions_response() -> serde_json::Value {
+    let facets = json!([
+        { "facetId": "FACET_ID_ENVIRONMENT_TYPE" },
+        { "facetId": "FACET_ID_NAMESPACE" },
+        { "facetId": "FACET_ID_TENANT" }
+    ]);
+    json!({
+        "perType": [
+            { "entityType": "ENTITY_TYPE_SERVICE", "facets": facets },
+            { "entityType": "ENTITY_TYPE_DATABASE", "facets": facets }
+        ]
+    })
+}
+
+/// Mounts one POST on `endpoint` expecting exactly `body`, and any other
+/// facets request answered by [`carried_dimensions_response`], runs `args`
 /// through the binary and checks it succeeded.
 async fn assert_cli_posts(
     endpoint: &str,
@@ -2081,6 +2103,12 @@ async fn assert_cli_posts(
         .and(body_json(body))
         .respond_with(ResponseTemplate::new(200).set_body_json(response))
         .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(FACETS))
+        .respond_with(ResponseTemplate::new(200).set_body_json(carried_dimensions_response()))
+        .with_priority(10)
         .mount(&server)
         .await;
     let output = run_cx(&server, args);
@@ -2175,6 +2203,68 @@ async fn entity_data_cli_sends_the_dimension_flags_as_filters() {
         &args,
     )
     .await;
+}
+
+#[tokio::test]
+async fn data_cli_fails_when_the_metrics_do_not_carry_a_filtered_dimension() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(FACETS))
+        .and(body_json(json!({
+            "entityTypes": ["ENTITY_TYPE_DATABASE"],
+            "filters": [],
+            "facets": ["FACET_ID_NAMESPACE", "FACET_ID_TENANT"],
+            "timeRange": { "start": 1000, "end": 2000 },
+            "valuesQueries": [
+                { "facetId": "FACET_ID_NAMESPACE", "limit": 1 },
+                { "facetId": "FACET_ID_TENANT", "limit": 1 }
+            ]
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "perType": [{
+                "entityType": "ENTITY_TYPE_DATABASE",
+                "facets": [{ "facetId": "FACET_ID_NAMESPACE" }]
+            }]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("{BASE}/ENTITY_TYPE_DATABASE_OPERATION/data")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "table": { "rows": [] } })))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let output = run_cx(
+        &server,
+        &[
+            "service-catalog",
+            "data",
+            "database-operation",
+            "--start",
+            ISO_START,
+            "--end",
+            ISO_END,
+            "--column",
+            "p99",
+            "--namespace",
+            "payments",
+            "--filter",
+            "tenant_name=acme",
+            "-o",
+            "json",
+        ],
+    );
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(
+            "this account's database metrics do not carry tenant_name, so the API would \
+             ignore --tenant and return every entity"
+        ),
+        "{stderr}"
+    );
 }
 
 #[tokio::test]

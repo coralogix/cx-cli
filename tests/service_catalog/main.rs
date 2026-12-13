@@ -2268,6 +2268,56 @@ async fn data_cli_fails_when_the_metrics_do_not_carry_a_filtered_dimension() {
 }
 
 #[tokio::test]
+async fn data_cli_warns_and_sends_the_request_when_a_filtered_dimension_cannot_be_checked() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(FACETS))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "perType": [{
+                "entityType": "ENTITY_TYPE_SERVICE",
+                "unavailableFacets": ["FACET_ID_TENANT"]
+            }]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("{BASE}/ENTITY_TYPE_SERVICE/data")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "table": { "rows": [] } })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let output = run_cx(
+        &server,
+        &[
+            "service-catalog",
+            "data",
+            "service",
+            "--start",
+            ISO_START,
+            "--end",
+            ISO_END,
+            "--column",
+            "p99",
+            "--tenant",
+            "acme",
+            "-o",
+            "json",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(
+            "could not check that this account's service metrics carry tenant_name; if they \
+             do not, --tenant (or --filter tenant_name=) is ignored and every entity returned"
+        ),
+        "{stderr}"
+    );
+}
+
+#[tokio::test]
 async fn facets_cli_sends_the_dimension_flags_as_filters() {
     let mut args = vec![
         "service-catalog",

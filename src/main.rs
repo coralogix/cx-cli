@@ -4781,7 +4781,8 @@ Each facet lists the values of the filter flag of the same name: `facets` and `d
     #[command(after_help = "\
 Examples:
   cx service-catalog data service --start now-1h --end now --column p99 --column errorRate
-  cx service-catalog data k8s-pod --start now-1h --end now --column cpuUtilizationProm --column oomKilled
+  cx service-catalog data k8s-pod --start now-1h --end now --column cpuUtilizationProm --column oomKilled \\
+    --sort-column cpuUtilizationProm --page-size 20
   cx service-catalog data service --start now-1h --end now --column p99 \\
     --environment prod --sort-column p99 --sort-order desc --page-size 10
   cx service-catalog data service --start now-1h --end now --column p99 \\

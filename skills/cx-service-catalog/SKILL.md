@@ -51,9 +51,9 @@ usage, etc.) via the v2 Service Catalog API.
   RFC3339 timestamps.
 - `--column` is **required** and repeatable — discover valid column ids with
   `cx service-catalog schema <entity-type>` first; the API rejects unknown ones.
-- `data operation` and `data transaction` need `--filter service_name=<service>`,
-  `data database-operation` needs `--filter db_namespace=<namespace>` (the
-  `required_filters` that `schema` lists).
+- `data` and `entity-data` need a `--filter` on each label in the entity
+  type's `required_filters`, as `schema` lists them: `service_name` for
+  `operation` and `transaction`, `db_namespace` for `database-operation`.
 - `--filter label=value1,value2` is repeatable **across distinct labels only**
   (filters AND together); combine multiple values for the same label with commas
   rather than repeating the flag — repeating a label is rejected client-side.
@@ -293,10 +293,13 @@ cx service-catalog data service --start now-1h --end now \
 
 ### Kubernetes pod resource saturation
 
+An account can have tens of thousands of pods: rank them and take the top N.
+
 ```bash
 cx service-catalog schema k8s-pod -o json  # discover column ids first
 cx service-catalog data k8s-pod --start now-1h --end now \
-  --column <column-id> --column <column-id> --column <column-id> -o json
+  --column <column-id> --column <column-id> \
+  --sort-column <column-id> --page-size 20 -o json
 ```
 
 ### Latency over time for one entity

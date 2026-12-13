@@ -623,7 +623,7 @@ pub struct EntityFacetsParams<'p> {
     pub entity_types: &'p [String],
     pub filters: &'p [ApmFilterInput],
     pub structured_filters: Option<&'p Value>,
-    /// Full `FACET_ID_*` names; empty asks for the server's default facets.
+    /// Full `FACET_ID_*` names.
     pub facets: &'p [String],
     pub start: i64,
     pub end: i64,

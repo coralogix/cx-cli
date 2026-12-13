@@ -4790,7 +4790,8 @@ Examples:
   cx service-catalog data operation --start now-1h --end now --column p99 \\
     --filter service_name=<service> --sort-column p99 --page-size 20 --name-search checkout
   cx service-catalog data service --start now-1h --end now --column totalRequests --cluster eu-1,eu-2
-  cx service-catalog data service --start now-1h --end now --column p99 --aggregation timeseries
+  cx service-catalog data service --start now-1h --end now --column p99 --aggregation timeseries \\
+    --filter service_name=checkout,cart
   cx service-catalog data service --start now-1h --end now --column p99 --owner team-a
   cx service-catalog data service --start now-1h --end now --column p99 --language go --health critical
   cx service-catalog data service --start now-1h --end now --column totalRequests --span-kind internal
@@ -4894,7 +4895,7 @@ struct InsightTypesArgs {
 /// `--span-kind` of `data` and `entity-data`.
 const SPAN_KIND_HELP: &str = "Span kinds the metrics count: incoming (server, consumer), outgoing \
 (client, producer), internal, all, or web (server, client); also accepts the full \
-SPAN_KIND_CATEGORY_* name. Entity types without span kinds reject it";
+SPAN_KIND_CATEGORY_* name. service, operation and transaction only";
 
 #[derive(Args)]
 struct ServiceCatalogDataArgs {
@@ -5016,9 +5017,9 @@ struct ServiceCatalogEntityDataArgs {
 /// label set rather than the `schema` labels.
 const INSIGHT_FILTER_HELP: &str = "Filter as label=value1,value2; repeatable across different \
 labels, at most once per label. Multiple labels combine with AND. Accepted labels: \
-deployment_environment_name, service_name, service.name; for databases also db_system, \
-db.system, db_name, db_namespace. Insights do not narrow by cluster, namespace, tenant or \
-environment type";
+deployment_environment_name; service_name and service.name for services alone; db_system, \
+db.system, db_name and db_namespace for databases alone. Insights do not narrow by cluster, \
+namespace, tenant or environment type";
 
 /// `--filter` of `facets`.
 const FACETS_FILTER_HELP: &str = "Filter as label=value1,value2; repeatable across different \
@@ -5075,7 +5076,8 @@ struct FacetsArgs {
     /// related-service (databases); also accepts the full FACET_ID_* name.
     /// Repeatable; when omitted, those the types offer but environment-type,
     /// namespace, cluster, tenant and related-service. A facet the response
-    /// leaves out gets a note on stderr saying why.
+    /// leaves out gets a note on stderr saying why. Each lists at most 100
+    /// values, related-service at most 50.
     #[arg(long = "facet")]
     facets: Vec<String>,
 

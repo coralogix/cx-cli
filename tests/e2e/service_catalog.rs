@@ -1050,20 +1050,20 @@ fn service_catalog_data_timeseries() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("only apply to --aggregation table"));
 }
 
-/// `--limit` / `--sort-column` / `--sort-order` rank and cap table rows; two
-/// columns come back on every row and in the `columns` metadata.
+/// `--page-size` / `--sort-column` / `--sort-order` rank and cap table rows;
+/// two columns come back on every row and in the `columns` metadata.
 #[test]
 #[ignore]
-fn service_catalog_data_table_sorted_and_limited() {
-    if harness::require_creds("service_catalog_data_table_sorted_and_limited").is_none() {
+fn service_catalog_data_table_sorted_and_paged() {
+    if harness::require_creds("service_catalog_data_table_sorted_and_paged").is_none() {
         return;
     }
     let Some((entity_type, column)) = discover_entity_type_and_column() else {
-        eprintln!("[e2e] skipping service_catalog_data_table_sorted_and_limited: no entity types");
+        eprintln!("[e2e] skipping service_catalog_data_table_sorted_and_paged: no entity types");
         return;
     };
     let Some(second) = discover_second_column(&entity_type, &column) else {
-        eprintln!("[e2e] skipping service_catalog_data_table_sorted_and_limited: only one column");
+        eprintln!("[e2e] skipping service_catalog_data_table_sorted_and_paged: only one column");
         return;
     };
     let v = harness::run_ok_json(&[
@@ -1080,7 +1080,7 @@ fn service_catalog_data_table_sorted_and_limited() {
         &second,
         "--aggregation",
         "table",
-        "--limit",
+        "--page-size",
         "2",
         "--sort-column",
         &column,
@@ -1091,7 +1091,7 @@ fn service_catalog_data_table_sorted_and_limited() {
     ]);
     harness::assert_object_with_keys(&v, &["rows", "columns"]);
     let rows = v["rows"].as_array().unwrap();
-    assert!(rows.len() <= 2, "--limit 2: {v}");
+    assert!(rows.len() <= 2, "--page-size 2: {v}");
     for row in rows {
         assert!(
             row.get(&column).is_some() && row.get(&second).is_some(),
@@ -1121,7 +1121,7 @@ fn service_catalog_data_table_sorted_and_limited() {
         "now",
         "--column",
         &column,
-        "--limit",
+        "--page-size",
         "2",
         "--sort-column",
         &column,
@@ -1212,8 +1212,8 @@ fn service_catalog_data_pages() {
     }
 }
 
-/// `--name-search` keeps the operations whose name contains the text, in any
-/// case, in the order the unfiltered ranking has them.
+/// `--name-search` keeps the operations whose name contains the text,
+/// case-insensitively, in the order the unfiltered ranking has them.
 #[test]
 #[ignore]
 fn service_catalog_data_name_search() {

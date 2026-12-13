@@ -2,7 +2,7 @@
 mod common;
 
 use serde_json::json;
-use wiremock::matchers::{body_json, method, path};
+use wiremock::matchers::{body_json, body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use coralogix_cli::commands::service_catalog::{
@@ -425,7 +425,7 @@ async fn data_rejects_table_controls_with_timeseries_aggregation_before_any_requ
         OutputFormat::Json,
     )
     .await
-    .expect_err("limit with timeseries aggregation should error");
+    .expect_err("a page size with timeseries aggregation should error");
     assert!(err
         .to_string()
         .contains("only apply to --aggregation table"));
@@ -1332,7 +1332,7 @@ async fn insights_rejects_service_filters_without_the_service_type_before_any_re
     .await
     .expect_err("languages and health statuses filter services only");
     assert!(
-        err.to_string().contains("filter services only"),
+        err.to_string().contains("--language filters services only"),
         "got: {err}"
     );
     assert_eq!(server.received_requests().await.unwrap().len(), 0);
@@ -1928,7 +1928,59 @@ async fn facets_rejects_bad_input_before_any_request() {
         err.contains("--search and --top-values apply to the dimension facets"),
         "got: {err}"
     );
+    let err = facets(&["database"], &["health"], None).await;
+    assert_eq!(err, "--facet health applies to service only");
+    let err = facets(&["service"], &["related-service"], None).await;
+    assert_eq!(err, "--facet related-service applies to database only");
     assert_eq!(server.received_requests().await.unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn facets_cli_says_when_a_type_offers_none_of_the_named_facets() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(FACETS))
+        .and(body_partial_json(json!({
+            "entityTypes": ["ENTITY_TYPE_SERVICE", "ENTITY_TYPE_DATABASE"],
+            "facets": ["FACET_ID_RELATED_SERVICE"]
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "perType": [
+                { "entityType": "ENTITY_TYPE_SERVICE" },
+                {
+                    "entityType": "ENTITY_TYPE_DATABASE",
+                    "facets": [{
+                        "facetId": "FACET_ID_RELATED_SERVICE",
+                        "values": [{ "text": "checkout", "entityCount": 2 }]
+                    }]
+                }
+            ]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let output = run_cx(
+        &server,
+        &[
+            "service-catalog",
+            "facets",
+            "service",
+            "database",
+            "--facet",
+            "related-service",
+            "-o",
+            "text",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "service\n\
+         \x20 none of the named facets applies\n\
+         database\n\
+         \x20 related-service: checkout (2)\n"
+    );
 }
 
 #[tokio::test]
@@ -2458,6 +2510,53 @@ async fn insights_reject_dimensions_before_any_request() {
 }
 
 #[tokio::test]
+async fn insights_reject_a_service_or_database_label_for_the_other_type_before_any_request() {
+    let server = MockServer::start().await;
+    for (args, expected) in [
+        (
+            &[
+                "insights",
+                "service",
+                "database",
+                "--filter",
+                "service_name=checkout",
+            ][..],
+            "insights narrow only services by service_name",
+        ),
+        (
+            &[
+                "insight-drilldown",
+                "no-owner",
+                "database",
+                "--filter",
+                "service_name=checkout",
+            ],
+            "insights narrow only services by service_name",
+        ),
+        (
+            &[
+                "insights",
+                "service",
+                "database",
+                "--filter",
+                "db_system=postgresql",
+            ],
+            "insights narrow only databases by db_system",
+        ),
+    ] {
+        let mut cli = vec!["service-catalog"];
+        cli.extend_from_slice(args);
+        let output = run_cx(&server, &cli);
+        assert!(!output.status.success(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected),
+            "{args:?}: {output:?}"
+        );
+    }
+    assert_eq!(server.received_requests().await.unwrap().len(), 0);
+}
+
+#[tokio::test]
 async fn data_rejects_dimension_labels_on_pods_and_a_label_set_twice_before_any_request() {
     let server = MockServer::start().await;
     let window = ["--start", ISO_START, "--end", ISO_END, "--column", "cpu"];
@@ -2469,7 +2568,7 @@ async fn data_rejects_dimension_labels_on_pods_and_a_label_set_twice_before_any_
         assert!(!output.status.success());
         assert!(
             String::from_utf8_lossy(&output.stderr)
-                .contains("filter services, databases, operations"),
+                .contains("--cluster (or --filter k8s_cluster_name=) filters services, databases"),
             "{output:?}"
         );
     }

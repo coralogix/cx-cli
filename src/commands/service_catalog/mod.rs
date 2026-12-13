@@ -344,21 +344,25 @@ impl DimensionFilterArgs {
             .filter_map(|raw| raw.split_once('='))
             .map(|(label, _)| label.trim())
             .collect();
-        let dimensions_set = labels.iter().any(|label| DIMENSION_LABELS.contains(label));
+        let dimension_set = self
+            .dimension_flags()
+            .into_iter()
+            .find(|(_, label, _)| labels.contains(label));
         let environment_set = labels.contains(&ENVIRONMENT_LABEL);
         for entity_type in entity_types {
             let entity_type = normalize_entity_type(entity_type)?;
-            if dimensions_set && !DIMENSIONED_ENTITY_TYPES.contains(&entity_type.as_str()) {
-                bail!(
-                    "--environment-type, --namespace, --cluster and --tenant (or --filter on \
-                     their labels) filter services, databases, operations, database operations \
-                     and transactions only"
-                );
+            if let Some((flag, label, _)) = dimension_set {
+                if !DIMENSIONED_ENTITY_TYPES.contains(&entity_type.as_str()) {
+                    bail!(
+                        "{flag} (or --filter {label}=) filters services, databases, operations, \
+                         database operations and transactions only"
+                    );
+                }
             }
             if environment_set && entity_type == K8S_POD_ENTITY_TYPE {
                 bail!(
-                    "--environment (or --filter deployment_environment_name) does not filter k8s \
-                     pods: their metrics carry no environment"
+                    "--environment (or --filter {ENVIRONMENT_LABEL}=) does not filter k8s pods: \
+                     their metrics carry no environment"
                 );
             }
         }
@@ -428,6 +432,40 @@ fn reject_dimension_filters(filters: &[ApmFilterInput]) -> Result<()> {
              service_name or the database labels",
             filter.label_name
         );
+    }
+    Ok(())
+}
+
+/// The `--filter` labels the insights read per entity type: a service's name,
+/// or a database's system and name. The insights ignore each for the other
+/// type, so a request including that type would count it unfiltered.
+const INSIGHT_ENTITY_LABELS: [(&str, &[&str]); 2] = [
+    (SERVICE_ENTITY_TYPE, &["service_name", "service.name"]),
+    (
+        "ENTITY_TYPE_DATABASE",
+        &["db_system", "db.system", "db_name", "db_namespace"],
+    ),
+];
+
+/// Fails on an insights `--filter` on a service or database label when another
+/// requested entity type is in `entity_types` (full proto names).
+fn reject_insight_filters_of_other_types(
+    filters: &[ApmFilterInput],
+    entity_types: &[String],
+) -> Result<()> {
+    for (owning_type, labels) in INSIGHT_ENTITY_LABELS {
+        let filtered = filters
+            .iter()
+            .find(|filter| labels.contains(&filter.label_name.as_str()));
+        if let Some(filter) = filtered {
+            if entity_types.iter().any(|t| t != owning_type) {
+                bail!(
+                    "insights narrow only {}s by {}; request that entity type alone",
+                    short_enum_name(owning_type, ENTITY_TYPE_PREFIX),
+                    filter.label_name
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -516,13 +554,21 @@ async fn ensure_filtered_dimensions_carried(
     Ok(())
 }
 
-/// Entity types that record an owner; the backend ignores `--owner` for others.
+/// Entity types whose metrics carry a span kind; the API rejects
+/// `spanKindCategory` for the others.
+const SPAN_KIND_ENTITY_TYPES: &[&str] = &[
+    SERVICE_ENTITY_TYPE,
+    "ENTITY_TYPE_OPERATION",
+    "ENTITY_TYPE_TRANSACTION",
+];
+
+/// Entity types that record an owner; the API rejects an owner filter on the others.
 const OWNED_ENTITY_TYPES: &[&str] = &[SERVICE_ENTITY_TYPE, "ENTITY_TYPE_DATABASE"];
 
 /// The request's `structuredFilters`, `None` when nothing is set. `sources`
 /// and `span_kind` are the raw `--source` / `--span-kind` values;
 /// `entity_types` are full proto names, and each filter must apply to every
-/// one of them, since the backend ignores it for the others.
+/// one of them, since the API ignores or rejects it for the others.
 fn build_structured_filters(
     population: &PopulationFilterArgs,
     sources: &[String],
@@ -531,6 +577,12 @@ fn build_structured_filters(
 ) -> Result<Option<Value>> {
     let mut filters = serde_json::Map::new();
     if let Some(span_kind) = span_kind {
+        if !entity_types
+            .iter()
+            .all(|t| SPAN_KIND_ENTITY_TYPES.contains(&t.as_str()))
+        {
+            bail!("--span-kind applies to service, operation and transaction only");
+        }
         filters.insert(
             "spanKindCategory".to_string(),
             json!(normalize_proto_enum(
@@ -572,7 +624,15 @@ fn build_structured_filters(
     }
     if !service.is_empty() {
         if !entity_types.iter().all(|t| t == SERVICE_ENTITY_TYPE) {
-            bail!("--language, --health and --source filter services only, not the other entity types");
+            let flag = [
+                ("languages", "--language"),
+                ("healthStatuses", "--health"),
+                ("sources", "--source"),
+            ]
+            .into_iter()
+            .find(|(field, _)| service.contains_key(*field))
+            .map_or("--language", |(_, flag)| flag);
+            bail!("{flag} filters services only, not the other entity types");
         }
         filters.insert("service".to_string(), Value::Object(service));
     }
@@ -783,6 +843,7 @@ pub async fn run_insights(
         .collect::<Result<Vec<_>>>()?;
     let validated_filters = parse_filters(filters)?;
     reject_dimension_filters(&validated_filters)?;
+    reject_insight_filters_of_other_types(&validated_filters, &normalized_entity_types)?;
     let structured_filters =
         build_structured_filters(population, &[], None, &normalized_entity_types)?;
     let normalized_selection = normalize_insight_selection(selection)?;
@@ -888,6 +949,10 @@ pub async fn run_insight_drilldown(
     let normalized_entity_type = normalize_entity_type(entity_type)?;
     let validated_filters = parse_filters(filters)?;
     reject_dimension_filters(&validated_filters)?;
+    reject_insight_filters_of_other_types(
+        &validated_filters,
+        std::slice::from_ref(&normalized_entity_type),
+    )?;
     let structured_filters = build_structured_filters(
         population,
         &[],
@@ -1063,6 +1128,7 @@ pub async fn run_facets(
     if normalized_facets.is_empty() {
         normalized_facets = default_facets(&normalized_entity_types);
     }
+    reject_facets_not_offered(&normalized_facets, &normalized_entity_types)?;
     let names_dimension_facet = normalized_facets
         .iter()
         .any(|facet| DIMENSION_FACETS.contains(&facet.as_str()));
@@ -1119,7 +1185,9 @@ pub async fn run_facets(
             eprintln!("{}", line.yellow());
         }
     }
-    render_insight_results(results, targets.len() > 1, output, print_entity_facets)
+    render_insight_results(results, targets.len() > 1, output, |response| {
+        print_entity_facets(response, &normalized_facets)
+    })
 }
 
 /// `--type` values as full proto names, checked before the archive prompt so a
@@ -1180,6 +1248,8 @@ fn parse_sort_order(sort_order: &str) -> Result<&'static str> {
         other => bail!("unknown --sort-order '{other}'; allowed: asc, desc"),
     }
 }
+
+const SERVICE_SOURCE_SPANS: &str = "SERVICE_SOURCE_SPANS";
 
 /// The ranked-page flags are TABLE-only. The API rejects them for TIMESERIES in
 /// terms of its own fields, so the CLI names the flags instead, before any request.
@@ -1246,7 +1316,6 @@ fn validate_name_search<'s>(
     }
     Ok(Some(text))
 }
-const SERVICE_SOURCE_SPANS: &str = "SERVICE_SOURCE_SPANS";
 
 // ── Validation helpers ────────────────────────────────────────────────────────
 
@@ -1820,6 +1889,9 @@ fn default_facets(entity_types: &[String]) -> Vec<String> {
 }
 
 const RELATED_SERVICE_FACET: &str = "FACET_ID_RELATED_SERVICE";
+/// The API's cut of the related-service facet (`MAX_RELATED_SERVICE_VALUES`),
+/// which it does not flag.
+const RELATED_SERVICE_VALUES_LIMIT: usize = 50;
 
 /// `--facet`: the CLI name (`owner`) or the facet's own name in short
 /// (`metadata-owner`) or full (`FACET_ID_METADATA_OWNER`) form.
@@ -1842,14 +1914,22 @@ fn normalize_facet(facet: &str) -> Result<&'static str> {
 // ── Facets rendering ─────────────────────────────────────────────────────────────
 
 /// One block per entity type, one line per facet, e.g.
-/// `  environment: prod (12), staging (5); 2 unattributed`.
-fn print_entity_facets(response: &Value) {
+/// `  environment: prod (12), staging (5); 2 unattributed`. A type that offers
+/// none of the `requested` facets says so.
+fn print_entity_facets(response: &Value, requested: &[String]) {
     let mut printed_any = false;
     for per_type in json_array(response, "perType") {
+        let entity_type = json_str(per_type, "entityType");
         println!(
             "{}",
-            short_enum_name(json_str(per_type, "entityType"), ENTITY_TYPE_PREFIX).bold()
+            short_enum_name(entity_type, ENTITY_TYPE_PREFIX).bold()
         );
+        if !requested
+            .iter()
+            .any(|facet_id| offers_facet(entity_type, facet_id))
+        {
+            println!("  {}", "none of the named facets applies".dimmed());
+        }
         for facet in json_array(per_type, "facets") {
             println!("  {}", format_facet(facet));
             printed_any = true;
@@ -1900,6 +1980,22 @@ fn cap_facet_values(response: &mut Value) {
     if let Some(environments) = response.get_mut("environmentAcrossTypes") {
         cap(environments);
     }
+}
+
+/// Fails on a `--facet` no requested type offers, which the server rejects in
+/// terms of its `FACET_ID_*` names.
+fn reject_facets_not_offered(facets: &[String], entity_types: &[String]) -> Result<()> {
+    for (name, facet_id, offered_by) in VALID_FACETS {
+        let named = facets.iter().any(|facet| facet == facet_id);
+        if named && !entity_types.iter().any(|t| offers_facet(t, facet_id)) {
+            let types: Vec<String> = offered_by
+                .iter()
+                .map(|t| short_enum_name(t, ENTITY_TYPE_PREFIX))
+                .collect();
+            bail!("--facet {name} applies to {} only", types.join(" and "));
+        }
+    }
+    Ok(())
 }
 
 /// Whether `entity_type` offers `facet_id`: the server answers a facet only for
@@ -1971,17 +2067,33 @@ fn format_facet(facet: &Value) -> String {
     if unattributed > 0 {
         line.push_str(&format!("; {unattributed} unattributed"));
     }
-    if facet
+    let facet_id = json_str(facet, "facetId");
+    let has_more_values = facet
         .pointer("/dimensionValuesPaging/hasMoreValues")
         .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        let narrow = if DIMENSION_FACETS.contains(&json_str(facet, "facetId")) {
-            "raise --top-values or narrow with --search"
+        .unwrap_or(false);
+    // A cut list is ranked by entity count, so when its last value is at 0,
+    // every value left out is at 0 too and narrowing would not list them.
+    let last_count = json_array(facet, "values")
+        .last()
+        .map(|value| json_i64(value, "entityCount"));
+    if has_more_values && last_count == Some(0) {
+        line.push_str("; more values, all at 0");
+    } else if has_more_values {
+        // The catalog facets keep zero-count values under any filter, so
+        // narrowing does not shorten their list.
+        let narrow = if DIMENSION_FACETS.contains(&facet_id) {
+            "raise --top-values or narrow with --search".to_string()
         } else {
-            "narrow with the filter flags"
+            format!("the {MAX_FACET_VALUES} with the most entities are listed")
         };
         line.push_str(&format!("; more values ({narrow})"));
+    } else if facet_id == RELATED_SERVICE_FACET
+        && json_array(facet, "values").count() >= RELATED_SERVICE_VALUES_LIMIT
+    {
+        line.push_str(&format!(
+            "; the API lists at most {RELATED_SERVICE_VALUES_LIMIT}"
+        ));
     }
     line
 }
@@ -3402,14 +3514,60 @@ mod tests {
             let err = build_structured_filters(&languages, &[], None, &entity_types).unwrap_err();
             assert_eq!(
                 err.to_string(),
-                "--language, --health and --source filter services only, not the other entity types"
+                "--language filters services only, not the other entity types"
             );
         }
+        let database = strings(&["ENTITY_TYPE_DATABASE"]);
+        let health = PopulationFilterArgs {
+            health_statuses: strings(&["ok"]),
+            ..PopulationFilterArgs::default()
+        };
+        let err = build_structured_filters(&health, &[], None, &database).unwrap_err();
+        assert!(err
+            .to_string()
+            .starts_with("--health filters services only"));
+        let err = build_structured_filters(
+            &PopulationFilterArgs::default(),
+            &strings(&["spans"]),
+            None,
+            &database,
+        )
+        .unwrap_err();
+        assert!(err
+            .to_string()
+            .starts_with("--source filters services only"));
         assert!(
-            build_structured_filters(&owner, &[], Some("outgoing"), &service_and_database)
+            build_structured_filters(&owner, &[], None, &service_and_database)
                 .unwrap()
                 .is_some()
         );
+        for entity_type in ["ENTITY_TYPE_OPERATION", "ENTITY_TYPE_TRANSACTION"] {
+            let span_kind = build_structured_filters(
+                &PopulationFilterArgs::default(),
+                &[],
+                Some("outgoing"),
+                &strings(&[entity_type]),
+            );
+            assert!(span_kind.unwrap().is_some(), "{entity_type}");
+        }
+        for entity_type in [
+            "ENTITY_TYPE_DATABASE",
+            "ENTITY_TYPE_DATABASE_OPERATION",
+            "ENTITY_TYPE_K8S_POD",
+        ] {
+            let err = build_structured_filters(
+                &PopulationFilterArgs::default(),
+                &[],
+                Some("outgoing"),
+                &strings(&[entity_type]),
+            )
+            .unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "--span-kind applies to service, operation and transaction only",
+                "{entity_type}"
+            );
+        }
         for entity_types in [
             strings(&["ENTITY_TYPE_K8S_POD"]),
             strings(&["ENTITY_TYPE_SERVICE", "ENTITY_TYPE_K8S_POD"]),
@@ -3487,7 +3645,7 @@ mod tests {
             format_facet(
                 &json!({ "facetId": "FACET_ID_METADATA_OWNER", "values": [], "dimensionValuesPaging": owner["dimensionValuesPaging"] })
             ),
-            "owner: -; more values (narrow with the filter flags)"
+            "owner: -; more values (the 100 with the most entities are listed)"
         );
         assert_eq!(
             response["perType"][0]["facets"][1]["values"],
@@ -3604,6 +3762,25 @@ mod tests {
             "cluster: eu-1 (3); 4 unattributed; more values (raise --top-values or narrow with --search)"
         );
 
+        let facet = json!({
+            "facetId": "FACET_ID_NAMESPACE",
+            "values": [{ "text": "payments", "entityCount": 3 }, { "text": "zzz" }],
+            "dimensionValuesPaging": { "hasMoreValues": true }
+        });
+        assert_eq!(
+            format_facet(&facet),
+            "namespace: payments (3), zzz (0); more values, all at 0"
+        );
+
+        let related = |count: usize| {
+            let values: Vec<Value> = (0..count)
+                .map(|i| json!({ "text": format!("s{i}"), "entityCount": 1 }))
+                .collect();
+            format_facet(&json!({ "facetId": "FACET_ID_RELATED_SERVICE", "values": values }))
+        };
+        assert!(related(50).ends_with("s49 (1); the API lists at most 50"));
+        assert!(related(49).ends_with("s48 (1)"));
+
         let facet = json!({ "facetId": "FACET_ID_LANGUAGE" });
         assert_eq!(format_facet(&facet), "language: -");
     }
@@ -3711,16 +3888,24 @@ mod tests {
                 cluster.with_filters(&[], &strings(&[entity_type])),
                 DimensionFilterArgs::default().with_filters(&raw_cluster, &strings(&[entity_type])),
             ] {
-                let err = result.unwrap_err();
-                assert!(
-                    err.to_string().contains("filter services, databases"),
-                    "{err}"
+                assert_eq!(
+                    result.unwrap_err().to_string(),
+                    "--cluster (or --filter k8s_cluster_name=) filters services, databases, \
+                     operations, database operations and transactions only"
                 );
             }
         }
         for entity_type in dimensioned {
             assert!(cluster.with_filters(&[], &strings(&[entity_type])).is_ok());
         }
+        let err = DimensionFilterArgs::default()
+            .with_filters(&strings(&["tenant_name=acme"]), &strings(&["jvm"]))
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with("--tenant (or --filter tenant_name=) filters services"),
+            "{err}"
+        );
 
         let environment = DimensionFilterArgs {
             environment: EnvironmentFilterArgs {
@@ -3736,7 +3921,7 @@ mod tests {
             let err = result.unwrap_err();
             assert!(
                 err.to_string()
-                    .starts_with("--environment (or --filter deployment_environment_name) does not filter k8s pods"),
+                    .starts_with("--environment (or --filter deployment_environment_name=) does not filter k8s pods"),
                 "{err}"
             );
         }
@@ -3761,5 +3946,34 @@ mod tests {
                 .starts_with("insights do not narrow by service_namespace"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn insights_reject_service_and_database_labels_for_the_other_type() {
+        let check = |filter: &str, entity_types: &[&str]| {
+            let filters = parse_filters(&strings(&[filter])).unwrap();
+            reject_insight_filters_of_other_types(&filters, &strings(entity_types))
+        };
+        let service = "ENTITY_TYPE_SERVICE";
+        let database = "ENTITY_TYPE_DATABASE";
+        assert!(check("service_name=checkout", &[service]).is_ok());
+        assert!(check("db_system=postgresql", &[database]).is_ok());
+        assert!(check("deployment_environment_name=prod", &[service, database]).is_ok());
+        for entity_types in [&[database][..], &[service, database]] {
+            assert_eq!(
+                check("service.name=checkout", entity_types)
+                    .unwrap_err()
+                    .to_string(),
+                "insights narrow only services by service.name; request that entity type alone"
+            );
+        }
+        for entity_types in [&[service][..], &[service, database]] {
+            assert_eq!(
+                check("db_namespace=orders", entity_types)
+                    .unwrap_err()
+                    .to_string(),
+                "insights narrow only databases by db_namespace; request that entity type alone"
+            );
+        }
     }
 }

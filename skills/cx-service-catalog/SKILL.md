@@ -77,7 +77,9 @@ usage, etc.) via the v2 Service Catalog API.
   `not carried by this account's metrics` (no entity has a value, the filter
   flag cannot narrow by it) or `could not be read` (values unknown, not
   none). Owner, environment and the other catalog facets list at most 100
-  values, those with the most entities; a cut facet ends with `more values`.
+  values, those with the most entities, and related-service at most 50. A
+  cut facet ends with `more values` (`hasMoreValues` in json/toon); when its
+  last value is at 0, every value left out is at 0 too.
 - With a dimension filter, `data` lists only the entities that have a value
   for the requested column; `facets` counts every entity the filter matches.
 - `--aggregation` is `table` (default) or `timeseries`. **`--page-size`,
@@ -242,11 +244,12 @@ cx service-catalog entity-insight-drilldown operation-regression service <entity
   (`101-200 of 977 entities`); a page past the end names the last
   `--page-index`.
 - `--filter` on `insights` and `insight-drilldown` accepts a fixed label set,
-  not the `schema` labels: `deployment_environment_name`, `service_name`,
-  `service.name`, and for `database` also `db_system`, `db.system`, `db_name`,
-  `db_namespace` (`facets` also takes the four dimension labels). Any other
-  label is a 400 that lists the accepted ones. Filter environments with
-  `--environment <env>`, never `--filter environment=`.
+  not the `schema` labels: `deployment_environment_name`; `service_name` and
+  `service.name` when only `service` is requested; `db_system`, `db.system`,
+  `db_name` and `db_namespace` when only `database` is requested (`facets`
+  also takes the four dimension labels). Any other label is rejected with the
+  accepted ones. Filter environments with `--environment <env>`, never
+  `--filter environment=`.
 - **Unchecked insights** (`uncheckedInsights`, "Not checked" in text) mean a
   source could not be read, not that the entity is fine.
 - Databases are identified by name and system: pass `--system`.

@@ -351,6 +351,13 @@ pub fn run_auto_refresh() -> Result<()> {
     let output = run_npx_install(SkillsScope::Global, &agents, Run::Background)?;
     if output.status.success() {
         crate::version_cache::record_global_skills_install(&agents);
+    } else {
+        // Nothing else records why the refresh failed. Visible when run by hand.
+        eprintln!(
+            "warning: cx skills auto-refresh failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
     }
     Ok(())
 }

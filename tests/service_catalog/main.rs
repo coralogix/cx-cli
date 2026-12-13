@@ -2,13 +2,14 @@
 mod common;
 
 use serde_json::json;
-use wiremock::matchers::{body_json, method, path};
+use wiremock::matchers::{body_json, body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use coralogix_cli::commands::service_catalog::{
     normalize_insight_types, run_archive_insight_types, run_data, run_entities, run_entity_data,
     run_entity_insight_drilldown, run_entity_insights, run_entity_types, run_facets,
-    run_insight_drilldown, run_insights, run_schema, InsightSelectionInput, PopulationFilterArgs,
+    run_insight_drilldown, run_insights, run_schema, DataControls, InsightSelectionInput,
+    PopulationFilterArgs,
 };
 use coralogix_cli::config::OutputFormat;
 
@@ -249,9 +250,8 @@ async fn data_posts_the_expected_body_and_flattens_table_rows() {
             "columns": [{ "columnId": "latency_p99" }],
             "groupBy": [],
             "filters": [{ "labelName": "environment", "labelValues": ["prod"] }],
-            "limit": 5,
-            "sortColumn": "latency_p99",
-            "sortOrder": "SORT_ORDER_DESCENDING"
+            "pagination": { "pageSize": 5 },
+            "sortBy": [{ "columnId": "latency_p99", "order": "SORT_ORDER_DESCENDING" }]
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "table": {
@@ -282,13 +282,121 @@ async fn data_posts_the_expected_body_and_flattens_table_rows() {
         &[],
         None,
         "table",
-        Some(5),
-        Some("latency_p99"),
-        Some("desc"),
+        &DataControls {
+            page_size: Some(5),
+            sort_column: Some("latency_p99"),
+            sort_order: Some("desc"),
+            ..DataControls::default()
+        },
         OutputFormat::Json,
     )
     .await
     .expect("run_data should send the expected body and flatten the response");
+}
+
+/// One page of a ranked table: `--page-index` and `--name-search` reach the body,
+/// and every format renders the page with its `totalRowCount`.
+#[tokio::test]
+async fn data_posts_pagination_and_name_search_and_renders_the_page() {
+    for format in [OutputFormat::Text, OutputFormat::Json, OutputFormat::Toon] {
+        let server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path(format!("{BASE}/ENTITY_TYPE_OPERATION/data")))
+            .and(body_json(json!({
+                "timeRange": { "start": 1000, "end": 2000 },
+                "dataAggregationType": "DATA_AGGREGATION_TYPE_TABLE",
+                "columns": [{ "columnId": "latency_p99" }],
+                "groupBy": [],
+                "filters": [],
+                "pagination": { "pageSize": 2, "pageIndex": 1 },
+                "sortBy": [{ "columnId": "latency_p99", "order": "SORT_ORDER_ASCENDING" }],
+                "entityNameContains": "check"
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "table": {
+                    "rows": [
+                        {
+                            "identity": { "span_name": "GET /checkout" },
+                            "values": { "latency_p99": { "value": { "metric": 42.5 } } }
+                        }
+                    ],
+                    "columns": [{ "id": "latency_p99" }],
+                    "totalRowCount": 3
+                }
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let targets = vec![common::test_target("test-profile", &server.uri())];
+
+        run_data(
+            &targets,
+            "operation",
+            "1970-01-01T00:16:40Z",
+            "1970-01-01T00:33:20Z",
+            &["latency_p99".to_string()],
+            &[],
+            &[],
+            &PopulationFilterArgs::default(),
+            &[],
+            None,
+            "table",
+            &DataControls {
+                page_size: Some(2),
+                page_index: Some(1),
+                sort_column: Some("latency_p99"),
+                sort_order: Some("asc"),
+                name_search: Some("check"),
+            },
+            format,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("a page should render {format:?}: {e:#}"));
+    }
+}
+
+/// A page past the last one comes back empty with the total still set.
+#[tokio::test]
+async fn data_renders_a_page_past_the_end() {
+    for format in [OutputFormat::Text, OutputFormat::Json] {
+        let server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path(format!("{BASE}/ENTITY_TYPE_SERVICE/data")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "table": { "columns": [{ "id": "latency_p99" }], "totalRowCount": 74 }
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let targets = vec![common::test_target("test-profile", &server.uri())];
+
+        run_data(
+            &targets,
+            "service",
+            "now-1h",
+            "now",
+            &["latency_p99".to_string()],
+            &[],
+            &[],
+            &PopulationFilterArgs::default(),
+            &[],
+            None,
+            "table",
+            &DataControls {
+                page_size: Some(50),
+                page_index: Some(5),
+                sort_column: Some("latency_p99"),
+                ..DataControls::default()
+            },
+            format,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("an empty page should render {format:?}: {e:#}"));
+    }
 }
 
 #[tokio::test]
@@ -310,16 +418,55 @@ async fn data_rejects_table_controls_with_timeseries_aggregation_before_any_requ
         &[],
         None,
         "timeseries",
-        Some(5),
-        None,
-        None,
+        &DataControls {
+            page_size: Some(5),
+            ..DataControls::default()
+        },
         OutputFormat::Json,
     )
     .await
-    .expect_err("limit with timeseries aggregation should error");
+    .expect_err("a page size with timeseries aggregation should error");
     assert!(err
         .to_string()
         .contains("only apply to --aggregation table"));
+    assert_eq!(server.received_requests().await.unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn data_rejects_name_search_the_api_would_reject_before_any_request() {
+    let server = MockServer::start().await;
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+
+    for (entity_type, name_search, expected) in [
+        (
+            "service",
+            "checkout",
+            "--name-search applies to operation and transaction only",
+        ),
+        ("operation", "c", "--name-search must be 2-256 characters"),
+    ] {
+        let err = run_data(
+            &targets,
+            entity_type,
+            "now-1h",
+            "now",
+            &["latency_p99".to_string()],
+            &[],
+            &[],
+            &PopulationFilterArgs::default(),
+            &[],
+            None,
+            "table",
+            &DataControls {
+                name_search: Some(name_search),
+                ..DataControls::default()
+            },
+            OutputFormat::Json,
+        )
+        .await
+        .expect_err("the API rejects this name search");
+        assert_eq!(err.to_string(), expected);
+    }
     assert_eq!(server.received_requests().await.unwrap().len(), 0);
 }
 
@@ -341,9 +488,7 @@ async fn data_rejects_empty_columns_before_any_request() {
         &[],
         None,
         "table",
-        None,
-        None,
-        None,
+        &DataControls::default(),
         OutputFormat::Json,
     )
     .await
@@ -383,9 +528,7 @@ async fn data_handles_timeseries_aggregation() {
         &[],
         None,
         "timeseries",
-        None,
-        None,
-        None,
+        &DataControls::default(),
         OutputFormat::Json,
     )
     .await
@@ -427,9 +570,7 @@ async fn data_errors_on_malformed_column_result() {
         &[],
         None,
         "table",
-        None,
-        None,
-        None,
+        &DataControls::default(),
         OutputFormat::Json,
     )
     .await
@@ -497,9 +638,7 @@ async fn data_preserves_good_profile_when_another_profile_is_malformed() {
         &[],
         None,
         "table",
-        None,
-        None,
-        None,
+        &DataControls::default(),
         OutputFormat::Json,
     )
     .await
@@ -1193,7 +1332,7 @@ async fn insights_rejects_service_filters_without_the_service_type_before_any_re
     .await
     .expect_err("languages and health statuses filter services only");
     assert!(
-        err.to_string().contains("filter services only"),
+        err.to_string().contains("--language filters services only"),
         "got: {err}"
     );
     assert_eq!(server.received_requests().await.unwrap().len(), 0);
@@ -1319,9 +1458,7 @@ async fn data_sends_every_structured_filter() {
         &["spans".to_string()],
         Some("incoming"),
         "table",
-        None,
-        None,
-        None,
+        &DataControls::default(),
         OutputFormat::Json,
     )
     .await
@@ -1791,7 +1928,59 @@ async fn facets_rejects_bad_input_before_any_request() {
         err.contains("--search and --top-values apply to the dimension facets"),
         "got: {err}"
     );
+    let err = facets(&["database"], &["health"], None).await;
+    assert_eq!(err, "--facet health applies to service only");
+    let err = facets(&["service"], &["related-service"], None).await;
+    assert_eq!(err, "--facet related-service applies to database only");
     assert_eq!(server.received_requests().await.unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn facets_cli_says_when_a_type_offers_none_of_the_named_facets() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(FACETS))
+        .and(body_partial_json(json!({
+            "entityTypes": ["ENTITY_TYPE_SERVICE", "ENTITY_TYPE_DATABASE"],
+            "facets": ["FACET_ID_RELATED_SERVICE"]
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "perType": [
+                { "entityType": "ENTITY_TYPE_SERVICE" },
+                {
+                    "entityType": "ENTITY_TYPE_DATABASE",
+                    "facets": [{
+                        "facetId": "FACET_ID_RELATED_SERVICE",
+                        "values": [{ "text": "checkout", "entityCount": 2 }]
+                    }]
+                }
+            ]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let output = run_cx(
+        &server,
+        &[
+            "service-catalog",
+            "facets",
+            "service",
+            "database",
+            "--facet",
+            "related-service",
+            "-o",
+            "text",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "service\n\
+         \x20 none of the named facets applies\n\
+         database\n\
+         \x20 related-service: checkout (2)\n"
+    );
 }
 
 #[tokio::test]
@@ -1878,7 +2067,12 @@ async fn facets_cli_passes_the_response_through_in_json() {
         .and(body_json(json!({
             "entityTypes": ["ENTITY_TYPE_SERVICE"],
             "filters": [],
-            "facets": [],
+            "facets": [
+                "FACET_ID_ENVIRONMENT",
+                "FACET_ID_HEALTH",
+                "FACET_ID_LANGUAGE",
+                "FACET_ID_METADATA_OWNER"
+            ],
             "timeRange": { "start": 1000, "end": 2000 }
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(facets_response()))
@@ -1904,6 +2098,11 @@ async fn facets_cli_passes_the_response_through_in_json() {
     let printed: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("stdout should be JSON");
     assert_eq!(printed, facets_response());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("service owner: could not be read (values unknown, not none)"),
+        "{stderr}"
+    );
 }
 
 #[tokio::test]
@@ -2124,7 +2323,57 @@ async fn data_cli_fails_when_the_metrics_do_not_carry_a_filtered_dimension() {
     assert!(
         stderr.contains(
             "this account's database metrics do not carry tenant_name, so the API would \
-             ignore --tenant and return every entity"
+             ignore --tenant (or --filter tenant_name=) and return every entity"
+        ),
+        "{stderr}"
+    );
+}
+
+#[tokio::test]
+async fn data_cli_warns_and_sends_the_request_when_a_filtered_dimension_cannot_be_checked() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(FACETS))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "perType": [{
+                "entityType": "ENTITY_TYPE_SERVICE",
+                "unavailableFacets": ["FACET_ID_TENANT"]
+            }]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("{BASE}/ENTITY_TYPE_SERVICE/data")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "table": { "rows": [] } })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let output = run_cx(
+        &server,
+        &[
+            "service-catalog",
+            "data",
+            "service",
+            "--start",
+            ISO_START,
+            "--end",
+            ISO_END,
+            "--column",
+            "p99",
+            "--tenant",
+            "acme",
+            "-o",
+            "json",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(
+            "could not check that this account's service metrics carry tenant_name; if they \
+             do not, --tenant (or --filter tenant_name=) is ignored and every entity returned"
         ),
         "{stderr}"
     );
@@ -2261,6 +2510,53 @@ async fn insights_reject_dimensions_before_any_request() {
 }
 
 #[tokio::test]
+async fn insights_reject_a_service_or_database_label_for_the_other_type_before_any_request() {
+    let server = MockServer::start().await;
+    for (args, expected) in [
+        (
+            &[
+                "insights",
+                "service",
+                "database",
+                "--filter",
+                "service_name=checkout",
+            ][..],
+            "insights narrow only services by service_name",
+        ),
+        (
+            &[
+                "insight-drilldown",
+                "no-owner",
+                "database",
+                "--filter",
+                "service_name=checkout",
+            ],
+            "insights narrow only services by service_name",
+        ),
+        (
+            &[
+                "insights",
+                "service",
+                "database",
+                "--filter",
+                "db_system=postgresql",
+            ],
+            "insights narrow only databases by db_system",
+        ),
+    ] {
+        let mut cli = vec!["service-catalog"];
+        cli.extend_from_slice(args);
+        let output = run_cx(&server, &cli);
+        assert!(!output.status.success(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected),
+            "{args:?}: {output:?}"
+        );
+    }
+    assert_eq!(server.received_requests().await.unwrap().len(), 0);
+}
+
+#[tokio::test]
 async fn data_rejects_dimension_labels_on_pods_and_a_label_set_twice_before_any_request() {
     let server = MockServer::start().await;
     let window = ["--start", ISO_START, "--end", ISO_END, "--column", "cpu"];
@@ -2272,7 +2568,7 @@ async fn data_rejects_dimension_labels_on_pods_and_a_label_set_twice_before_any_
         assert!(!output.status.success());
         assert!(
             String::from_utf8_lossy(&output.stderr)
-                .contains("filter services, databases, operations"),
+                .contains("--cluster (or --filter k8s_cluster_name=) filters services, databases"),
             "{output:?}"
         );
     }

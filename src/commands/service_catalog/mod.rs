@@ -483,28 +483,31 @@ async fn ensure_filtered_dimensions_carried(
         .await?;
     for per_type in json_array(&response, "perType") {
         let entity_type = short_enum_name(json_str(per_type, "entityType"), ENTITY_TYPE_PREFIX);
-        let label_of = |facet_id: &str| {
-            DROPPED_DIMENSION_FACETS
+        // The label and the filter as given: the flag or `--filter`.
+        let label_and_filter = |facet_id: &str| {
+            let label = DROPPED_DIMENSION_FACETS
                 .iter()
                 .find(|(_, id)| *id == facet_id)
-                .map_or("", |(label, _)| *label)
+                .map_or("", |(label, _)| *label);
+            (
+                label,
+                format!("--{} (or --filter {label}=)", facet_name(facet_id)),
+            )
         };
         if let Some(facet_id) = missing_facets(per_type, &facets).first() {
+            let (label, filter) = label_and_filter(facet_id);
             bail!(
-                "this account's {entity_type} metrics do not carry {}, so the API would ignore \
-                 --{} and return every entity",
-                label_of(facet_id),
-                facet_name(facet_id)
+                "this account's {entity_type} metrics do not carry {label}, so the API would \
+                 ignore {filter} and return every entity"
             );
         }
         for facet_id in json_array(per_type, "unavailableFacets").filter_map(Value::as_str) {
+            let (label, filter) = label_and_filter(facet_id);
             eprintln!(
                 "{}",
                 format!(
-                    "could not check that this account's {entity_type} metrics carry {}; if \
-                     they do not, --{} is ignored and every entity returned",
-                    label_of(facet_id),
-                    facet_name(facet_id)
+                    "could not check that this account's {entity_type} metrics carry {label}; \
+                     if they do not, {filter} is ignored and every entity returned"
                 )
                 .yellow()
             );

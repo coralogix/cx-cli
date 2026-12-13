@@ -2261,7 +2261,7 @@ async fn data_cli_fails_when_the_metrics_do_not_carry_a_filtered_dimension() {
     assert!(
         stderr.contains(
             "this account's database metrics do not carry tenant_name, so the API would \
-             ignore --tenant and return every entity"
+             ignore --tenant (or --filter tenant_name=) and return every entity"
         ),
         "{stderr}"
     );

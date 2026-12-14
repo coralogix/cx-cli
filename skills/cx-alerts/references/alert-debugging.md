@@ -175,6 +175,8 @@ two definitions with the same name are separate Alert Definitions, and a copy ca
 - **"Does alert X have duplicates?"**, with no specific pages: go to *From one definition* below.
 - **The user asks about repeated pages**: find the Alert Definition ID behind each page.
   - A Case lists the Alert Definition IDs of its alerts: `cx cases get <case-id> -o json`, under
+    `case.caseIndicators.alertIndicators[].alertId` (the Version IDs are in `latestAlertVersion` and
+    `alertVersions[]`). This differs from the `system/labs.cases.state_updates` dataset, where the same ID is
     `indicators.alerts[].alertDefinitionId`. An Alert Event carries a Version ID: run `cx alerts get <version-id> -o json`
     and use `alertDef.id` of the result. `cx alerts events --alert-version-id <version-id> --start <time> --end <time>`
     lists the events of one version.

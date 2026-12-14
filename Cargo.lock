@@ -334,7 +334,7 @@ checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 [[package]]
 name = "cli-otel"
 version = "0.2.0"
-source = "git+https://github.com/coralogix/cli-otel?rev=505d4b0f3c5b485f6b367e5fe10710fa9c2da0fd#505d4b0f3c5b485f6b367e5fe10710fa9c2da0fd"
+source = "git+https://github.com/coralogix/cli-otel?rev=b4819c1119efadbc950bbf94534b92db6550a10e#b4819c1119efadbc950bbf94534b92db6550a10e"
 dependencies = [
  "async-trait",
  "clap",

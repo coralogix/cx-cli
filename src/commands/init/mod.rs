@@ -301,6 +301,7 @@ async fn verify_credentials(record_existing_profile: bool) -> Result<bool> {
     if record_existing_profile {
         crate::telemetry::record_authentication(std::slice::from_ref(&cfg));
     }
+    crate::telemetry::record_customer_identity(std::slice::from_ref(&cfg));
 
     // Only known regions are guaranteed to serve the whoami health-check route.
     if matches!(region_from_url(&cfg.endpoint), RegionMatch::Unresolved) {
@@ -309,7 +310,17 @@ async fn verify_credentials(record_existing_profile: bool) -> Result<bool> {
 
     let client = CxClient::new(&cfg.endpoint, &cfg.api_key)?;
     // The identity payload isn't shown; the probe succeeding is the signal.
-    identity::verify_identity(&client).await?;
+    let whoami = identity::verify_identity(&client).await?;
+    if cli_otel::is_recording_command() {
+        // Reuse this verified identity on later runs without another network request.
+        config::cache_team_identity(&cfg.profile_name, &whoami);
+        if let Some(id) = whoami.team_id.filter(|id| *id > 0) {
+            cli_otel::record_account_ids(&[id]);
+            if cfg.auth_kind == config::AuthKind::OAuth {
+                crate::telemetry::record_oauth_account_user(&cfg.api_key, &cfg.endpoint, id);
+            }
+        }
+    }
     Ok(true)
 }
 

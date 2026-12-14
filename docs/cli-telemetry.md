@@ -8,12 +8,12 @@ Its optional Coralogix feature supplies the application and subsystem routing va
 
 ## Telemetry settings
 
-Telemetry is disabled by default. To enable it when a destination is configured, set
-`CX_TELEMETRY=1`. For example:
+Telemetry is enabled by default when a destination is configured. To disable it, set
+`CX_TELEMETRY=0` or `DO_NOT_TRACK=1`, for example:
 
-    CX_TELEMETRY=1 cx schema
+    DO_NOT_TRACK=1 cx schema
 
-To disable it, set `CX_TELEMETRY=0` or `DO_NOT_TRACK=1`. `DO_NOT_TRACK=1` overrides
+`DO_NOT_TRACK=1` overrides
 `CX_TELEMETRY=1`. These settings are environment-only and are not remembered in
 `~/.cx/config.toml`.
 
@@ -22,8 +22,8 @@ To disable it, set `CX_TELEMETRY=0` or `DO_NOT_TRACK=1`. `DO_NOT_TRACK=1` overri
 A cx build may embed a dedicated destination and ingestion key using the build-time
 variables `CX_TELEMETRY_BUILD_ENDPOINT` and `CX_TELEMETRY_BUILD_API_KEY`. Both are required;
 without them, the build has no default destination. The key is visible in the binary and
-must be restricted to sending data to the intended dataset. Build-time configuration alone
-does not enable telemetry.
+must be restricted to sending data to the intended dataset. A configured destination
+enables telemetry unless it is opted out.
 
 For testing, `CX_OTLP_ENDPOINT` overrides the embedded destination with an exact OTLP/HTTP
 traces URL. `CX_OTLP_API_KEY`, when provided, is its Bearer token. The embedded key is never
@@ -79,6 +79,16 @@ After credentials are resolved, the command span may include `cli.auth.method`: 
 and env-only credentials. For a fresh `cx init`, these fields describe the profile actually
 saved, including a storage fallback; for an existing profile they describe the credentials
 actually used. Both are absent if profile resolution fails before either is recorded.
+
+When credentials resolve, command spans can include `cli.account.id`, an array of cached
+numeric team IDs encoded as strings, and `cli.user.id`, an array of pseudonymous OAuth user IDs. The latter
+are SHA-256 hashes of the OAuth subject and API endpoint, and are stable only within that
+endpoint. The token subject is not signature-validated by cx and is for analytics, not
+authorization. API-key runs and unrecognized subjects have no user ID. The fields are
+omitted when credential or endpoint overrides make the cached identity unreliable. `cli.account_user.id` contains only explicit team/user pairs from the same
+profile; separate account and user arrays must not be cross-joined for multi-profile runs.
+These identifiers are pseudonymous, not anonymous. Raw tokens, subjects, email addresses,
+and names are not exported. Failure logs remain linked to command spans by trace ID.
 
 Skills installation commands may also report bounded `cx.skills.trigger`, `cx.skills.scope`,
 `cx.skills.outcome`, `cx.skills.version`, and `cx.skills.agents` attributes. Agent names are

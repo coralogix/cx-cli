@@ -322,7 +322,12 @@ async fn telemetry_classifies_help_version_and_invalid_arguments() {
 #[tokio::test]
 async fn parse_exits_keep_safe_command_names_without_argument_values() {
     for (args, expected_name, expected_command, is_error) in [
-        (vec!["init", "--help"], "cx init", Some("init"), false),
+        (
+            vec!["init", "--help"],
+            "cx init --help",
+            Some("init"),
+            false,
+        ),
         (
             vec!["init", "--unknown-private-sentinel"],
             "cx init",
@@ -331,19 +336,19 @@ async fn parse_exits_keep_safe_command_names_without_argument_values() {
         ),
         (
             vec!["skills", "install", "--help"],
-            "cx skills install",
+            "cx skills install --help",
             Some("skills install"),
             false,
         ),
         (
             vec!["--profile", "private-sentinel", "init", "--help"],
-            "cx init",
+            "cx init --help",
             Some("init"),
             false,
         ),
         (
             vec!["--profile", "init", "skills", "install", "--help"],
-            "cx skills install",
+            "cx skills install --help",
             Some("skills install"),
             false,
         ),
@@ -394,6 +399,14 @@ async fn parse_exits_keep_safe_command_names_without_argument_values() {
             ),
             None => assert!(command.is_none(), "args={args:?}"),
         }
+        let flags = span
+            .attributes
+            .iter()
+            .find(|kv| kv.key == "cli.flags")
+            .and_then(|kv| kv.value.as_ref())
+            .and_then(|value| value.value.as_ref());
+        let help_marker = matches!(flags, Some(Value::ArrayValue(array)) if array.values.iter().any(|value| matches!(&value.value, Some(Value::StringValue(value)) if value == "--help")));
+        assert_eq!(help_marker, !is_error, "args={args:?}");
         let error = span
             .attributes
             .iter()
@@ -1043,6 +1056,12 @@ async fn init_skills_skip_and_already_installed_are_exported() {
                 .and_then(|v| v.value.as_ref())
         };
         assert!(
+            matches!(field("cli.auth.method"), Some(Value::StringValue(value)) if value == "api_key")
+        );
+        assert!(
+            matches!(field("cli.credential.storage"), Some(Value::StringValue(value)) if value == "file")
+        );
+        assert!(
             matches!(field("cx.skills.trigger"), Some(Value::StringValue(value)) if value == "init")
         );
         assert!(
@@ -1057,6 +1076,49 @@ async fn init_skills_skip_and_already_installed_are_exported() {
         }
         assert!(field("cx.skills.version").is_none());
         assert!(!format!("{trace:?}").contains("private-init-secret"));
+    }
+}
+
+#[tokio::test]
+async fn init_existing_profile_records_storage_despite_ignored_overrides() {
+    for override_key in [false, true] {
+        let collector = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/traces"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&collector)
+            .await;
+        let home = TempDir::new().unwrap();
+        let profiles = home.path().join(".cx/profiles");
+        std::fs::create_dir_all(&profiles).unwrap();
+        std::fs::write(profiles.join("default.toml"),
+            "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"private-stored-key\"\nregion = \"http://127.0.0.1:1\"\n").unwrap();
+        let mut command = base_command(&home);
+        command
+            .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", collector.uri()))
+            .args(["init", "--no-skills"]);
+        if override_key {
+            command.env("CX_API_KEY", "private-override-key");
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let requests = wait_for_traces(&collector, 1).await;
+        let trace = ExportTraceServiceRequest::decode(requests[0].body.as_slice()).unwrap();
+        let attrs = &trace.resource_spans[0].scope_spans[0].spans[0].attributes;
+        assert!(attrs.iter().any(|kv| kv.key == "cli.auth.method" && matches!(kv.value.as_ref().and_then(|v| v.value.as_ref()), Some(Value::StringValue(value)) if value == "api_key")));
+        let storage = attrs.iter().find(|kv| kv.key == "cli.credential.storage");
+        // Init ignores credential overrides when the profile already exists.
+        assert!(
+            matches!(storage.and_then(|kv| kv.value.as_ref()).and_then(|v| v.value.as_ref()), Some(Value::StringValue(value)) if value == "file")
+        );
+        let exported = format!("{trace:?}");
+        assert!(!exported.contains("private-stored-key"));
+        assert!(!exported.contains("private-override-key"));
     }
 }
 
@@ -1247,8 +1309,82 @@ async fn agent_sessions_are_hashed_per_installation_in_exported_spans() {
 }
 
 #[tokio::test]
+async fn query_bad_request_is_distinct_from_server_failure() {
+    for (status, expected) in [(400, "bad_request"), (500, "api")] {
+        let collector = MockServer::start().await;
+        for endpoint in ["/v1/traces", "/v1/logs"] {
+            Mock::given(method("POST"))
+                .and(path(endpoint))
+                .respond_with(ResponseTemplate::new(200))
+                .expect(1)
+                .mount(&collector)
+                .await;
+        }
+        let api = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/dataprime/query"))
+            .respond_with(ResponseTemplate::new(status).set_body_string("private-server-detail"))
+            .expect(1)
+            .mount(&api)
+            .await;
+        let home = TempDir::new().unwrap();
+        let profiles = home.path().join(".cx/profiles");
+        std::fs::create_dir_all(&profiles).unwrap();
+        std::fs::write(profiles.join("private-profile-sentinel.toml"), format!(
+            "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"private-key-sentinel\"\nregion = \"{}\"\n", api.uri())).unwrap();
+        let output = base_command(&home)
+            .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", collector.uri()))
+            .env("CX_NO_CONSOLE_LINK", "1")
+            .args([
+                "--profile",
+                "private-profile-sentinel",
+                "logs",
+                "source logs | filter private-query-sentinel",
+            ])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let requests = wait_for_requests(&collector, 2).await;
+        let trace = ExportTraceServiceRequest::decode(
+            requests
+                .iter()
+                .find(|r| r.url.path() == "/v1/traces")
+                .unwrap()
+                .body
+                .as_slice(),
+        )
+        .unwrap();
+        let logs = ExportLogsServiceRequest::decode(
+            requests
+                .iter()
+                .find(|r| r.url.path() == "/v1/logs")
+                .unwrap()
+                .body
+                .as_slice(),
+        )
+        .unwrap();
+        for attrs in [
+            &trace.resource_spans[0].scope_spans[0].spans[0].attributes,
+            &logs.resource_logs[0].scope_logs[0].log_records[0].attributes,
+        ] {
+            assert!(attrs.iter().any(|kv| kv.key == "error.type" && matches!(kv.value.as_ref().and_then(|v| v.value.as_ref()), Some(Value::StringValue(value)) if value == expected)));
+        }
+        let exported = format!("{trace:?}{logs:?}");
+        for secret in [
+            "private-profile-sentinel",
+            "private-key-sentinel",
+            "private-query-sentinel",
+            "private-server-detail",
+        ] {
+            assert!(!exported.contains(secret));
+        }
+    }
+}
+
+#[tokio::test]
 async fn api_failure_categories_are_safe_in_spans_and_logs() {
     for (status, expected) in [
+        (400, "bad_request"),
         (401, "auth"),
         (403, "permission"),
         (404, "api_not_found"),

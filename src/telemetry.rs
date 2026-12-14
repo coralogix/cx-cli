@@ -17,6 +17,7 @@ where
             "auth",
             "permission",
             "api_not_found",
+            "bad_request",
             "api",
             "timeout",
             "network",
@@ -234,6 +235,7 @@ fn classify_error(error: &anyhow::Error) -> &'static str {
             match error {
                 CxError::Auth(_) => return "auth",
                 CxError::Permission(_) => return "permission",
+                CxError::Api { status: 400, .. } => return "bad_request",
                 CxError::Api { status: 404, .. } => return "api_not_found",
                 CxError::Api { .. } => return "api",
                 CxError::Timeout => return "timeout",
@@ -263,6 +265,19 @@ pub fn record_authentication(configs: &[crate::config::ResolvedConfig]) {
     if let Some(value) =
         credential_storage_value(configs.iter().map(|config| config.credential_storage))
     {
+        cli_otel::record_attribute(cli_otel::KeyValue::new(
+            cli_otel::CLI_CREDENTIAL_STORAGE,
+            value,
+        ));
+    }
+}
+
+/// Record the authentication and storage actually saved by the init profile step.
+pub fn record_created_profile(profile: &crate::config::Profile) {
+    if let Some(value) = auth_method_value([profile.auth]) {
+        cli_otel::record_attribute(cli_otel::KeyValue::new(cli_otel::CLI_AUTH_METHOD, value));
+    }
+    if let Some(value) = credential_storage_value([Some(profile.credential_storage)]) {
         cli_otel::record_attribute(cli_otel::KeyValue::new(
             cli_otel::CLI_CREDENTIAL_STORAGE,
             value,
@@ -352,6 +367,13 @@ mod tests {
             ),
             (
                 anyhow::Error::new(CxError::Api {
+                    status: 400,
+                    message: "private query".into(),
+                }),
+                "bad_request",
+            ),
+            (
+                anyhow::Error::new(CxError::Api {
                     status: 404,
                     message: "secret".into(),
                 }),
@@ -377,6 +399,62 @@ mod tests {
             assert_eq!(classify_error(&error), expected);
         }
         assert_eq!(classify_result(&Ok(())).error_type, None);
+    }
+
+    #[tokio::test]
+    async fn identity_probe_failures_keep_categories_in_spans_and_failure_logs() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        use opentelemetry_proto::tonic::collector::{
+            logs::v1::ExportLogsServiceRequest, trace::v1::ExportTraceServiceRequest,
+        };
+        use opentelemetry_proto::tonic::common::v1::any_value::Value;
+        use prost::Message;
+        use wiremock::{
+            matchers::{method, path},
+            Mock, MockServer, ResponseTemplate,
+        };
+        for (status, expected) in [(401, "auth"), (403, "permission")] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/identity/whoami"))
+                .respond_with(
+                    ResponseTemplate::new(status).set_body_string("private-response-sentinel"),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+            let client =
+                crate::api_client::CxClient::new(server.uri(), "private-key-sentinel").unwrap();
+            let error = crate::identity::verify_identity(&client).await.unwrap_err();
+            assert_eq!(classify_error(&error), expected);
+            let config = Config::from_env("test-cli")
+                .with_endpoint(cli_otel::Endpoint::new(
+                    "http://127.0.0.1:12345/v1/traces".parse().unwrap(),
+                ))
+                .with_telemetry_enabled(true)
+                .with_error_categories(&["auth", "permission"]);
+            let session = CommandSession::start(config);
+            let payload = session
+                .prepare_background(classify_result(&Err(error)))
+                .await
+                .unwrap();
+            let trace = ExportTraceServiceRequest::decode(payload.as_slice()).unwrap();
+            let logs = ExportLogsServiceRequest::decode(
+                cli_otel::encode_command_failure_logs(&payload)
+                    .unwrap()
+                    .as_slice(),
+            )
+            .unwrap();
+            for attrs in [
+                &trace.resource_spans[0].scope_spans[0].spans[0].attributes,
+                &logs.resource_logs[0].scope_logs[0].log_records[0].attributes,
+            ] {
+                assert!(attrs.iter().any(|kv| kv.key == "error.type" && matches!(kv.value.as_ref().and_then(|v| v.value.as_ref()), Some(Value::StringValue(value)) if value == expected)));
+            }
+            let exported = format!("{trace:?}{logs:?}");
+            assert!(!exported.contains("private-key-sentinel"));
+            assert!(!exported.contains("private-response-sentinel"));
+        }
     }
 
     #[test]

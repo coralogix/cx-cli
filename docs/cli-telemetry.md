@@ -44,7 +44,7 @@ logs. Logs include the safe command name and flag names, exit code, termination 
 and error category; they do not include argument values or the error message.
 
 Failures use bounded `error.type` categories: `argument_parse`, `auth`, `permission`,
-`api_not_found`, `api`, `timeout`, `network`, `invalid_argument`, `no_profile`, or `error`
+`api_not_found`, `bad_request`, `api`, `timeout`, `network`, `invalid_argument`, `no_profile`, or `error`
 when the cause is ambiguous. Multi-profile total failures remain generic. No error messages
 are used as categories.
 
@@ -63,7 +63,8 @@ and Codex, an available session/thread ID is hashed together with the installati
 raw agent session identifiers are not exported. The field is omitted if the installation ID
 is unavailable or the session ID is invalid.
 It also records the canonical subcommand path as `cli.command`, flag names as `cli.flags`,
-and whether stdin is a terminal as `process.interactive`.
+and whether stdin is a terminal as `process.interactive`. Help exits include `--help` in
+`cli.flags`; version and invalid-input exits do not.
 
 When telemetry is enabled, cx sends a random persistent `app.installation.id` to connect
 commands from the same configuration home, and `cli.installation.method` (`brew`, `curl`,
@@ -75,7 +76,9 @@ These resource fields accompany both spans and failure logs.
 After credentials are resolved, the command span may include `cli.auth.method`: `api_key`,
 `oauth`, or `mixed` when profiles use different methods. `cli.credential.storage` is `file`,
 `os_store`, or `mixed` when profiles use different stores; it is omitted for API-key overrides
-and env-only credentials. Both are absent if profile resolution fails.
+and env-only credentials. For a fresh `cx init`, these fields describe the profile actually
+saved, including a storage fallback; for an existing profile they describe the credentials
+actually used. Both are absent if profile resolution fails before either is recorded.
 
 Skills installation commands may also report bounded `cx.skills.trigger`, `cx.skills.scope`,
 `cx.skills.outcome`, `cx.skills.version`, and `cx.skills.agents` attributes. Agent names are

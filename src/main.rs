@@ -6724,6 +6724,7 @@ async fn run(matches: clap::ArgMatches) -> Result<()> {
     };
 
     telemetry::record_authentication(&configs);
+    telemetry::record_customer_identity(&configs);
     let targets = build_targets(
         configs,
         no_console_link,

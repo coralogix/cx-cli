@@ -93,6 +93,7 @@ fn exporter_config() -> Config {
         option_env!("CX_TELEMETRY_BUILD_ENDPOINT").zip(option_env!("CX_TELEMETRY_BUILD_API_KEY"));
     // TODO: Review whether CX_OTLP_* runtime overrides are needed for the public rollout.
     Config::from_cli_env("cx", default_endpoint)
+        .with_telemetry_enabled(true)
         .with_coralogix_application("cx-cli", "usage")
         .with_command_failure_logs(true)
 }
@@ -270,6 +271,105 @@ pub fn record_authentication(configs: &[crate::config::ResolvedConfig]) {
             value,
         ));
     }
+}
+
+/// Record known team IDs only when the active credential and endpoint match the profile.
+pub fn record_customer_identity(configs: &[crate::config::ResolvedConfig]) {
+    if !cli_otel::is_recording_command() {
+        return;
+    }
+    let mut account_ids = Vec::new();
+    let mut user_ids = Vec::new();
+    let mut account_users = Vec::new();
+    for config in configs {
+        if config.credentials_overridden {
+            continue;
+        }
+        let Ok(profile) = crate::config::load_profile(&config.profile_name) else {
+            continue;
+        };
+        if profile.region.api_endpoint().trim_end_matches('/')
+            != config.endpoint.trim_end_matches('/')
+        {
+            continue;
+        }
+        let account = profile.cached_team_id.filter(|id| *id > 0);
+        let user = (config.auth_kind == crate::config::AuthKind::OAuth)
+            .then(|| oauth_user_id(&config.api_key, &config.endpoint))
+            .flatten();
+        if let Some(id) = account {
+            account_ids.push(id);
+        }
+        if let Some(id) = &user {
+            user_ids.push(id.clone());
+        }
+        if let (Some(account), Some(user)) = (account, user) {
+            account_users.push((account, user));
+        }
+    }
+    cli_otel::record_account_ids(&account_ids);
+    cli_otel::record_user_ids(&user_ids);
+    cli_otel::record_account_user_ids(&account_users);
+}
+
+/// Record a pseudonymous OAuth user when a newly created profile signs in.
+pub(crate) fn record_oauth_identity(access_token: &str, endpoint: &str) {
+    if !cli_otel::is_recording_command() {
+        return;
+    }
+    if let Some(id) = oauth_user_id(access_token, endpoint) {
+        cli_otel::record_user_ids(&[id]);
+    }
+}
+
+/// Record an account/user pair only when both belong to the same OAuth profile.
+pub(crate) fn record_oauth_account_user(access_token: &str, endpoint: &str, account: i64) {
+    if !cli_otel::is_recording_command() || account <= 0 {
+        return;
+    }
+    if let Some(id) = oauth_user_id(access_token, endpoint) {
+        cli_otel::record_account_user_ids(&[(account, id)]);
+    }
+}
+
+// STS user subjects are 36-byte URL-safe base64 values. Treat the token as
+// unverified analytics input, never as an authentication or authorization claim.
+fn oauth_user_id(access_token: &str, endpoint: &str) -> Option<String> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use sha2::{Digest, Sha256};
+    let mut parts = access_token.split('.');
+    let (header, payload, signature) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() || header.is_empty() || signature.is_empty() || payload.len() > 16_384
+    {
+        return None;
+    }
+    let payload = URL_SAFE_NO_PAD.decode(payload).ok()?;
+    let claims: serde_json::Value = serde_json::from_slice(&payload).ok()?;
+    if let Some(audience) = claims.get("aud") {
+        if audience.as_str() != Some("oauth2") {
+            return None;
+        }
+    }
+    let subject = claims.get("sub")?.as_str()?;
+    if subject.len() != 48 || URL_SAFE_NO_PAD.decode(subject).ok()?.len() != 36 {
+        return None;
+    }
+    let endpoint = url::Url::parse(endpoint).ok()?;
+    if !matches!(endpoint.scheme(), "http" | "https") {
+        return None;
+    }
+    let endpoint = endpoint.as_str().trim_end_matches('/');
+    let mut hash = Sha256::new();
+    hash.update(b"coralogix-cx-user-v1\0");
+    hash.update(endpoint.as_bytes());
+    hash.update(b"\0");
+    hash.update(subject.as_bytes());
+    Some(
+        hash.finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    )
 }
 
 /// Record the authentication and storage actually saved by the init profile step.
@@ -455,6 +555,48 @@ mod tests {
             assert!(!exported.contains("private-key-sentinel"));
             assert!(!exported.contains("private-response-sentinel"));
         }
+    }
+
+    #[test]
+    fn oauth_user_ids_are_bounded_and_scoped_to_endpoint() {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        let subject = URL_SAFE_NO_PAD.encode([7u8; 36]);
+        let token = |aud: &str, subject: &str| {
+            let payload = serde_json::json!({"aud": aud, "sub": subject});
+            format!(
+                "header.{}.signature",
+                URL_SAFE_NO_PAD.encode(payload.to_string())
+            )
+        };
+        let raw = token("oauth2", &subject);
+        let id = oauth_user_id(&raw, "https://api.eu2.coralogix.com").unwrap();
+        assert_eq!(id.len(), 64);
+        assert!(!id.contains(&subject));
+        assert_eq!(
+            Some(id.clone()),
+            oauth_user_id(&raw, "https://api.eu2.coralogix.com/")
+        );
+        assert_ne!(
+            Some(id.clone()),
+            oauth_user_id(&raw, "https://api.us2.coralogix.com")
+        );
+        let legacy_payload = serde_json::json!({"sub": subject});
+        let legacy = format!(
+            "header.{}.signature",
+            URL_SAFE_NO_PAD.encode(legacy_payload.to_string())
+        );
+        assert_eq!(
+            Some(id),
+            oauth_user_id(&legacy, "https://api.eu2.coralogix.com")
+        );
+        assert!(oauth_user_id(&token("s2s", &subject), "https://api.eu2.coralogix.com").is_none());
+        assert!(oauth_user_id(
+            &token("oauth2", "person@example.com"),
+            "https://api.eu2.coralogix.com"
+        )
+        .is_none());
+        assert!(oauth_user_id("bad-token", "https://api.eu2.coralogix.com").is_none());
+        assert!(oauth_user_id(&raw, "not a URL").is_none());
     }
 
     #[test]

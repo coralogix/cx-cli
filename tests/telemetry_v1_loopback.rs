@@ -148,12 +148,12 @@ async fn telemetry_v1_skips_export_when_do_not_track() {
 }
 
 #[tokio::test]
-async fn telemetry_v1_does_not_export_by_default_when_endpoint_configured() {
+async fn telemetry_v1_exports_by_default_when_endpoint_configured() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/traces"))
         .respond_with(ResponseTemplate::new(200))
-        .expect(0)
+        .expect(1)
         .mount(&server)
         .await;
     Mock::given(method("POST"))
@@ -171,6 +171,7 @@ async fn telemetry_v1_does_not_export_by_default_when_endpoint_configured() {
         .arg("schema");
 
     let output = cx.output().expect("run cx");
+    wait_for_requests(&server, 1).await;
     assert!(
         output.status.success(),
         "stdout={}\nstderr={}",
@@ -1687,4 +1688,183 @@ async fn background_worker_stops_waiting_after_ten_seconds() {
     }
     assert!(start.elapsed() >= std::time::Duration::from_secs(7));
     wait_for_requests(&collector, 1).await;
+}
+
+#[tokio::test]
+async fn customer_identity_tracks_profiles_without_cross_pairing_or_leaks() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    let api = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(500).set_body_string("private-response-sentinel"))
+        .mount(&api)
+        .await;
+    let other_api = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&other_api)
+        .await;
+    let home = TempDir::new().unwrap();
+    let profiles = home.path().join(".cx/profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    let subjects = [
+        URL_SAFE_NO_PAD.encode([1u8; 36]),
+        URL_SAFE_NO_PAD.encode([2u8; 36]),
+    ];
+    let mut tokens = Vec::new();
+    for (name, team, subject) in [
+        ("private-alpha", 11, &subjects[0]),
+        ("private-beta", 22, &subjects[1]),
+    ] {
+        let body = serde_json::json!({"aud": "oauth2", "sub": subject});
+        let token = format!(
+            "header.{}.signature",
+            URL_SAFE_NO_PAD.encode(body.to_string())
+        );
+        std::fs::write(profiles.join(format!("{name}.toml")), format!(
+            "auth = \"o_auth\"\ncredential_storage = \"file\"\nregion = \"{}\"\noauth_client_id = \"test-client\"\ncached_team_id = {team}\n[oauth_tokens]\naccess_token = \"{token}\"\nexpiry = 4102444800\n", api.uri())).unwrap();
+        tokens.push(token);
+    }
+    std::fs::write(profiles.join("private-api.toml"), format!(
+        "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"private-api-key\"\nregion = \"{}\"\ncached_team_id = 33\n", api.uri())).unwrap();
+    let cases: Vec<(Vec<String>, bool)> = vec![
+        (
+            vec![
+                "--profile",
+                "private-alpha",
+                "--profile",
+                "private-beta",
+                "--profile",
+                "private-api",
+                "alerts",
+                "list",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+            true,
+        ),
+        (
+            vec![
+                "--profile",
+                "private-alpha",
+                "--api-key",
+                "private-override",
+                "alerts",
+                "list",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+            false,
+        ),
+        (
+            vec![
+                "--profile".to_owned(),
+                "private-alpha".to_owned(),
+                "--region".to_owned(),
+                other_api.uri(),
+                "alerts".to_owned(),
+                "list".to_owned(),
+            ],
+            false,
+        ),
+    ];
+    for (args, expected_ids) in cases {
+        let collector = MockServer::start().await;
+        for endpoint in ["/v1/traces", "/v1/logs"] {
+            Mock::given(method("POST"))
+                .and(path(endpoint))
+                .respond_with(ResponseTemplate::new(200))
+                .expect(1)
+                .mount(&collector)
+                .await;
+        }
+        let output = base_command(&home)
+            .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", collector.uri()))
+            .env("CX_NO_CONSOLE_LINK", "1")
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let requests = wait_for_requests(&collector, 2).await;
+        let trace = ExportTraceServiceRequest::decode(
+            requests
+                .iter()
+                .find(|r| r.url.path() == "/v1/traces")
+                .unwrap()
+                .body
+                .as_slice(),
+        )
+        .unwrap();
+        let logs = ExportLogsServiceRequest::decode(
+            requests
+                .iter()
+                .find(|r| r.url.path() == "/v1/logs")
+                .unwrap()
+                .body
+                .as_slice(),
+        )
+        .unwrap();
+        let attrs = &trace.resource_spans[0].scope_spans[0].spans[0].attributes;
+        let get_array = |key: &str| -> Option<Vec<String>> {
+            attrs
+                .iter()
+                .find(|kv| kv.key == key)
+                .and_then(|kv| kv.value.as_ref())
+                .and_then(|v| v.value.as_ref())
+                .and_then(|v| match v {
+                    Value::ArrayValue(array) => Some(
+                        array
+                            .values
+                            .iter()
+                            .filter_map(|v| match &v.value {
+                                Some(Value::StringValue(value)) => Some(value.clone()),
+                                _ => None,
+                            })
+                            .collect(),
+                    ),
+                    _ => None,
+                })
+        };
+        if expected_ids {
+            assert_eq!(
+                get_array("cli.account.id").unwrap_or_else(|| panic!(
+                    "missing accounts: stderr={} span={trace:?}",
+                    String::from_utf8_lossy(&output.stderr)
+                )),
+                ["11", "22", "33"]
+            );
+            let users = get_array("cli.user.id").unwrap();
+            let pairs = get_array("cli.account_user.id").unwrap();
+            assert_eq!(users.len(), 2);
+            assert!(users.iter().all(|user| user.len() == 64));
+            assert_eq!(pairs.len(), 2);
+            assert!(pairs.iter().any(|pair| pair.starts_with("11:")));
+            assert!(pairs.iter().any(|pair| pair.starts_with("22:")));
+            assert!(!pairs.iter().any(|pair| pair.starts_with("33:")));
+            assert!(pairs
+                .iter()
+                .all(|pair| users.contains(&pair.split_once(':').unwrap().1.to_owned())));
+        } else {
+            assert!(get_array("cli.account.id").is_none());
+            assert!(get_array("cli.user.id").is_none());
+            assert!(get_array("cli.account_user.id").is_none());
+        }
+        let exported = format!("{trace:?}{logs:?}");
+        for secret in [
+            "private-alpha",
+            "private-beta",
+            "private-api",
+            "private-api-key",
+            "private-override",
+            "private-response-sentinel",
+            &subjects[0],
+            &subjects[1],
+        ] {
+            assert!(!exported.contains(secret), "exported private value");
+        }
+        for token in &tokens {
+            assert!(!exported.contains(token), "exported OAuth token");
+        }
+    }
 }

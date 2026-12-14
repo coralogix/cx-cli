@@ -17,7 +17,7 @@ clap = { version = "=4.5.37", features = ["derive", "env", "color"] }
 clap_complete = { version = "4.5", features = ["unstable-dynamic"] }
 
 # CLI execution telemetry
-cli-otel = { git = "https://github.com/coralogix/coralogix-opentelemetry-rust", rev = "b3460fb7583bfa470ab1a5322d3262588d971015", features = ["clap", "coralogix", "command-failure-logs", "background-export"] }
+cli-otel = { git = "https://github.com/coralogix/cli-otel", rev = "505d4b0f3c5b485f6b367e5fe10710fa9c2da0fd", features = ["clap", "coralogix", "command-failure-logs", "background-export"] }
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }

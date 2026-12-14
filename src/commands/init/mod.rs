@@ -122,6 +122,10 @@ pub async fn run_init(args: InitArgs) -> Result<()> {
             labels: None,
         })
         .await?;
+        // Read back the saved profile: the selected store may have fallen back to file.
+        if let Ok(profile) = config::load_profile(DEFAULT_PROFILE_NAME) {
+            crate::telemetry::record_created_profile(&profile);
+        }
     } else {
         println!("A Coralogix profile is already configured - skipping profile setup.");
         // The profile flags only apply to a fresh setup. Say so, rather than
@@ -149,7 +153,7 @@ pub async fn run_init(args: InitArgs) -> Result<()> {
     // just created; on a re-run it is whatever the user already had configured.
     // Custom / BYOC endpoints skip the probe (returns `false`) — see
     // `verify_credentials` — since they may not expose the whoami route.
-    let verified = verify_credentials().await?;
+    let verified = verify_credentials(had_profile).await?;
 
     // Record the user as onboarded even when the profile already existed: the
     // in-app setup screen waits for this report, and a user who had cx set up
@@ -290,10 +294,13 @@ fn prompt_completions_shell() -> Result<Option<(Shell, Option<PathBuf>)>> {
 /// not expose `GET /identity/whoami` even when its query APIs work, so failing
 /// onboarding there would be a false negative. The caller reports the skip
 /// instead of the "Connected" box.
-async fn verify_credentials() -> Result<bool> {
+async fn verify_credentials(record_existing_profile: bool) -> Result<bool> {
     let cfg = config::resolve(None, None, None)
         .await
         .map_err(|e| anyhow::anyhow!("could not load the profile to verify it: {e:#}"))?;
+    if record_existing_profile {
+        crate::telemetry::record_authentication(std::slice::from_ref(&cfg));
+    }
 
     // Only known regions are guaranteed to serve the whoami health-check route.
     if matches!(region_from_url(&cfg.endpoint), RegionMatch::Unresolved) {

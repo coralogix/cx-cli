@@ -262,9 +262,13 @@ Compare in this order:
    the other candidate's Alert Definition ID (without `not: true`), report the pair as Overlapping: the stage alert
    notifies by itself and the flow alert notifies again. Putting the stage alert in phantom mode is the usual owner
    decision.
-2. **Query**, from the type-specific object: the Lucene query (`logsFilter.simpleFilter.luceneQuery`) plus application,
-   subsystem and severity filters (`logsFilter.simpleFilter.labelFilters`) for log alerts, or the PromQL query
-   (`metricFilter.promql`) for metric alerts. Normalize whitespace and label order before comparing. Reorder AND/OR
+2. **Query and signal**, from the type-specific object: the Lucene query (`logsFilter.simpleFilter.luceneQuery`) plus
+   application, subsystem and severity filters (`logsFilter.simpleFilter.labelFilters`) for log alerts, or the PromQL
+   query (`metricFilter.promql`) for metric alerts. Then compare every other field of the type-specific object except
+   `rules`: these select what is counted or tracked, e.g. `uniqueCountKeypath` and `maxUniqueCountPerGroupByKey`
+   (Logs Unique Count), `keypathToTrack` (Logs New Value), the `numerator` and `denominator` filters (Logs Ratio, which
+   has no `logsFilter`) and `tracingFilter` (tracing alerts). If any of them differs, the definitions watch different
+   signals: Distinct, or Overlapping if one scope contains the other, never a duplicate. Normalize whitespace and label order before comparing. Reorder AND/OR
    terms only inside a parenthesized group, or a whole query, that uses a single operator. When AND and OR are mixed
    without parentheses, compare the query as written: `checkout AND error OR timeout` and
    `checkout OR timeout AND error` match different logs. If you can't prove two queries equal, treat them as
@@ -295,7 +299,7 @@ Compare in this order:
 | Relationship | Meaning | Suggested action |
 |---|---|---|
 | Exact duplicate | Identical apart from name, IDs and timestamps, including priority, labels and notification settings | Keep one, remove the others |
-| Functional duplicate | Same type, normalized query, group-by keys and condition; differs in name, formatting, priority, labels or notification settings | Ask the owner first, since a different destination may be intentional; then keep one, merging the other's notification settings into it |
+| Functional duplicate | Same type, normalized query and signal fields, group-by keys and condition; differs in name, formatting, priority, labels or notification settings | Ask the owner first, since a different destination may be intentional; then keep one, merging the other's notification settings into it |
 | Overlapping | One definition's scope contains the other's; or the same query, but the type, group-by keys or any condition field differ (threshold, window, `forOverPct`, `missingValues`, evaluation delay, no-data handling) | Report only; it may be intentional, so ask the owner |
 | Distinct | Different queries: different signals that fired together because of the same incident | No action |
 

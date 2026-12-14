@@ -869,10 +869,11 @@ pub async fn run_add(args: AddArgs) -> Result<()> {
 
     // Reconfiguring a profile replaces its authentication details but must not
     // silently weaken its local write-safety setting.
+    let profile_existed = profile_file(&name)?.exists();
     let existing_read_only = load_profile(&name).ok().map(|profile| profile.read_only);
     refuse_os_store_profile_in_keychain_sandbox(&name, "reconfigured")?;
 
-    if profile_file(&name)?.exists() && !force {
+    if profile_existed && !force {
         if interactive {
             let confirmed = Confirm::new(&format!("Reconfigure profile '{name}'?"))
                 .with_default(false)
@@ -965,6 +966,9 @@ pub async fn run_add(args: AddArgs) -> Result<()> {
     }
 
     save_profile(&name, &profile)?;
+    if !profile_existed {
+        cli_otel::record_command_event("profile_created");
+    }
     if let Some(id) = profile.cached_team_id.filter(|id| *id > 0) {
         cli_otel::record_account_ids(&[id]);
     }

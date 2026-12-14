@@ -1868,3 +1868,261 @@ async fn customer_identity_tracks_profiles_without_cross_pairing_or_leaks() {
         }
     }
 }
+
+#[tokio::test]
+async fn saved_telemetry_controls_honor_environment_opt_outs() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let home = TempDir::new().unwrap();
+    let endpoint = format!("{}/v1/traces", server.uri());
+    let invoke = |args: &[&str], extra: &[(&str, &str)]| {
+        let mut cmd = base_command(&home);
+        cmd.env_remove("CX_TELEMETRY")
+            .env("CX_OTLP_ENDPOINT", &endpoint)
+            .args(args);
+        for (key, value) in extra {
+            cmd.env(key, value);
+        }
+        cmd.output().unwrap()
+    };
+    let default_status = base_command(&home)
+        .env_remove("CX_TELEMETRY")
+        .args(["telemetry", "status"])
+        .output()
+        .unwrap();
+    assert!(default_status.status.success());
+    let text = String::from_utf8_lossy(&default_status.stdout);
+    assert!(text.contains("Saved preference: enabled (default)"));
+    assert!(text.contains("Export currently: disabled"));
+    let disabled = invoke(&["telemetry", "disable"], &[]);
+    assert!(disabled.status.success());
+    assert!(String::from_utf8_lossy(&disabled.stdout).contains("Saved preference: disabled"));
+    let status = invoke(&["telemetry", "status"], &[]);
+    assert!(String::from_utf8_lossy(&status.stdout).contains("Export currently: disabled"));
+    assert!(invoke(&["schema"], &[]).status.success());
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(server.received_requests().await.unwrap().is_empty());
+    assert!(invoke(&["schema"], &[("CX_TELEMETRY", "1")])
+        .status
+        .success());
+    wait_for_requests(&server, 1).await;
+    assert!(
+        invoke(&["schema"], &[("CX_TELEMETRY", "1"), ("DO_NOT_TRACK", "1")])
+            .status
+            .success()
+    );
+    let enabled = invoke(&["telemetry", "enable"], &[("CX_TELEMETRY", "0")]);
+    assert!(enabled.status.success());
+    assert!(String::from_utf8_lossy(&enabled.stdout).contains("Saved preference: enabled"));
+    assert!(String::from_utf8_lossy(&enabled.stdout).contains("Export currently: disabled"));
+    assert!(invoke(&["schema"], &[]).status.success());
+    wait_for_requests(&server, 2).await;
+}
+
+#[tokio::test]
+async fn init_reports_first_run_internal_format_and_profile_event() {
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(3)
+        .mount(&collector)
+        .await;
+    let api = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    for index in 0..3 {
+        let mut cmd = base_command(&home);
+        cmd.env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", collector.uri()))
+            .env("CX_CREDENTIAL_STORAGE", "file");
+        if index == 0 {
+            cmd.env("CX_TELEMETRY_INTERNAL", "1").args([
+                "init",
+                "--url",
+                &api.uri(),
+                "--api-key",
+                "private-init-secret",
+                "--no-skills",
+            ]);
+        } else if index == 1 {
+            cmd.env("CX_TELEMETRY_INTERNAL", "private-internal-sentinel")
+                .args(["init", "--no-skills"]);
+        } else {
+            cmd.env("CX_TELEMETRY_INTERNAL", "0").args([
+                "profiles",
+                "add",
+                "default",
+                "--force",
+                "--url",
+                &api.uri(),
+                "--api-key",
+                "private-init-secret",
+            ]);
+        }
+        let output = cmd.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let requests = wait_for_traces(&collector, index + 1).await;
+        let trace =
+            ExportTraceServiceRequest::decode(requests.last().unwrap().body.as_slice()).unwrap();
+        let span = &trace.resource_spans[0].scope_spans[0].spans[0];
+        let field = |name: &str| {
+            span.attributes
+                .iter()
+                .find(|kv| kv.key == name)
+                .and_then(|kv| kv.value.as_ref())
+                .and_then(|v| v.value.as_ref())
+        };
+        assert!(
+            matches!(field("cli.output.format"), Some(Value::StringValue(value)) if value == "text")
+        );
+        if index == 0 {
+            assert!(matches!(
+                field("cli.first_run"),
+                Some(Value::BoolValue(true))
+            ));
+            assert!(matches!(field("cx.internal"), Some(Value::BoolValue(true))));
+            assert!(span
+                .events
+                .iter()
+                .any(|event| event.name == "profile_created" && event.attributes.is_empty()));
+        } else {
+            assert!(field("cli.first_run").is_none());
+            if index == 1 {
+                assert!(field("cx.internal").is_none());
+            } else {
+                assert!(matches!(
+                    field("cx.internal"),
+                    Some(Value::BoolValue(false))
+                ));
+            }
+            assert!(!span
+                .events
+                .iter()
+                .any(|event| event.name == "profile_created"));
+        }
+        assert!(!format!("{trace:?}").contains("private-init-secret"));
+        assert!(!format!("{trace:?}").contains("private-internal-sentinel"));
+    }
+}
+
+#[tokio::test]
+async fn effective_output_formats_are_reported_as_fixed_values() {
+    let api = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&api)
+        .await;
+    for format in ["text", "json", "toon"] {
+        let collector = MockServer::start().await;
+        for endpoint in ["/v1/traces", "/v1/logs"] {
+            Mock::given(method("POST"))
+                .and(path(endpoint))
+                .respond_with(ResponseTemplate::new(200))
+                .expect(1)
+                .mount(&collector)
+                .await;
+        }
+        let home = TempDir::new().unwrap();
+        let profiles = home.path().join(".cx/profiles");
+        std::fs::create_dir_all(&profiles).unwrap();
+        std::fs::write(profiles.join("default.toml"), format!(
+            "auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"private-output-key\"\nregion = \"{}\"\n", api.uri())).unwrap();
+        let output = base_command(&home)
+            .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", collector.uri()))
+            .env("CX_NO_CONSOLE_LINK", "1")
+            .args(["--output", format, "alerts", "list"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let requests = wait_for_requests(&collector, 2).await;
+        let trace = ExportTraceServiceRequest::decode(
+            requests
+                .iter()
+                .find(|r| r.url.path() == "/v1/traces")
+                .unwrap()
+                .body
+                .as_slice(),
+        )
+        .unwrap();
+        let attrs = &trace.resource_spans[0].scope_spans[0].spans[0].attributes;
+        assert!(attrs.iter().any(|kv| kv.key == "cli.output.format" && matches!(kv.value.as_ref().and_then(|v| v.value.as_ref()), Some(Value::StringValue(value)) if value == format)));
+        assert!(!format!("{trace:?}").contains("private-output-key"));
+    }
+}
+
+#[tokio::test]
+async fn invalid_telemetry_settings_fail_closed_and_can_be_repaired() {
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&collector)
+        .await;
+    let home = TempDir::new().unwrap();
+    let dir = home.path().join(".cx");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("telemetry.toml"), "enabled = not-a-boolean").unwrap();
+    let endpoint = format!("{}/v1/traces", collector.uri());
+    let output = base_command(&home)
+        .env("CX_OTLP_ENDPOINT", &endpoint)
+        .arg("schema")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let status = base_command(&home)
+        .env("CX_OTLP_ENDPOINT", &endpoint)
+        .args(["telemetry", "status"])
+        .output()
+        .unwrap();
+    assert!(!status.status.success());
+    let repair = base_command(&home)
+        .env_remove("CX_TELEMETRY")
+        .args(["telemetry", "disable"])
+        .output()
+        .unwrap();
+    assert!(repair.status.success());
+    assert!(std::fs::read_to_string(dir.join("telemetry.toml"))
+        .unwrap()
+        .contains("enabled = false"));
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+}
+
+#[tokio::test]
+async fn unwritable_telemetry_preference_fails_without_overwriting_existing_state() {
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&collector)
+        .await;
+    let home = TempDir::new().unwrap();
+    let path = home.path().join(".cx/telemetry.toml");
+    std::fs::create_dir_all(&path).unwrap();
+    std::fs::write(path.join("keep"), "preserve").unwrap();
+    let output = base_command(&home)
+        .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", collector.uri()))
+        .args(["telemetry", "disable"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(
+        std::fs::read_to_string(path.join("keep")).unwrap(),
+        "preserve"
+    );
+    assert!(std::fs::read_dir(home.path().join(".cx"))
+        .unwrap()
+        .all(|entry| !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".telemetry-")));
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+}

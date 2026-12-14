@@ -1,8 +1,89 @@
 //! Command telemetry integration for cx.
 
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 use std::future::Future;
 
 use cli_otel::{CommandSession, Config, Outcome};
+
+#[derive(Serialize, Deserialize)]
+struct TelemetryPreference {
+    enabled: bool,
+}
+
+fn preference_path() -> Result<std::path::PathBuf> {
+    Ok(crate::config::config_dir()?.join("telemetry.toml"))
+}
+
+fn read_preference() -> Result<Option<bool>> {
+    let path = preference_path()?;
+    let contents = match std::fs::read_to_string(&path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(error).with_context(|| format!("Could not read {}", path.display()))
+        }
+    };
+    let preference: TelemetryPreference =
+        toml::from_str(&contents).context("Invalid telemetry preference")?;
+    Ok(Some(preference.enabled))
+}
+
+fn saved_preference() -> Result<bool> {
+    Ok(read_preference()?.unwrap_or(true))
+}
+
+fn save_preference(enabled: bool) -> Result<()> {
+    use std::io::Write;
+    let path = preference_path()?;
+    let dir = path.parent().context("Invalid telemetry settings path")?;
+    std::fs::create_dir_all(dir)?;
+    let temporary = dir.join(format!(".telemetry-{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| -> Result<()> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary)?;
+        writeln!(file, "enabled = {enabled}")?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temporary, &path)?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(temporary);
+    result.with_context(|| format!("Could not save {}", path.display()))
+}
+
+pub fn show_status() -> Result<()> {
+    let saved = read_preference()?;
+    let active = exporter_config().is_enabled();
+    println!(
+        "Saved preference: {}",
+        match saved {
+            Some(true) => "enabled",
+            Some(false) => "disabled",
+            None => "enabled (default)",
+        }
+    );
+    println!(
+        "Export currently: {}",
+        if active {
+            "enabled"
+        } else {
+            "disabled (check environment opt-outs and destination)"
+        }
+    );
+    Ok(())
+}
+
+pub fn set_enabled(enabled: bool) -> Result<()> {
+    save_preference(enabled)?;
+    show_status()
+}
 
 pub async fn run<F>(
     build_command: impl FnOnce() -> clap::Command,
@@ -13,6 +94,10 @@ where
 {
     let config = exporter_config()
         .with_service_version(env!("CARGO_PKG_VERSION"))
+        .with_bounded_command_boolean("cli.first_run")
+        .with_bounded_command_boolean("cx.internal")
+        .with_bounded_command_attribute("cli.output.format", &["text", "json", "toon"])
+        .with_command_events(&["profile_created"])
         .with_error_categories(&[
             "auth",
             "permission",
@@ -49,6 +134,7 @@ where
             "cx.skills.agents",
             crate::commands::skills::TELEMETRY_AGENTS,
         );
+    let mut first_run = false;
     let config = if config.is_enabled() {
         let method = match crate::install_method::detect() {
             crate::install_method::InstallMethod::Brew => "brew",
@@ -56,7 +142,8 @@ where
             crate::install_method::InstallMethod::Unknown => "unknown",
         };
         let config = config.with_installation_method(method);
-        if let Some(id) = crate::version_cache::telemetry_installation_id() {
+        if let Some((id, created)) = crate::version_cache::telemetry_installation_identity() {
+            first_run = created;
             config.with_installation_id(id)
         } else {
             config
@@ -65,6 +152,16 @@ where
         config
     };
     let session = CommandSession::start(config);
+    session
+        .in_context(async {
+            if first_run {
+                cli_otel::record_attribute(cli_otel::KeyValue::new("cli.first_run", true));
+            }
+            if let Some(internal) = internal_traffic_flag() {
+                cli_otel::record_attribute(cli_otel::KeyValue::new("cx.internal", internal));
+            }
+        })
+        .await;
     let matches = match session.parse(build_command()) {
         Ok(matches) => matches,
         Err(error) => {
@@ -85,6 +182,24 @@ where
     }
 }
 
+fn internal_traffic_flag() -> Option<bool> {
+    let value = std::env::var("CX_TELEMETRY_INTERNAL").ok()?;
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+pub fn record_output_format(output: crate::config::OutputFormat) {
+    let value = match output {
+        crate::config::OutputFormat::Text => "text",
+        crate::config::OutputFormat::Json => "json",
+        crate::config::OutputFormat::Toon => "toon",
+    };
+    cli_otel::record_attribute(cli_otel::KeyValue::new("cli.output.format", value));
+}
+
 const WORKER_ARG: &str = "__cx_telemetry_sender";
 
 fn exporter_config() -> Config {
@@ -92,10 +207,17 @@ fn exporter_config() -> Config {
     let default_endpoint =
         option_env!("CX_TELEMETRY_BUILD_ENDPOINT").zip(option_env!("CX_TELEMETRY_BUILD_API_KEY"));
     // TODO: Review whether CX_OTLP_* runtime overrides are needed for the public rollout.
-    Config::from_cli_env("cx", default_endpoint)
-        .with_telemetry_enabled(true)
+    let preference = saved_preference();
+    let config = Config::from_cli_env("cx", default_endpoint)
+        .with_telemetry_enabled(preference.as_ref().copied().unwrap_or(false))
         .with_coralogix_application("cx-cli", "usage")
-        .with_command_failure_logs(true)
+        .with_command_failure_logs(true);
+    if preference.is_err() {
+        // Invalid or unreadable settings must not be bypassed by an environment opt-in.
+        config.with_consent_callback(std::sync::Arc::new(|_| false))
+    } else {
+        config
+    }
 }
 
 /// The internal sender never starts a telemetry session or runs ordinary CLI startup.

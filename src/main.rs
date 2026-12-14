@@ -368,6 +368,16 @@ enum ProfilesTopLevel {
 }
 
 #[derive(Subcommand)]
+enum TelemetryCmd {
+    /// Show the saved preference and whether export is currently active.
+    Status,
+    /// Enable telemetry for future commands.
+    Enable,
+    /// Disable telemetry for future commands.
+    Disable,
+}
+
+#[derive(Subcommand)]
 enum CompletionsCmd {
     /// Print a completion script to stdout.
     ///
@@ -450,6 +460,11 @@ Examples:
 #[derive(Subcommand)]
 #[allow(clippy::large_enum_variant)]
 enum Commands {
+    /// Show or change the saved telemetry preference.
+    Telemetry {
+        #[command(subcommand)]
+        cmd: TelemetryCmd,
+    },
     /// One-step onboarding: configure a profile and install the cx agent skills.
     ///
     /// Interactive by default (OAuth browser login); pass `--api-key` (or set
@@ -6449,6 +6464,7 @@ async fn run_main() -> Result<()> {
 }
 
 async fn run_profiles(cmd: ProfilesCmd) -> Result<()> {
+    telemetry::record_output_format(OutputFormat::Text);
     // Deleting is how a user removes a profile that cannot be migrated.
     if should_migrate_profiles_command(&cmd) {
         config::migrate_managed_profiles_to_os_store()?;
@@ -6499,6 +6515,14 @@ async fn run(matches: clap::ArgMatches) -> Result<()> {
     let visualize = cli.output == Some(OutputArg::Visualize);
     check_visualize(&cli.command, visualize)?;
     let explicit_output = cli.output.and_then(OutputArg::format);
+    if let Commands::Telemetry { cmd } = cli.command {
+        telemetry::record_output_format(OutputFormat::Text);
+        return match cmd {
+            TelemetryCmd::Status => telemetry::show_status(),
+            TelemetryCmd::Enable => telemetry::set_enabled(true),
+            TelemetryCmd::Disable => telemetry::set_enabled(false),
+        };
+    }
     // A managed credential-storage policy applies before every executed CLI
     // command, including local commands that do not otherwise resolve API
     // credentials (such as `cx profiles list`). `cx profiles delete` is
@@ -6609,6 +6633,7 @@ async fn run(matches: clap::ArgMatches) -> Result<()> {
     if let Commands::Docs { ref cmd } = cli.command {
         let global_config = config::load_config().unwrap_or_default();
         let output = cli.output.unwrap_or(global_config.default_output_format);
+        telemetry::record_output_format(output);
         let result = match cmd {
             DocsCmd::Search { query, limit } => {
                 commands::docs::run_search(query, *limit, output).await
@@ -6621,6 +6646,7 @@ async fn run(matches: clap::ArgMatches) -> Result<()> {
 
     // Cleanup command doesn't need API credentials.
     if let Commands::Cleanup = cli.command {
+        telemetry::record_output_format(OutputFormat::Text);
         let result = commands::cleanup::run();
         update_check::maybe_print_notice(OutputFormat::Text);
         return result;
@@ -6640,6 +6666,7 @@ async fn run(matches: clap::ArgMatches) -> Result<()> {
         install_completions,
     } = cli.command
     {
+        telemetry::record_output_format(OutputFormat::Text);
         update_check::suppress_skills_refresh();
         let scope = if global_skills {
             Some(commands::skills::SkillsScope::Global)
@@ -6677,6 +6704,7 @@ async fn run(matches: clap::ArgMatches) -> Result<()> {
             // No notice: this runs detached, with no terminal.
             return commands::skills::run_auto_refresh();
         };
+        telemetry::record_output_format(OutputFormat::Text);
         commands::skills::record_skills_field("cx.skills.trigger", "install");
         let result = if interactive {
             commands::skills::run_advanced_install()
@@ -6705,6 +6733,7 @@ async fn run(matches: clap::ArgMatches) -> Result<()> {
     // The _meta.update block is already embedded in the JSON output for toon mode;
     // the stderr notice covers TTY human users (or plain text for toon mode).
     if let Commands::Schema = cli.command {
+        telemetry::record_output_format(OutputFormat::Json);
         let result = commands::schema::run(Cli::command());
         let output = explicit_output.unwrap_or(OutputFormat::Text);
         update_check::maybe_print_notice(output);
@@ -6731,6 +6760,7 @@ async fn run(matches: clap::ArgMatches) -> Result<()> {
         if matches!(cmd, DataprimeCmd::List { .. } | DataprimeCmd::Show { .. }) {
             let global_config = config::load_config().unwrap_or_default();
             let output = cli.output.unwrap_or(global_config.default_output_format);
+            telemetry::record_output_format(output);
             let result = match cmd {
                 DataprimeCmd::List { filter, name } => {
                     commands::dataprime::run_list(*filter, name.as_deref(), output)
@@ -6873,6 +6903,7 @@ async fn run(matches: clap::ArgMatches) -> Result<()> {
     let output = explicit_output
         .or_else(|| config::first_profile_output_format(&selected_profiles))
         .unwrap_or(global_config.default_output_format);
+    telemetry::record_output_format(output);
     let max_direct = global_config.max_dataprime_direct_output_size;
     let temp_dir = global_config.temp_dir.clone();
 
@@ -6951,6 +6982,7 @@ async fn run(matches: clap::ArgMatches) -> Result<()> {
             return run_visualize(&targets, cli.command, global_config.strict_fields_validation).await;
         }
         match cli.command {
+            Commands::Telemetry { .. } => unreachable!("handled above"),
             Commands::Profiles { .. } => unreachable!("handled by ProfilesCli above"),
             Commands::Init { .. } => unreachable!("handled above"),
             Commands::Cleanup => unreachable!("handled above"),

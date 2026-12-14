@@ -8,14 +8,19 @@ Its optional Coralogix feature supplies the application and subsystem routing va
 
 ## Telemetry settings
 
-Telemetry is enabled by default when a destination is configured. To disable it, set
-`CX_TELEMETRY=0` or `DO_NOT_TRACK=1`, for example:
+Telemetry is enabled by default when a destination is configured. Manage the saved
+preference without configuring a profile:
 
-    DO_NOT_TRACK=1 cx schema
+    cx telemetry status
+    cx telemetry disable
+    cx telemetry enable
 
-`DO_NOT_TRACK=1` overrides
-`CX_TELEMETRY=1`. These settings are environment-only and are not remembered in
-`~/.cx/config.toml`.
+The preference is stored in `~/.cx/telemetry.toml` (or under `CX_HOME`). `CX_TELEMETRY=0`
+disables telemetry and `CX_TELEMETRY=1` enables it for that process, overriding the saved
+preference. `DO_NOT_TRACK=1` always disables telemetry, even when `CX_TELEMETRY=1`. An
+invalid or unreadable preference fails closed until repaired with `cx telemetry enable` or
+`cx telemetry disable`. Status distinguishes the saved preference from whether export is
+currently possible; no destination means nothing is sent.
 
 ## Export destination
 
@@ -89,6 +94,18 @@ omitted when credential or endpoint overrides make the cached identity unreliabl
 profile; separate account and user arrays must not be cross-joined for multi-profile runs.
 These identifiers are pseudonymous, not anonymous. Raw tokens, subjects, email addresses,
 and names are not exported. Failure logs remain linked to command spans by trace ID.
+
+The command that successfully creates a new installation ID records `cli.first_run=true`.
+Reusing a legacy ID or an existing ID is not a first run. This marks ID creation rather
+than a guaranteed installation event: if telemetry is disabled, no destination exists, or
+background export drops the span, the marker may never arrive and is not retried.
+
+When explicitly set, `CX_TELEMETRY_INTERNAL=1` marks the span with `cx.internal=true`;
+`0` marks it false. Unset or invalid values are omitted rather than guessed from email or
+domain. Commands report the effective `cli.output.format` as `text`, `json`, or `toon`
+when the format is established. A successful new profile save emits the attribute-free
+`profile_created` span event; reconfiguring an existing profile does not. Background skills
+refresh keeps its own span and `cx.skills.trigger=auto_refresh`.
 
 Skills installation commands may also report bounded `cx.skills.trigger`, `cx.skills.scope`,
 `cx.skills.outcome`, `cx.skills.version`, and `cx.skills.agents` attributes. Agent names are

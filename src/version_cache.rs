@@ -142,11 +142,21 @@ pub fn installation_id() -> String {
 /// Return a durable telemetry identifier, reusing the historical installation ID.
 /// If publication or reading fails, omit the identifier rather than emit a transient one.
 pub fn telemetry_installation_id() -> Option<String> {
-    let dir = crate::config::config_dir().ok()?;
-    telemetry_installation_id_in(&dir)
+    telemetry_installation_identity().map(|(id, _)| id)
 }
 
+/// Returns the persisted identifier and whether this process created a new installation ID.
+pub fn telemetry_installation_identity() -> Option<(String, bool)> {
+    let dir = crate::config::config_dir().ok()?;
+    telemetry_installation_identity_in(&dir)
+}
+
+#[cfg(test)]
 fn telemetry_installation_id_in(dir: &std::path::Path) -> Option<String> {
+    telemetry_installation_identity_in(dir).map(|(id, _)| id)
+}
+
+fn telemetry_installation_identity_in(dir: &std::path::Path) -> Option<(String, bool)> {
     use std::io::Write;
     let destination = dir.join("installation-id");
     let read_id = || -> Option<String> {
@@ -156,7 +166,7 @@ fn telemetry_installation_id_in(dir: &std::path::Path) -> Option<String> {
             .map(|id| id.to_string())
     };
     if destination.exists() {
-        return read_id();
+        return read_id().map(|id| (id, false));
     }
     std::fs::create_dir_all(dir).ok()?;
     let existing = match std::fs::read_to_string(dir.join("state.json")) {
@@ -170,9 +180,10 @@ fn telemetry_installation_id_in(dir: &std::path::Path) -> Option<String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(_) => return None,
     };
+    let is_new = existing.is_none();
     let candidate = existing.unwrap_or_else(Uuid::new_v4).to_string();
     let temp_path = dir.join(format!(".installation-id-{}.tmp", Uuid::new_v4()));
-    let result = (|| -> std::io::Result<()> {
+    let result = (|| -> std::io::Result<bool> {
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -185,14 +196,16 @@ fn telemetry_installation_id_in(dir: &std::path::Path) -> Option<String> {
         file.sync_all()?;
         drop(file);
         match std::fs::hard_link(&temp_path, &destination) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
             Err(error) => Err(error),
         }
     })();
     let _ = std::fs::remove_file(&temp_path);
-    result.ok()?;
-    read_id()
+    let published = result.ok()?;
+    let id = read_id()?;
+    let first_run = is_new && published && id == candidate;
+    Some((id, first_run))
 }
 
 #[cfg(test)]
@@ -243,6 +256,40 @@ mod tests {
         assert_eq!(
             telemetry_installation_id_in(dir.path()).as_deref(),
             Some(ids[0].as_str())
+        );
+    }
+
+    #[test]
+    fn first_run_is_only_reported_by_new_id_publisher() {
+        let dir = tempfile::tempdir().unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(16));
+        let threads: Vec<_> = (0..16)
+            .map(|_| {
+                let path = dir.path().to_owned();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    telemetry_installation_identity_in(&path).unwrap()
+                })
+            })
+            .collect();
+        let values: Vec<_> = threads
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .collect();
+        assert_eq!(values.iter().filter(|(_, first)| *first).count(), 1);
+        assert!(values.iter().all(|(id, _)| id == &values[0].0));
+        assert!(!telemetry_installation_identity_in(dir.path()).unwrap().1);
+        let legacy = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4().to_string();
+        std::fs::write(
+            legacy.path().join("state.json"),
+            format!(r#"{{"installation_id":"{id}"}}"#),
+        )
+        .unwrap();
+        assert_eq!(
+            telemetry_installation_identity_in(legacy.path()),
+            Some((id, false))
         );
     }
 

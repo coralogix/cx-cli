@@ -45,6 +45,37 @@ pub fn list_query_params(
     params
 }
 
+/// Fields of a rule that only the server sets. `get` returns them, and a
+/// create or update body that holds one is refused.
+const READ_ONLY_RULE_FIELDS: &[&str] = &["id", "createdAt", "updatedAt", "createdBy", "modifiedBy"];
+/// Set by the server on each entry of `policies`.
+const READ_ONLY_POLICY_FIELD: &str = "policyId";
+
+/// Removes the fields that only the server sets from a create or update
+/// body, so the output of `get` can be edited and sent back. Returns the body
+/// and the names of the removed fields, to tell the user.
+pub fn strip_read_only_fields(body: Value) -> anyhow::Result<(Value, Vec<String>)> {
+    let Value::Object(mut rule) = body else {
+        anyhow::bail!("the health rule file must hold a JSON object");
+    };
+    let mut removed = Vec::new();
+    for field in READ_ONLY_RULE_FIELDS {
+        if rule.remove(*field).is_some() {
+            removed.push((*field).to_string());
+        }
+    }
+    if let Some(Value::Array(policies)) = rule.get_mut("policies") {
+        let mut removed_policy_field = false;
+        for policy in policies.iter_mut().filter_map(Value::as_object_mut) {
+            removed_policy_field |= policy.remove(READ_ONLY_POLICY_FIELD).is_some();
+        }
+        if removed_policy_field {
+            removed.push(format!("policies[].{READ_ONLY_POLICY_FIELD}"));
+        }
+    }
+    Ok((Value::Object(rule), removed))
+}
+
 fn rule_path(id: &str) -> String {
     format!("{RULES_BASE}/{}", encode_resource_id(id))
 }
@@ -205,6 +236,71 @@ mod tests {
     fn deserialize_empty_built_in_policies_response() {
         let response: ListBuiltInPoliciesResponse = serde_json::from_value(json!({})).unwrap();
         assert!(response.policies.is_empty());
+    }
+
+    #[test]
+    fn strip_removes_the_server_fields_of_a_rule_and_its_policies() {
+        let (body, removed) = strip_read_only_fields(json!({
+            "id": "0193c2a4-5b6c-7d8e-9f01-23456789abcd",
+            "name": "Production deployments",
+            "enabled": true,
+            "createdAt": "2026-12-01T10:00:00Z",
+            "updatedAt": "2026-12-01T10:00:00Z",
+            "createdBy": "jane@example.com",
+            "modifiedBy": "jane@example.com",
+            "policies": [
+                {
+                    "builtinPolicyId": "policy-a",
+                    "policyId": "copy-of-a",
+                    "policyCustomization": { "semanticKey": "cpu", "value": 0.9 }
+                },
+                { "builtinPolicyId": "policy-b", "policyId": "policy-b" }
+            ]
+        }))
+        .unwrap();
+
+        assert_eq!(
+            body,
+            json!({
+                "name": "Production deployments",
+                "enabled": true,
+                "policies": [
+                    {
+                        "builtinPolicyId": "policy-a",
+                        "policyCustomization": { "semanticKey": "cpu", "value": 0.9 }
+                    },
+                    { "builtinPolicyId": "policy-b" }
+                ]
+            })
+        );
+        assert_eq!(
+            removed,
+            [
+                "id",
+                "createdAt",
+                "updatedAt",
+                "createdBy",
+                "modifiedBy",
+                "policies[].policyId"
+            ]
+        );
+    }
+
+    #[test]
+    fn strip_leaves_a_hand_written_body_unchanged() {
+        let body = json!({
+            "name": "Production deployments",
+            "resourceType": "k8s_cluster_name:k8s_deployment_name:k8s_namespace_name",
+            "policies": [{ "builtinPolicyId": "policy-a" }]
+        });
+        let (stripped, removed) = strip_read_only_fields(body.clone()).unwrap();
+        assert_eq!(stripped, body);
+        assert!(removed.is_empty());
+    }
+
+    #[test]
+    fn strip_refuses_a_body_that_is_not_an_object() {
+        assert!(strip_read_only_fields(json!([])).is_err());
     }
 
     #[test]

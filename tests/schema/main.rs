@@ -117,7 +117,10 @@ fn schema_outputs_valid_json_with_expected_commands() {
         .iter()
         .map(|subcommand| subcommand["name"].as_str().unwrap())
         .collect();
-    assert_eq!(health_rules_subs, ["list", "get", "policies"]);
+    assert_eq!(
+        health_rules_subs,
+        ["list", "get", "create", "update", "delete", "enable", "disable", "policies"]
+    );
 
     // Verify iam subcommands
     let iam = commands.iter().find(|c| c["name"] == "iam").unwrap();

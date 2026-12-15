@@ -15,6 +15,41 @@ use crate::execution::{fan_out, report_errors_and_collect_successes, ExecutionTa
 use crate::render;
 use api::HealthRulesApi;
 
+fn read_from_file(path: &str) -> Result<Value> {
+    let raw = if path == "-" {
+        eprintln!("{}", "Reading health rule from stdin...".dimmed());
+        use std::io::Read;
+        let mut buf = String::new();
+        std::io::stdin().read_to_string(&mut buf)?;
+        buf
+    } else {
+        eprintln!("{}", format!("Reading health rule from {path}...").dimmed());
+        std::fs::read_to_string(path)?
+    };
+    Ok(serde_json::from_str(&raw)?)
+}
+
+/// Reads a create or update body and removes the fields only the server
+/// sets, so a rule saved with `get` can be sent back. Names what it removed
+/// on stderr.
+fn read_rule_body(path: &str) -> Result<Value> {
+    let (body, removed) = api::strip_read_only_fields(read_from_file(path)?)?;
+    if let Some(notice) = removed_fields_notice(&removed) {
+        eprintln!("{}", notice.dimmed());
+    }
+    Ok(body)
+}
+
+fn removed_fields_notice(removed: &[String]) -> Option<String> {
+    if removed.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Removed read-only fields from the file before sending (the server sets them): {}",
+        removed.join(", ")
+    ))
+}
+
 fn field_text(value: Option<&Value>) -> String {
     match value {
         Some(Value::String(value)) => value.clone(),
@@ -398,9 +433,152 @@ pub async fn run_policies(
     Ok(())
 }
 
+/// `cx infra health-rules create` - create a rule from a JSON file.
+pub async fn run_create(
+    targets: &[Arc<ExecutionTarget>],
+    from_file: &str,
+    output: OutputFormat,
+) -> Result<()> {
+    let body = read_rule_body(from_file)?;
+    eprintln!("{}", "Creating health rule...".dimmed());
+    let per_profile = fan_out(targets, |target| {
+        let body = body.clone();
+        async move {
+            check_enabled(&InfraApi::new(&target.client), &target.profile_name).await?;
+            let api = HealthRulesApi::new(&target.client);
+            Ok(api.create(&body).await?)
+        }
+    })
+    .await;
+    collect_write_results(per_profile, targets.len() > 1, output, "Created")
+}
+
+/// `cx infra health-rules update <id>` - change the fields `update_mask`
+/// names, with the values from a JSON file.
+pub async fn run_update(
+    targets: &[Arc<ExecutionTarget>],
+    id: &str,
+    update_mask: &str,
+    from_file: &str,
+    output: OutputFormat,
+) -> Result<()> {
+    let body = read_rule_body(from_file)?;
+    eprintln!("{}", format!("Updating health rule {id}...").dimmed());
+    patch_rule(targets, id, update_mask, body, output, "Updated").await
+}
+
+/// `cx infra health-rules enable|disable <id>` - an update of `enabled` only.
+pub async fn run_set_enabled(
+    targets: &[Arc<ExecutionTarget>],
+    id: &str,
+    enabled: bool,
+    output: OutputFormat,
+) -> Result<()> {
+    let (progress, verb) = if enabled {
+        ("Enabling", "Enabled")
+    } else {
+        ("Disabling", "Disabled")
+    };
+    eprintln!("{}", format!("{progress} health rule {id}...").dimmed());
+    patch_rule(
+        targets,
+        id,
+        "enabled",
+        json!({ "enabled": enabled }),
+        output,
+        verb,
+    )
+    .await
+}
+
+async fn patch_rule(
+    targets: &[Arc<ExecutionTarget>],
+    id: &str,
+    update_mask: &str,
+    body: Value,
+    output: OutputFormat,
+    verb: &str,
+) -> Result<()> {
+    let id = id.to_string();
+    let update_mask = update_mask.to_string();
+    let per_profile = fan_out(targets, |target| {
+        let body = body.clone();
+        let id = id.clone();
+        let update_mask = update_mask.clone();
+        async move {
+            check_enabled(&InfraApi::new(&target.client), &target.profile_name).await?;
+            let api = HealthRulesApi::new(&target.client);
+            Ok(api.update(&id, &update_mask, &body).await?)
+        }
+    })
+    .await;
+    collect_write_results(per_profile, targets.len() > 1, output, verb)
+}
+
+fn collect_write_results(
+    per_profile: Vec<(String, Result<Value>)>,
+    include_profile: bool,
+    output: OutputFormat,
+    verb: &str,
+) -> Result<()> {
+    let mut results = Vec::new();
+    for (profile, mut rule) in report_errors_and_collect_successes(per_profile)? {
+        let name = rule.get("name").and_then(Value::as_str);
+        let id = rule.get("id").and_then(Value::as_str);
+        render::print_created(verb, "health rule", name, id, &profile);
+        tag_profile(&mut rule, include_profile, &profile);
+        results.push(rule);
+    }
+    match output {
+        OutputFormat::Json => render::render_json_auto(&results)?,
+        OutputFormat::Toon => {
+            let toon = toon_encode(&results)
+                .map_err(|error| anyhow::anyhow!("TOON encoding failed: {error}"))?;
+            println!("{toon}");
+        }
+        OutputFormat::Text => {}
+    }
+    Ok(())
+}
+
+/// `cx infra health-rules delete <id>` - delete a rule.
+pub async fn run_delete(targets: &[Arc<ExecutionTarget>], id: &str) -> Result<()> {
+    eprintln!("{}", format!("Deleting health rule {id}...").dimmed());
+    let id = id.to_string();
+    let per_profile = fan_out(targets, |target| {
+        let id = id.clone();
+        async move {
+            check_enabled(&InfraApi::new(&target.client), &target.profile_name).await?;
+            let api = HealthRulesApi::new(&target.client);
+            api.delete(&id).await?;
+            Ok(())
+        }
+    })
+    .await;
+    for (profile, ()) in report_errors_and_collect_successes(per_profile)? {
+        eprintln!(
+            "{}",
+            format!("Health rule deleted in profile '{profile}'.").green()
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notice_names_the_removed_fields_and_is_silent_without_any() {
+        assert_eq!(
+            removed_fields_notice(&["id".to_string(), "policies[].policyId".to_string()])
+                .as_deref(),
+            Some(
+                "Removed read-only fields from the file before sending (the server sets them): id, policies[].policyId"
+            )
+        );
+        assert!(removed_fields_notice(&[]).is_none());
+    }
 
     #[test]
     fn continuation_command_keeps_profile_and_page_options() {

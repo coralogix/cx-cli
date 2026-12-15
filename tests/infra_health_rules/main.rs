@@ -2,11 +2,13 @@
 mod common;
 
 use serde_json::json;
-use wiremock::matchers::{method, path, query_param, query_param_is_missing};
+use wiremock::matchers::{body_json, method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use coralogix_cli::commands::infra::health_rules::ResourceTypeSelector;
-use coralogix_cli::commands::infra::health_rules::{run_get, run_list, run_policies};
+use coralogix_cli::commands::infra::health_rules::{
+    run_create, run_delete, run_get, run_list, run_policies, run_set_enabled, run_update,
+};
 use coralogix_cli::config::OutputFormat;
 
 const RULES: &str = "/mgmt/openapi/5/infrastructure/health-rules/v1";
@@ -25,6 +27,39 @@ async fn server_with_enablement(enabled: bool) -> MockServer {
         .mount(&server)
         .await;
     server
+}
+
+fn write_json_file(value: &serde_json::Value) -> std::path::PathBuf {
+    let path =
+        std::env::temp_dir().join(format!("cx-cli-health-rule-{}.json", uuid::Uuid::new_v4()));
+    std::fs::write(&path, serde_json::to_vec(value).unwrap()).unwrap();
+    path
+}
+
+/// The body of `rule()` that a create or an update may send: no field that
+/// only the server sets.
+fn writable_rule() -> serde_json::Value {
+    json!({
+        "name": "Production deployments",
+        "resourceType": DEPLOYMENTS,
+        "enabled": true,
+        "ruleScope": {
+            "filters": [{
+                "source": "SCOPE_FILTER_SOURCE_ATTRIBUTE",
+                "key": "k8s_cluster_name",
+                "value": "prod-",
+                "operator": "SCOPE_FILTER_OPERATOR_PREFIX"
+            }],
+            "excluded": []
+        },
+        "labels": { "team": "platform" },
+        "caseGroupByKeys": [],
+        "caseAutoResolveDisabled": false,
+        "policies": [{
+            "builtinPolicyId": "0193c2a4-5b6c-7d8e-9f01-23456789ab01",
+            "policyCustomization": { "semanticKey": "cpu_utilization_threshold", "value": 0.9 }
+        }]
+    })
 }
 
 fn rule() -> serde_json::Value {
@@ -358,4 +393,186 @@ async fn policies_without_a_resource_type_lists_all() {
     )
     .await
     .expect("policies should succeed");
+}
+
+#[tokio::test]
+async fn create_posts_the_file_as_the_rule() {
+    let server = server_with_enablement(true).await;
+    let file = write_json_file(&writable_rule());
+    Mock::given(method("POST"))
+        .and(path(RULES))
+        .and(body_json(writable_rule()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(rule()))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    run_create(
+        &[common::test_target("test-profile", &server.uri())],
+        file.to_str().unwrap(),
+        OutputFormat::Json,
+    )
+    .await
+    .expect("create should succeed");
+    std::fs::remove_file(file).unwrap();
+}
+
+/// The output of `get` is a valid input: the fields only the server sets are
+/// removed before the request.
+#[tokio::test]
+async fn create_removes_the_read_only_fields_of_a_rule_saved_with_get() {
+    let server = server_with_enablement(true).await;
+    let file = write_json_file(&rule());
+    Mock::given(method("POST"))
+        .and(path(RULES))
+        .and(body_json(writable_rule()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(rule()))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    run_create(
+        &[common::test_target("test-profile", &server.uri())],
+        file.to_str().unwrap(),
+        OutputFormat::Text,
+    )
+    .await
+    .expect("create should succeed");
+    std::fs::remove_file(file).unwrap();
+}
+
+#[tokio::test]
+async fn update_patches_with_the_mask_and_removes_the_read_only_fields() {
+    let server = server_with_enablement(true).await;
+    let file = write_json_file(&rule());
+    Mock::given(method("PATCH"))
+        .and(path(format!("{RULES}/{RULE_ID}")))
+        .and(query_param("update_mask", "name,ruleScope.filters"))
+        .and(body_json(writable_rule()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(rule()))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    run_update(
+        &[common::test_target("test-profile", &server.uri())],
+        RULE_ID,
+        "name,ruleScope.filters",
+        file.to_str().unwrap(),
+        OutputFormat::Json,
+    )
+    .await
+    .expect("update should succeed");
+    std::fs::remove_file(file).unwrap();
+}
+
+#[tokio::test]
+async fn update_reports_a_rule_that_changed_since_it_was_read() {
+    let server = server_with_enablement(true).await;
+    let file = write_json_file(&json!({ "name": "Renamed" }));
+    Mock::given(method("PATCH"))
+        .and(path(format!("{RULES}/{RULE_ID}")))
+        .respond_with(
+            ResponseTemplate::new(409)
+                .set_body_json(json!({ "code": 10, "message": "the rule changed" })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    run_update(
+        &[common::test_target("test-profile", &server.uri())],
+        RULE_ID,
+        "name",
+        file.to_str().unwrap(),
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("a conflict should fail");
+    std::fs::remove_file(file).unwrap();
+}
+
+#[tokio::test]
+async fn update_refuses_a_file_that_is_not_an_object() {
+    let server = server_with_enablement(true).await;
+    let file = write_json_file(&json!([]));
+    Mock::given(method("PATCH"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(rule()))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let error = run_update(
+        &[common::test_target("test-profile", &server.uri())],
+        RULE_ID,
+        "name",
+        file.to_str().unwrap(),
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("an array is not a rule");
+    assert!(error.to_string().contains("JSON object"), "{error}");
+    std::fs::remove_file(file).unwrap();
+}
+
+#[tokio::test]
+async fn enable_and_disable_patch_only_the_enabled_field() {
+    let server = server_with_enablement(true).await;
+    for enabled in [true, false] {
+        Mock::given(method("PATCH"))
+            .and(path(format!("{RULES}/{RULE_ID}")))
+            .and(query_param("update_mask", "enabled"))
+            .and(body_json(json!({ "enabled": enabled })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(rule()))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+
+    let target = common::test_target("test-profile", &server.uri());
+    for enabled in [true, false] {
+        run_set_enabled(
+            std::slice::from_ref(&target),
+            RULE_ID,
+            enabled,
+            OutputFormat::Json,
+        )
+        .await
+        .expect("enable or disable should succeed");
+    }
+}
+
+#[tokio::test]
+async fn delete_removes_the_rule_by_id() {
+    let server = server_with_enablement(true).await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("{RULES}/{RULE_ID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    run_delete(
+        &[common::test_target("test-profile", &server.uri())],
+        RULE_ID,
+    )
+    .await
+    .expect("delete should succeed");
+}
+
+#[tokio::test]
+async fn writes_stop_when_infrastructure_monitoring_is_disabled() {
+    let server = server_with_enablement(false).await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    run_delete(
+        &[common::test_target("test-profile", &server.uri())],
+        RULE_ID,
+    )
+    .await
+    .expect_err("a disabled team should fail");
 }

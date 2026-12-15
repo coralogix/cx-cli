@@ -28,19 +28,18 @@ Filter values are exact (`'falkor'` matches, `'Falkor'` does not). For a team, f
 source system/labs.cases.state_updates
 | dedupeby caseId orderby $m.timestamp desc
 | filter status == 'ACTIVE' || status == 'ACKNOWLEDGED'
-| explode contextValues.teams into contextTeam original preserve
-| explode labels['routing.team'] into routingTeam original preserve
-| create team from firstNonNull(contextTeam, routingTeam)
+| create teams from if(arrayLength(contextValues.teams) > 0, contextValues.teams, labels['routing.team'])
+| explode teams into team original preserve
 | filter team != null
 | groupby team aggregate distinct_count(caseId) as openCases
 | orderby openCases desc
 ```
 
-No match: say so and show this list. The scope filter in the ranking query below (`create inScope`, in both places) is then one of:
+No match: say so and show this list. A case's team, service and environment come from `contextValues`; when that is empty, from the matching `routing.*` label. The scope filter in the ranking query below (`create inScope`, in both places) is then one of:
 
-- team: `contextValues.teams.arrayContains('<team>') || labels['routing.team'].arrayContains('<team>')`
-- service: `contextValues.services.arrayContains('<service>') || labels['routing.service'].arrayContains('<service>')`
-- environment: `contextValues.environments.arrayContains('<env>') || labels['routing.environment'].arrayContains('<env>')`
+- team: `if(arrayLength(contextValues.teams) > 0, contextValues.teams, labels['routing.team']).arrayContains('<team>')`
+- service: `if(arrayLength(contextValues.services) > 0, contextValues.services, labels['routing.service']).arrayContains('<service>')`
+- environment: `if(arrayLength(contextValues.environments) > 0, contextValues.environments, labels['routing.environment']).arrayContains('<env>')`
 - any other label: `labels['<key>'].arrayContains('<value>')`
 - everything: `true`
 
@@ -52,12 +51,12 @@ Every signal adds to one `score`, so no single one decides: priority (P1 40 down
 source system/labs.cases.state_updates
 | dedupeby caseId orderby $m.timestamp desc
 | filter status == 'ACTIVE' || status == 'ACKNOWLEDGED'
-| create inScope from contextValues.teams.arrayContains('payments') || labels['routing.team'].arrayContains('payments')
+| create inScope from if(arrayLength(contextValues.teams) > 0, contextValues.teams, labels['routing.team']).arrayContains('payments')
 | join left (|
     source system/labs.cases.state_updates
     | dedupeby caseId orderby $m.timestamp desc
     | filter (status == 'ACTIVE' || status == 'ACKNOWLEDGED') && relationship.type == 'CHILD'
-    | create inScope from contextValues.teams.arrayContains('payments') || labels['routing.team'].arrayContains('payments')
+    | create inScope from if(arrayLength(contextValues.teams) > 0, contextValues.teams, labels['routing.team']).arrayContains('payments')
     | groupby relationship.parentCaseId as parentCaseId aggregate
         count() as openChildren,
         count_if(inScope) as scopedChildren
@@ -90,8 +89,8 @@ source system/labs.cases.state_updates
     any_value(person) as person,
     any_value(firstNonNull(lastReactivatedAt:timestamp, firstTriggeredAt:timestamp)) as startedAt,
     any_value(priorityDetails.override) as override,
-    any_value(arrayLength(setUnion(firstNonNull(contextValues.services, []), firstNonNull(labels['routing.service'], [])))) as services,
-    any_value(arrayLength(setUnion(firstNonNull(contextValues.environments, []), firstNonNull(labels['routing.environment'], [])))) as environments,
+    any_value(arrayLength(if(arrayLength(contextValues.services) > 0, contextValues.services, labels['routing.service']))) as services,
+    any_value(arrayLength(if(arrayLength(contextValues.environments) > 0, contextValues.environments, labels['routing.environment']))) as environments,
     any_value(arrayLength(impactedEntities)) as impactedEntities,
     any_value(contextValues) as context,
     any_value(firstNonNull(children.openChildren, 0)) as openChildren,
@@ -116,7 +115,7 @@ source system/labs.cases.state_updates
 
 `person` is whoever is assigned or acknowledged the case. `workedElsewhere` lists other open cases of the same alert text (the description's first line, else the alert ID) that someone is on, with that person, from any team: the same failure is often one alert per environment. `old` marks a case open for over 30 days since it started or last reopened: by then nobody is working it as an incident. Still firing (`firingAlerts > 0`), it is a chronic alert to fix or tune; otherwise its alert resolved and the case was left open.
 
-**3. Answer** with the top 3 to 5 cases that are not `old`, one line each: readable ID, title, score and what makes it up (priority, open KPI breaches by type, open children, impacted entities, services and environments, days open), status and who is on it. A P1 open for days without a manual override: say it is likely chronic and worth checking whether it is still an incident. Read each listed case live: drop one that is no longer open, and move one that is not an incident to the end with that reason. Recommend the first remaining case and say why. List `old` cases apart, chronic or left open.
+**3. Answer** with the top 3 to 5 cases that are not `old`, one line each: readable ID, title, score and what makes it up (priority, open KPI breaches by type, open children, impacted entities, services and environments, days open), status and who is on it. A P1 open for days without a manual override: say it is likely chronic and worth checking whether it is still an incident. Read each listed case live: drop one that is no longer open, and move one that is not an incident to the end with that reason. Run `cx cases notifications <id> <id> ... -o json` once for the listed cases: one with no `success` outcome reached no one, so nobody on call knows about it. Say so on its line, with the reason (`noRouterMatched`, muted, or no attempts), and say it first for a P1 or P2. Recommend the first remaining case and say why. List `old` cases apart, chronic or left open.
 
 **Someone is already on it.** When a listed case has `workedElsewhere`, say so on its line and name the person: "CASE-358853, same alert in cx498, acknowledged by dana@example.com". Read the descriptions to confirm it is the same failure, then suggest linking under their case with [link suggestions](link-suggestions.md) instead of starting a second investigation.
 
@@ -125,7 +124,7 @@ source system/labs.cases.state_updates
 ```
 source system/labs.cases.state_updates
 | dedupeby caseId orderby $m.timestamp desc
-| filter contextValues.teams.arrayContains('payments') || labels['routing.team'].arrayContains('payments')
+| filter if(arrayLength(contextValues.teams) > 0, contextValues.teams, labels['routing.team']).arrayContains('payments')
 | explode indicators.alerts into alert original preserve
 | filter alert.alertDefinitionId != null
 | groupby alert.alertDefinitionId as alertDefinitionId aggregate
@@ -148,6 +147,7 @@ Read the case live; if that is denied, use its latest dataset row and say it may
 - `impactedEntities`, services and environments
 - its alerts' own `priority` and `state`
 - `priorityDetails.override`: someone chose this priority; say so first
+- whether it reached anyone: `cx cases notifications <id> -o json`; a P1 or P2 that reached no one, say so
 - whether it is not an incident
 
 **Who can help.** People who worked earlier cases of the same alert over the last 30 days (`--start now-30d`), one run per alert ID:

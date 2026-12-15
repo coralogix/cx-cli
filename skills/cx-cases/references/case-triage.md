@@ -28,18 +28,17 @@ Filter values are exact (`'falkor'` matches, `'Falkor'` does not). For a team, f
 source system/labs.cases.state_updates
 | dedupeby caseId orderby $m.timestamp desc
 | filter status == 'ACTIVE' || status == 'ACKNOWLEDGED'
-| create teams from if(arrayLength(contextValues.teams) > 0, contextValues.teams, labels['routing.team'])
-| explode teams into team original preserve
+| explode contextValues.teams into team original preserve
 | filter team != null
 | groupby team aggregate distinct_count(caseId) as openCases
 | orderby openCases desc
 ```
 
-No match: say so and show this list. A case's team, service and environment come from `contextValues`; when that is empty, from the matching `routing.*` label. The scope filter in the ranking query below (`create inScope`, in both places) is then one of:
+No match: say so and show this list. A case's team, service and environment come from `contextValues`. The scope filter in the ranking query below (`create inScope`, in both places) is then one of:
 
-- team: `if(arrayLength(contextValues.teams) > 0, contextValues.teams, labels['routing.team']).arrayContains('<team>')`
-- service: `if(arrayLength(contextValues.services) > 0, contextValues.services, labels['routing.service']).arrayContains('<service>')`
-- environment: `if(arrayLength(contextValues.environments) > 0, contextValues.environments, labels['routing.environment']).arrayContains('<env>')`
+- team: `contextValues.teams.arrayContains('<team>')`
+- service: `contextValues.services.arrayContains('<service>')`
+- environment: `contextValues.environments.arrayContains('<env>')`
 - any other label: `labels['<key>'].arrayContains('<value>')`
 - everything: `true`
 
@@ -51,12 +50,12 @@ Every signal adds to one `score`, so no single one decides: priority (P1 40 down
 source system/labs.cases.state_updates
 | dedupeby caseId orderby $m.timestamp desc
 | filter status == 'ACTIVE' || status == 'ACKNOWLEDGED'
-| create inScope from if(arrayLength(contextValues.teams) > 0, contextValues.teams, labels['routing.team']).arrayContains('payments')
+| create inScope from contextValues.teams.arrayContains('payments')
 | join left (|
     source system/labs.cases.state_updates
     | dedupeby caseId orderby $m.timestamp desc
     | filter (status == 'ACTIVE' || status == 'ACKNOWLEDGED') && relationship.type == 'CHILD'
-    | create inScope from if(arrayLength(contextValues.teams) > 0, contextValues.teams, labels['routing.team']).arrayContains('payments')
+    | create inScope from contextValues.teams.arrayContains('payments')
     | groupby relationship.parentCaseId as parentCaseId aggregate
         count() as openChildren,
         count_if(inScope) as scopedChildren
@@ -89,8 +88,8 @@ source system/labs.cases.state_updates
     any_value(person) as person,
     any_value(firstNonNull(lastReactivatedAt:timestamp, firstTriggeredAt:timestamp)) as startedAt,
     any_value(priorityDetails.override) as override,
-    any_value(arrayLength(if(arrayLength(contextValues.services) > 0, contextValues.services, labels['routing.service']))) as services,
-    any_value(arrayLength(if(arrayLength(contextValues.environments) > 0, contextValues.environments, labels['routing.environment']))) as environments,
+    any_value(arrayLength(contextValues.services)) as services,
+    any_value(arrayLength(contextValues.environments)) as environments,
     any_value(arrayLength(impactedEntities)) as impactedEntities,
     any_value(contextValues) as context,
     any_value(firstNonNull(children.openChildren, 0)) as openChildren,
@@ -124,7 +123,7 @@ source system/labs.cases.state_updates
 ```
 source system/labs.cases.state_updates
 | dedupeby caseId orderby $m.timestamp desc
-| filter if(arrayLength(contextValues.teams) > 0, contextValues.teams, labels['routing.team']).arrayContains('payments')
+| filter contextValues.teams.arrayContains('payments')
 | explode indicators.alerts into alert original preserve
 | filter alert.alertDefinitionId != null
 | groupby alert.alertDefinitionId as alertDefinitionId aggregate

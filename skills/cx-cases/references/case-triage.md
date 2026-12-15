@@ -2,9 +2,11 @@
 
 Two modes: **the queue** (no case named: what should I look at next?) and **one case** (is its priority right, who can help?). Triage only reads; a change of priority or assignee goes through the `cx-cases` skill and its confirmation.
 
-Every query follows [`case-analytics.md`](case-analytics.md): the `system/labs.cases.state_updates` dataset, an explicit `--start` and one row per `caseId`. A readable ID `CASE-391946` is `caseNumber == 391946`; `cx cases get` takes it as is. Cases of the same alert share an alert definition ID: match them by that ID, never by title, because different alerts can share a title.
+Every query follows [`case-analytics.md`](case-analytics.md): the `system/labs.cases.state_updates` dataset, an explicit `--start` and one row per `caseId`. Run the queries as written: change only the quoted scope value, IDs and `--start`. Without `--strict-fields-validation`: fields missing in a window are expected, and only warn. A readable ID `CASE-391946` is `caseNumber == 391946`; `cx cases get` takes it as is. Cases of the same alert share an alert definition ID: match them by that ID, not by title, because different alerts can share a title.
 
-**Live read and dataset row.** `cx cases get <id> -o json` is current; the dataset lags. Their fields differ:
+**Team, service and environment** come from `contextValues`; when that is empty, from the matching `routing.*` label. Context services and environments are often empty even on new cases.
+
+**Live read and dataset row.** `cx cases get <id> -o json` is current; the dataset lags. The live read is wrapped in `.case` and its enums carry a prefix; it has no `acknowledgedBy`, `closedBy` or `lastReactivatedAt`, so take those from the dataset row. Their fields differ:
 
 | Live (`cx cases get`) | Dataset row |
 |---|---|
@@ -13,8 +15,10 @@ Every query follows [`case-analytics.md`](case-analytics.md): the `system/labs.c
 | `caseIndicators.alertIndicators[].state` (`INDICATOR_STATE_TRIGGERED`) | `indicators.alerts[].state` (`TRIGGERED`) |
 | `assignee.email` | `assignee.coralogixUser.id` |
 | `priority` (`CASE_PRIORITY_P1`), `status` (`CASE_STATUS_ACTIVE`) | `priority` (`P1`), `status` (`ACTIVE`) |
+| `kpiBreaches[].breachStatus` (`BREACH_STATUS_BREACHED`) | `kpiBreaches.breachedKpis[].breachStatus` (`BREACHED`) |
+| `muted` | `muteStatus.MUTED` (not null when muted) |
 
-**People.** Show them by email. Slack and incident.io actions carry it (`slackUser.slackUserEmail`, `incidentIoUser.incidentIoUserEmail`). A Coralogix user is a UUID (`assignee.coralogixUser.id`; `acknowledgedBy` / `closedBy` `coralogixUser.userEmail`, a UUID despite its name): match it to `user_id` in `cx iam users search --all -o json`. That lookup needs a permission many keys lack; if it is denied, show the UUID and never guess a name.
+**People.** Show them by email. Slack and incident.io actions carry it (`slackUser.slackUserEmail`, `incidentIoUser.incidentIoUserEmail`). A Coralogix user is a UUID (`assignee.coralogixUser.id`; `acknowledgedBy` / `closedBy` `coralogixUser.userEmail`, a UUID despite its name): match it to `user_id` in `cx iam users search --all -o json` (`--all` needs cx newer than 0.1.38; without it only the first 300 users come back). That lookup needs a permission many keys lack; if it is denied, show the UUID and never guess a name.
 
 **Not an incident.** Only when an alert's description says it fires all the time by design, such as a test or a watchdog meant to always fire. A "heartbeat lost" or dead-man's-switch alert is a real incident. Never decide on a keyword or a title alone.
 
@@ -28,34 +32,35 @@ Filter values are exact (`'falkor'` matches, `'Falkor'` does not). For a team, f
 source system/labs.cases.state_updates
 | dedupeby caseId orderby $m.timestamp desc
 | filter status == 'ACTIVE' || status == 'ACKNOWLEDGED'
-| explode contextValues.teams into team original preserve
+| create teams from if(arrayLength(contextValues.teams) > 0, contextValues.teams, labels['routing.team'])
+| explode teams into team original preserve
 | filter team != null
 | groupby team aggregate distinct_count(caseId) as openCases
 | orderby openCases desc
 ```
 
-No match: say so and show this list. A case's team, service and environment come from `contextValues`. The scope filter in the ranking query below (`create inScope`, in both places) is then one of:
+No match: say so and show this list. The scope filter in the ranking query below (`create inScope`, in both places) is then one of:
 
-- team: `contextValues.teams.arrayContains('<team>')`
-- service: `contextValues.services.arrayContains('<service>')`
-- environment: `contextValues.environments.arrayContains('<env>')`
+- team: `if(arrayLength(contextValues.teams) > 0, contextValues.teams, labels['routing.team']).arrayContains('<team>')`
+- service: `if(arrayLength(contextValues.services) > 0, contextValues.services, labels['routing.service']).arrayContains('<service>')`
+- environment: `if(arrayLength(contextValues.environments) > 0, contextValues.environments, labels['routing.environment']).arrayContains('<env>')`
 - any other label: `labels['<key>'].arrayContains('<value>')`
 - everything: `true`
 
 **2. Rank** with `--start now-1d`: an open case writes a `caseIdle` row every hour, so a day finds all of them. Children are worked through their parent, so only parents and unlinked cases are ranked; a parent is in scope when it or any of its open children is.
 
-Every signal adds to one `score`, so no single one decides: priority (P1 40 down to P5 0), 15 per open KPI breach, 5 per open child (up to 4), 2 per impacted entity (up to 10), 5 per service and per environment (up to 3 each), and 10 when nobody is on the case. Age takes 2 a day after the first day, up to 30, counted from the case's last reactivation: a P1 open for two weeks is rarely a live incident. A priority someone set by hand (`priorityDetails.override`) does not decay. A P3 breaching both KPIs outranks a quiet P1. Ties go to a firing case, then more impacted entities, then the newest.
+Every signal adds to one `score`, so no single one decides: priority (P1 40 down to P5 0), 15 when any KPI is breached (they measure how long a case went untouched, not its impact), 5 per open child (up to 4), 2 per impacted entity (up to 10), 5 per service and per environment (up to 3 each), and 10 when nobody is assigned or has acknowledged it. Age takes 2 a day after the first day, up to 30, counted from the case's last reactivation: a P1 open for two weeks is rarely a live incident. Muted cases go last. Ties go to a firing case, then more impacted entities, then the newest.
 
 ```
 source system/labs.cases.state_updates
 | dedupeby caseId orderby $m.timestamp desc
 | filter status == 'ACTIVE' || status == 'ACKNOWLEDGED'
-| create inScope from contextValues.teams.arrayContains('payments')
+| create inScope from if(arrayLength(contextValues.teams) > 0, contextValues.teams, labels['routing.team']).arrayContains('payments')
 | join left (|
     source system/labs.cases.state_updates
     | dedupeby caseId orderby $m.timestamp desc
     | filter (status == 'ACTIVE' || status == 'ACKNOWLEDGED') && relationship.type == 'CHILD'
-    | create inScope from contextValues.teams.arrayContains('payments')
+    | create inScope from if(arrayLength(contextValues.teams) > 0, contextValues.teams, labels['routing.team']).arrayContains('payments')
     | groupby relationship.parentCaseId as parentCaseId aggregate
         count() as openChildren,
         count_if(inScope) as scopedChildren
@@ -63,8 +68,8 @@ source system/labs.cases.state_updates
 | filter relationship.type != 'CHILD' && (inScope || children.scopedChildren > 0)
 | create person from firstNonNull(assignee.coralogixUser.id, acknowledgedBy.coralogixUser.userEmail,
     acknowledgedBy.incidentIoUser.incidentIoUserEmail, acknowledgedBy.slackUser.slackUserEmail)
-| explode indicators.alerts into alert original preserve
-| create sameAs from firstNonNull(splitParts(alert.description, '\n', 1), alert.alertDefinitionId)
+| create alertList from if(arrayLength(indicators.alerts) > 0, indicators.alerts, [null])
+| explode alertList into alert original preserve
 | join left (|
     source system/labs.cases.state_updates
     | dedupeby caseId orderby $m.timestamp desc
@@ -73,12 +78,12 @@ source system/labs.cases.state_updates
         acknowledgedBy.incidentIoUser.incidentIoUserEmail, acknowledgedBy.slackUser.slackUserEmail)
     | filter person != null
     | explode indicators.alerts into alert original preserve
-    | create sameAs from firstNonNull(splitParts(alert.description, '\n', 1), alert.alertDefinitionId)
-    | groupby sameAs aggregate
+    | groupby alert.alertDefinitionId as alertDefinitionId aggregate
         collect(concat('CASE-', caseNumber:string, ' ', person), distinct=true, limit=3) as workedBy
-  |) on left=>sameAs == right=>sameAs into worked
+  |) on left=>alert.alertDefinitionId == right=>alertDefinitionId into worked
 | create workedElsewhere from arrayRemove(worked.workedBy, firstNonNull(concat('CASE-', caseNumber:string, ' ', person), ''))
-| explode kpiBreaches.breachedKpis into kpi original preserve
+| create kpiList from if(arrayLength(kpiBreaches.breachedKpis) > 0, kpiBreaches.breachedKpis, [null])
+| explode kpiList into kpi original preserve
 | create openKpi from if(kpi.breachStatus == 'BREACHED', kpi.kpiType, null)
 | groupby caseId aggregate
     any_value(caseNumber) as caseNumber,
@@ -86,44 +91,52 @@ source system/labs.cases.state_updates
     any_value(priority) as priority,
     any_value(status) as status,
     any_value(person) as person,
-    any_value(firstNonNull(lastReactivatedAt:timestamp, firstTriggeredAt:timestamp)) as startedAt,
-    any_value(priorityDetails.override) as override,
-    any_value(arrayLength(contextValues.services)) as services,
-    any_value(arrayLength(contextValues.environments)) as environments,
+    any_value(person != null || status == 'ACKNOWLEDGED') as owned,
+    any_value(muteStatus.MUTED != null) as muted,
+    any_value(firstNonNull(lastReactivatedAt:timestamp, firstTriggeredAt:timestamp, createdAt:timestamp)) as startedAt,
+    any_value(arrayLength(if(arrayLength(contextValues.services) > 0, contextValues.services, labels['routing.service']))) as services,
+    any_value(arrayLength(if(arrayLength(contextValues.environments) > 0, contextValues.environments, labels['routing.environment']))) as environments,
     any_value(arrayLength(impactedEntities)) as impactedEntities,
     any_value(contextValues) as context,
     any_value(firstNonNull(children.openChildren, 0)) as openChildren,
     any_value(workedElsewhere) as workedElsewhere,
     distinct_count(if(alert.state == 'TRIGGERED', alert.alertDefinitionId, null)) as firingAlerts,
-    collect(openKpi, distinct=true, ignoreNulls=true) as openKpis,
-    distinct_count(openKpi) as openKpiBreaches
+    collect(openKpi, distinct=true, ignoreNulls=true) as openKpis
 | create daysOpen from floor((toUnixTime(now(), 'ms') - toUnixTime(startedAt, 'ms')) / 86400000)
 | create score from
     case_equals { priority, 'P1' -> 40, 'P2' -> 30, 'P3' -> 20, 'P4' -> 10, _ -> 0 }
-    + 15 * openKpiBreaches
+    + if(arrayLength(openKpis) > 0, 15, 0)
     + 5 * min(openChildren, 4)
-    + 2 * min(impactedEntities, 10)
-    + 5 * min(services, 3)
-    + 5 * min(environments, 3)
-    + if(person == null, 10, 0)
-    - if(override == null, min(2 * max(daysOpen - 1, 0), 30), 0)
+    + 2 * min(firstNonNull(impactedEntities, 0), 10)
+    + 5 * min(firstNonNull(services, 0), 3)
+    + 5 * min(firstNonNull(environments, 0), 3)
+    + if(owned, 0, 10)
+    - min(2 * max(daysOpen - 1, 0), 30)
 | create old from startedAt < now() - 30d
-| orderby old asc, score desc, firingAlerts desc, impactedEntities desc, startedAt desc
+| filter !old
+| orderby muted asc, score desc, firingAlerts desc, impactedEntities desc, startedAt desc
 | limit 20
 ```
 
-`person` is whoever is assigned or acknowledged the case. `workedElsewhere` lists other open cases of the same alert text (the description's first line, else the alert ID) that someone is on, with that person, from any team: the same failure is often one alert per environment. `old` marks a case open for over 30 days since it started or last reopened: by then nobody is working it as an incident. Still firing (`firingAlerts > 0`), it is a chronic alert to fix or tune; otherwise its alert resolved and the case was left open.
+`person` is whoever is assigned or acknowledged the case. `owned` also covers a case acknowledged by an API key, which has no person. `workedElsewhere` lists other open cases of the same alert ID that someone is on, with that person, from any team. Run the query a second time with `filter old` and `limit 10` for cases open over 30 days since they started or last reopened: by then nobody is working them as an incident. Still firing (`firingAlerts > 0`), it is a chronic alert to fix or tune; otherwise its alert resolved and the case was left open.
 
-**3. Answer** with the top 3 to 5 cases that are not `old`, one line each: readable ID, title, score and what makes it up (priority, open KPI breaches by type, open children, impacted entities, services and environments, days open), status and who is on it. A P1 open for days without a manual override: say it is likely chronic and worth checking whether it is still an incident. Read each listed case live: drop one that is no longer open, and move one that is not an incident to the end with that reason. Run `cx cases notifications <id> <id> ... -o json` once for the listed cases: one with no `success` outcome reached no one, so nobody on call knows about it. Say so on its line, with the reason (`noRouterMatched`, muted, or no attempts), and say it first for a P1 or P2. Recommend the first remaining case and say why. List `old` cases apart, chronic or left open.
+**3. Answer** with the top 3 to 5 cases, one line each: readable ID, title, score and what makes it up, status, and who is on it. Then:
 
-**Someone is already on it.** When a listed case has `workedElsewhere`, say so on its line and name the person: "CASE-358853, same alert in cx498, acknowledged by dana@example.com". Read the descriptions to confirm it is the same failure, then suggest linking under their case with [link suggestions](link-suggestions.md) instead of starting a second investigation.
+- Read each listed case live. Drop one that is no longer open; move one that is not an incident to the end, with that reason.
+- A P1 open for days: say it is likely chronic and worth checking whether it is still an incident.
+- Muted: say so; nobody is notified about it.
+- Run `cx cases notifications <id> <id> ... -o json` once for the listed cases. A case with only `noRouterMatched` or `noNotificationCreated` got no delivery from a case router; say so, and that its alert may still notify through its own notification settings.
+- Recommend the first remaining case and say why.
+- List the old cases apart, chronic or left open.
 
-**Nothing open** in scope: say so, then show the scope's recurring alerts over the last 7 days, worth fixing at the source:
+**Someone is already on it.** When a listed case has `workedElsewhere`, say so on its line and name the person: "CASE-358853, same alert, acknowledged by dana@example.com". Suggest linking under their case with [link suggestions](link-suggestions.md) instead of starting a second investigation.
+
+**Nothing open** in scope: say so, then show the scope's recurring alerts over the last 7 days (`--start now-7d`), worth fixing at the source:
 
 ```
 source system/labs.cases.state_updates
 | dedupeby caseId orderby $m.timestamp desc
-| filter contextValues.teams.arrayContains('payments')
+| filter if(arrayLength(contextValues.teams) > 0, contextValues.teams, labels['routing.team']).arrayContains('payments')
 | explode indicators.alerts into alert original preserve
 | filter alert.alertDefinitionId != null
 | groupby alert.alertDefinitionId as alertDefinitionId aggregate
@@ -141,19 +154,18 @@ Read the case live; if that is denied, use its latest dataset row and say it may
 
 **Priority.** Recommend keep, raise or lower, with the reasons, from:
 
-- related open cases: the anchored query in [link suggestions](link-suggestions.md); offer to link them as that reference says. Name anyone already on one of them, as in "Someone is already on it"
+- related open cases: the anchored query in [link suggestions](link-suggestions.md); offer to link them as that reference says, and name anyone already on one of them. When their priorities differ from this case's and this case's own signals do not explain it, recommend matching them.
 - `kpiBreaches`: an open breach (`BREACHED`, not `MITIGATED`)
 - `impactedEntities`, services and environments
 - its alerts' own `priority` and `state`
-- `priorityDetails.override`: someone chose this priority; say so first
-- whether it reached anyone: `cx cases notifications <id> -o json`; a P1 or P2 that reached no one, say so
+- `priorityDetails.override`: someone or something chose this priority; say so first
+- whether it is muted, and its deliveries (`cx cases notifications <id> -o json`), read as in the queue
 - whether it is not an incident
 
-**Who can help.** People who worked earlier cases of the same alert over the last 30 days (`--start now-30d`), one run per alert ID:
+**Who can help.** People who worked earlier cases of the same alert over the last 30 days (`--start now-30d`), one run per alert ID. Every row counts, not only each case's latest, so earlier assignees are found too:
 
 ```
 source system/labs.cases.state_updates
-| dedupeby caseId orderby $m.timestamp desc
 | explode indicators.alerts into alert original preserve
 | filter alert.alertDefinitionId == '61b83f0d-bb87-45e3-a758-b141a577b319'
 | create person from firstNonNull(assignee.coralogixUser.id,
@@ -168,4 +180,10 @@ source system/labs.cases.state_updates
 | limit 5
 ```
 
-`person` is an email or a Coralogix UUID (see People). Add the owning team and the assignees of related open cases. Nobody found: run it again with the scope filter in place of the alert filter; still nobody, say so and name the team. Offer to assign with `cx cases assign`. To tell a real incident from noise, follow [single-case](single-case.md).
+`person` is an email or a Coralogix UUID (see People). Add the case's own team and the assignees of related open cases. Nobody found: run it again with `alert.title == '<the alert title>'` in place of the ID filter, since the same failure is often one alert per environment, and say these are matched by title only. Still nobody: run it with the case's team filter; still nobody, say so and name the team. Offer to assign with `cx cases assign`.
+
+**What next.** Point to:
+
+1. the runbook, if the alert's description links one
+2. the investigation in [single-case](single-case.md): the alert's query and the impacted entities, to tell a real incident from noise
+3. linking related cases, or handing it to whoever is already on the same alert

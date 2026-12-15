@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use toon_format::encode_default as toon_encode;
 
 pub mod api;
+pub mod health_rules;
 mod legacy;
 
 use api::{

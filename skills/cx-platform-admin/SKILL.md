@@ -42,6 +42,8 @@ When running inside an AI agent (Claude Code, Cursor, Codex, etc.), cx automatic
 
 ## CLI Commands
 
+Run `cx whoami` to get the team ID, team name, and user behind the active profile.
+
 ### API Keys
 
 > For RUM (browser/mobile) keys and SDK setup, use the **`cx-rum-setup`** skill.

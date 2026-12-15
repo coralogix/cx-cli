@@ -242,9 +242,12 @@ an error.
   deployments `k8s_cluster_name`, `k8s_deployment_name` or
   `k8s_namespace_name`. A key that is not one of them, such as
   `k8s.cluster.name`, is wrong: the rule is refused or matches no resource.
-- Filters on different keys are ANDed, filters on the same key are ORed. No
-  filters means every resource of the type. Operators:
-  `SCOPE_FILTER_OPERATOR_EQUALS` (default), `_PREFIX`, `_SUFFIX`.
+- Filters on different keys are ANDed, filters on the same key are ORed.
+  Operators: `SCOPE_FILTER_OPERATOR_EQUALS` (default), `_PREFIX`, `_SUFFIX`.
+- For every resource of the type, leave `ruleScope` out. A scope needs at
+  least one filter or one `excluded` entry: `"ruleScope": {"filters": []}`
+  alone is refused with 400. Empty `filters` with `excluded` means every
+  resource except those.
 
 ### Create and update
 

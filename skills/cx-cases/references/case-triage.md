@@ -180,7 +180,7 @@ source system/labs.cases.state_updates
 | limit 5
 ```
 
-`person` is an email or a Coralogix UUID (see People). Add the case's own team and the assignees of related open cases. Nobody found: run it again with `alert.title == '<the alert title>'` in place of the ID filter, since the same failure is often one alert per environment, and say these are matched by title only. Still nobody: run it with the case's team filter; still nobody, say so and name the team. Offer to assign with `cx cases assign`.
+`person` is an email or a Coralogix UUID (see People). Add the case's own team and the assignees of related open cases. Nobody found: run it again with the case's team filter in place of the alert filter; still nobody, say so and name the team. Offer to assign with `cx cases assign`.
 
 **What next.** Point to:
 

@@ -221,7 +221,7 @@ struct FieldValuesArgs {
   \x1b[1mdashboards\x1b[0m         Manage dashboards and dashboard folders
   \x1b[1mviews\x1b[0m              Manage saved views and view folders
   \x1b[1mslos\x1b[0m               Manage SLO definitions
-  \x1b[1minfra\x1b[0m              Query infrastructure resources and their data
+  \x1b[1minfra\x1b[0m              Query infrastructure resources and manage health rules
   \x1b[1mservice-catalog\x1b[0m    Query service-catalog entities, their RED/health/saturation data, and insights
   \x1b[1mprofiling\x1b[0m          Query continuous-profiling data: services, metrics, flame graphs
   \x1b[1mrum\x1b[0m                Map RUM stack traces to source code with uploaded source maps
@@ -901,7 +901,7 @@ Examples:
         cmd: SlosCmd,
     },
 
-    /// Query infrastructure resources and their data.
+    /// Query infrastructure resources and manage health rules.
     #[command(after_help = "\
 Examples:
   cx infra resources types

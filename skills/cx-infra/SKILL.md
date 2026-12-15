@@ -1,9 +1,10 @@
 ---
 name: cx-infra
 description: >
-  Query Coralogix infrastructure resources with the `cx infra` CLI: resource
-  types, filterable attributes, resource lists, health, raw data and
-  configuration changes. Use when the user asks to "show resource types",
+  Query Coralogix infrastructure resources and manage infrastructure health
+  rules with the `cx infra` CLI: resource types, filterable attributes,
+  resource lists, health, raw data, configuration changes, and health rules.
+  Use when the user asks to "show resource types",
   "list infrastructure resources", "what resources of this kind are monitored",
   "is this resource healthy", "why is this resource critical",
   "which health policy is failing", "when did this resource go critical",
@@ -11,16 +12,19 @@ description: >
   "filter resources by service or environment", "critical hosts in a region",
   "what can I filter resources by", "resources in this cluster or namespace",
   "which resources changed recently", "what changed in this resource",
-  "configuration drift", "did anything change before the incident",
-  "what was this config last week", or wants to explore infrastructure resources.
+  "configuration drift", "what was this config last week",
+  "list health rules", "create or change a health rule",
+  "enable or disable a health rule", or wants to explore infrastructure
+  resources.
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # Infrastructure Resources
 
-All commands live under `cx infra resources` and are read-only. Run
-`cx infra resources <command> --help` for flags.
+Resource commands live under `cx infra resources` and are read-only. Run
+`cx infra resources <command> --help` for flags. Health rules live under
+`cx infra health-rules` and can change data: see [Health rules](#health-rules).
 
 "Infrastructure monitoring is not enabled for this team" means the team has no
 infrastructure data. Stop and say so. Do not retry or change filters.
@@ -151,6 +155,122 @@ cx infra resources config-diff --resource-id "1001234:host_id=i-abc" --from now-
 - `before` and `after` are raw JSON. `null` means the field was added or
   removed. A new or removed subtree is one entry.
 - To look at a single change, narrow `--from` and `--to` around it.
+
+## Health rules
+
+A health rule runs a set of built-in health policies on the resources in its
+scope, for example "all deployments in clusters that start with `prod-`".
+Commands live under `cx infra health-rules`.
+
+| Command               | Does                                                         |
+|-----------------------|--------------------------------------------------------------|
+| `list`                | one page of the team's rules, sorted by name                 |
+| `get <id>`            | one rule                                                     |
+| `policies`            | the built-in policies a rule can run, with their IDs         |
+| `create`              | creates a rule from a JSON file                              |
+| `update <id>`         | changes the fields `--update-mask` names, from a JSON file   |
+| `enable` / `disable`  | switches a rule on or off                                    |
+| `delete <id>`         | deletes a rule                                               |
+
+`create`, `update`, `enable`, `disable` and `delete` change data. Ask the user
+first, then pass `--yes`.
+
+```bash
+cx infra health-rules list --category Kubernetes --type Deployments -o json
+cx infra health-rules policies --category Kubernetes --type Deployments -o json
+cx infra health-rules get <rule-id> -o json > rule.json
+cx infra health-rules update <rule-id> --update-mask name,labels --from-file rule.json --yes
+```
+
+### Resource types
+
+`list` and `policies` take the same `--category` and `--type` as
+`cx infra resources list`. `--category Hosts` alone works, because every Hosts
+type is one resource type. A category with several needs `--type`.
+
+A rule and a policy name the type differently: `resourceType` is the identity
+keys of the resource, sorted and joined with `:`.
+
+| Category / type          | `resourceType`                                            |
+|--------------------------|-----------------------------------------------------------|
+| Hosts / any type         | `host_id`                                                 |
+| Kubernetes / Deployments | `k8s_cluster_name:k8s_deployment_name:k8s_namespace_name` |
+
+`cx infra resources types -o json` returns the `resourceType` of every
+category and type. Copy it into the rule file as it is; do not write it from
+memory. `--resource-type <value>` filters by it directly, in place of
+`--category` and `--type`. A value that no rule has returns an empty list, not
+an error.
+
+### The rule file
+
+```json
+{
+  "name": "Production deployments",
+  "resourceType": "k8s_cluster_name:k8s_deployment_name:k8s_namespace_name",
+  "enabled": true,
+  "ruleScope": {
+    "filters": [
+      { "source": "SCOPE_FILTER_SOURCE_ATTRIBUTE", "key": "k8s_cluster_name", "value": "prod-", "operator": "SCOPE_FILTER_OPERATOR_PREFIX" }
+    ],
+    "excluded": []
+  },
+  "policies": [
+    { "builtinPolicyId": "<id from policies>", "policyCustomization": { "semanticKey": "cpu_utilization_threshold", "value": 0.9 } },
+    { "builtinPolicyId": "<another id from policies>" }
+  ],
+  "labels": { "team": "platform" }
+}
+```
+
+- `name`, `resourceType` and `policies` are required on create. Without
+  `enabled` the rule is created disabled.
+- Take `builtinPolicyId` and `resourceType` from `policies`. Every policy must
+  have the rule's `resourceType`.
+- `policyCustomization` overrides the policy's threshold. Leave it out to use
+  the default. Only a policy with a `threshold` in `policies` can be
+  overridden.
+- `semanticKey` must be the policy's own key: the `semanticKey` that `policies`
+  returns. When `policies` does not return it, send any key: a wrong key is
+  refused, and the error names the right one.
+- `value` is in the unit of the policy, with at most 2 decimal places. A
+  percentage is a fraction from 0 to 1: `0.9` is 90%, and `90` is refused. In
+  `policies` such a policy has `thresholdUnit: THRESHOLD_UNIT_RATIO`, or a
+  default `threshold` between 0 and 1. Without a unit the value is a plain
+  number, such as a count of restarts.
+- A filter `key` is one of the parts of the rule's `resourceType`: for
+  deployments `k8s_cluster_name`, `k8s_deployment_name` or
+  `k8s_namespace_name`. A key that is not one of them, such as
+  `k8s.cluster.name`, is wrong: the rule is refused or matches no resource.
+- Filters on different keys are ANDed, filters on the same key are ORed. No
+  filters means every resource of the type. Operators:
+  `SCOPE_FILTER_OPERATOR_EQUALS` (default), `_PREFIX`, `_SUFFIX`.
+
+### Create and update
+
+- `update` changes only the fields named in `--update-mask`. The other fields
+  keep their stored values, whatever the file holds. Fields: `name`,
+  `resourceType`, `ruleScope`, `ruleScope.filters`, `ruleScope.excluded`,
+  `enabled`, `policies`, `labels`, `caseGroupByKeys`, `caseAutoResolveDisabled`.
+- With `policies` in the mask, the list in the file replaces the stored one: a
+  policy that is not listed is removed, and one without `policyCustomization`
+  goes back to its default threshold.
+- The output of `get` can be edited and sent back, or used as a template for
+  `create`. The fields that only the server sets are removed from the file
+  before it is sent: `id`, `createdAt`, `updatedAt`, `createdBy`, `modifiedBy`,
+  and `policyId` inside each policy. A stderr line names what was removed. Tell
+  the user: an edit to one of those fields is ignored.
+- A 409 means the name is already used, or the rule changed since it was read.
+  For the second case, `get` it again and retry.
+- A rule made in the UI with an ownership scope is not in this API: every
+  command answers 404 for it.
+
+### Paging
+
+`list -o json` returns `{rules, next_page_tokens}`. A page has at most 1000
+rules (`--page-size`). When `next_page_tokens` is present, pass the token of a
+profile as `--page-token` with that one `--profile`, and keep the same
+filter flags and `--page-size`.
 
 ## Related Skills
 

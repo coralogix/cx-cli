@@ -258,6 +258,7 @@ struct FieldValuesArgs {
 
 \x1b[1m\x1b[4mAccess:\x1b[0m
   \x1b[1miam\x1b[0m (risky)        Manage API keys, roles, scopes, users, groups, and IP access
+  \x1b[1mwhoami\x1b[0m             Show the team ID, team, and user behind each profile
 
 \x1b[1m\x1b[4mAgent:\x1b[0m
   \x1b[1mschema\x1b[0m             Output the full command tree as JSON for agent consumption
@@ -1010,6 +1011,9 @@ Examples:
 
     /// Output the full command tree as JSON for agent consumption.
     Schema,
+
+    /// Show the team ID, team name, and user behind each profile's credentials.
+    Whoami,
 
     /// Interact with the AI assistant (single-profile only).
     #[command(after_help = "\
@@ -7045,6 +7049,8 @@ async fn main() -> Result<()> {
                         .await?;
                 }
             },
+
+            Commands::Whoami => commands::whoami::run(&targets, output).await?,
 
             Commands::Retentions { cmd } => match cmd {
                 RetentionsCmd::List => {

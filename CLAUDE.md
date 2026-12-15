@@ -76,6 +76,7 @@ Integrations:
 
 Access:
   iam (risky)        Manage API keys, roles, scopes, users, groups, and IP access
+  whoami             Show the team ID, team, and user behind each profile
 
 Agent:
   schema             Output the full command tree as JSON for agent consumption

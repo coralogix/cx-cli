@@ -104,6 +104,21 @@ fn schema_outputs_valid_json_with_expected_commands() {
         assert_eq!(subcommands, ["list", "get", "create", "update", "archive"]);
     }
 
+    let infra = commands.iter().find(|c| c["name"] == "infra").unwrap();
+    let health_rules = infra["subcommands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|subcommand| subcommand["name"] == "health-rules")
+        .expect("missing infra health-rules");
+    let health_rules_subs: Vec<&str> = health_rules["subcommands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|subcommand| subcommand["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(health_rules_subs, ["list", "get", "policies"]);
+
     // Verify iam subcommands
     let iam = commands.iter().find(|c| c["name"] == "iam").unwrap();
     let iam_subs: Vec<&str> = iam["subcommands"]

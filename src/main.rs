@@ -905,7 +905,8 @@ Examples:
     #[command(after_help = "\
 Examples:
   cx infra resources types
-  cx infra resources list --category Hosts --type EC2_Instances")]
+  cx infra resources list --category Hosts --type EC2_Instances
+  cx infra health-rules list")]
     Infra {
         #[command(subcommand)]
         cmd: InfraCmd,
@@ -4686,6 +4687,84 @@ Examples:
         #[command(subcommand)]
         cmd: InfraResourcesCmd,
     },
+    /// Query infrastructure health rules.
+    #[command(after_help = "\
+Examples:
+  cx infra health-rules list
+  cx infra health-rules list --category Kubernetes --type Deployments --page-size 50
+  cx infra health-rules get <rule-id>
+  cx infra health-rules policies --category Kubernetes --type Deployments")]
+    HealthRules {
+        #[command(subcommand)]
+        cmd: InfraHealthRulesCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum InfraHealthRulesCmd {
+    /// List a page of the team's health rules, sorted by name.
+    #[command(after_help = "\
+Examples:
+  cx infra health-rules list
+  cx infra health-rules list --category Kubernetes --type Deployments
+  cx infra health-rules list --category Hosts
+  cx infra health-rules list --resource-type host_id
+  cx infra health-rules list --page-size 50
+  cx infra health-rules list --page-size 50 --page-token <token>
+
+--category and --type take the names `cx infra resources types` lists. A rule
+itself holds the API's own name for them (its resourceType), which that
+command shows too: pass it as --resource-type to filter by it directly.
+
+A page has at most 1000 rules. When more rules exist, the output has a
+next-page token: pass it as --page-token to read the next page.")]
+    List {
+        /// Only rules for this category (discover with `cx infra resources types`).
+        #[arg(long)]
+        category: Option<String>,
+        /// Only rules for this type within the category.
+        #[arg(long, requires = "category")]
+        r#type: Option<String>,
+        /// Only rules of this exact resource type, as the API names it (for example: host_id).
+        #[arg(long, conflicts_with_all = ["category", "type"])]
+        resource_type: Option<String>,
+        /// Maximum number of rules to return (1–1000).
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..=1000))]
+        page_size: Option<u16>,
+        /// Opaque token from the previous list response for one profile.
+        #[arg(long)]
+        page_token: Option<String>,
+    },
+    /// Get a health rule by ID.
+    Get {
+        /// Health rule ID.
+        id: String,
+    },
+    /// List the built-in health policies a rule can run.
+    #[command(after_help = "\
+Examples:
+  cx infra health-rules policies
+  cx infra health-rules policies --category Kubernetes --type Deployments
+  cx infra health-rules policies --resource-type host_id
+
+A rule names its policies by the IDs this command returns (builtinPolicyId),
+and must have the resource type of its policies (resourceType).
+
+THRESHOLD is set only for the policies whose threshold a rule can override.
+UNIT says how to read it: `ratio` is a fraction from 0 to 1 (0.9 is 90%), and
+no unit is a plain number. To override it, a rule sends THRESHOLD KEY as the
+semanticKey of its policyCustomization.")]
+    Policies {
+        /// Only policies for this category (discover with `cx infra resources types`).
+        #[arg(long)]
+        category: Option<String>,
+        /// Only policies for this type within the category.
+        #[arg(long, requires = "category")]
+        r#type: Option<String>,
+        /// Only policies of this exact resource type, as the API names it (for example: host_id).
+        #[arg(long, conflicts_with_all = ["category", "type"])]
+        resource_type: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -8316,6 +8395,51 @@ async fn main() -> Result<()> {
                             &targets,
                             &resource_id,
                             timestamp.as_deref(),
+                            output,
+                        )
+                        .await?;
+                    }
+                },
+                InfraCmd::HealthRules { cmd } => match cmd {
+                    InfraHealthRulesCmd::List {
+                        category,
+                        r#type,
+                        resource_type,
+                        page_size,
+                        page_token,
+                    } => {
+                        let selector =
+                            commands::infra::health_rules::ResourceTypeSelector::from_flags(
+                                category,
+                                r#type,
+                                resource_type,
+                            );
+                        commands::infra::health_rules::run_list(
+                            &targets,
+                            &selector,
+                            page_size,
+                            page_token.as_deref(),
+                            output,
+                        )
+                        .await?;
+                    }
+                    InfraHealthRulesCmd::Get { id } => {
+                        commands::infra::health_rules::run_get(&targets, &id, output).await?;
+                    }
+                    InfraHealthRulesCmd::Policies {
+                        category,
+                        r#type,
+                        resource_type,
+                    } => {
+                        let selector =
+                            commands::infra::health_rules::ResourceTypeSelector::from_flags(
+                                category,
+                                r#type,
+                                resource_type,
+                            );
+                        commands::infra::health_rules::run_policies(
+                            &targets,
+                            &selector,
                             output,
                         )
                         .await?;

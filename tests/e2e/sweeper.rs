@@ -142,6 +142,11 @@ const SWEEPABLES: &[Sweepable] = &[
         delete: &["configuration-overlays", "archive"],
     },
     Sweepable {
+        label: "health rules",
+        list: &["infra", "health-rules", "list"],
+        delete: &["infra", "health-rules", "delete"],
+    },
+    Sweepable {
         label: "tco policies",
         list: &["tco", "list"],
         delete: &["tco", "delete"],
@@ -228,7 +233,7 @@ fn items(v: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// The configuration list commands return a per-profile token map rather
+/// The configuration and health rule list commands return a per-profile token map rather
 /// than a top-level token. E2E write tests use one verified test-team profile.
 fn next_page_token(v: &Value) -> Option<String> {
     v.get("next_page_tokens")?
@@ -250,7 +255,10 @@ fn sweep_stale_e2e_resources() {
     let mut swept = 0;
     let mut failed = 0;
     for s in SWEEPABLES {
-        let paginated = matches!(s.label, "configuration groups" | "configuration overlays");
+        let paginated = matches!(
+            s.label,
+            "configuration groups" | "configuration overlays" | "health rules"
+        );
         let mut page_token = None;
         let mut seen_tokens = HashSet::new();
         let mut stale_resources = Vec::new();

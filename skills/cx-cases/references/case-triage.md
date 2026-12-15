@@ -20,7 +20,7 @@ Every query follows [`case-analytics.md`](case-analytics.md): the `system/labs.c
 
 ## The queue — "what should I look at next?"
 
-**1. Scope.** Use the team, service, environment or label the request names. If it names none, triage every open case, say so, and offer to narrow; do not stop to ask.
+**1. Scope.** Use the team, service, environment or label the request names. If it names none, ask once which team they are on, or which service, environment or label to focus on, and end your turn. If nobody can answer (a script or scheduled run), or the answer is none or "everything", triage every open case and say which scope you used.
 
 Filter values are exact (`'falkor'` matches, `'Falkor'` does not). For a team, first list the teams that have open cases and use the value that matches the user's name, ignoring case:
 

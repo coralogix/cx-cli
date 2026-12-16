@@ -184,64 +184,34 @@ cx infra health-rules update <rule-id> --update-mask name,labels --from-file rul
 
 ### Resource types
 
-`list` and `policies` take the same `--category` and `--type` as
-`cx infra resources list`. `--category Hosts` alone works, because every Hosts
-type is one resource type. A category with several needs `--type`.
+`list` and `policies` take `--category` and `--type`, as
+`cx infra resources list` does. `--type` can be left out when the category has
+one resource type, as Hosts does.
 
-A rule and a policy name the type differently: `resourceType` is the identity
-keys of the resource, sorted and joined with `:`.
-
-| Category / type          | `resourceType`                                            |
-|--------------------------|-----------------------------------------------------------|
-| Hosts / any type         | `host_id`                                                 |
-| Kubernetes / Deployments | `k8s_cluster_name:k8s_deployment_name:k8s_namespace_name` |
-
-`cx infra resources types -o json` returns the `resourceType` of every
-category and type. Copy it into the rule file as it is; do not write it from
-memory. `--resource-type <value>` filters by it directly, in place of
-`--category` and `--type`. A value that no rule has returns an empty list, not
-an error.
+A rule file names the type by its `resourceType`, such as `host_id` or
+`k8s_cluster_name:k8s_deployment_name:k8s_namespace_name`. Copy it from
+`policies` or from `cx infra resources types -o json`. `--resource-type <value>`
+filters by it directly.
 
 ### The rule file
 
-```json
-{
-  "name": "Production deployments",
-  "resourceType": "k8s_cluster_name:k8s_deployment_name:k8s_namespace_name",
-  "enabled": true,
-  "ruleScope": {
-    "filters": [
-      { "source": "SCOPE_FILTER_SOURCE_ATTRIBUTE", "key": "k8s_cluster_name", "value": "prod-", "operator": "SCOPE_FILTER_OPERATOR_PREFIX" }
-    ],
-    "excluded": []
-  },
-  "policies": [
-    { "builtinPolicyId": "<id from policies>", "policyCustomization": { "semanticKey": "cpu_utilization_threshold", "value": 0.9 } },
-    { "builtinPolicyId": "<another id from policies>" }
-  ],
-  "labels": { "team": "platform" }
-}
-```
+Use the output of `get <id> -o json` as a template.
 
 - `name`, `resourceType` and `policies` are required on create. Without
   `enabled` the rule is created disabled.
-- Take `builtinPolicyId` and `resourceType` from `policies`. Every policy must
-  have the rule's `resourceType`.
-- `policyCustomization` overrides the policy's threshold. Leave it out to use
-  the default. Only a policy with a `threshold` in `policies` can be
-  overridden.
-- `semanticKey` must be the policy's own key: the `semanticKey` that `policies`
-  returns. When `policies` does not return it, send any key: a wrong key is
-  refused, and the error names the right one.
-- `value` is in the unit of the policy, with at most 2 decimal places. A
-  percentage is a fraction from 0 to 1: `0.9` is 90%, and `90` is refused. In
-  `policies` such a policy has `thresholdUnit: THRESHOLD_UNIT_RATIO`, or a
-  default `threshold` between 0 and 1. Without a unit the value is a plain
-  number, such as a count of restarts.
-- A filter `key` is one of the parts of the rule's `resourceType`: for
-  deployments `k8s_cluster_name`, `k8s_deployment_name` or
-  `k8s_namespace_name`. A key that is not one of them, such as
-  `k8s.cluster.name`, is wrong: the rule is refused or matches no resource.
+- A policy is `{"builtinPolicyId": "<id>"}`, with an ID from `policies`. Every
+  policy must have the rule's `resourceType`.
+- To override a threshold, add
+  `"policyCustomization": {"semanticKey": "<key>", "value": 0.9}` to the
+  policy. Only a policy with a `threshold` in `policies` takes one. Take
+  `semanticKey` from `policies`: a wrong key is refused, and the error names
+  the right one.
+- `value` has at most 2 decimal places. A percentage (`thresholdUnit`
+  `THRESHOLD_UNIT_RATIO`) is a fraction from 0 to 1: `0.9` is 90%, and `90` is
+  refused.
+- A filter in `ruleScope.filters` is `{"source": "SCOPE_FILTER_SOURCE_ATTRIBUTE",
+  "key": "k8s_cluster_name", "value": "prod-", "operator": "SCOPE_FILTER_OPERATOR_PREFIX"}`.
+  `key` is one of the names in the `resourceType`.
 - Filters on different keys are ANDed, filters on the same key are ORed.
   Operators: `SCOPE_FILTER_OPERATOR_EQUALS` (default), `_PREFIX`, `_SUFFIX`.
 - For every resource of the type, leave `ruleScope` out. A scope needs at

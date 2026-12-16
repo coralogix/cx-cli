@@ -8,6 +8,12 @@ use crate::error::Result;
 const RULES_BASE: &str = "/mgmt/openapi/5/infrastructure/health-rules/v1";
 const POLICIES_BASE: &str = "/mgmt/openapi/5/infrastructure/health-policies/v1";
 
+/// Fields of a rule that only the server sets. `get` returns them, and a
+/// create or update body that holds one is refused.
+const READ_ONLY_RULE_FIELDS: &[&str] = &["id", "createdAt", "updatedAt", "createdBy", "modifiedBy"];
+/// Set by the server on each entry of `policies`.
+const READ_ONLY_POLICY_FIELD: &str = "policyId";
+
 /// One page of health rules. A rule stays a JSON value, so a field the API
 /// adds later still reaches the output.
 #[derive(Debug, Deserialize)]
@@ -44,12 +50,6 @@ pub fn list_query_params(
     }
     params
 }
-
-/// Fields of a rule that only the server sets. `get` returns them, and a
-/// create or update body that holds one is refused.
-const READ_ONLY_RULE_FIELDS: &[&str] = &["id", "createdAt", "updatedAt", "createdBy", "modifiedBy"];
-/// Set by the server on each entry of `policies`.
-const READ_ONLY_POLICY_FIELD: &str = "policyId";
 
 /// Removes the fields that only the server sets from a create or update
 /// body, so the output of `get` can be edited and sent back. Returns the body

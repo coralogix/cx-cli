@@ -131,7 +131,7 @@ Based on discovery results, pick the pillar with the clearest signal, load its r
 
 ### Step 5: Show the Evidence
 
-When a query proves a finding, run it again with `CLICOLOR_FORCE=1 cx … -o visualize`, so the user sees the chart (see [Show it to the user](#show-it-to-the-user)). Draw one chart for each finding, not for each query. To read numbers yourself, use `-o toon`, not `-o json` and a script.
+Before you write the answer, draw the 2 or 3 main findings: run the query that proves each one again with `CLICOLOR_FORCE=1 cx … -o visualize`, so the user sees the chart (see [Show it to the user](#show-it-to-the-user)). Draw a chart for a finding, not for each query. To read numbers yourself, use `-o toon`, not `-o json` and a script.
 
 ---
 
@@ -217,7 +217,7 @@ Do not stop after one failed attempt. Try at least two pillars before concluding
 
 ## Show it to the user
 
-When the user asks to see or show data, draw it in the terminal. In an investigation, draw the key evidence with `-o visualize`, also when the user does not ask for it: one chart for each finding, not for each query.
+When the user asks to see or show data, draw it in the terminal. In an investigation, draw the 2 or 3 main findings with `-o visualize` before you write the answer, also when the user does not ask for it.
 
 - `cx logs '<dataprime query>' -o visualize`
 - `cx spans '<dataprime query>' -o visualize`
@@ -253,5 +253,5 @@ Not every question is answered by querying data. If the user's intent is operati
 - **Parallel discovery**: for ambiguous questions, search metrics, logs, and spans concurrently
 - **Validate with code**: when unsure what a metric or field represents, check the codebase
 - **Pivot on failure**: if one pillar is empty, try another before giving up
-- **Show the key evidence as a chart**: `-o visualize`, one chart for each finding
+- **Show the key evidence as a chart**: before the answer, draw the 2 or 3 main findings with `-o visualize`
 - **Check stderr warnings on logs, spans, RUM, and other DataPrime queries**: they are JSON lines and can mean the results are incomplete (see the Warnings section in `dataprime-reference.md`)

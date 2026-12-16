@@ -41,11 +41,90 @@ const CX_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// of the default branch. A pre-release version (`0.1.32-dev`) has no tag, so
 /// it gets the unpinned source.
 fn pinned_source(version: &str) -> String {
+    pin(SKILLS_SOURCE, version)
+}
+
+fn pin(source: &str, version: &str) -> String {
     if version.contains('-') {
-        SKILLS_SOURCE.to_string()
+        source.to_string()
     } else {
-        format!("{SKILLS_SOURCE}#v{version}")
+        format!("{source}#v{version}")
     }
+}
+
+/// The Claude Code mod that draws `-o visualize` charts inline, and the
+/// marketplace (this repo's `.claude-plugin/marketplace.json`) that lists it.
+const VISUALIZE_MOD: &str = "cx-visualize";
+const MOD_MARKETPLACE: &str = "coralogix/cx-cli";
+/// The `name` in `.claude-plugin/marketplace.json`.
+const MOD_MARKETPLACE_NAME: &str = "coralogix-cx-cli";
+
+/// `claude` arguments that install the mod at user scope, adding the
+/// marketplace first when it is missing.
+fn build_mod_install_args(marketplace: &str) -> Vec<String> {
+    [
+        "plugin",
+        "install",
+        VISUALIZE_MOD,
+        "--marketplace",
+        marketplace,
+        "--scope",
+        "user",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// Install the mod when the `claude` CLI is present. Never fails the skills
+/// install: a problem prints one line with the command to run by hand.
+fn install_visualize_mod(agents: &[String]) {
+    if !agents.is_empty() && !agents.iter().any(|agent| agent == "claude-code") {
+        return;
+    }
+    let args = build_mod_install_args(&pin(MOD_MARKETPLACE, CX_VERSION));
+    let install = || Command::new("claude").args(&args).output();
+    let mut result = install();
+    // The marketplace added by an older cx is pinned to its own tag, and
+    // claude refuses to add it again from another one.
+    if result.as_ref().is_ok_and(|output| {
+        !output.status.success() && contains(output, "already added from a different source")
+    }) {
+        let _ = Command::new("claude")
+            .args(["plugin", "marketplace", "remove", MOD_MARKETPLACE_NAME])
+            .output();
+        result = install();
+    }
+    let reason = match result {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+        Ok(output) if output.status.success() => {
+            println!(
+                "✓ Installed the {VISUALIZE_MOD} Claude Code mod: -o visualize charts show inline."
+            );
+            return;
+        }
+        Ok(output) => last_line(&output.stderr)
+            .or_else(|| last_line(&output.stdout))
+            .unwrap_or_else(|| output.status.to_string()),
+        Err(err) => err.to_string(),
+    };
+    println!(
+        "Skipped the {VISUALIZE_MOD} Claude Code mod ({reason}). To install it, run: claude {}",
+        args.join(" ")
+    );
+}
+
+fn contains(output: &std::process::Output, text: &str) -> bool {
+    [&output.stdout, &output.stderr]
+        .iter()
+        .any(|captured| String::from_utf8_lossy(captured).contains(text))
+}
+
+fn last_line(captured: &[u8]) -> Option<String> {
+    String::from_utf8_lossy(captured)
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty())
+        .map(String::from)
 }
 
 /// The command a user can run by hand when cx fails the install.
@@ -202,6 +281,7 @@ pub fn run_install(opts: InstallOptions) -> Result<InstallOutcome> {
     if scope == SkillsScope::Global {
         crate::version_cache::record_global_skills_install(&opts.agents);
     }
+    install_visualize_mod(&opts.agents);
     Ok(InstallOutcome::Installed)
 }
 
@@ -860,6 +940,56 @@ mod tests {
             build_install_args(&pinned_source("0.1.31"), SkillsScope::Global, &[])[3],
             "coralogix/cx-cli/skills#v0.1.31"
         );
+    }
+
+    #[test]
+    fn mod_install_pins_the_marketplace_to_the_release_tag() {
+        assert_eq!(
+            build_mod_install_args(&pin(MOD_MARKETPLACE, "0.1.31")),
+            [
+                "plugin",
+                "install",
+                "cx-visualize",
+                "--marketplace",
+                "coralogix/cx-cli#v0.1.31",
+                "--scope",
+                "user"
+            ]
+        );
+        assert_eq!(pin(MOD_MARKETPLACE, "0.1.32-dev"), "coralogix/cx-cli");
+    }
+
+    #[test]
+    fn mod_names_match_the_marketplace_file() {
+        let file: serde_json::Value =
+            serde_json::from_str(include_str!("../../../.claude-plugin/marketplace.json")).unwrap();
+        assert_eq!(file["name"], MOD_MARKETPLACE_NAME);
+        assert_eq!(file["plugins"][0]["name"], VISUALIZE_MOD);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn other_marketplace_source_is_detected() {
+        // From `claude plugin install` 2.1.348, source path shortened.
+        let refused = "✘ Failed to add marketplace: Marketplace \"coralogix-cx-cli\" is \
+            already added from a different source (dir:/tmp/repo).";
+        assert!(contains(
+            &output_with(1, "", refused),
+            "already added from a different source"
+        ));
+        assert!(!contains(
+            &output_with(1, "Invalid marketplace source format", ""),
+            "already added from a different source"
+        ));
+    }
+
+    #[test]
+    fn last_line_skips_blank_lines() {
+        assert_eq!(
+            last_line(b"Adding marketplace\n  boom  \n\n").as_deref(),
+            Some("boom")
+        );
+        assert_eq!(last_line(b" \n"), None);
     }
 
     #[test]

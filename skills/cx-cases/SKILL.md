@@ -313,7 +313,7 @@ When the user asks to see or show data, draw it in the terminal.
 
 - `cx cases get <case-id> -o visualize`
 
-Tell the user to expand the tool output to see the drawing. Do not copy the drawing into your reply: a code block shows it in one colour. Set `CLICOLOR_FORCE=1` when you run it, for example `CLICOLOR_FORCE=1 cx logs 'limit 10' -o visualize`, so that the expanded tool output keeps the colours. To read the numbers yourself, run the same command with `-o json`. Give the user the Coralogix link that the command prints. The alert chart uses the case window. Use `--open` to open the case in the browser.
+Tell the user to expand the tool output to see the drawing. Set `CLICOLOR_FORCE=1` when you run it, for example `CLICOLOR_FORCE=1 cx logs 'limit 10' -o visualize`, so that the expanded tool output keeps the colours. To read the numbers yourself, run the same command with `-o json`. Give the user the Coralogix link that the command prints. The alert chart uses the case window. Use `--open` to open the case in the browser.
 
 `-o visualize` only reads data. To change a case, run `cx cases assign|acknowledge|set-priority|comment|resolve|close`.
 

@@ -483,6 +483,13 @@ fn write_secret_file(path: &std::path::Path, value: &str) -> Result<()> {
     let mut file = options
         .open(path)
         .map_err(|e| anyhow::anyhow!("could not write {}: {e}", path.display()))?;
+    // `mode` above only applies when the file is created. Tighten an existing
+    // file too, before the secret goes into it.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
     file.write_all(value.as_bytes())?;
     Ok(())
 }
@@ -614,9 +621,24 @@ pub async fn run_ensure(
     match output {
         OutputFormat::Json => render::render_json_auto(&rows)?,
         OutputFormat::Toon => render::render_toon(&rows)?,
-        OutputFormat::Text => {}
+        OutputFormat::Text => {
+            for line in ensure_text_lines(&rows[0]) {
+                println!("{line}");
+            }
+        }
     }
     Ok(())
+}
+
+/// Stdout lines for `ensure` in text mode. Status, name and ID already went
+/// to stderr; stdout carries only what was asked for: the value with
+/// `--show-value`, so `$(cx ... --show-value)` captures just the key.
+fn ensure_text_lines(row: &Value) -> Vec<String> {
+    row["value"]
+        .as_str()
+        .map(str::to_string)
+        .into_iter()
+        .collect()
 }
 
 pub async fn run_admin_list(targets: &[Arc<ExecutionTarget>], output: OutputFormat) -> Result<()> {
@@ -852,6 +874,29 @@ mod tests {
             find_reusable_key(&keys, "k", &wanted),
             EnsureMatch::Reuse(_)
         ));
+    }
+
+    #[test]
+    fn ensure_text_output_prints_value_only_when_requested() {
+        let shown = json!({ "status": "reused", "key_id": "k", "value": "cxtp_x" });
+        assert_eq!(ensure_text_lines(&shown), vec!["cxtp_x".to_string()]);
+        let hidden = json!({ "status": "reused", "key_id": "k", "value_file": "/tmp/f" });
+        assert!(ensure_text_lines(&hidden).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_secret_file_tightens_an_existing_readable_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("cx_secret_perm_{}", std::process::id()));
+        std::fs::write(&path, "old").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_secret_file(&path, "cxtp_new").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        let content = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(mode, 0o600);
+        assert_eq!(content, "cxtp_new");
     }
 
     #[test]

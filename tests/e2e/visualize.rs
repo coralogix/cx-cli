@@ -1,6 +1,7 @@
-//! `-o visualize` e2e (read only).
+//! `-o visualize` e2e (read only). Charts run DataPrime queries, so they use the 429-retrying runners.
 
 use crate::harness;
+use crate::logs::{query_json, query_stdout};
 
 #[test]
 #[ignore]
@@ -8,8 +9,8 @@ fn visualize_logs_json() {
     if harness::require_creds("visualize_logs_json").is_none() {
         return;
     }
-    let v = harness::run_ok_nonempty(&["logs", "limit 5", "-o", "visualize"]);
-    assert!(String::from_utf8_lossy(&v).contains("coralogix.com"));
+    let v = query_stdout(&["logs", "limit 5", "-o", "visualize"]);
+    assert!(v.contains("coralogix.com"));
 }
 
 #[test]
@@ -18,8 +19,8 @@ fn visualize_spans_json() {
     if harness::require_creds("visualize_spans_json").is_none() {
         return;
     }
-    let v = harness::run_ok_nonempty(&["spans", "limit 5", "-o", "visualize"]);
-    assert!(String::from_utf8_lossy(&v).contains("coralogix.com"));
+    let v = query_stdout(&["spans", "limit 5", "-o", "visualize"]);
+    assert!(v.contains("coralogix.com"));
 }
 
 #[test]
@@ -28,11 +29,11 @@ fn visualize_trace_json() {
     if harness::require_creds("visualize_trace_json").is_none() {
         return;
     }
-    let spans = harness::run_ok_json(&["spans", "limit 1", "--start", "now-15m", "-o", "json"]);
+    let spans = query_json(&["spans", "limit 1", "--start", "now-15m", "-o", "json"]);
     let Some(id) = spans[0]["userData"]["traceID"].as_str() else {
         return;
     };
-    let v = harness::run_ok_nonempty(&[
+    let v = query_stdout(&[
         "spans",
         "--trace",
         id,
@@ -41,7 +42,7 @@ fn visualize_trace_json() {
         "-o",
         "visualize",
     ]);
-    assert!(String::from_utf8_lossy(&v).contains("coralogix.com"));
+    assert!(v.contains("coralogix.com"));
 }
 
 #[test]
@@ -50,8 +51,8 @@ fn visualize_metrics_json() {
     if harness::require_creds("visualize_metrics_json").is_none() {
         return;
     }
-    let v = harness::run_ok_nonempty(&["metrics", "query", "up", "-o", "visualize"]);
-    assert!(String::from_utf8_lossy(&v).contains("coralogix.com"));
+    let v = query_stdout(&["metrics", "query", "up", "-o", "visualize"]);
+    assert!(v.contains("coralogix.com"));
 }
 
 #[test]
@@ -71,8 +72,8 @@ fn visualize_view_json() {
         eprintln!("skipping visualize_view_json: no saved views");
         return;
     };
-    let v = harness::run_ok_nonempty(&["views", "get", &id, "-o", "visualize"]);
-    assert!(String::from_utf8_lossy(&v).contains("coralogix.com"));
+    let v = query_stdout(&["views", "get", &id, "-o", "visualize"]);
+    assert!(v.contains("coralogix.com"));
 }
 
 #[test]
@@ -86,9 +87,9 @@ fn visualize_case_json() {
         eprintln!("skipping visualize_case_json: set CX_E2E_CASE_ID");
         return;
     };
-    let v = harness::run_ok_nonempty(&["cases", "get", &id, "-o", "visualize"]);
-    assert!(String::from_utf8_lossy(&v).contains("coralogix.com"));
-    assert!(String::from_utf8_lossy(&v).contains("coralogix.com"));
+    let v = query_stdout(&["cases", "get", &id, "-o", "visualize"]);
+    assert!(v.contains("coralogix.com"));
+    assert!(v.contains("coralogix.com"));
 }
 
 #[test]
@@ -101,8 +102,8 @@ fn visualize_alert_json() {
     let Some(id) = alerts[0]["id"].as_str() else {
         return;
     };
-    let v = harness::run_ok_nonempty(&["alerts", "get", id, "-o", "visualize"]);
-    assert!(String::from_utf8_lossy(&v).contains("coralogix.com"));
+    let v = query_stdout(&["alerts", "get", id, "-o", "visualize"]);
+    assert!(v.contains("coralogix.com"));
 }
 
 #[test]
@@ -120,6 +121,6 @@ fn visualize_dashboard_json() {
         eprintln!("skipping visualize_dashboard_json: no dashboards");
         return;
     };
-    let v = harness::run_ok_nonempty(&["dashboards", "get", &id, "-o", "visualize"]);
-    assert!(String::from_utf8_lossy(&v).contains("coralogix.com"));
+    let v = query_stdout(&["dashboards", "get", &id, "-o", "visualize"]);
+    assert!(v.contains("coralogix.com"));
 }

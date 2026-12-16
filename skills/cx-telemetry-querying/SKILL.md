@@ -212,7 +212,7 @@ Do not stop after one failed attempt. Try at least two pillars before concluding
 
 ## Show it to the user
 
-When the user asks to see or show data, draw it in the terminal.
+When the user asks to see or show data, draw it in the terminal. In an investigation, draw the key evidence with `-o visualize`, also when the user does not ask for it: one chart for each finding, not for each query.
 
 - `cx logs '<dataprime query>' -o visualize`
 - `cx spans '<dataprime query>' -o visualize`
@@ -221,7 +221,7 @@ When the user asks to see or show data, draw it in the terminal.
 - `cx metrics query '<promql>' -o visualize` (the value now: a stat tile or bars)
 - `cx views get <view-id> -o visualize`
 
-In Claude Code with the `cx-visualize` mod (`cx skills install` installs it), the drawing shows under the tool call. Elsewhere, tell the user to expand the tool output to see the drawing. Do not copy the drawing into your reply: a code block shows it in one colour. Set `CLICOLOR_FORCE=1` when you run it, for example `CLICOLOR_FORCE=1 cx logs 'limit 10' -o visualize`, so that the expanded tool output keeps the colours. To read the numbers yourself, run the same command with `-o json`. Give the user the Coralogix link that the command prints. Use `--start` and `--end` to set the time range. Use `--open` to open the view in the browser. `-o visualize` only reads data.
+In Claude Code with the Coralogix plugin (`coralogix`), the drawing shows under the tool call. Elsewhere, tell the user to expand the tool output to see the drawing. Do not copy the drawing into your reply: a code block shows it in one colour. Set `CLICOLOR_FORCE=1` when you run it, for example `CLICOLOR_FORCE=1 cx logs 'limit 10' -o visualize`, so that the expanded tool output keeps the colours. To read the numbers yourself, run the same command with `-o json`. Give the user the Coralogix link that the command prints. Use `--start` and `--end` to set the time range. Use `--open` to open the view in the browser. `-o visualize` only reads data.
 
 ## Beyond Investigation
 

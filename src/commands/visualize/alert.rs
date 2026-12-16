@@ -147,7 +147,16 @@ fn label_filters(filters: Option<&Value>) -> Option<String> {
         for v in list {
             let v = v.as_str()?;
             checks.push(if key == "severities" {
-                let name = v.strip_prefix("LOGS_SEVERITY_").unwrap_or(v).to_uppercase();
+                let name = v
+                    .strip_prefix("LOG_SEVERITY_")
+                    .or_else(|| v.strip_prefix("LOGS_SEVERITY_"))
+                    .unwrap_or(v)
+                    .to_uppercase();
+                let name = if name == "VERBOSE_UNSPECIFIED" {
+                    "VERBOSE".to_string()
+                } else {
+                    name
+                };
                 const KNOWN: [&str; 6] =
                     ["DEBUG", "VERBOSE", "INFO", "WARNING", "ERROR", "CRITICAL"];
                 if !KNOWN.contains(&name.as_str()) {
@@ -531,14 +540,14 @@ mod tests {
                 "labelFilters": {
                     "applicationName": ["cart", "pay"],
                     "subsystemName": [],
-                    "severities": ["LOGS_SEVERITY_ERROR"]
+                    "severities": ["LOG_SEVERITY_ERROR", "LOG_SEVERITY_VERBOSE_UNSPECIFIED"]
                 }
             }}
         }));
         let (_, run, _, _) = alert_chart(&def).unwrap();
         assert_eq!(
             run,
-            "source logs | lucene 'x' | filter ($l.applicationname == 'cart' || $l.applicationname == 'pay') && ($m.severity == ERROR)"
+            "source logs | lucene 'x' | filter ($l.applicationname == 'cart' || $l.applicationname == 'pay') && ($m.severity == ERROR || $m.severity == VERBOSE)"
         );
     }
 

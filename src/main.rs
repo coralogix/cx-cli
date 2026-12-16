@@ -5912,6 +5912,7 @@ fn check_visualize(command: &Commands, visualize: bool) -> Result<()> {
 async fn run_visualize(
     targets: &[std::sync::Arc<coralogix_cli::execution::ExecutionTarget>],
     command: Commands,
+    strict_default: bool,
 ) -> Result<()> {
     match command {
         Commands::Logs {
@@ -5919,18 +5920,28 @@ async fn run_visualize(
             start,
             end,
             tier,
-            visualize,
+            query_options,
+            mut visualize,
             ..
-        } => entry::logs(targets, &query, tier, &start, &end, &visualize).await,
+        } => {
+            visualize.strict = query_options
+                .with_config_default(strict_default)
+                .strict_fields_validation;
+            entry::logs(targets, &query, tier, &start, &end, &visualize).await
+        }
         Commands::Spans {
             query,
             start,
             end,
             tier,
             trace,
-            visualize,
+            query_options,
+            mut visualize,
             ..
         } => {
+            visualize.strict = query_options
+                .with_config_default(strict_default)
+                .strict_fields_validation;
             entry::spans(
                 targets,
                 query.as_deref(),
@@ -6600,7 +6611,7 @@ async fn main() -> Result<()> {
     // always run the update notice afterwards (even on error).
     let cmd_result = async {
         if visualize {
-            return run_visualize(&targets, cli.command).await;
+            return run_visualize(&targets, cli.command, global_config.strict_fields_validation).await;
         }
         match cli.command {
             Commands::Profiles { .. } => unreachable!("handled by ProfilesCli above"),

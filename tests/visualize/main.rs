@@ -132,9 +132,15 @@ fn to_json(view: &View) -> Value {
 async fn logs_text_draws_histogram_and_rows() {
     let server = logs_server().await;
     let t = target_with_console(&server.uri());
-    let view = logs::build(&t, "filter $m.severity >= WARNING", None, &test_range())
-        .await
-        .unwrap();
+    let view = logs::build(
+        &t,
+        "filter $m.severity >= WARNING",
+        None,
+        &test_range(),
+        false,
+    )
+    .await
+    .unwrap();
     let out = draw(&view, &plain(100));
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines[0], "Logs · 09:00 → 10:00 UTC (custom)", "{out}");
@@ -173,7 +179,9 @@ async fn logs_query_with_source_keeps_one_source() {
     let server = logs_server().await;
     let t = target_with_console(&server.uri());
     let q = "source logs | filter $m.severity >= WARNING";
-    let view = logs::build(&t, q, None, &test_range()).await.unwrap();
+    let view = logs::build(&t, q, None, &test_range(), false)
+        .await
+        .unwrap();
     assert_eq!(view.query.as_ref().unwrap().text, q);
     assert_eq!(view.url.as_deref().unwrap().matches("source").count(), 1);
 }
@@ -193,7 +201,7 @@ async fn logs_warnings_show_once_in_text_and_in_json() {
     )
     .await;
     let t = common::test_target("a", &server.uri());
-    let view = logs::build(&t, "filter $d.foo == 1", None, &test_range())
+    let view = logs::build(&t, "filter $d.foo == 1", None, &test_range(), false)
         .await
         .unwrap();
     assert_eq!(view.warnings.len(), 1);
@@ -215,9 +223,15 @@ async fn logs_warnings_show_once_in_text_and_in_json() {
 async fn logs_json_returns_view() {
     let server = logs_server().await;
     let t = common::test_target("a", &server.uri());
-    let view = logs::build(&t, "filter $m.severity >= WARNING", None, &test_range())
-        .await
-        .unwrap();
+    let view = logs::build(
+        &t,
+        "filter $m.severity >= WARNING",
+        None,
+        &test_range(),
+        false,
+    )
+    .await
+    .unwrap();
     let v = to_json(&view);
     assert_eq!(v["title"], "Logs");
     assert_eq!(v["widgets"][0]["type"], "histogram");
@@ -268,7 +282,9 @@ async fn logs_aggregation_uses_auto_chart() {
     .await;
     let t = common::test_target("a", &server.uri());
     let q = "groupby $l.subsystemname as sub aggregate count() as n";
-    let view = logs::build(&t, q, None, &test_range()).await.unwrap();
+    let view = logs::build(&t, q, None, &test_range(), false)
+        .await
+        .unwrap();
     let v = to_json(&view);
     assert_eq!(v["widgets"].as_array().unwrap().len(), 1);
     assert_eq!(v["widgets"][0]["type"], "bars");
@@ -280,7 +296,7 @@ async fn logs_empty_result_draws_placeholders() {
     let server = MockServer::start().await;
     mount(&server, vec![], vec![]).await;
     let t = common::test_target("a", &server.uri());
-    let view = logs::build(&t, "filter true", None, &test_range())
+    let view = logs::build(&t, "filter true", None, &test_range(), false)
         .await
         .unwrap();
     let v = to_json(&view);
@@ -420,9 +436,15 @@ async fn spans_table_json_text_and_resource_column_width() {
         .mount(&server)
         .await;
     let t = target_with_console(&server.uri());
-    let view = spans::build(&t, "filter $l.serviceName == 'cart'", None, &test_range())
-        .await
-        .unwrap();
+    let view = spans::build(
+        &t,
+        "filter $l.serviceName == 'cart'",
+        None,
+        &test_range(),
+        false,
+    )
+    .await
+    .unwrap();
     let v = to_json(&view);
     assert_eq!(v["title"], "Spans");
     assert_eq!(v["widgets"][0]["type"], "table");
@@ -466,7 +488,9 @@ async fn spans_empty_and_source_kept_and_run_ok() {
         .await;
     let t = target_with_console(&server.uri());
     let q = "source spans | filter true";
-    let view = spans::build(&t, q, None, &test_range()).await.unwrap();
+    let view = spans::build(&t, q, None, &test_range(), false)
+        .await
+        .unwrap();
     assert_eq!(view.query.as_ref().unwrap().text, q);
     let v = to_json(&view);
     assert_eq!(v["widgets"][0]["type"], "placeholder");
@@ -497,7 +521,7 @@ async fn spans_view(user_data: Value) -> View {
         .mount(&server)
         .await;
     let t = common::test_target("a", &server.uri());
-    spans::build(&t, "limit 1", None, &test_range())
+    spans::build(&t, "limit 1", None, &test_range(), false)
         .await
         .unwrap()
 }
@@ -801,7 +825,7 @@ async fn logs_histogram_at_the_row_limit_is_placeholder() {
         .collect();
     mount(&server, rows, vec![]).await;
     let t = target_with_console(&server.uri());
-    let view = logs::build(&t, "filter true", None, &test_range())
+    let view = logs::build(&t, "filter true", None, &test_range(), false)
         .await
         .unwrap();
     let v = to_json(&view);

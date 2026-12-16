@@ -39,8 +39,10 @@ pub async fn build(
     };
     let dataset = dataset(text);
     let mut view = match dataset.as_str() {
-        "default/spans" => spans::build_with(t, &dataprime, shown, name, None, &range).await?,
-        _ => logs::build_with(t, &dataprime, shown, name, None, &range).await?,
+        "default/spans" => {
+            spans::build_with(t, &dataprime, shown, name, None, &range, false).await?
+        }
+        _ => logs::build_with(t, &dataprime, shown, name, None, &range, false).await?,
     };
     view.footer.push(format!("saved view · {dataset}"));
     view.footer

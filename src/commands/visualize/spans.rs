@@ -21,6 +21,7 @@ pub async fn build(
     query: &str,
     tier: Option<Tier>,
     range: &TimeRange,
+    strict: bool,
 ) -> Result<View> {
     let text = if query.trim_start().starts_with("source ") {
         query.trim().to_string()
@@ -31,7 +32,7 @@ pub async fn build(
         language: Language::DataPrime,
         text,
     };
-    build_with(t, query, shown, "Spans", tier, range).await
+    build_with(t, query, shown, "Spans", tier, range, strict).await
 }
 
 /// Runs `query` (DataPrime, default source spans) and draws it; `shown` is the header query.
@@ -42,10 +43,13 @@ pub async fn build_with(
     title: &str,
     tier: Option<Tier>,
     range: &TimeRange,
+    strict: bool,
 ) -> Result<View> {
     let tier = tier.unwrap_or(t.cfg.default_tier);
     let (start, end) = (api_time(range.start), api_time(range.end));
-    let api = DataprimeApi::new(&t.client).with_silent_warnings();
+    let api = DataprimeApi::new(&t.client)
+        .with_silent_warnings()
+        .with_strict_fields_validation(strict);
     let (widgets, footer, warnings) = if is_aggregation_query(query) {
         let res = api
             .query_generic(query, &start, &end, AGG_LIMIT, tier, "spans")

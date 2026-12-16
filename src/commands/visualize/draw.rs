@@ -326,7 +326,9 @@ fn part_height(part: &Part, width: u16) -> u16 {
                 .any(|w| matches!(w, Widget::Stat { sub: Some(_), .. }));
             2 + has_sub as u16
         }
-        Part::Box(widget) => 1 + inner_height(widget, width.saturating_sub(INDENT)),
+        Part::Box(widget) => {
+            !untitled(widget) as u16 + inner_height(widget, width.saturating_sub(INDENT))
+        }
     }
 }
 
@@ -354,12 +356,17 @@ fn table_total(fetched: usize, total: Option<u64>) -> u64 {
     total.unwrap_or(fetched as u64).max(fetched as u64)
 }
 
-/// Draws the bold title line; returns the indented area under it.
+/// A trace waterfall has no title: the header already names the trace.
+fn untitled(widget: &Widget) -> bool {
+    matches!(widget, Widget::Waterfall { title, .. } if title.is_empty())
+}
+
+/// Draws the bold title line, if any; returns the indented area under it.
 fn titled(buf: &mut Buffer, area: Rect, title: &str) -> Rect {
     let x = area.x + INDENT.min(area.width);
     let w = area.right() - x;
-    if area.height == 0 {
-        return Rect::new(x, area.y, w, 0);
+    if area.height == 0 || title.is_empty() {
+        return Rect::new(x, area.y, w, area.height);
     }
     buf.set_stringn(x, area.y, fit(title, w), w as usize, bold());
     Rect::new(x, area.y + 1, w, area.height - 1)

@@ -112,13 +112,20 @@ fn time_axis(mut times: Vec<DateTime<Utc>>) -> Vec<DateTime<Utc>> {
         return times;
     };
     let first = times[0];
-    let step_ms = step.num_milliseconds().max(1);
-    let count = (times[times.len() - 1] - first).num_milliseconds() / step_ms + 1;
+    let (Some(step_ns), Some(span_ns)) = (
+        step.num_nanoseconds(),
+        (times[times.len() - 1] - first).num_nanoseconds(),
+    ) else {
+        return times;
+    };
+    let count = span_ns / step_ns + 1;
     // Times that are not on one grid (no roundTime) keep their own spacing.
     if count > MAX_POINTS
-        || times
-            .iter()
-            .any(|t| (*t - first).num_milliseconds() % step_ms != 0)
+        || times.iter().any(|t| {
+            (*t - first)
+                .num_nanoseconds()
+                .is_none_or(|d| d % step_ns != 0)
+        })
     {
         return times;
     }
@@ -450,6 +457,22 @@ mod tests {
             panic!("not line")
         };
         assert_eq!(series[0].points, vec![Some(1.0), Some(2.0), Some(3.0)]);
+    }
+
+    #[test]
+    fn times_under_a_millisecond_apart_keep_their_own_points() {
+        let rows = [
+            json!({"t": "2026-12-16T10:00:00.000000Z", "n": 1}),
+            json!({"t": "2026-12-16T10:00:00.000500Z", "n": 2}),
+            json!({"t": "2026-12-16T10:00:00.001500Z", "n": 3}),
+        ];
+        let Widget::Line { series, .. } = chart("T", &rows, &range()) else {
+            panic!("not line")
+        };
+        assert_eq!(
+            series[0].points,
+            vec![Some(1.0), Some(2.0), None, Some(3.0)]
+        );
     }
 
     #[test]

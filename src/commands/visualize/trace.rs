@@ -133,7 +133,7 @@ pub async fn build(t: &ExecutionTarget, trace_id: &str, range: &TimeRange) -> Re
             text,
         }),
         widgets: vec![Widget::Waterfall {
-            title: "Waterfall".into(),
+            title: String::new(),
             spans,
             legend,
         }

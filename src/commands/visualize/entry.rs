@@ -23,6 +23,10 @@ const MAX_BARS: usize = 20;
 #[derive(clap::Args, Clone, Debug, Default)]
 #[command(next_help_heading = "Visualize Options")]
 pub struct VisualizeFlags {
+    /// strict_fields_validation resolved from the command's flags and config.
+    #[arg(skip)]
+    pub strict: bool,
+
     /// Open the Coralogix link in the browser. Needs -o visualize.
     #[arg(long)]
     pub open: bool,
@@ -77,7 +81,7 @@ pub async fn logs(
     let range = range::resolve(start, end, Utc::now())?;
     present(targets, flags.open, |t| {
         let range = range.clone();
-        async move { logs::build(&t, query, tier, &range).await }
+        async move { logs::build(&t, query, tier, &range, flags.strict).await }
     })
     .await
 }
@@ -105,7 +109,7 @@ pub async fn spans(
             let query = query.unwrap_or_default();
             present(targets, flags.open, |t| {
                 let range = range.clone();
-                async move { spans::build(&t, query, tier, &range).await }
+                async move { spans::build(&t, query, tier, &range, flags.strict).await }
             })
             .await
         }
@@ -299,7 +303,14 @@ mod tests {
 
     #[test]
     fn used_names_the_first_flag() {
-        assert_eq!(VisualizeFlags { open: true }.used(), Some("--open"));
+        assert_eq!(
+            VisualizeFlags {
+                open: true,
+                ..Default::default()
+            }
+            .used(),
+            Some("--open")
+        );
         assert_eq!(VisualizeFlags::default().used(), None);
         let when = VisualizeRange {
             end: Some("now".into()),

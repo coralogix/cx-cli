@@ -162,6 +162,8 @@ Read the case live; if that is denied, use its latest dataset row and say it may
 - whether it is muted, and its deliveries (`cx cases notifications <id> -o json`), read as in the queue
 - whether it is not an incident
 
+To change it, use `cx cases set-priority` (or `clear-priority`) as the `cx-cases` skill says, with its confirmation.
+
 **Who can help.** People who worked earlier cases of the same alert over the last 30 days (`--start now-30d`), one run per alert ID. Every row counts, not only each case's latest, so earlier assignees are found too:
 
 ```

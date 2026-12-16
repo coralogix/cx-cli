@@ -307,6 +307,16 @@ opened by an **Olly scheduled task**: a recurring Olly run that loads the
 There are no bulk endpoints. To act on many cases, pipe IDs through a loop, e.g.
 `... | jq -r '.[].id' | xargs -I {} cx cases acknowledge {}`.
 
+## Show it to the user
+
+When the user asks to see or show data, draw it in the terminal.
+
+- `cx cases get <case-id> -o visualize`
+
+Tell the user to expand the tool output to see the drawing. To read the numbers yourself, run the same command with `-o json`. Give the user the Coralogix link that the command prints. The alert chart uses the case window. Use `--open` to open the case in the browser.
+
+`-o visualize` only reads data. To change a case, run `cx cases assign|acknowledge|set-priority|comment|resolve|close`.
+
 ## Key Principles
 
 - **Use emails, never user IDs** — for `assign --user` and in all output.

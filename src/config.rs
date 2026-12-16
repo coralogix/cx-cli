@@ -68,6 +68,8 @@ pub enum SandboxCredentialHint {
 pub enum OutputFormat {
     /// Human-readable text output (default).
     #[default]
+    // `visualize` needs an explicit `-o`, so as a config default it means text.
+    #[serde(alias = "visualize")]
     Text,
     /// Raw JSON output.
     Json,
@@ -78,6 +80,35 @@ pub enum OutputFormat {
     #[value(alias = "agents")]
     #[serde(alias = "agents")]
     Toon,
+}
+
+/// Value of the `-o` flag: an `OutputFormat`, or `visualize`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum OutputArg {
+    /// Human-readable text output (default).
+    Text,
+    /// Raw JSON output.
+    Json,
+    /// Token-aware, AI-agent-optimised TOON output.
+    ///
+    /// `agents` is accepted as a deprecated alias for backward compatibility
+    /// (both on the `-o/--output` flag and in config/profile files).
+    #[value(alias = "agents")]
+    Toon,
+    /// Draw the result as charts in the terminal (logs, spans, metrics, views get, dashboards get, cases get, alerts get).
+    Visualize,
+}
+
+impl OutputArg {
+    /// The output format of the normal handlers; None for `visualize`.
+    pub fn format(self) -> Option<OutputFormat> {
+        match self {
+            OutputArg::Text => Some(OutputFormat::Text),
+            OutputArg::Json => Some(OutputFormat::Json),
+            OutputArg::Toon => Some(OutputFormat::Toon),
+            OutputArg::Visualize => None,
+        }
+    }
 }
 
 impl OutputFormat {
@@ -1732,6 +1763,15 @@ mod tests {
         let profile: Profile =
             toml::from_str("region = \"eu2\"\ndefault_output_format = \"agents\"\n").unwrap();
         assert_eq!(profile.default_output_format, Some(OutputFormat::Toon));
+    }
+
+    #[test]
+    fn visualize_as_a_config_default_is_text() {
+        let profile: Profile =
+            toml::from_str("region = \"eu2\"\ndefault_output_format = \"visualize\"\n").unwrap();
+        assert_eq!(profile.default_output_format, Some(OutputFormat::Text));
+        assert_eq!(OutputArg::Visualize.format(), None);
+        assert_eq!(OutputArg::Toon.format(), Some(OutputFormat::Toon));
     }
 
     #[test]

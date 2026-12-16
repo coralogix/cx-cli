@@ -210,6 +210,19 @@ Do not stop after one failed attempt. Try at least two pillars before concluding
 
 ---
 
+## Show it to the user
+
+When the user asks to see or show data, draw it in the terminal.
+
+- `cx logs '<dataprime query>' -o visualize`
+- `cx spans '<dataprime query>' -o visualize`
+- `cx spans --trace <trace-id> -o visualize` (use 8 or more characters of the ID)
+- `cx metrics query-range '<promql>' -o visualize` (lines over time)
+- `cx metrics query '<promql>' -o visualize` (the value now: a stat tile or bars)
+- `cx views get <view-id> -o visualize`
+
+Tell the user to expand the tool output to see the drawing. To read the numbers yourself, run the same command with `-o json`. Give the user the Coralogix link that the command prints. Use `--start` and `--end` to set the time range. Use `--open` to open the view in the browser. `-o visualize` only reads data.
+
 ## Beyond Investigation
 
 Not every question is answered by querying data. If the user's intent is operational rather than investigative, route to the appropriate workflow skill:

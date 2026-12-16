@@ -108,6 +108,8 @@ mod team_groups;
 mod users;
 #[path = "e2e/views.rs"]
 mod views;
+#[path = "e2e/visualize.rs"]
+mod visualize;
 #[path = "e2e/webhooks.rs"]
 mod webhooks;
 #[path = "e2e/whoami.rs"]

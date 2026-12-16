@@ -103,7 +103,7 @@ fn parse_datetime(input: &str) -> Result<DateTime<Utc>> {
     parse_datetime_at(input, Utc::now())
 }
 
-fn parse_datetime_at(input: &str, now: DateTime<Utc>) -> Result<DateTime<Utc>> {
+pub fn parse_datetime_at(input: &str, now: DateTime<Utc>) -> Result<DateTime<Utc>> {
     let trimmed = input.trim();
 
     let dt: DateTime<Utc> = if trimmed.eq_ignore_ascii_case("now") {

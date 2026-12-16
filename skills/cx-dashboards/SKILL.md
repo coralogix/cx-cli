@@ -372,6 +372,12 @@ When `cx dashboards create` did **not** print a `View in Coralogix:` line (no co
 
 ---
 
+## Show it to the user
+
+When the user asks to see a dashboard, run `cx dashboards get <dashboard-id> -o visualize`. Add `--widget <title>` for one widget. `-o visualize` only reads data.
+
+Tell the user to expand the tool output to see the drawing. To read the numbers yourself, run the same command with `-o json`. Give the user the Coralogix link that the command prints. Use `--start` and `--end` to set the time range. Use `--open` to open the view in the browser.
+
 ## References
 
 - Dashboard query gotchas & cross-references: [`references/query-syntax.md`](references/query-syntax.md)

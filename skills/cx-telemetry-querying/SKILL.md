@@ -129,6 +129,10 @@ This confirms the semantic meaning and helps you choose the right pillar.
 
 Based on discovery results, pick the pillar with the clearest signal, load its reference files (see [Loading References](#loading-references)), then query.
 
+### Step 5: Show the Evidence
+
+When a query proves a finding, run it again with `CLICOLOR_FORCE=1 cx … -o visualize`, so the user sees the chart (see [Show it to the user](#show-it-to-the-user)). Draw one chart for each finding, not for each query. To read numbers yourself, use `-o toon`, not `-o json` and a script.
+
 ---
 
 ## Fallback and Pivoting
@@ -207,6 +211,7 @@ Do not stop after one failed attempt. Try at least two pillars before concluding
 2. Search for error logs → load logs references
 3. Get traces for failed requests → load spans references
 4. Cross-reference: find trace IDs in logs, then fetch full traces for root cause
+5. Show the evidence: the error trend with `cx logs '… | groupby …' -o visualize`, and the slowest failed trace with `cx spans --trace <id> -o visualize`
 
 ---
 
@@ -248,4 +253,5 @@ Not every question is answered by querying data. If the user's intent is operati
 - **Parallel discovery**: for ambiguous questions, search metrics, logs, and spans concurrently
 - **Validate with code**: when unsure what a metric or field represents, check the codebase
 - **Pivot on failure**: if one pillar is empty, try another before giving up
+- **Show the key evidence as a chart**: `-o visualize`, one chart for each finding
 - **Check stderr warnings on logs, spans, RUM, and other DataPrime queries**: they are JSON lines and can mean the results are incomplete (see the Warnings section in `dataprime-reference.md`)

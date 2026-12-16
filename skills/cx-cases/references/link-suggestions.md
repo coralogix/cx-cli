@@ -57,6 +57,8 @@ The parent must be able to notify: after linking with mute it is the only case t
 3. **Already linked elsewhere:** with their current parent.
 4. **Not comparable:** how many candidates had no service or environment, or could not notify.
 
+**Someone is already on it.** When a candidate is acknowledged or assigned, name the person on its line, by email as in [case triage](case-triage.md): "acknowledged by dana@example.com". If that is someone other than the user, say it first: they are already working the same incident, and linking under their case avoids a second investigation. Highlight it even when it has only one signal or belongs to another team.
+
 Ask which group to link; do not ask for `confirm` yet. Nothing found: say which signals and window you checked.
 
 **2. Confirm.** Re-read the chosen group live (the dataset lags): `cx cases get` for the parent's status, mute, priority and assignee and each child's status and mute, and `cx cases notifications <parent> <child> ... -o json` for their deliveries. Drop children now resolved, and say so. If the parent no longer qualifies, say so and choose again unless the user named or picked it, then re-apply the mute rules. Then confirm as in the `cx-cases` skill:

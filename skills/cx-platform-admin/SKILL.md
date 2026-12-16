@@ -48,6 +48,8 @@ Run `cx whoami` to get the team ID, team name, and user behind the active profil
 
 > For RUM (browser/mobile) keys and SDK setup, use the **`cx-rum-setup`** skill.
 
+> **Need a Send-Your-Data key for a shipper or integration?** Prefer `cx iam api-keys ensure --name <integration-name> --preset SendData --value-file <path>` over hand-written `create` JSON. It finds the team ID itself, reuses the key on reruns instead of making duplicates, and keeps the secret out of your transcript. Never `cat` the value file back into the conversation.
+
 | Command | Purpose |
 |---|---|
 | `cx iam api-keys list` | List all API keys |
@@ -56,6 +58,7 @@ Run `cx whoami` to get the team ID, team name, and user behind the active profil
 | `cx iam api-keys update --from-file <id>` | Update an API key |
 | `cx iam api-keys delete <id>` | Delete an API key |
 | `cx iam api-keys send-data-keys` | List Send-Your-Data (ingest-only) keys, including RUM keys, with their presets |
+| `cx iam api-keys ensure --name <n> --preset <p>` | Reuse the key with that name and exact presets, or create it (write - needs approval + `--yes` only when it creates). Value stays off stdout unless `--show-value`; `--value-file <path>` writes it to a 0600 file |
 | `cx iam api-keys admin list` | List all team members' keys |
 | `cx iam api-keys admin delete --ids <id1> <id2>` | Bulk delete keys |
 | `cx iam api-keys admin set-status --ids <id1> --active true/false` | Activate/deactivate keys |

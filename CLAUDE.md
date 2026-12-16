@@ -217,6 +217,7 @@ Which CLI commands have user-facing skills in `skills/`:
 | `cx webhooks` | `cx-observability-setup` | Covered |
 | `cx notifications` | `cx-observability-setup` | Covered |
 | `cx integrations` | `cx-observability-setup` | Covered |
+| `cx integrations run` | `cx-integration-flows` | Covered |
 | `cx configuration-groups` | `cx-observability-setup` | Covered |
 | `cx configuration-overlays` | `cx-observability-setup` | Covered |
 | `cx schema` | `cx-telemetry-querying` | Covered (via gateway) |

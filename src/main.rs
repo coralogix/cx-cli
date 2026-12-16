@@ -3288,6 +3288,77 @@ enum CustomEnrichmentsCmd {
 }
 
 #[derive(Subcommand)]
+enum IntegrationRunCmd {
+    /// List the team's runs of an integration, newest first, with the graph and instructions.
+    List {
+        /// Integration type, such as claude-code.
+        integration: String,
+    },
+    /// Show one run: its status, flow, next node and each node's state.
+    Get {
+        /// Integration type, such as claude-code.
+        integration: String,
+        /// The run's ID, from `start` or `list`.
+        run: String,
+    },
+    /// Start a new run. Every call creates one.
+    Start {
+        /// Integration type.
+        integration: String,
+        /// The flow to follow, when already known.
+        #[arg(long)]
+        flow: Option<String>,
+    },
+    /// Choose or change the flow the run follows.
+    Flow {
+        /// Integration type.
+        integration: String,
+        /// The run's ID.
+        run: String,
+        /// Flow ID from the graph, such as A.
+        flow: String,
+    },
+    /// Report a node's status. Nodes move past pending in flow order.
+    Update {
+        /// Integration type.
+        integration: String,
+        /// The run's ID.
+        run: String,
+        /// Node ID from the graph, such as key.create.
+        node: String,
+        #[arg(long, value_parser = ["pending", "started", "waiting", "done", "failed", "skipped"])]
+        status: String,
+        /// The role the run waits on. Required with --status waiting, refused otherwise.
+        #[arg(long, requires = "reason")]
+        waiting_on: Option<String>,
+        /// Why the run waits on that role. Goes with --waiting-on.
+        #[arg(long, requires = "waiting_on")]
+        reason: Option<String>,
+        /// One short line about this update: answers later nodes need as name=value, and the
+        /// evidence. Never a secret.
+        #[arg(long)]
+        details: Option<String>,
+    },
+    /// Delete a run [requires --yes].
+    Reset {
+        /// Integration type.
+        integration: String,
+        /// The run's ID.
+        run: String,
+    },
+    /// Open the integration's setup page, which shows the run live.
+    Open {
+        /// Integration type.
+        integration: String,
+        /// The run's ID. Without it, the page shows the team's latest run.
+        run: Option<String>,
+        /// Print the URL without opening a browser.
+        #[arg(long)]
+        no_browser: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum IntegrationsCmd {
     /// List all integrations.
     List,
@@ -3339,6 +3410,25 @@ enum IntegrationsCmd {
         /// Deployed integration (instance) ID, as listed by `integrations get <key>`.
         #[arg(long)]
         integration_id: String,
+    },
+    /// Follow and report a guided integration run (integration flows).
+    ///
+    /// The integration-flows service keeps the team's runs of an integration's
+    /// graph: which node is done, which waits on someone, which is next. The
+    /// agent reports each step with `update`; the setup page in the web app
+    /// (`open`) shows the same run live.
+    #[command(after_help = "\
+Examples:
+  cx integrations run list claude-code
+  cx integrations run get claude-code <run-id>
+  cx integrations run start claude-code
+  cx integrations run flow claude-code <run-id> A
+  cx integrations run update claude-code <run-id> key.create --status done --details 'evidence=query'
+  cx integrations run update claude-code <run-id> key.create --status waiting --waiting-on coralogix_admin --reason 'cx answered 403'
+  cx integrations run open claude-code")]
+    Run {
+        #[command(subcommand)]
+        cmd: IntegrationRunCmd,
     },
     /// Manage extensions.
     #[command(after_help = "\
@@ -7773,6 +7863,83 @@ async fn main() -> Result<()> {
                     commands::integrations::run_template(&targets, &integration_id, output)
                         .await?;
                 }
+                IntegrationsCmd::Run { cmd } => match cmd {
+                    IntegrationRunCmd::List { integration } => {
+                        commands::integration_runs::run_list(&targets, &integration, output).await?;
+                    }
+                    IntegrationRunCmd::Get { integration, run } => {
+                        commands::integration_runs::run_get(&targets, &integration, &run, output)
+                            .await?;
+                    }
+                    IntegrationRunCmd::Start { integration, flow } => {
+                        commands::integration_runs::run_start(
+                            &targets,
+                            &integration,
+                            flow.as_deref(),
+                            output,
+                        )
+                        .await?;
+                    }
+                    IntegrationRunCmd::Flow {
+                        integration,
+                        run,
+                        flow,
+                    } => {
+                        commands::integration_runs::run_set_flow(
+                            &targets,
+                            &integration,
+                            &run,
+                            &flow,
+                            output,
+                        )
+                        .await?;
+                    }
+                    IntegrationRunCmd::Update {
+                        integration,
+                        run,
+                        node,
+                        status,
+                        waiting_on,
+                        reason,
+                        details,
+                    } => {
+                        commands::integration_runs::run_update(
+                            &targets,
+                            &integration,
+                            &run,
+                            &node,
+                            commands::integration_runs::NodeUpdateArgs {
+                                status: &status,
+                                waiting_on: waiting_on.as_deref(),
+                                reason: reason.as_deref(),
+                                details: details.as_deref(),
+                            },
+                            output,
+                        )
+                        .await?;
+                    }
+                    IntegrationRunCmd::Reset { integration, run } => {
+                        confirm_destructive(
+                            &format!("Delete the {integration} run {run}? Its progress is lost."),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::integration_runs::run_reset(&targets, &integration, &run).await?;
+                    }
+                    IntegrationRunCmd::Open {
+                        integration,
+                        run,
+                        no_browser,
+                    } => {
+                        commands::integration_runs::run_open(
+                            &targets,
+                            &integration,
+                            run.as_deref(),
+                            no_browser,
+                        )
+                        .await?;
+                    }
+                },
                 IntegrationsCmd::Extensions { cmd } => match cmd {
                     ExtensionsCmd::List => {
                         commands::extensions::run_list(&targets, output).await?;

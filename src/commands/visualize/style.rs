@@ -1,5 +1,4 @@
 use super::view::Tone;
-use super::ColorChoice;
 
 #[derive(Copy, Clone, PartialEq, Debug)]
 pub enum ColorLevel {
@@ -8,17 +7,8 @@ pub enum ColorLevel {
     TrueColor,
 }
 
-pub fn detect_color(
-    choice: ColorChoice,
-    stdout_tty: bool,
-    no_color: bool,
-    colorterm: Option<&str>,
-) -> ColorLevel {
-    let on = match choice {
-        ColorChoice::Never => false,
-        ColorChoice::Always => true,
-        ColorChoice::Auto => stdout_tty && !no_color,
-    };
+pub fn detect_color(stdout_tty: bool, no_color: bool, colorterm: Option<&str>) -> ColorLevel {
+    let on = stdout_tty && !no_color;
     match (on, colorterm) {
         (false, _) => ColorLevel::None,
         (true, Some("truecolor" | "24bit")) => ColorLevel::TrueColor,
@@ -89,7 +79,7 @@ mod tests {
     #[test]
     fn auto_without_tty_is_none() {
         assert_eq!(
-            detect_color(ColorChoice::Auto, false, false, Some("truecolor")),
+            detect_color(false, false, Some("truecolor")),
             ColorLevel::None
         );
     }
@@ -97,47 +87,24 @@ mod tests {
     #[test]
     fn auto_tty_truecolor() {
         assert_eq!(
-            detect_color(ColorChoice::Auto, true, false, Some("truecolor")),
+            detect_color(true, false, Some("truecolor")),
             ColorLevel::TrueColor
         );
         assert_eq!(
-            detect_color(ColorChoice::Auto, true, false, Some("24bit")),
+            detect_color(true, false, Some("24bit")),
             ColorLevel::TrueColor
         );
     }
 
     #[test]
     fn auto_tty_plain() {
-        assert_eq!(
-            detect_color(ColorChoice::Auto, true, false, None),
-            ColorLevel::Ansi256
-        );
+        assert_eq!(detect_color(true, false, None), ColorLevel::Ansi256);
     }
 
     #[test]
     fn no_color_env_wins_for_auto() {
         assert_eq!(
-            detect_color(ColorChoice::Auto, true, true, Some("truecolor")),
-            ColorLevel::None
-        );
-    }
-
-    #[test]
-    fn always_ignores_tty() {
-        assert_eq!(
-            detect_color(ColorChoice::Always, false, true, None),
-            ColorLevel::Ansi256
-        );
-        assert_eq!(
-            detect_color(ColorChoice::Always, false, true, Some("truecolor")),
-            ColorLevel::TrueColor
-        );
-    }
-
-    #[test]
-    fn never_is_none() {
-        assert_eq!(
-            detect_color(ColorChoice::Never, true, false, Some("truecolor")),
+            detect_color(true, true, Some("truecolor")),
             ColorLevel::None
         );
     }

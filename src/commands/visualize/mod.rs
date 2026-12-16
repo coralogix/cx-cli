@@ -20,31 +20,12 @@ use std::sync::Arc;
 
 use anyhow::{bail, Result};
 
-use crate::config::OutputFormat;
 use crate::execution::{fan_out, ExecutionTarget};
 
 use draw::DrawOpts;
 use view::View;
 
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum ColorChoice {
-    #[default]
-    Auto,
-    Always,
-    Never,
-}
-
-/// Options of one `-o visualize` run.
-#[derive(Clone)]
-pub struct CommonArgs {
-    pub start: Option<String>,
-    pub end: Option<String>,
-    pub open: bool,
-    pub show_queries: bool,
-    pub color: ColorChoice,
-}
-
-fn draw_opts(common: &CommonArgs) -> DrawOpts {
+fn draw_opts() -> DrawOpts {
     let tty = std::io::stdout().is_terminal();
     let width = tty
         .then(terminal_size::terminal_size)
@@ -55,22 +36,15 @@ fn draw_opts(common: &CommonArgs) -> DrawOpts {
     DrawOpts {
         width,
         color: style::detect_color(
-            common.color,
             tty,
             std::env::var_os("NO_COLOR").is_some(),
             colorterm.as_deref(),
         ),
         link: link::detect_link_mode(tty, std::env::var("CX_PLAIN_LINKS").is_ok_and(|v| v == "1")),
-        show_queries: common.show_queries,
     }
 }
 
-async fn present<F, Fut>(
-    targets: &[Arc<ExecutionTarget>],
-    common: &CommonArgs,
-    explicit_output: Option<OutputFormat>,
-    build: F,
-) -> Result<()>
+async fn present<F, Fut>(targets: &[Arc<ExecutionTarget>], open: bool, build: F) -> Result<()>
 where
     F: Fn(Arc<ExecutionTarget>) -> Fut,
     Fut: Future<Output = Result<View>>,
@@ -89,23 +63,14 @@ where
             }
         }
     }
-    match explicit_output {
-        Some(format @ (OutputFormat::Json | OutputFormat::Toon)) => {
-            if !views.is_empty() {
-                view::render_data(&views, format)?;
-            }
+    let opts = draw_opts();
+    for (profile, v) in &views {
+        if targets.len() > 1 {
+            println!("── {profile} ──");
         }
-        _ => {
-            let opts = draw_opts(common);
-            for (profile, v) in &views {
-                if targets.len() > 1 {
-                    println!("── {profile} ──");
-                }
-                print!("{}", draw::draw(v, &opts));
-            }
-        }
+        print!("{}", draw::draw(v, &opts));
     }
-    if common.open {
+    if open {
         let urls: Vec<String> = views.iter().filter_map(|(_, v)| v.url.clone()).collect();
         link::open_urls(&urls)?;
     }

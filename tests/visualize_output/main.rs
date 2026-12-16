@@ -123,16 +123,6 @@ async fn logs_text_and_json_are_unchanged() {
 }
 
 #[tokio::test]
-async fn visualize_as_profile_default_falls_back_to_text() {
-    let server = logs_server().await;
-    let home = home_for(&server.uri(), "default_output_format = \"visualize\"\n");
-    let (ok, out, err) = run(&home, &["logs", "limit 1"]);
-    assert!(ok, "{err}");
-    assert!(out.contains("payment failed"), "{out}");
-    assert!(!out.contains("Logs over time"), "{out}");
-}
-
-#[tokio::test]
 async fn metrics_query_draws_one_value_as_stat() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

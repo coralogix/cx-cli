@@ -16,7 +16,6 @@ pub struct DrawOpts {
     pub width: u16,
     pub color: ColorLevel,
     pub link: LinkMode,
-    pub show_queries: bool,
 }
 
 const MAX_TABLE_ROWS: usize = 20;
@@ -231,7 +230,10 @@ fn stretch(c: usize, n: usize, w: u16) -> std::ops::Range<u16> {
 fn first_text(v: &serde_json::Value) -> Option<String> {
     match v {
         serde_json::Value::String(s) => Some(s.clone()),
-        serde_json::Value::Object(map) => map.values().find_map(first_text),
+        serde_json::Value::Object(map) => map
+            .get("warningMessage")
+            .and_then(|m| m.as_str().map(String::from))
+            .or_else(|| map.values().find_map(first_text)),
         serde_json::Value::Array(items) => items.iter().find_map(first_text),
         _ => None,
     }
@@ -299,11 +301,6 @@ fn layout<'a>(view: &'a View, opts: &DrawOpts) -> Vec<Part<'a>> {
             ));
         } else {
             parts.push(Part::Box(&group[0].widget));
-        }
-        if opts.show_queries {
-            for q in group.iter().filter_map(|it| it.query.as_ref()) {
-                parts.push(Part::Text(format!("  {}", query_line(q)), dim()));
-            }
         }
         i += group.len();
     }
@@ -1238,7 +1235,6 @@ mod tests {
             width,
             color,
             link: LinkMode::Plain,
-            show_queries: false,
         }
     }
 
@@ -1420,23 +1416,6 @@ mod tests {
         };
         assert!(!has_wide(78));
         assert!(has_wide(120));
-    }
-
-    #[test]
-    fn show_queries_adds_line_under_item() {
-        let mut v = view("x");
-        v.widgets[4].query = Some(QueryInfo {
-            language: Language::PromQL,
-            text: "sum(rate(x[5m]))".into(),
-        });
-        let mut o = opts(78, ColorLevel::None);
-        assert!(!draw(&v, &o).contains("PromQL  sum(rate(x[5m]))"));
-        o.show_queries = true;
-        let out = draw(&v, &o);
-        assert!(
-            out.lines().any(|l| l == "  PromQL  sum(rate(x[5m]))"),
-            "{out}"
-        );
     }
 
     #[test]
@@ -1825,10 +1804,12 @@ mod tests {
         v.warnings = vec![
             serde_json::json!("too many rows"),
             serde_json::json!({"b": 2}),
+            serde_json::json!({"timeRangeWarning": {"warningMessage": "adjusted", "startDate": "2026-01-01T00:00:00Z"}}),
         ];
         let out = draw(&v, &opts(78, ColorLevel::None));
         assert!(out.contains("query warning: too many rows"), "{out}");
         assert!(out.contains("query warning: {\"b\":2}"), "{out}");
+        assert!(out.contains("query warning: adjusted"), "{out}");
         assert!(!draw(
             &one(Widget::Section { name: "s".into() }),
             &opts(78, ColorLevel::None)

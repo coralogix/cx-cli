@@ -221,7 +221,7 @@ When the user asks to see or show data, draw it in the terminal.
 - `cx metrics query '<promql>' -o visualize` (the value now: a stat tile or bars)
 - `cx views get <view-id> -o visualize`
 
-Tell the user to expand the tool output to see the drawing. To read the numbers yourself, run the same command with `-o json`. Give the user the Coralogix link that the command prints. Use `--start` and `--end` to set the time range. Use `--open` to open the view in the browser. `-o visualize` only reads data.
+Tell the user to expand the tool output to see the drawing. Do not copy the drawing into your reply: a code block shows it in one colour. Set `NO_COLOR=1` when you run it, for example `NO_COLOR=1 cx logs 'limit 10' -o visualize`. Some agent tools run commands in a terminal, and colour codes then show as noise. To read the numbers yourself, run the same command with `-o json`. Give the user the Coralogix link that the command prints. Use `--start` and `--end` to set the time range. Use `--open` to open the view in the browser. `-o visualize` only reads data.
 
 ## Beyond Investigation
 

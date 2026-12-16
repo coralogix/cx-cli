@@ -102,6 +102,29 @@ pub(super) fn x_labels(times: &[DateTime<Utc>], range: &TimeRange) -> Vec<String
         .collect()
 }
 
+const MAX_POINTS: i64 = 2000;
+
+/// The data's times, with empty buckets put back so that the axis keeps equal time steps.
+fn time_axis(mut times: Vec<DateTime<Utc>>) -> Vec<DateTime<Utc>> {
+    times.sort();
+    times.dedup();
+    let Some(step) = times.windows(2).map(|w| w[1] - w[0]).min() else {
+        return times;
+    };
+    let first = times[0];
+    let step_ms = step.num_milliseconds().max(1);
+    let count = (times[times.len() - 1] - first).num_milliseconds() / step_ms + 1;
+    // Times that are not on one grid (no roundTime) keep their own spacing.
+    if count > MAX_POINTS
+        || times
+            .iter()
+            .any(|t| (*t - first).num_milliseconds() % step_ms != 0)
+    {
+        return times;
+    }
+    (0..count).map(|i| first + step * i as i32).collect()
+}
+
 type Named = (String, Vec<Option<f64>>);
 
 /// The line and the number of groups not drawn.
@@ -114,12 +137,11 @@ fn line(
     nums: &[&str],
     group: Option<&str>,
 ) -> Option<(Widget, usize)> {
-    let mut times: Vec<DateTime<Utc>> = rows
-        .iter()
-        .filter_map(|r| r.get(time).and_then(parse_time))
-        .collect();
-    times.sort();
-    times.dedup();
+    let times = time_axis(
+        rows.iter()
+            .filter_map(|r| r.get(time).and_then(parse_time))
+            .collect(),
+    );
     let idx: BTreeMap<_, _> = times.iter().enumerate().map(|(i, t)| (*t, i)).collect();
 
     let fill = |name: String, num: &str, pick: &dyn Fn(&Value) -> bool| {
@@ -398,6 +420,36 @@ mod tests {
         assert_eq!(series[0].tone, Tone::Total);
         assert_eq!(series[0].points, vec![Some(0.0), Some(2.0), Some(4.0)]);
         assert_eq!(x_labels[0], "10:00");
+    }
+
+    #[test]
+    fn empty_buckets_keep_their_place_on_the_time_axis() {
+        let rows = [
+            json!({"t": ts(0), "n": 1}),
+            json!({"t": ts(5), "n": 2}),
+            json!({"t": ts(25), "n": 3}),
+        ];
+        let Widget::Line { series, .. } = chart("T", &rows, &range()) else {
+            panic!("not line")
+        };
+        let mut want = vec![None; 6];
+        want[0] = Some(1.0);
+        want[1] = Some(2.0);
+        want[5] = Some(3.0);
+        assert_eq!(series[0].points, want);
+    }
+
+    #[test]
+    fn times_off_one_grid_keep_their_own_spacing() {
+        let rows = [
+            json!({"t": ts(0), "n": 1}),
+            json!({"t": ts(2), "n": 2}),
+            json!({"t": ts(5), "n": 3}),
+        ];
+        let Widget::Line { series, .. } = chart("T", &rows, &range()) else {
+            panic!("not line")
+        };
+        assert_eq!(series[0].points, vec![Some(1.0), Some(2.0), Some(3.0)]);
     }
 
     #[test]

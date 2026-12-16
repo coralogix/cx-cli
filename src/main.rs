@@ -557,7 +557,7 @@ Legacy cx_rum logs are only a fallback when rum.events has no data.")]
         #[arg(long, default_value = "now")]
         end: String,
 
-        /// Maximum number of results.
+        /// Maximum number of results. Ignored with -o visualize.
         #[arg(long, default_value_t = 100)]
         limit: u32,
 
@@ -599,7 +599,7 @@ Examples:
         #[arg(long, default_value = "now")]
         end: String,
 
-        /// Maximum number of results.
+        /// Maximum number of results. Ignored with -o visualize.
         #[arg(long, default_value_t = 200)]
         limit: u32,
 
@@ -2111,7 +2111,7 @@ Examples:
         #[arg(long, default_value = "now")]
         end: String,
 
-        /// Query resolution step. e.g. "1m", "30s"
+        /// Query resolution step. e.g. "1m", "30s". Ignored with -o visualize.
         #[arg(long, default_value = "1m")]
         step: String,
 

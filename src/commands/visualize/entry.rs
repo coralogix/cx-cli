@@ -10,7 +10,6 @@ use super::draw::fmt_num;
 use super::range;
 use super::view::{Language, QueryInfo, RangeInfo, Tone, View, Widget};
 use super::{alert, case, dashboard, logs, metrics, present, saved_view, spans, trace};
-use super::{ColorChoice, CommonArgs};
 use crate::commands::metrics::api::MetricsApi;
 use crate::console_url::metrics_explorer_url;
 use crate::execution::ExecutionTarget;
@@ -33,16 +32,6 @@ impl VisualizeFlags {
     /// The flag given, for the "needs -o visualize" error.
     pub fn used(&self) -> Option<&'static str> {
         self.open.then_some("--open")
-    }
-
-    fn common(&self, start: &str, end: &str) -> CommonArgs {
-        CommonArgs {
-            start: Some(start.into()),
-            end: Some(end.into()),
-            open: self.open,
-            show_queries: false,
-            color: ColorChoice::Auto,
-        }
     }
 }
 
@@ -86,7 +75,7 @@ pub async fn logs(
     flags: &VisualizeFlags,
 ) -> Result<()> {
     let range = range::resolve(start, end, Utc::now())?;
-    present(targets, &flags.common(start, end), None, |t| {
+    present(targets, flags.open, |t| {
         let range = range.clone();
         async move { logs::build(&t, query, tier, &range).await }
     })
@@ -104,10 +93,9 @@ pub async fn spans(
     flags: &VisualizeFlags,
 ) -> Result<()> {
     let range = range::resolve(start, end, Utc::now())?;
-    let common = flags.common(start, end);
     match trace_id {
         Some(id) => {
-            present(targets, &common, None, |t| {
+            present(targets, flags.open, |t| {
                 let range = range.clone();
                 async move { trace::build(&t, id, &range).await }
             })
@@ -115,7 +103,7 @@ pub async fn spans(
         }
         None => {
             let query = query.unwrap_or_default();
-            present(targets, &common, None, |t| {
+            present(targets, flags.open, |t| {
                 let range = range.clone();
                 async move { spans::build(&t, query, tier, &range).await }
             })
@@ -132,7 +120,7 @@ pub async fn metrics_range(
     flags: &VisualizeFlags,
 ) -> Result<()> {
     let range = range::resolve(start, end, Utc::now())?;
-    present(targets, &flags.common(start, end), None, |t| {
+    present(targets, flags.open, |t| {
         let range = range.clone();
         async move { metrics::build(&t, expr, &range).await }
     })
@@ -150,12 +138,9 @@ pub async fn metrics_instant(
         Some(t) => crate::time::parse_datetime_at(t, Utc::now())?,
         None => Utc::now(),
     };
-    present(
-        targets,
-        &flags.common("now-1h", "now"),
-        None,
-        |t| async move { instant_view(&t, expr, at).await },
-    )
+    present(targets, flags.open, |t| async move {
+        instant_view(&t, expr, at).await
+    })
     .await
 }
 
@@ -246,15 +231,10 @@ pub async fn view(
     let now = Utc::now();
     let range = range::resolve(when.start(), when.end(), now)?;
     let given = when.given();
-    present(
-        targets,
-        &flags.common(when.start(), when.end()),
-        None,
-        |t| {
-            let range = range.clone();
-            async move { saved_view::build(&t, id, given.then_some(&range), now).await }
-        },
-    )
+    present(targets, flags.open, |t| {
+        let range = range.clone();
+        async move { saved_view::build(&t, id, given.then_some(&range), now).await }
+    })
     .await
 }
 
@@ -268,15 +248,10 @@ pub async fn dashboard(
     let now = Utc::now();
     let range = range::resolve(when.start(), when.end(), now)?;
     let given = when.given();
-    present(
-        targets,
-        &flags.common(when.start(), when.end()),
-        None,
-        |t| {
-            let range = range.clone();
-            async move { dashboard::build(&t, id, widget, given.then_some(&range), now).await }
-        },
-    )
+    present(targets, flags.open, |t| {
+        let range = range.clone();
+        async move { dashboard::build(&t, id, widget, given.then_some(&range), now).await }
+    })
     .await
 }
 
@@ -287,7 +262,7 @@ pub async fn case(
     flags: &VisualizeFlags,
 ) -> Result<()> {
     let range = range::resolve("now-1h", "now", Utc::now())?;
-    present(targets, &flags.common("now-1h", "now"), None, |t| {
+    present(targets, flags.open, |t| {
         let range = range.clone();
         async move { case::build(&t, id, &range).await }
     })
@@ -301,15 +276,10 @@ pub async fn alert(
     flags: &VisualizeFlags,
 ) -> Result<()> {
     let range = range::resolve(when.start(), when.end(), Utc::now())?;
-    present(
-        targets,
-        &flags.common(when.start(), when.end()),
-        None,
-        |t| {
-            let range = range.clone();
-            async move { alert::build(&t, id, &range).await }
-        },
-    )
+    present(targets, flags.open, |t| {
+        let range = range.clone();
+        async move { alert::build(&t, id, &range).await }
+    })
     .await
 }
 

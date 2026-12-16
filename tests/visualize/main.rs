@@ -12,9 +12,9 @@ use coralogix_cli::commands::visualize::draw::{draw, DrawOpts};
 use coralogix_cli::commands::visualize::link::LinkMode;
 use coralogix_cli::commands::visualize::range::{self, TimeRange};
 use coralogix_cli::commands::visualize::style::ColorLevel;
-use coralogix_cli::commands::visualize::view::{self, View};
+use coralogix_cli::commands::visualize::view::View;
 use coralogix_cli::commands::visualize::{alert, dashboard, entry, logs, saved_view, spans, trace};
-use coralogix_cli::config::{AuthKind, OutputFormat, ResolvedConfig};
+use coralogix_cli::config::{AuthKind, ResolvedConfig};
 use coralogix_cli::execution::ExecutionTarget;
 
 const START: &str = "2026-12-16T09:00:00Z";
@@ -88,7 +88,6 @@ fn plain(width: u16) -> DrawOpts {
         width,
         color: ColorLevel::None,
         link: LinkMode::Plain,
-        show_queries: false,
     }
 }
 
@@ -253,14 +252,6 @@ async fn logs_json_returns_view() {
     assert!(bodies
         .iter()
         .any(|b| b.contains("filter $m.severity >= WARNING | orderby $m.timestamp desc")));
-
-    let views = vec![("a".to_string(), view)];
-    let json: Value =
-        serde_json::from_str(&view::data_text(&views, OutputFormat::Json).unwrap()).unwrap();
-    assert_eq!(json["widgets"][0]["type"], "histogram");
-    let toon = view::data_text(&views, OutputFormat::Toon).unwrap();
-    assert!(toon.contains("title: Logs"), "toon:\n{toon}");
-    assert!(toon.contains("histogram"), "toon:\n{toon}");
 }
 
 #[tokio::test]

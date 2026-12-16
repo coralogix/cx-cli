@@ -1,8 +1,5 @@
-use anyhow::Result;
 use serde::Serialize;
-use serde_json::{json, Value};
-
-use crate::config::OutputFormat;
+use serde_json::Value;
 
 pub const TOO_MANY_ROWS: &str = "Too many rows for this range. Use a shorter --start.";
 
@@ -248,32 +245,6 @@ pub enum Tone {
     Dim,
 }
 
-/// One profile gives the bare view; several give `{profile, view}` entries.
-fn data_value(views: &[(String, View)]) -> Result<Value> {
-    if let [(_, view)] = views {
-        return Ok(serde_json::to_value(view)?);
-    }
-    let rows = views
-        .iter()
-        .map(|(profile, view)| Ok(json!({"profile": profile, "view": view})))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(Value::Array(rows))
-}
-
-pub fn data_text(views: &[(String, View)], output: OutputFormat) -> Result<String> {
-    let value = data_value(views)?;
-    Ok(match output {
-        OutputFormat::Toon => toon_format::encode_default(&value)
-            .map_err(|e| anyhow::anyhow!("TOON encoding failed: {e}"))?,
-        _ => serde_json::to_string_pretty(&value)?,
-    })
-}
-
-pub fn render_data(views: &[(String, View)], output: OutputFormat) -> Result<()> {
-    println!("{}", data_text(views, output)?);
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,27 +326,5 @@ mod tests {
         assert_eq!(Language::PromQL.label(), "PromQL");
         assert_eq!(Language::DataPrime.label(), "DataPrime");
         assert_eq!(Language::Lucene.label(), "Lucene");
-    }
-
-    #[test]
-    fn data_value_single_profile_is_object_and_multi_is_array() {
-        let view = || View {
-            title: "t".into(),
-            subtitle: None,
-            range: RangeInfo {
-                start: "a".into(),
-                end: "b".into(),
-                label: "c".into(),
-            },
-            query: None,
-            widgets: vec![],
-            footer: vec![],
-            warnings: vec![],
-            url: None,
-        };
-        let one = data_value(&[("p".into(), view())]).unwrap();
-        assert_eq!(one["title"], "t");
-        let two = data_value(&[("p".into(), view()), ("q".into(), view())]).unwrap();
-        assert_eq!(two[1], json!({"profile": "q", "view": one}));
     }
 }

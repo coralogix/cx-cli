@@ -68,8 +68,6 @@ pub enum SandboxCredentialHint {
 pub enum OutputFormat {
     /// Human-readable text output (default).
     #[default]
-    // `visualize` needs an explicit `-o`, so as a config default it means text.
-    #[serde(alias = "visualize")]
     Text,
     /// Raw JSON output.
     Json,
@@ -1766,10 +1764,7 @@ mod tests {
     }
 
     #[test]
-    fn visualize_as_a_config_default_is_text() {
-        let profile: Profile =
-            toml::from_str("region = \"eu2\"\ndefault_output_format = \"visualize\"\n").unwrap();
-        assert_eq!(profile.default_output_format, Some(OutputFormat::Text));
+    fn visualize_output_arg_has_no_format() {
         assert_eq!(OutputArg::Visualize.format(), None);
         assert_eq!(OutputArg::Toon.format(), Some(OutputFormat::Toon));
     }

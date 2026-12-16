@@ -283,12 +283,7 @@ async fn chart_inner(
         if title.is_empty() {
             *title = "Value over time".into();
         }
-        if let [only] = &mut series[..] {
-            if !only.name.starts_with("count per ") {
-                only.name = "value".into();
-            }
-            only.tone = Tone::Error;
-        }
+        style_only_series(series, !groups.is_empty());
         if let (Some(th), Some(len)) = (threshold, series.first().map(|s| s.points.len())) {
             series.push(Series {
                 name: format!("threshold {}", compact(th)),
@@ -306,6 +301,16 @@ async fn chart_inner(
 }
 
 /// One count line, or one line per group (columns `g0`..) for the groups with the highest window.
+/// A lone series is the alert value; a lone group keeps its name.
+fn style_only_series(series: &mut [Series], grouped: bool) {
+    if let [only] = series {
+        if !grouped && !only.name.starts_with("count per ") {
+            only.name = "value".into();
+        }
+        only.tone = Tone::Error;
+    }
+}
+
 fn count_line(
     rows: &[Value],
     range: &TimeRange,
@@ -595,6 +600,22 @@ mod tests {
         assert_eq!(series.len(), 8);
         assert_eq!(series[0].name, "app9");
         assert_eq!(series[0].points[0], Some(9.0));
+    }
+
+    #[test]
+    fn lone_group_keeps_its_name() {
+        let series = |name: &str| Series {
+            name: name.into(),
+            tone: Tone::Series(0),
+            points: vec![],
+            dashed: false,
+        };
+        let mut one = [series("app1")];
+        style_only_series(&mut one, true);
+        assert_eq!(one[0].name, "app1");
+        let mut one = [series("app1")];
+        style_only_series(&mut one, false);
+        assert_eq!(one[0].name, "value");
     }
 
     #[test]

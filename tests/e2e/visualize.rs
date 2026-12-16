@@ -2,6 +2,14 @@
 
 use crate::harness;
 use crate::logs::{query_json, query_stdout};
+use serde_json::Value;
+
+/// The first item no e2e run made: those are deleted while other tests run.
+fn stable(items: Option<&Vec<Value>>) -> Option<&Value> {
+    items?
+        .iter()
+        .find(|item| !item.to_string().contains(harness::E2E_NAME_PREFIX))
+}
 
 #[test]
 #[ignore]
@@ -62,12 +70,8 @@ fn visualize_view_json() {
         return;
     }
     let list = harness::run_ok_json(&["views", "list", "-o", "json"]);
-    let Some(id) = list
-        .get("views")
-        .unwrap_or(&list)
-        .as_array()
-        .and_then(|a| a.first())
-        .and_then(harness::id_from_response)
+    let Some(id) =
+        stable(list.get("views").unwrap_or(&list).as_array()).and_then(harness::id_from_response)
     else {
         eprintln!("skipping visualize_view_json: no saved views");
         return;
@@ -89,7 +93,6 @@ fn visualize_case_json() {
     };
     let v = query_stdout(&["cases", "get", &id, "-o", "visualize"]);
     assert!(v.contains("coralogix.com"));
-    assert!(v.contains("coralogix.com"));
 }
 
 #[test]
@@ -99,7 +102,7 @@ fn visualize_alert_json() {
         return;
     }
     let alerts = harness::run_ok_json(&["alerts", "list", "-o", "json"]);
-    let Some(id) = alerts[0]["id"].as_str() else {
+    let Some(id) = stable(alerts.as_array()).and_then(|a| a["id"].as_str()) else {
         return;
     };
     let v = query_stdout(&["alerts", "get", id, "-o", "visualize"]);
@@ -113,11 +116,7 @@ fn visualize_dashboard_json() {
         return;
     }
     let list = harness::run_ok_json(&["dashboards", "catalog", "-o", "json"]);
-    let Some(id) = list
-        .as_array()
-        .and_then(|a| a.first())
-        .and_then(harness::id_from_response)
-    else {
+    let Some(id) = stable(list.as_array()).and_then(harness::id_from_response) else {
         eprintln!("skipping visualize_dashboard_json: no dashboards");
         return;
     };

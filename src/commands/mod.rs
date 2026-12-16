@@ -21,6 +21,7 @@ pub mod enrichments;
 pub mod extensions;
 pub mod infra;
 pub mod init;
+pub mod integration_runs;
 pub mod integrations;
 pub mod ip_access;
 pub mod logs;

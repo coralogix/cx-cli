@@ -1156,6 +1156,18 @@ fn oauth_login_target(profile_name: &str, profile: &Profile) -> Result<(String, 
     Ok((base_url, client_id))
 }
 
+/// The profile team's slug, from the team URL whoami last returned
+/// (`https://<slug>.app.<domain>`). Read whatever its age: the console-link
+/// TTL is about the link staying current, and a stale hint only costs the
+/// default sign-in page. A `console_url` override is not a team URL, so it is
+/// never used.
+pub(crate) fn team_hint(profile: &Profile) -> Option<String> {
+    let url = url::Url::parse(profile.cached_console_url.as_deref()?).ok()?;
+    let host = url.host_str()?;
+    let (slug, rest) = host.split_once('.')?;
+    rest.contains('.').then(|| slug.to_string())
+}
+
 /// Browser sign-in for an existing OAuth profile. The consent page shows only
 /// the team this profile last used, preselected. A sign-in to a different team
 /// is refused, and the user is offered another browser round. With
@@ -1176,6 +1188,11 @@ async fn sign_in_to_profile_team(
             profile.cached_team_id
         },
         signup: false,
+        team_hint: if region_overridden {
+            None
+        } else {
+            team_hint(profile)
+        },
     };
     loop {
         let tokens = oauth::browser_login(base_url, client_id, login.clone()).await?;
@@ -2685,6 +2702,29 @@ labels = [" eu ", "prod", "eu", "", "staging"]
             load_cached_console_url("cx_unittest_definitely_missing_profile_xyz"),
             None
         );
+    }
+
+    #[test]
+    fn team_hint_is_the_cached_team_url_subdomain() {
+        let mut profile = profile_with_cache(None);
+        for (cached, hint) in [
+            (Some("https://c4c.app.eu2.coralogix.com"), Some("c4c")),
+            (Some("https://c4c.app.eu2.coralogix.com/"), Some("c4c")),
+            (Some("https://coralogix.com"), None),
+            (Some("not a url"), None),
+            (None, None),
+        ] {
+            profile.cached_console_url = cached.map(str::to_string);
+            assert_eq!(team_hint(&profile).as_deref(), hint, "{cached:?}");
+        }
+    }
+
+    #[test]
+    fn team_hint_ignores_a_console_url_override() {
+        let mut profile = profile_with_cache(None);
+        profile.cached_console_url = None;
+        profile.console_url = Some("https://dashboard.eu2.coralogix.com".to_string());
+        assert_eq!(team_hint(&profile), None);
     }
 
     fn profile_with_cache(cached_at: Option<DateTime<Utc>>) -> Profile {

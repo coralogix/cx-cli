@@ -15,7 +15,7 @@ Every query follows [`case-analytics.md`](case-analytics.md): the `system/labs.c
 | `caseIndicators.alertIndicators[].state` (`INDICATOR_STATE_TRIGGERED`) | `indicators.alerts[].state` (`TRIGGERED`) |
 | `assignee.email` | `assignee.coralogixUser.id` |
 | `priority` (`CASE_PRIORITY_P1`), `status` (`CASE_STATUS_ACTIVE`) | `priority` (`P1`), `status` (`ACTIVE`) |
-| `kpiBreaches[].breachStatus` (`BREACH_STATUS_BREACHED`) | `kpiBreaches.breachedKpis[].breachStatus` (`BREACHED`) |
+| `kpiBreaches.breachedKpis[].breachStatus` (`BREACH_STATUS_BREACHED`), `.kpiType` (`KPI_TYPE_TIME_TO_RESOLVE`) | the same path, `BREACHED`, `TIME_TO_RESOLVE` |
 | `muted` | `muteStatus.MUTED` (not null when muted) |
 
 **People.** Show them by email. Slack and incident.io actions carry it (`slackUser.slackUserEmail`, `incidentIoUser.incidentIoUserEmail`). A Coralogix user is a UUID (`assignee.coralogixUser.id`; `acknowledgedBy` / `closedBy` `coralogixUser.userEmail`, a UUID despite its name): match it to `user_id` in `cx iam users search --all -o json` (`--all` needs cx newer than 0.1.38; without it only the first 300 users come back). That lookup needs a permission many keys lack; if it is denied, show the UUID and never guess a name.
@@ -155,7 +155,7 @@ Read the case live; if that is denied, use its latest dataset row and say it may
 **Priority.** Recommend keep, raise or lower, with the reasons, from:
 
 - related open cases: the anchored query in [link suggestions](link-suggestions.md); offer to link them as that reference says, and name anyone already on one of them. When their priorities differ from this case's and this case's own signals do not explain it, recommend matching them.
-- `kpiBreaches`: an open breach (`BREACHED`, not `MITIGATED`)
+- `kpiBreaches.breachedKpis[]`: an open breach (`BREACHED`, not `MITIGATED`)
 - `impactedEntities`, services and environments
 - its alerts' own `priority` and `state`
 - `priorityDetails.override`: someone or something chose this priority; say so first

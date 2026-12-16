@@ -2,6 +2,8 @@
 
 A Claude Code mod. It shows the charts of `cx ... -o visualize` in colour, under the Bash row. You do not have to expand the tool output.
 
+It works in Claude Code in the terminal. The Claude desktop app does not run the mod yet: there, click the folded row to see the chart.
+
 The mod reads the colour codes in the command output. Run cx with `CLICOLOR_FORCE=1`, so that cx writes the colours when it does not write to a terminal.
 
 ## Install

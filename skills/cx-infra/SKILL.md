@@ -31,7 +31,7 @@ the command still ran.
 
 | Command          | Answers                                                        |
 |------------------|----------------------------------------------------------------|
-| `types`          | which `(category, type)` pairs exist                           |
+| `types`          | which `(category, type)` pairs exist, and their `resourceType` |
 | `filters`        | which attributes can be filtered on, and their accepted values |
 | `list`           | which resources match, with their health policies              |
 | `health-history` | daily health per resource, oldest first                        |

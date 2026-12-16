@@ -25,13 +25,12 @@ pub struct GetAvailableResourceTypesResponse {
     pub resource_types: Vec<ResourceTypeMapping>,
 }
 
-/// The API also returns `resourceType`, which the CLI deliberately does not
-/// surface in any output format. This is intentional and will be added later on
-/// when the CLI will offer other commands that support it.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceTypeMapping {
     pub category_type: Option<CategoryType>,
+    /// The name health rules and policies use for this type.
+    pub resource_type: Option<String>,
     pub label: Option<String>,
 }
 
@@ -375,12 +374,12 @@ mod tests {
             "resourceTypes": [
                 {
                     "categoryType": { "category": "Hosts", "type": "EC2_Instances" },
-                    "resourceType": "aws_ec2_instance",
+                    "resourceType": "host_id",
                     "label": "EC2 Instances"
                 },
                 {
                     "categoryType": { "category": "Hosts", "type": "Azure_VMs" },
-                    "resourceType": "azure_vm",
+                    "resourceType": "host_id",
                     "label": "Azure Virtual Machines"
                 }
             ]
@@ -395,19 +394,17 @@ mod tests {
         assert_eq!(category_type.category.as_deref(), Some("Hosts"));
         assert_eq!(category_type.type_name.as_deref(), Some("EC2_Instances"));
         assert_eq!(first.label.as_deref(), Some("EC2 Instances"));
+        assert_eq!(first.resource_type.as_deref(), Some("host_id"));
     }
 
-    /// `resourceType` is not surfaced in any output format, so it is left out of
-    /// [`ResourceTypeMapping`] entirely. The API keeps sending it, so deserializing
-    /// must ignore it rather than fail - this guards the absence of
-    /// `deny_unknown_fields`, which would turn the extra key into a hard error.
+    /// Guards the absence of `deny_unknown_fields`: a key the API adds must not fail.
     #[test]
-    fn deserialize_types_response_ignores_resource_type() {
+    fn deserialize_types_response_ignores_unknown_fields() {
         let json = json!({
             "resourceTypes": [
                 {
                     "categoryType": { "category": "Hosts", "type": "EC2_Instances" },
-                    "resourceType": "aws_ec2_instance",
+                    "resourceType": "host_id",
                     "label": "EC2 Instances",
                     "someFutureField": 42
                 }
@@ -449,7 +446,7 @@ mod tests {
     fn deserialize_types_response_with_missing_fields() {
         let json = json!({
             "resourceTypes": [
-                { "resourceType": "aws_ec2_instance" }
+                { "resourceType": "host_id" }
             ]
         });
         let resp: GetAvailableResourceTypesResponse = serde_json::from_value(json).unwrap();

@@ -3706,6 +3706,7 @@ Examples:
   cx iam api-keys get <id>
   cx iam api-keys create --from-file key.json
   cx iam api-keys send-data-keys
+  cx iam api-keys ensure --name claude-code --preset SendData --value-file ~/.cx/claude-code.key
   cx iam api-keys admin list")]
     ApiKeys {
         #[command(subcommand)]
@@ -3804,6 +3805,31 @@ enum ApiKeysCmd {
     /// all data-ingest (`...:SendData`), such as keys created with the
     /// `SendData` or `SendRUMData` presets. Shows each key's presets.
     SendDataKeys,
+    /// Reuse or create an API key by name, with exact presets [requires --yes to create].
+    ///
+    /// Looks for an active, unhashed key named --name whose presets are exactly
+    /// --preset. Reuses it if found (no confirmation, nothing changes), else
+    /// creates it, owned by the profile's team. Safe to rerun. The key value is
+    /// left off stdout unless --show-value; --value-file writes it to a file
+    /// readable only by you. Runs against a single profile.
+    #[command(after_help = "\
+Examples:
+  cx iam api-keys ensure --name claude-code --preset SendData --value-file ~/.cx/claude-code.key --yes
+  cx iam api-keys ensure --name my-app-rum --preset SendRUMData --show-value --yes")]
+    Ensure {
+        /// Key name. A rerun with the same name finds the same key.
+        #[arg(long)]
+        name: String,
+        /// Preset the key must have, such as SendData or SendRUMData. Repeat for more.
+        #[arg(long = "preset", required = true)]
+        presets: Vec<String>,
+        /// Print the key value on stdout.
+        #[arg(long)]
+        show_value: bool,
+        /// Write the key value to this file, readable only by you.
+        #[arg(long)]
+        value_file: Option<std::path::PathBuf>,
+    },
     /// Admin operations on team members' API keys.
     Admin {
         #[command(subcommand)]
@@ -7736,6 +7762,26 @@ async fn main() -> Result<()> {
                     }
                     ApiKeysCmd::SendDataKeys => {
                         commands::api_keys::run_send_data_keys(&targets, output).await?;
+                    }
+                    ApiKeysCmd::Ensure {
+                        name,
+                        presets,
+                        show_value,
+                        value_file,
+                    } => {
+                        commands::api_keys::run_ensure(
+                            &targets,
+                            commands::api_keys::EnsureOptions {
+                                name: &name,
+                                presets: &presets,
+                                show_value,
+                                value_file: value_file.as_deref(),
+                                yes,
+                                agent_mode,
+                            },
+                            output,
+                        )
+                        .await?;
                     }
                     ApiKeysCmd::Admin { cmd } => match cmd {
                         ApiKeysAdminCmd::List => {

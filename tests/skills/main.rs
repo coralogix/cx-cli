@@ -28,6 +28,7 @@ fn cx(home: &Path, path_dir: &Path) -> Command {
     cmd.env("HOME", home)
         .env("CX_HOME", home)
         .env("PATH", path_dir)
+        .env_remove("CX_EXPERIMENTAL")
         .current_dir(cwd);
     cmd
 }
@@ -103,6 +104,53 @@ fn install_without_scope_and_no_tty_fails_naming_the_flags() {
 }
 
 // ── Non-interactive install shell-out ─────────────────────────────────────────
+
+/// A fake `npx` that lists nothing installed and appends each install's
+/// arguments, after the value of `INSTALL_INTERNAL_SKILLS`, to `args_file`.
+#[cfg(unix)]
+fn install_appending_fake_npx(dir: &Path, args_file: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = format!(
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"--version\" ]; then echo \"10.0.0\"; exit 0; fi\n\
+         if [ \"$3\" = \"ls\" ]; then echo '[]'; exit 0; fi\n\
+         echo \"internal=$INSTALL_INTERNAL_SKILLS $@\" >> \"{}\"\n",
+        args_file.display()
+    );
+    let npx = dir.join("npx");
+    fs::write(&npx, script).unwrap();
+    fs::set_permissions(&npx, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn install_adds_the_skills_of_experimental_features_that_are_on() {
+    let home = temp_dir("experimental");
+    let bin = temp_dir("experimental_bin");
+    let args_file = bin.join("args.txt");
+    install_appending_fake_npx(&bin, &args_file);
+
+    cx(&home, &bin)
+        .env("CX_EXPERIMENTAL", "agent-context")
+        .args(["skills", "install", "--global", "--agent", "cursor"])
+        .assert()
+        .success();
+
+    let version = env!("CARGO_PKG_VERSION");
+    let recorded = fs::read_to_string(&args_file).unwrap();
+    let lines: Vec<&str> = recorded.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            format!(
+                "internal= -y skills@1.8.1 add coralogix/cx-cli/skills#v{version} --skill * -y -g -a cursor"
+            ),
+            format!(
+                "internal=1 -y skills@1.8.1 add coralogix/cx-cli/skills-experimental#v{version} --skill cx-context -y -g -a cursor"
+            ),
+        ]
+    );
+}
 
 #[cfg(unix)]
 #[test]

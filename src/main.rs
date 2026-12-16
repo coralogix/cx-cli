@@ -15,6 +15,7 @@ use coralogix_cli::commands;
 use coralogix_cli::commands::dataprime::DataprimeFilter;
 use coralogix_cli::config;
 use coralogix_cli::execution::build_targets;
+use coralogix_cli::experimental;
 use coralogix_cli::managed_policy;
 use coralogix_cli::onboarding;
 use coralogix_cli::safety;
@@ -198,15 +199,8 @@ struct FieldValuesArgs {
     limit: Option<u32>,
 }
 
-/// Coralogix CLI - the observability backbone for AI agents and engineering teams.
-#[derive(Parser)]
-#[command(
-    name = "cx",
-    version,
-    about,
-    long_about = None,
-    help_template = "{before-help}{about-with-newline}\n{usage-heading} {usage}{after-help}\n\n\x1b[1m\x1b[4mGlobal Options:\x1b[0m\n{options}",
-    after_help = "\
+/// Root help's hand-written command list; `cli_command` adds the hidden `context` line.
+const ROOT_HELP: &str = "\
 \x1b[1m\x1b[4mQuery:\x1b[0m
   \x1b[1mlogs\x1b[0m               Query logs using DataPrime syntax
   \x1b[1mspans\x1b[0m              Query spans using DataPrime syntax
@@ -268,7 +262,22 @@ struct FieldValuesArgs {
   \x1b[1minit\x1b[0m               One-step onboarding: configure a profile and install the agent skills
   \x1b[1mprofiles\x1b[0m           Manage profiles (list, add, labels, delete, set-default)
   \x1b[1mskills\x1b[0m             Install or update the cx agent skills for coding agents
-  \x1b[1mcleanup\x1b[0m            Remove stale temp files"
+  \x1b[1mcleanup\x1b[0m            Remove stale temp files";
+
+const ROOT_HELP_OLLY_LINE: &str =
+    "  \x1b[1molly\x1b[0m               Interact with the AI assistant\n";
+const ROOT_HELP_CONTEXT_LINE: &str =
+    "  \x1b[1mcontext\x1b[0m            Read and save team memories and instructions\n";
+
+/// Coralogix CLI - the observability backbone for AI agents and engineering teams.
+#[derive(Parser)]
+#[command(
+    name = "cx",
+    version,
+    about,
+    long_about = None,
+    help_template = "{before-help}{about-with-newline}\n{usage-heading} {usage}{after-help}\n\n\x1b[1m\x1b[4mGlobal Options:\x1b[0m\n{options}",
+    after_help = ROOT_HELP
 )]
 struct Cli {
     /// Profile(s) to use. Repeat to fan out across multiple profiles simultaneously.
@@ -1037,6 +1046,12 @@ Examples:
         #[command(subcommand)]
         cmd: OllyCmd,
     },
+
+    /// Read and save team memories and instructions for investigations (single-profile only).
+    Context {
+        #[command(subcommand)]
+        cmd: ContextCmd,
+    },
 }
 
 impl Commands {
@@ -1050,6 +1065,239 @@ impl Commands {
     fn is_olly(&self) -> bool {
         matches!(self, Self::Olly { .. })
     }
+}
+
+/// Builds the command tree for the parser, `cx schema`, completions and the
+/// completion entry point, so experimental commands are hidden in all of them.
+fn cli_command() -> clap::Command {
+    command_with_hidden(&experimental::hidden_commands(&experimental::enabled()))
+}
+
+/// clap_complete still offers a hidden command when it is the only match
+/// (`cx cont<TAB>`), and clap cannot remove a command, so completion gets the
+/// hidden experimental commands under names no typed prefix matches. A
+/// command already typed in full keeps its name, so its own arguments still
+/// complete.
+fn completion_command() -> clap::Command {
+    let hidden = experimental::hidden_commands(&experimental::enabled());
+    let typed: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let mut cmd = command_with_hidden(&hidden);
+    for name in hidden {
+        if typed.iter().any(|arg| arg == name) {
+            continue;
+        }
+        let unmatchable: &'static str = format!("\0{name}").leak();
+        cmd = cmd.mut_subcommand(name, |c| c.name(unmatchable));
+    }
+    cmd
+}
+
+fn command_with_hidden(hidden: &[&str]) -> clap::Command {
+    let mut cmd = Cli::command();
+    if !hidden.contains(&"context") {
+        cmd = cmd.after_help(ROOT_HELP.replace(
+            ROOT_HELP_OLLY_LINE,
+            &format!("{ROOT_HELP_OLLY_LINE}{ROOT_HELP_CONTEXT_LINE}"),
+        ));
+    }
+    for name in hidden {
+        cmd = cmd.mut_subcommand(name, |c| c.hide(true));
+    }
+    cmd
+}
+
+async fn run_context_entry_cmd(
+    targets: &[std::sync::Arc<coralogix_cli::execution::ExecutionTarget>],
+    kind: commands::context::api::Kind,
+    cmd: ContextEntryCmd,
+    confirmation: commands::context::Confirmation,
+    output: OutputFormat,
+) -> Result<()> {
+    use commands::context as ctx;
+    match cmd {
+        ContextEntryCmd::Create { args } => {
+            ctx::run_create(targets, kind, args, confirmation, output).await
+        }
+        ContextEntryCmd::Search {
+            pattern,
+            patterns,
+            fixed,
+            filter,
+        } => {
+            let all = pattern.into_iter().chain(patterns).collect();
+            ctx::run_query(targets, kind, all, fixed, &filter, output).await
+        }
+        ContextEntryCmd::List { filter } => {
+            ctx::run_query(targets, kind, Vec::new(), false, &filter, output).await
+        }
+        ContextEntryCmd::Get { id, revision } => {
+            ctx::run_entry_get(targets, kind, &id, revision, output).await
+        }
+        ContextEntryCmd::Revisions { id, paging } => {
+            ctx::run_entry_revisions(targets, kind, &id, paging.limit, paging.offset, output).await
+        }
+        ContextEntryCmd::Update { id, args } => {
+            ctx::run_update(targets, kind, &id, args, confirmation, output).await
+        }
+        ContextEntryCmd::Delete {
+            id,
+            expected_revision,
+        } => ctx::run_delete(targets, kind, &id, expected_revision, confirmation, output).await,
+        ContextEntryCmd::Revert {
+            id,
+            to_revision,
+            expected_revision,
+        } => {
+            ctx::run_revert(
+                targets,
+                kind,
+                &id,
+                to_revision,
+                expected_revision,
+                confirmation,
+                output,
+            )
+            .await
+        }
+    }
+}
+
+#[derive(Subcommand)]
+enum ContextCmd {
+    /// Read the instructions and memories for subjects (team-wide instructions
+    /// and recent memories without subjects).
+    Get {
+        /// Subjects as `type` or `type:value` (split on the first colon).
+        #[arg(value_name = "SUBJECT")]
+        subjects: Vec<String>,
+
+        #[command(flatten)]
+        paging: commands::context::Paging,
+    },
+
+    /// List changes across the team.
+    History {
+        #[command(flatten)]
+        filter: commands::context::HistoryFilter,
+    },
+
+    /// List the subject types in use and the Coralogix types with their ID form.
+    Subjects,
+
+    /// Show or change whether agent context is on for the team.
+    Settings {
+        #[command(subcommand)]
+        cmd: ContextSettingsCmd,
+    },
+
+    /// Search, read and change memories.
+    Memories {
+        #[command(subcommand)]
+        cmd: ContextEntryCmd,
+    },
+
+    /// Search, read and change instructions.
+    Instructions {
+        #[command(subcommand)]
+        cmd: ContextEntryCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum ContextSettingsCmd {
+    /// Show whether agent context is enabled for the team.
+    Get,
+    /// Turn agent context on or off for the whole team [requires --yes].
+    Update {
+        #[arg(long, required = true, action = clap::ArgAction::Set, help = "true to enable, false to disable")]
+        enabled: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ContextEntryCmd {
+    /// Search titles, summaries and bodies line by line (case-insensitive).
+    Search {
+        /// Regular expression (or fixed string with -F). Optional when -e is given.
+        #[arg(required_unless_present = "patterns")]
+        pattern: Option<String>,
+
+        /// Another pattern; a line matching any pattern matches. Repeatable.
+        #[arg(short = 'e', value_name = "PATTERN")]
+        patterns: Vec<String>,
+
+        /// Treat all patterns as fixed strings.
+        #[arg(short = 'F')]
+        fixed: bool,
+
+        #[command(flatten)]
+        filter: commands::context::Filter,
+    },
+
+    /// List entries, most recently updated first.
+    List {
+        #[command(flatten)]
+        filter: commands::context::Filter,
+    },
+
+    /// Read one entry in full.
+    Get {
+        /// Entry ID.
+        id: String,
+
+        /// Read this revision instead of the current one.
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        revision: Option<u64>,
+    },
+
+    /// Create an entry. [requires --yes]
+    #[command(group(ArgGroup::new("scope").required(true).args(["subjects", "team_wide"])))]
+    Create {
+        #[command(flatten)]
+        args: commands::context::CreateArgs,
+    },
+
+    /// Replace fields of an entry; others are kept. [requires --yes]
+    Update {
+        /// Entry ID.
+        id: String,
+
+        #[command(flatten)]
+        args: commands::context::UpdateArgs,
+    },
+
+    /// Delete an entry (it can be restored with revert). [requires --yes]
+    Delete {
+        /// Entry ID.
+        id: String,
+
+        /// Revision the change is based on.
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        expected_revision: u64,
+    },
+
+    /// Show the revisions of one entry, newest first.
+    Revisions {
+        /// Entry ID.
+        id: String,
+
+        #[command(flatten)]
+        paging: commands::context::Paging,
+    },
+
+    /// Make an earlier revision's content the newest revision. [requires --yes]
+    Revert {
+        /// Entry ID.
+        id: String,
+
+        /// Revision whose content to restore.
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        to_revision: u64,
+
+        /// Revision the change is based on.
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        expected_revision: u64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -5861,7 +6109,7 @@ async fn main() -> Result<()> {
     // Handle shell completions before any stdout output.
     // When the COMPLETE env var is set (e.g. `COMPLETE=zsh cx`), this generates
     // completion scripts and exits. Otherwise it is a no-op.
-    CompleteEnv::with_factory(Cli::command).complete();
+    CompleteEnv::with_factory(completion_command).complete();
 
     rustls::crypto::ring::default_provider()
         .install_default()
@@ -5930,7 +6178,7 @@ async fn main() -> Result<()> {
     // When global flags precede `profiles` (e.g. `cx --read-only profiles list`),
     // the early check above misses it. The main Cli parser handles it below.
 
-    let mut cmd = Cli::command();
+    let mut cmd = cli_command();
     if banner::should_show() {
         cmd = cmd.before_help(banner::render()).help_template(
             "{before-help}\n{usage-heading} {usage}{after-help}\n\n\x1b[1m\x1b[4mGlobal Options:\x1b[0m\n{options}",
@@ -5987,6 +6235,10 @@ async fn main() -> Result<()> {
                 safety::enforce_read_only_with_reason(&leaf, &read_only_sources.join("; "))?;
             }
         }
+    }
+
+    if matches!(cli.command, Commands::Context { .. }) && cli.profile.len() > 1 {
+        bail!(commands::context::MULTI_PROFILE_MESSAGE);
     }
 
     // Risky command gating (iam, archive write operations).
@@ -6182,7 +6434,7 @@ async fn main() -> Result<()> {
     // The _meta.update block is already embedded in the JSON output for toon mode;
     // the stderr notice covers TTY human users (or plain text for toon mode).
     if let Commands::Schema = cli.command {
-        let result = commands::schema::run(Cli::command());
+        let result = commands::schema::run(cli_command());
         let output = cli.output.unwrap_or(OutputFormat::Text);
         update_check::maybe_print_notice(output);
         return result;
@@ -6192,12 +6444,12 @@ async fn main() -> Result<()> {
     if let Commands::Completions { cmd } = cli.command {
         let result = match cmd {
             CompletionsCmd::Generate { shell } => {
-                commands::completions::run_generate(shell, &mut Cli::command())
+                commands::completions::run_generate(shell, &mut cli_command())
             }
             CompletionsCmd::Install { shell, path } => {
                 commands::completions::run_install(shell, path)
             }
-            CompletionsCmd::Refresh => commands::completions::run_refresh(Cli::command),
+            CompletionsCmd::Refresh => commands::completions::run_refresh(cli_command),
         };
         update_check::maybe_print_notice(OutputFormat::Text);
         return result;
@@ -6265,6 +6517,11 @@ async fn main() -> Result<()> {
             std::process::exit(1);
         }
     };
+
+    // Before the read-only filter below can narrow a label's profiles to one.
+    if matches!(cli.command, Commands::Context { .. }) && selected_profiles.len() > 1 {
+        bail!(commands::context::MULTI_PROFILE_MESSAGE);
+    }
 
     // Per-profile read-only mode rejects writes only for that profile. Keep
     // executing against the writable targets, matching normal fan-out partial
@@ -8910,6 +9167,49 @@ async fn main() -> Result<()> {
                     }
                 }
             },
+            Commands::Context { cmd } => {
+                let confirmation = commands::context::Confirmation { yes, agent_mode };
+                match cmd {
+                    ContextCmd::Get { subjects, paging } => {
+                        commands::context::run_get(
+                            &targets,
+                            &subjects,
+                            paging.limit,
+                            paging.offset,
+                            output,
+                        )
+                        .await?;
+                    }
+                    ContextCmd::Memories { cmd } => {
+                        let kind = commands::context::api::Kind::Memory;
+                        run_context_entry_cmd(&targets, kind, cmd, confirmation, output).await?;
+                    }
+                    ContextCmd::Instructions { cmd } => {
+                        let kind = commands::context::api::Kind::Instruction;
+                        run_context_entry_cmd(&targets, kind, cmd, confirmation, output).await?;
+                    }
+                    ContextCmd::History { filter } => {
+                        commands::context::run_team_history(&targets, &filter, output).await?;
+                    }
+                    ContextCmd::Subjects => {
+                        commands::context::run_subjects(&targets, output).await?;
+                    }
+                    ContextCmd::Settings { cmd } => match cmd {
+                        ContextSettingsCmd::Get => {
+                            commands::context::run_settings_get(&targets, output).await?;
+                        }
+                        ContextSettingsCmd::Update { enabled } => {
+                            commands::context::run_settings_update(
+                                &targets,
+                                enabled,
+                                confirmation,
+                                output,
+                            )
+                            .await?;
+                        }
+                    },
+                }
+            }
         } // end match cli.command
         Ok::<(), anyhow::Error>(())
     }
@@ -8933,6 +9233,19 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_experimental_command_is_a_top_level_command() {
+        let all: Vec<&str> = experimental::FEATURES
+            .iter()
+            .flat_map(|f| f.commands.iter().copied())
+            .collect();
+        let cmd = command_with_hidden(&all);
+        for name in all {
+            let sub = cmd.find_subcommand(name).expect(name);
+            assert!(sub.is_hide_set(), "{name} not hidden");
+        }
+    }
 
     #[test]
     fn parse_target_percentage_keeps_decimals_and_rejects_out_of_range() {

@@ -15,6 +15,7 @@ use coralogix_cli::commands;
 use coralogix_cli::commands::dataprime::DataprimeFilter;
 use coralogix_cli::config;
 use coralogix_cli::execution::build_targets;
+use coralogix_cli::experimental;
 use coralogix_cli::managed_policy;
 use coralogix_cli::onboarding;
 use coralogix_cli::safety;
@@ -1067,17 +1068,42 @@ impl Commands {
 }
 
 /// Builds the command tree for the parser, `cx schema`, completions and the
-/// completion entry point, so the feature flag hides `context` in all of them.
+/// completion entry point, so experimental commands are hidden in all of them.
 fn cli_command() -> clap::Command {
-    let cmd = Cli::command();
-    if safety::env_is_truthy("CX_FEATURE_FLAG_AGENT_CONTEXT") {
-        cmd.after_help(ROOT_HELP.replace(
+    command_with_hidden(&experimental::hidden_commands(&experimental::enabled()))
+}
+
+/// clap_complete still offers a hidden command when it is the only match
+/// (`cx cont<TAB>`), and clap cannot remove a command, so completion gets the
+/// hidden experimental commands under names no typed prefix matches. A
+/// command already typed in full keeps its name, so its own arguments still
+/// complete.
+fn completion_command() -> clap::Command {
+    let hidden = experimental::hidden_commands(&experimental::enabled());
+    let typed: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let mut cmd = command_with_hidden(&hidden);
+    for name in hidden {
+        if typed.iter().any(|arg| arg == name) {
+            continue;
+        }
+        let unmatchable: &'static str = format!("\0{name}").leak();
+        cmd = cmd.mut_subcommand(name, |c| c.name(unmatchable));
+    }
+    cmd
+}
+
+fn command_with_hidden(hidden: &[&str]) -> clap::Command {
+    let mut cmd = Cli::command();
+    if !hidden.contains(&"context") {
+        cmd = cmd.after_help(ROOT_HELP.replace(
             ROOT_HELP_OLLY_LINE,
             &format!("{ROOT_HELP_OLLY_LINE}{ROOT_HELP_CONTEXT_LINE}"),
-        ))
-    } else {
-        cmd.mut_subcommand("context", |c| c.hide(true))
+        ));
     }
+    for name in hidden {
+        cmd = cmd.mut_subcommand(name, |c| c.hide(true));
+    }
+    cmd
 }
 
 async fn run_context_entry_cmd(
@@ -6083,7 +6109,7 @@ async fn main() -> Result<()> {
     // Handle shell completions before any stdout output.
     // When the COMPLETE env var is set (e.g. `COMPLETE=zsh cx`), this generates
     // completion scripts and exits. Otherwise it is a no-op.
-    CompleteEnv::with_factory(cli_command).complete();
+    CompleteEnv::with_factory(completion_command).complete();
 
     rustls::crypto::ring::default_provider()
         .install_default()
@@ -9207,6 +9233,19 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_experimental_command_is_a_top_level_command() {
+        let all: Vec<&str> = experimental::FEATURES
+            .iter()
+            .flat_map(|f| f.commands.iter().copied())
+            .collect();
+        let cmd = command_with_hidden(&all);
+        for name in all {
+            let sub = cmd.find_subcommand(name).expect(name);
+            assert!(sub.is_hide_set(), "{name} not hidden");
+        }
+    }
 
     #[test]
     fn parse_target_percentage_keeps_decimals_and_rejects_out_of_range() {

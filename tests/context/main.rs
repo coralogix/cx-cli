@@ -41,9 +41,24 @@ fn flag_off_hides_context() {
     let home = Home::new();
     assert!(!root_help(&home, false).contains(HELP_LINE));
     assert!(!schema_names(&home, false).iter().any(|n| n == "context"));
-    assert!(!completion_candidates(&home, false, "")
-        .iter()
-        .any(|c| c == "context"));
+    for prefix in ["", "conte"] {
+        assert!(!completion_candidates(&home, false, prefix)
+            .iter()
+            .any(|c| c == "context"));
+    }
+}
+
+#[test]
+fn typed_hidden_command_still_completes_its_arguments() {
+    let home = Home::new();
+    let output = fixture::cx(&home, false)
+        .env("COMPLETE", "bash")
+        .env("_CLAP_COMPLETE_INDEX", "2")
+        .args(["--", "cx", "context", ""])
+        .output()
+        .unwrap();
+    let candidates = fixture::stdout(&output);
+    assert!(candidates.lines().any(|c| c == "settings"), "{candidates}");
 }
 
 #[test]
@@ -58,6 +73,20 @@ fn flag_on_shows_context() {
     assert!(completion_candidates(&home, true, "")
         .iter()
         .any(|c| c == "context"));
+}
+
+#[test]
+fn config_list_shows_context() {
+    let home = Home::new();
+    let dir = home.path().join(".cx");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("config.toml"),
+        "experimental = [\"agent-context\"]\n",
+    )
+    .unwrap();
+    assert!(root_help(&home, false).contains(HELP_LINE));
+    assert!(schema_names(&home, false).iter().any(|n| n == "context"));
 }
 
 #[test]

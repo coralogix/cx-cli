@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use wiremock::MockServer;
 
-pub const FLAG: &str = "CX_FEATURE_FLAG_AGENT_CONTEXT";
+const FLAG: (&str, &str) = ("CX_EXPERIMENTAL", "agent-context");
 
 // Mirrors `safety::AGENT_ENV_VARS`, which is crate-private.
 const AGENT_ENV_VARS: &[&str] = &[
@@ -97,9 +97,9 @@ fn controlled(program: PathBuf, home: &Home, flag: bool) -> assert_cmd::Command 
         cmd.env_remove(var);
     }
     if flag {
-        cmd.env(FLAG, "1");
+        cmd.env(FLAG.0, FLAG.1);
     } else {
-        cmd.env_remove(FLAG);
+        cmd.env_remove(FLAG.0);
     }
     cmd
 }

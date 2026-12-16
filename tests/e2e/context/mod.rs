@@ -3,7 +3,6 @@
 
 use crate::harness;
 
-const FLAG: &str = "CX_FEATURE_FLAG_AGENT_CONTEXT";
 const FORMATS: [&str; 3] = ["text", "json", "toon"];
 
 fn skip_context(test_name: &str) -> bool {
@@ -21,7 +20,6 @@ fn run_all_formats(test_name: &str, args: &[&str]) {
     if skip_context(test_name) {
         return;
     }
-    std::env::set_var(FLAG, "1");
     for format in FORMATS {
         let mut full = args.to_vec();
         full.extend(["-o", format]);
@@ -82,7 +80,6 @@ fn context_settings_get() {
         return;
     }
     let out = harness::cx()
-        .env(FLAG, "1")
         .args(["context", "settings", "get", "-o", "json"])
         .output()
         .expect("cx should run");

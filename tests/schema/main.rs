@@ -10,7 +10,12 @@ mod main_mod;
 fn schema_outputs_valid_json_with_expected_commands() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_cx"))
         .arg("schema")
-        .env_remove("CX_FEATURE_FLAG_AGENT_CONTEXT")
+        .env_remove("CX_EXPERIMENTAL")
+        .env(
+            "CX_HOME",
+            std::env::temp_dir().join(format!("cx-schema-test-{}", std::process::id())),
+        )
+        .env("CX_NO_UPDATE_NOTIFIER", "1")
         .output()
         .expect("failed to run cx schema");
 

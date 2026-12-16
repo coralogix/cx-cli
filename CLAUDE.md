@@ -153,7 +153,7 @@ This per-command layout drives `CODEOWNERS`: each domain in the file maps direct
 - **Text** - Human-readable tables via `tabled` + `colored`
 - **JSON** - Pretty-printed raw API responses
 - **Agents** - TOON-encoded, metadata-stripped, spill-aware format for AI consumption
-- **Visualize** - Charts in the terminal (`-o visualize`). Only `logs`, `spans`, `metrics query`, `metrics query-range`, `views get`, `dashboards get`, `cases get` and `alerts get` accept it; other commands fail. It is never the default: as a config default it means text. Colour follows the terminal and `NO_COLOR`
+- **Visualize** - Charts in the terminal (`-o visualize`). Only `logs`, `spans`, `metrics query`, `metrics query-range`, `views get`, `dashboards get`, `cases get` and `alerts get` accept it; other commands fail. It is never the default: as a config default it means text. Colour follows the terminal, `NO_COLOR` turns it off and `CLICOLOR_FORCE=1` turns it on when stdout is not a terminal (agent tool output)
 
 ### Config & Environment
 

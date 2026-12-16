@@ -7,6 +7,11 @@ pub enum ColorLevel {
     TrueColor,
 }
 
+/// `CLICOLOR_FORCE` set and not "0" turns colour on when stdout is not a terminal.
+pub fn color_forced(value: Option<&str>) -> bool {
+    value.is_some_and(|v| !v.is_empty() && v != "0")
+}
+
 pub fn detect_color(stdout_tty: bool, no_color: bool, colorterm: Option<&str>) -> ColorLevel {
     let on = stdout_tty && !no_color;
     match (on, colorterm) {
@@ -99,6 +104,14 @@ mod tests {
     #[test]
     fn auto_tty_plain() {
         assert_eq!(detect_color(true, false, None), ColorLevel::Ansi256);
+    }
+
+    #[test]
+    fn clicolor_force_is_on_unless_empty_or_zero() {
+        assert!(color_forced(Some("1")));
+        assert!(!color_forced(Some("0")));
+        assert!(!color_forced(Some("")));
+        assert!(!color_forced(None));
     }
 
     #[test]

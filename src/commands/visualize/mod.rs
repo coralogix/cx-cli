@@ -36,7 +36,7 @@ fn draw_opts() -> DrawOpts {
     DrawOpts {
         width,
         color: style::detect_color(
-            tty,
+            tty || style::color_forced(std::env::var("CLICOLOR_FORCE").ok().as_deref()),
             std::env::var_os("NO_COLOR").is_some(),
             colorterm.as_deref(),
         ),

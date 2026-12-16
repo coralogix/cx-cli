@@ -25,13 +25,27 @@ use crate::execution::{fan_out, ExecutionTarget};
 use draw::DrawOpts;
 use view::View;
 
+/// The terminal's width; else `COLUMNS`; else 80, which fits chat apps that show tool output.
+fn chart_width(terminal: Option<u16>, columns: Option<&str>) -> u16 {
+    terminal
+        .or_else(|| {
+            // Some agent shells set COLUMNS=0.
+            columns
+                .and_then(|c| c.trim().parse().ok())
+                .filter(|w| *w > 0)
+        })
+        .unwrap_or(80)
+        .clamp(40, 160)
+}
+
 fn draw_opts() -> DrawOpts {
     let tty = std::io::stdout().is_terminal();
-    let width = tty
-        .then(terminal_size::terminal_size)
-        .flatten()
-        .map_or(100, |(w, _)| w.0)
-        .min(160);
+    let width = chart_width(
+        tty.then(terminal_size::terminal_size)
+            .flatten()
+            .map(|(w, _)| w.0),
+        std::env::var("COLUMNS").ok().as_deref(),
+    );
     let colorterm = std::env::var("COLORTERM").ok();
     DrawOpts {
         width,
@@ -78,4 +92,20 @@ where
         bail!("profiles failed: {}", failed.join(", "));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chart_width;
+
+    #[test]
+    fn width_comes_from_terminal_then_columns_then_80() {
+        assert_eq!(chart_width(Some(120), Some("90")), 120);
+        assert_eq!(chart_width(None, Some("90")), 90);
+        assert_eq!(chart_width(None, Some("wide")), 80);
+        assert_eq!(chart_width(None, None), 80);
+        assert_eq!(chart_width(None, Some("0")), 80);
+        assert_eq!(chart_width(None, Some("10")), 40);
+        assert_eq!(chart_width(Some(500), None), 160);
+    }
 }

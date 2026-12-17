@@ -208,22 +208,8 @@ fn exporter_config() -> Config {
         option_env!("CX_TELEMETRY_BUILD_ENDPOINT").zip(option_env!("CX_TELEMETRY_BUILD_API_KEY"));
     // TODO: Review whether CX_OTLP_* runtime overrides are needed for the public rollout.
     let preference = saved_preference();
-    let mut headers = reqwest::header::HeaderMap::new();
-    headers.insert(
-        "cx-integration-agent",
-        reqwest::header::HeaderValue::from_static("cx-cli-otel-rust"),
-    );
-    headers.insert(
-        "cx-integration-agent-version",
-        reqwest::header::HeaderValue::from_static(cli_otel::VERSION),
-    );
-    headers.insert(
-        "cx-source-integration-type",
-        reqwest::header::HeaderValue::from_static("cx-cli"),
-    );
     let config = Config::from_cli_env("cx", default_endpoint)
         .with_telemetry_enabled(preference.as_ref().copied().unwrap_or(false))
-        .with_endpoint_headers(headers)
         .with_coralogix_application("cx-cli", "usage")
         .with_command_failure_logs(true);
     if preference.is_err() {

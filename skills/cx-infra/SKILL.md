@@ -216,6 +216,9 @@ Use the output of `get <id> -o json` as a template.
   keep their stored values, whatever the file holds. Fields: `name`,
   `resourceType`, `ruleScope`, `ruleScope.filters`, `ruleScope.excluded`,
   `enabled`, `policies`, `labels`, `caseGroupByKeys`, `caseAutoResolveDisabled`.
+- A masked field missing from the file is refused before anything is sent:
+  the server would clear it (no `ruleScope` means every resource of the type,
+  no `enabled` disables the rule). Set it to `null` to clear it on purpose.
 - With `policies` in the mask, the list in the file replaces the stored one: a
   policy that is not listed is removed, and one without `policyCustomization`
   goes back to its default threshold.

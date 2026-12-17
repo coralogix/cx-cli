@@ -4775,7 +4775,8 @@ Only the fields that --update-mask names change; the other fields keep their
 stored values, whatever the file holds. Fields: name, resourceType, ruleScope,
 ruleScope.filters, ruleScope.excluded, enabled, policies, labels,
 caseGroupByKeys, caseAutoResolveDisabled. With policies in the mask, the list
-in the file replaces the stored one.
+in the file replaces the stored one. A masked field missing from the file is
+refused, since the server would clear it; set it to null to clear it on purpose.
 
 The fields that only the server sets are removed from the file before it is
 sent, so the output of `get` can be edited and sent back: id, createdAt,

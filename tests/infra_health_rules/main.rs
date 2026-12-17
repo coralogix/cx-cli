@@ -516,6 +516,34 @@ async fn update_refuses_a_file_that_is_not_an_object() {
 }
 
 #[tokio::test]
+async fn update_refuses_a_masked_field_missing_from_the_file() {
+    let server = server_with_enablement(true).await;
+    let file = write_json_file(&json!({ "name": "Renamed", "labels": null }));
+    Mock::given(method("PATCH"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(rule()))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let error = run_update(
+        &[common::test_target("test-profile", &server.uri())],
+        RULE_ID,
+        "name,labels,ruleScope,enabled",
+        file.to_str().unwrap(),
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("a masked field missing from the file would be cleared");
+    assert!(
+        error
+            .to_string()
+            .contains("does not hold: ruleScope, enabled."),
+        "{error}"
+    );
+    std::fs::remove_file(file).unwrap();
+}
+
+#[tokio::test]
 async fn enable_and_disable_patch_only_the_enabled_field() {
     let server = server_with_enablement(true).await;
     for enabled in [true, false] {

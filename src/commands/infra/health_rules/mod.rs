@@ -463,8 +463,33 @@ pub async fn run_update(
     output: OutputFormat,
 ) -> Result<()> {
     let body = read_rule_body(from_file)?;
+    let missing = mask_paths_missing_from(update_mask, &body);
+    if !missing.is_empty() {
+        bail!(
+            "--update-mask names fields the file does not hold: {}. A masked field missing \
+             from the file is cleared on the server; add it, or set it to null to clear it \
+             on purpose.",
+            missing.join(", ")
+        );
+    }
     eprintln!("{}", format!("Updating health rule {id}...").dimmed());
     patch_rule(targets, id, update_mask, body, output, "Updated").await
+}
+
+/// The mask paths the body does not hold. The server clears a masked field
+/// sent without a value; an explicit `null` counts as held.
+fn mask_paths_missing_from(update_mask: &str, body: &Value) -> Vec<String> {
+    update_mask
+        .split(',')
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .filter(|path| {
+            path.split('.')
+                .try_fold(body, |value, key| value.get(key))
+                .is_none()
+        })
+        .map(String::from)
+        .collect()
 }
 
 /// `cx infra health-rules enable|disable <id>` - an update of `enabled` only.
@@ -578,6 +603,25 @@ mod tests {
             )
         );
         assert!(removed_fields_notice(&[]).is_none());
+    }
+
+    #[test]
+    fn mask_paths_missing_from_the_body_are_named() {
+        let body = json!({
+            "name": "Renamed",
+            "labels": null,
+            "ruleScope": { "filters": [] }
+        });
+        assert!(mask_paths_missing_from("name, labels,ruleScope.filters", &body).is_empty());
+        assert!(mask_paths_missing_from("ruleScope", &body).is_empty());
+        assert_eq!(
+            mask_paths_missing_from("name,enabled,ruleScope.excluded,,policies", &body),
+            ["enabled", "ruleScope.excluded", "policies"]
+        );
+        assert_eq!(
+            mask_paths_missing_from("labels.team", &body),
+            ["labels.team"]
+        );
     }
 
     #[test]

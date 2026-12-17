@@ -1156,16 +1156,33 @@ fn oauth_login_target(profile_name: &str, profile: &Profile) -> Result<(String, 
     Ok((base_url, client_id))
 }
 
-/// The profile team's slug, from the team URL whoami last returned
-/// (`https://<slug>.app.<domain>`). Read whatever its age: the console-link
-/// TTL is about the link staying current, and a stale hint only costs the
-/// default sign-in page. A `console_url` override is not a team URL, so it is
-/// never used.
+/// The profile team's slug: the first label of the team URL host whoami last
+/// returned (`https://<slug>.app.<domain>`, or `https://<slug>.<domain>` on
+/// EU1). Read whatever its age: the console-link TTL is about the link staying
+/// current, and a stale hint only costs the default sign-in page. None when the
+/// profile overrides `console_url`, as the cached team URL is ignored then.
 pub(crate) fn team_hint(profile: &Profile) -> Option<String> {
+    if profile.console_url.is_some() {
+        return None;
+    }
     let url = url::Url::parse(profile.cached_console_url.as_deref()?).ok()?;
     let host = url.host_str()?;
     let (slug, rest) = host.split_once('.')?;
     rest.contains('.').then(|| slug.to_string())
+}
+
+/// Narrowed to this profile's team and its sign-in page, unless
+/// `region_overridden`: then the sign-in is for another endpoint, where the
+/// profile's team means nothing.
+fn profile_login_options(profile: &Profile, region_overridden: bool) -> oauth::LoginOptions {
+    oauth::LoginOptions {
+        force_account_selection: false,
+        team_id: (!region_overridden)
+            .then_some(profile.cached_team_id)
+            .flatten(),
+        signup: false,
+        team_hint: (!region_overridden).then(|| team_hint(profile)).flatten(),
+    }
 }
 
 /// Browser sign-in for an existing OAuth profile. The consent page shows only
@@ -1180,20 +1197,7 @@ async fn sign_in_to_profile_team(
     client_id: &str,
     region_overridden: bool,
 ) -> Result<(oauth::TokenResponse, crate::identity::Whoami)> {
-    let mut login = oauth::LoginOptions {
-        force_account_selection: false,
-        team_id: if region_overridden {
-            None
-        } else {
-            profile.cached_team_id
-        },
-        signup: false,
-        team_hint: if region_overridden {
-            None
-        } else {
-            team_hint(profile)
-        },
-    };
+    let mut login = profile_login_options(profile, region_overridden);
     loop {
         let tokens = oauth::browser_login(base_url, client_id, login.clone()).await?;
         let client =
@@ -2710,6 +2714,10 @@ labels = [" eu ", "prod", "eu", "", "staging"]
         for (cached, hint) in [
             (Some("https://c4c.app.eu2.coralogix.com"), Some("c4c")),
             (Some("https://c4c.app.eu2.coralogix.com/"), Some("c4c")),
+            (
+                Some("https://onlineboutique.coralogix.com/"),
+                Some("onlineboutique"),
+            ),
             (Some("https://coralogix.com"), None),
             (Some("not a url"), None),
             (None, None),
@@ -2722,9 +2730,29 @@ labels = [" eu ", "prod", "eu", "", "staging"]
     #[test]
     fn team_hint_ignores_a_console_url_override() {
         let mut profile = profile_with_cache(None);
-        profile.cached_console_url = None;
         profile.console_url = Some("https://dashboard.eu2.coralogix.com".to_string());
+        assert!(profile.cached_console_url.is_some());
         assert_eq!(team_hint(&profile), None);
+    }
+
+    #[test]
+    fn profile_login_options_narrow_to_the_profile_team() {
+        let mut profile = profile_with_cache(None);
+        profile.cached_team_id = Some(42);
+        let login = profile_login_options(&profile, false);
+        assert_eq!(login.team_id, Some(42));
+        assert_eq!(login.team_hint.as_deref(), Some("cached"));
+        assert!(!login.force_account_selection);
+        assert!(!login.signup);
+    }
+
+    #[test]
+    fn profile_login_options_drop_team_and_hint_under_a_region_override() {
+        let mut profile = profile_with_cache(None);
+        profile.cached_team_id = Some(42);
+        let login = profile_login_options(&profile, true);
+        assert_eq!(login.team_id, None);
+        assert_eq!(login.team_hint, None);
     }
 
     fn profile_with_cache(cached_at: Option<DateTime<Utc>>) -> Profile {

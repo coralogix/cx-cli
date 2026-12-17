@@ -5,6 +5,7 @@ mod scheduled_tasks;
 mod ask_files;
 mod chats;
 mod rules;
+mod skills;
 
 use std::fs;
 use std::path::PathBuf;

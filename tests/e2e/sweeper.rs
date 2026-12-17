@@ -178,6 +178,17 @@ const SWEEPABLES: &[Sweepable] = &[
         list: &["olly", "rules", "list"],
         delete: &["olly", "rules", "delete"],
     },
+    // The same 403 skips the personal skills entry for a team API key.
+    Sweepable {
+        label: "olly team skills",
+        list: &["olly", "skills", "list", "--team"],
+        delete: &["olly", "skills", "delete", "--team"],
+    },
+    Sweepable {
+        label: "olly personal skills",
+        list: &["olly", "skills", "list"],
+        delete: &["olly", "skills", "delete"],
+    },
 ];
 // Not sweepable: AI Center evaluations carry no name (only application,
 // subsystem, target), so a leaked one cannot be told apart from a real one.

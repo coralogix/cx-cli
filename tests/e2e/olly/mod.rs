@@ -1,7 +1,7 @@
 //! `cx olly`: one paid, slow `ask` round-trip and one `ask --no-wait` +
 //! `interactions get` (both skippable with `CX_E2E_SKIP_OLLY=1`), the artifact
 //! commands, the read-only chat and model commands, the chat write lifecycle,
-//! and the rules lifecycle for team and personal rules.
+//! and the rules and skills lifecycles for team and personal scope.
 
 use crate::harness;
 
@@ -634,4 +634,184 @@ fn olly_personal_rules_lifecycle() {
         return;
     }
     rules_lifecycle(&[]);
+}
+
+const SKILL_KEYS: &[&str] = &[
+    "id",
+    "name",
+    "description",
+    "content",
+    "enabled",
+    "created_at",
+    "scope",
+];
+
+/// list -> create -> list -> update -> disable -> enable -> delete, then the
+/// skill must be gone from the list (there is no `skills get`). `scope` is
+/// `&["--team"]` for team skills and empty for personal ones.
+fn skills_lifecycle(scope: &[&str]) {
+    let label = if scope.is_empty() { "personal" } else { "team" };
+    let with_scope = |args: &[&str]| -> Vec<String> {
+        let mut full = vec!["olly".to_string(), "skills".to_string()];
+        full.extend(args.iter().chain(scope).map(|s| s.to_string()));
+        full
+    };
+    let run_json = |args: &[&str], write: bool| -> serde_json::Value {
+        let mut full = with_scope(args);
+        full.extend(["-o".to_string(), "json".to_string()]);
+        let full: Vec<&str> = full.iter().map(String::as_str).collect();
+        if write {
+            harness::run_write_json(&full)
+        } else {
+            harness::run_ok_json(&full)
+        }
+    };
+
+    // Reads need no write permission, so check the list shape first: it is
+    // covered even when `create` is refused below. A team API key cannot
+    // read personal skills at all.
+    let listed = harness::cx()
+        .args(with_scope(&["list", "-o", "json"]))
+        .output()
+        .expect("cx must run");
+    if listed.status.success() {
+        let v: serde_json::Value =
+            serde_json::from_slice(&listed.stdout).expect("olly skills list -o json");
+        harness::assert_array_of_objects_with_keys(&v, SKILL_KEYS);
+    } else {
+        let stderr = String::from_utf8_lossy(&listed.stderr);
+        if stderr.contains("user identity is required")
+            || stderr.contains("AI features are not enabled")
+        {
+            eprintln!(
+                "[e2e] not covered: olly skills ({label}) - {}",
+                harness::redact(stderr.trim())
+            );
+            return;
+        }
+        panic!("cx olly skills list ({label}) failed: {stderr}");
+    }
+
+    // The test key may lack olly-team-skills:Manage, which is a 403 on every
+    // team write. Personal writes check no permission, so there a 403 fails.
+    let name = harness::unique_name("olly-skill");
+    let content = "# cx e2e skill\n\nWhen asked about the cx e2e test, answer briefly.\n";
+    // Removed when the test ends, also when an assertion fails.
+    struct RemoveOnDrop(std::path::PathBuf);
+    impl Drop for RemoveOnDrop {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let content_file = RemoveOnDrop(std::env::temp_dir().join(format!("{name}.md")));
+    std::fs::write(&content_file.0, content).expect("write the skill content file");
+    let file = content_file.0.to_string_lossy().into_owned();
+    let mut create = with_scope(&[
+        "create",
+        "--name",
+        &name,
+        "--description",
+        "Created by the cx e2e suite",
+        "--content-file",
+        &file,
+    ]);
+    create.extend(["--yes", "-o", "json"].map(String::from));
+    let created = harness::cx().args(&create).output().expect("cx must run");
+    if !created.status.success() {
+        let stderr = String::from_utf8_lossy(&created.stderr);
+        if stderr.contains("AI features are not enabled")
+            || (!scope.is_empty() && stderr.contains("Permission denied"))
+        {
+            eprintln!(
+                "[e2e] not covered: olly skills ({label}) create/update/enable/disable/delete - \
+                 the API answered 403 for the test key ({})",
+                harness::redact(stderr.trim())
+            );
+            return;
+        }
+        panic!("cx olly skills create ({label}) failed: {stderr}");
+    }
+    let skill: serde_json::Value = serde_json::from_slice(&created.stdout)
+        .expect("olly skills create -o json must print valid JSON");
+    harness::assert_object_with_keys(&skill, SKILL_KEYS);
+    assert_eq!(skill["name"], name, "{skill}");
+    assert_eq!(skill["content"], content, "the file is uploaded unchanged");
+    assert_eq!(skill["scope"], label, "{skill}");
+    let id = skill["id"].as_str().expect("skill id").to_string();
+    let delete = with_scope(&["delete", &id]);
+    let delete: Vec<&str> = delete.iter().map(String::as_str).collect();
+    let mut cleanup = harness::Cleanup::new(&delete);
+
+    let list = run_json(&["list"], false);
+    harness::assert_nonempty_array_of_objects_with_keys(&list, SKILL_KEYS);
+    assert!(
+        harness::assert_array(&list).iter().any(|s| s["id"] == id),
+        "the new skill is listed: {list}"
+    );
+    for format in ["text", "toon"] {
+        let mut args = with_scope(&["list"]);
+        args.extend(["-o".to_string(), format.to_string()]);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = harness::run_ok_nonempty(&args);
+        assert!(String::from_utf8_lossy(&out).contains(&id), "{format} list");
+    }
+
+    // The same name again is the generic 409, which the CLI explains.
+    let mut again = with_scope(&[
+        "create",
+        "--name",
+        &name,
+        "--description",
+        "d",
+        "--content-file",
+        &file,
+    ]);
+    again.push("--yes".to_string());
+    let again: Vec<&str> = again.iter().map(String::as_str).collect();
+    let stderr = harness::run_fail(&again);
+    assert!(stderr.contains("name already exists"), "{stderr}");
+
+    let updated = run_json(
+        &[
+            "update",
+            &id,
+            "--description",
+            "Updated by the cx e2e suite",
+        ],
+        true,
+    );
+    assert_eq!(updated["description"], "Updated by the cx e2e suite");
+    assert_eq!(updated["name"], name, "update keeps the other fields");
+    assert_eq!(updated["content"], content, "update keeps the other fields");
+
+    let disabled = run_json(&["disable", &id], true);
+    assert_eq!(disabled["enabled"], false, "{disabled}");
+    let enabled = run_json(&["enable", &id], true);
+    assert_eq!(enabled["enabled"], true, "{enabled}");
+
+    harness::run_write_ok(&delete);
+    cleanup.disarm();
+    let list = run_json(&["list"], false);
+    assert!(
+        !harness::assert_array(&list).iter().any(|s| s["id"] == id),
+        "the deleted skill is gone: {list}"
+    );
+}
+
+#[test]
+#[ignore]
+fn olly_team_skills_lifecycle() {
+    if harness::require_write_creds("olly_team_skills_lifecycle").is_none() {
+        return;
+    }
+    skills_lifecycle(&["--team"]);
+}
+
+#[test]
+#[ignore]
+fn olly_personal_skills_lifecycle() {
+    if harness::require_write_creds("olly_personal_skills_lifecycle").is_none() {
+        return;
+    }
+    skills_lifecycle(&[]);
 }

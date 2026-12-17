@@ -1,21 +1,12 @@
 ---
 name: cx-infra
 description: >
-  Query Coralogix infrastructure resources and manage infrastructure health
-  rules with the `cx infra` CLI: resource types, filterable attributes,
-  resource lists, health, raw data, configuration changes, and health rules.
-  Use when the user asks to "show resource types",
-  "list infrastructure resources", "what resources of this kind are monitored",
-  "is this resource healthy", "why is this resource critical",
-  "which health policy is failing", "when did this resource go critical",
-  "get raw resource data", "find resources by name",
-  "filter resources by service or environment", "critical hosts in a region",
-  "what can I filter resources by", "resources in this cluster or namespace",
-  "which resources changed recently", "what changed in this resource",
-  "configuration drift", "what was this config last week",
-  "list health rules", "create or change a health rule",
-  "enable or disable a health rule", or wants to explore infrastructure
-  resources.
+  Query Coralogix infrastructure resources and manage health rules with the
+  `cx infra` CLI — list resources and resource types, check health and failing
+  policies, read raw data and configuration changes, and list, create, update,
+  enable, disable, or delete health rules. Use when the user asks about
+  infrastructure resources, their data, configuration changes or health, or
+  about health rules.
 metadata:
   version: "0.3.0"
 ---

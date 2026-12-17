@@ -49,7 +49,16 @@ const CREATE_ONLY_FIELDS: [&str; 8] = [
 /// What the API reads inside a task's nested objects. `get -o json` adds
 /// `dashboard_id` to `metadata`; the API works it out from the URL.
 const NESTED_FIELDS: [(&str, &[&str]); 3] = [
-    ("notification", &["type", "condition", "connector_ids"]),
+    (
+        "notification",
+        &[
+            "type",
+            "condition",
+            "connector_ids",
+            "delivery",
+            "case_priority_prompt",
+        ],
+    ),
     ("metadata", &["dashboard_url", "dashboard_id"]),
     ("shared_options", &["shared_type", "shared_entity_ids"]),
 ];
@@ -535,11 +544,12 @@ fn format_task(task: &ScheduledTask) -> String {
                         .as_ref()
                         .map(|condition| format!(" \"{condition}\""))
                         .unwrap_or_default();
-                    format!(
-                        "{}{condition} to connectors {}",
-                        notification.notification_type,
-                        notification.connector_ids.join(", ")
-                    )
+                    let target = if notification.delivery.as_deref() == Some("case") {
+                        "opens a case".to_string()
+                    } else {
+                        format!("to connectors {}", notification.connector_ids.join(", "))
+                    };
+                    format!("{}{condition} {target}", notification.notification_type)
                 }
             },
         ),
@@ -1096,7 +1106,10 @@ mod tests {
             "notifications": {}, "interval_second": 3600,
             "metadata": {"dashboard_url": "u", "dashboard_id": "d"},
             "shared_options": {"shared_typ": "private"},
-            "notification": {"type": "every_run", "connector_ids": [], "when": "x"}
+            "notification": {
+                "type": "olly_judges", "delivery": "case", "case_priority_prompt": "P4",
+                "connector_ids": [], "when": "x"
+            }
         });
         assert_eq!(
             ignored_keys(
@@ -1135,7 +1148,10 @@ mod tests {
             "next_run_at": "2026-11-26T09:00:00Z",
             "future_runs": ["2026-11-27T09:00:00Z"],
             "enabled": true,
-            "notification": {"type": "on_condition", "condition": "errors > 5%", "connector_ids": ["c1", "c2"]},
+            "notification": {
+                "type": "on_condition", "condition": "errors > 5%", "connector_ids": ["c1", "c2"],
+                "delivery": "notification_center", "case_priority_prompt": null
+            },
             "shared_options": {"shared_type": "private"},
             "owner": {"entity_id": "user-1", "email": "owner@example.com"},
             "is_owner": true
@@ -1157,6 +1173,25 @@ mod tests {
              Shared with: private\n\
              Owner: owner@example.com (you)\n\
              \nPrompt:\nSummarize new errors\n"
+        );
+    }
+
+    #[test]
+    fn a_case_delivery_task_says_it_opens_a_case() {
+        colored::control::set_override(false);
+        let task: ScheduledTask = serde_json::from_value(json!({
+            "id": "task-1",
+            "enabled": false,
+            "notification": {
+                "type": "olly_judges", "delivery": "case", "connector_ids": [],
+                "case_priority_prompt": "P4"
+            }
+        }))
+        .unwrap();
+        let text = format_task(&task);
+        assert!(
+            text.contains("Notification: olly_judges opens a case\n"),
+            "{text}"
         );
     }
 }

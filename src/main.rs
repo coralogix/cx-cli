@@ -221,7 +221,7 @@ struct FieldValuesArgs {
   \x1b[1mdashboards\x1b[0m         Manage dashboards and dashboard folders
   \x1b[1mviews\x1b[0m              Manage saved views and view folders
   \x1b[1mslos\x1b[0m               Manage SLO definitions
-  \x1b[1minfra\x1b[0m              Query infrastructure resources and their data
+  \x1b[1minfra\x1b[0m              Query infrastructure resources and manage health rules
   \x1b[1mservice-catalog\x1b[0m    Query service-catalog entities, their RED/health/saturation data, and insights
   \x1b[1mprofiling\x1b[0m          Query continuous-profiling data: services, metrics, flame graphs
   \x1b[1mrum\x1b[0m                Map RUM stack traces to source code with uploaded source maps
@@ -901,11 +901,12 @@ Examples:
         cmd: SlosCmd,
     },
 
-    /// Query infrastructure resources and their data.
+    /// Query infrastructure resources and manage health rules.
     #[command(after_help = "\
 Examples:
   cx infra resources types
-  cx infra resources list --category Hosts --type EC2_Instances")]
+  cx infra resources list --category Hosts --type EC2_Instances
+  cx infra health-rules list")]
     Infra {
         #[command(subcommand)]
         cmd: InfraCmd,
@@ -4686,6 +4687,142 @@ Examples:
         #[command(subcommand)]
         cmd: InfraResourcesCmd,
     },
+    /// Query and manage infrastructure health rules.
+    #[command(after_help = "\
+Examples:
+  cx infra health-rules list
+  cx infra health-rules list --category Kubernetes --type Deployments --page-size 50
+  cx infra health-rules get <rule-id>
+  cx infra health-rules policies --category Kubernetes --type Deployments
+  cx infra health-rules create --from-file rule.json
+  cx infra health-rules update <rule-id> --update-mask name,enabled --from-file rule.json
+  cx infra health-rules enable <rule-id>
+  cx infra health-rules disable <rule-id>
+  cx infra health-rules delete <rule-id>")]
+    HealthRules {
+        #[command(subcommand)]
+        cmd: InfraHealthRulesCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum InfraHealthRulesCmd {
+    /// List a page of the team's health rules, sorted by name.
+    #[command(after_help = "\
+Examples:
+  cx infra health-rules list
+  cx infra health-rules list --category Kubernetes --type Deployments
+  cx infra health-rules list --category Hosts
+  cx infra health-rules list --resource-type host_id
+  cx infra health-rules list --page-size 50
+  cx infra health-rules list --page-size 50 --page-token <token>
+
+--category and --type take the names `cx infra resources types` lists. A rule
+itself holds the API's own name for them (its resourceType), which that
+command shows too: pass it as --resource-type to filter by it directly.
+
+A page has at most 1000 rules. When more rules exist, the output has a
+next-page token: pass it as --page-token to read the next page.
+
+Rules scoped by service, environment or team, and inherited default rules,
+are UI-only and not listed.")]
+    List {
+        #[command(flatten)]
+        resource_type: commands::infra::health_rules::ResourceTypeArgs,
+        /// Maximum number of rules to return (1–1000).
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..=1000))]
+        page_size: Option<u16>,
+        /// Opaque token from the previous list response for one profile.
+        #[arg(long)]
+        page_token: Option<String>,
+    },
+    /// Get a health rule by ID.
+    Get {
+        /// Health rule ID.
+        id: String,
+    },
+    /// Create a health rule from a JSON file [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx infra health-rules create --from-file rule.json
+  cx infra health-rules get <rule-id> -o json > rule.json   # then edit and create a copy
+
+The file holds the rule: name, resourceType, policies (find the IDs and the
+resourceType with `cx infra health-rules policies`), and optionally enabled,
+ruleScope, labels, caseGroupByKeys, caseAutoResolveDisabled.
+
+The fields that only the server sets are removed from the file before it is
+sent, so the output of `get` can be used as a template: id, createdAt,
+updatedAt, createdBy, modifiedBy, and policyId inside each policy. The removed
+fields are named on stderr.")]
+    Create {
+        /// Path to the JSON rule. Use '-' for stdin.
+        #[arg(long, default_value = "-")]
+        from_file: String,
+    },
+    /// Update selected fields of a health rule from a JSON file [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx infra health-rules get <rule-id> -o json > rule.json   # then edit rule.json
+  cx infra health-rules update <rule-id> --update-mask name --from-file rule.json
+  cx infra health-rules update <rule-id> --update-mask ruleScope.filters,labels --from-file rule.json
+
+Only the fields that --update-mask names change; the other fields keep their
+stored values, whatever the file holds. Fields: name, resourceType, ruleScope,
+ruleScope.filters, ruleScope.excluded, enabled, policies, labels,
+caseGroupByKeys, caseAutoResolveDisabled. With policies in the mask, the list
+in the file replaces the stored one. A masked field missing from the file is
+refused, since the server would clear it; set it to null to clear it on purpose.
+
+The fields that only the server sets are removed from the file before it is
+sent, so the output of `get` can be edited and sent back: id, createdAt,
+updatedAt, createdBy, modifiedBy, and policyId inside each policy. The removed
+fields are named on stderr.")]
+    Update {
+        /// Health rule ID.
+        id: String,
+        /// Comma-separated fields to update (for example: name,enabled,ruleScope.filters).
+        #[arg(long)]
+        update_mask: String,
+        /// Path to the JSON rule. Use '-' for stdin.
+        #[arg(long, default_value = "-")]
+        from_file: String,
+    },
+    /// Delete a health rule [requires --yes].
+    Delete {
+        /// Health rule ID.
+        id: String,
+    },
+    /// Enable a health rule [requires --yes].
+    Enable {
+        /// Health rule ID.
+        id: String,
+    },
+    /// Disable a health rule [requires --yes].
+    Disable {
+        /// Health rule ID.
+        id: String,
+    },
+    /// List the built-in health policies a rule can run.
+    #[command(after_help = "\
+Examples:
+  cx infra health-rules policies
+  cx infra health-rules policies --category Kubernetes --type Deployments
+  cx infra health-rules policies --resource-type host_id
+
+A rule names its policies by the IDs this command returns (builtinPolicyId),
+and must have the resource type of its policies (resourceType).
+
+THRESHOLD is set only for the policies whose threshold a rule can override.
+UNIT says how to read it and an override value: `ratio` is a fraction from 0
+to 1 (0.9 is 90%), `millicores` is thousandths of a CPU core (500 is half a
+core), `bytes` is bytes (1073741824 is 1 GiB). No unit means a plain number: a
+count, minutes or a multiplier, as the policy description says. To override
+it, a rule sends THRESHOLD KEY as the semanticKey of its policyCustomization.")]
+    Policies {
+        #[command(flatten)]
+        resource_type: commands::infra::health_rules::ResourceTypeArgs,
+    },
 }
 
 #[derive(Subcommand)]
@@ -8316,6 +8453,87 @@ async fn main() -> Result<()> {
                             &targets,
                             &resource_id,
                             timestamp.as_deref(),
+                            output,
+                        )
+                        .await?;
+                    }
+                },
+                InfraCmd::HealthRules { cmd } => match cmd {
+                    InfraHealthRulesCmd::List {
+                        resource_type,
+                        page_size,
+                        page_token,
+                    } => {
+                        commands::infra::health_rules::run_list(
+                            &targets,
+                            &resource_type.selector(),
+                            page_size,
+                            page_token.as_deref(),
+                            output,
+                        )
+                        .await?;
+                    }
+                    InfraHealthRulesCmd::Get { id } => {
+                        commands::infra::health_rules::run_get(&targets, &id, output).await?;
+                    }
+                    InfraHealthRulesCmd::Create { from_file } => {
+                        confirm_destructive("Create a new health rule?", yes, agent_mode)?;
+                        commands::infra::health_rules::run_create(&targets, &from_file, output)
+                            .await?;
+                    }
+                    InfraHealthRulesCmd::Update {
+                        id,
+                        update_mask,
+                        from_file,
+                    } => {
+                        confirm_destructive(
+                            &format!("Update health rule '{id}'?"),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::infra::health_rules::run_update(
+                            &targets,
+                            &id,
+                            &update_mask,
+                            &from_file,
+                            output,
+                        )
+                        .await?;
+                    }
+                    InfraHealthRulesCmd::Delete { id } => {
+                        confirm_destructive(
+                            &format!("Delete health rule '{id}'?"),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::infra::health_rules::run_delete(&targets, &id).await?;
+                    }
+                    InfraHealthRulesCmd::Enable { id } => {
+                        confirm_destructive(
+                            &format!("Enable health rule '{id}'?"),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::infra::health_rules::run_set_enabled(
+                            &targets, &id, true, output,
+                        )
+                        .await?;
+                    }
+                    InfraHealthRulesCmd::Disable { id } => {
+                        confirm_destructive(
+                            &format!("Disable health rule '{id}'?"),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::infra::health_rules::run_set_enabled(
+                            &targets, &id, false, output,
+                        )
+                        .await?;
+                    }
+                    InfraHealthRulesCmd::Policies { resource_type } => {
+                        commands::infra::health_rules::run_policies(
+                            &targets,
+                            &resource_type.selector(),
                             output,
                         )
                         .await?;

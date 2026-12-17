@@ -1,7 +1,7 @@
 //! `cx infra health-rules` E2E coverage.
 //!
-//! The lifecycle rule is created disabled and is enabled only for the
-//! enable/disable step, so it does not raise alerts on the test team.
+//! The lifecycle rule's scope matches no resource, so it does not raise
+//! alerts on the test team even during the enable/disable step.
 
 use std::collections::HashSet;
 
@@ -240,13 +240,26 @@ fn infra_health_rules_lifecycle() {
         .as_str()
         .expect("a built-in policy has a resource type");
     let name = harness::unique_name("health-rule");
+    // No resource has the run-unique name as this key's value.
+    let scope_key = resource_type
+        .split(':')
+        .next()
+        .expect("split yields at least one part");
 
-    // create, disabled
+    // create, disabled, scoped to no resource
     let file = harness::JsonFile::new(
         "health-rule",
         &json!({
             "name": name,
             "resourceType": resource_type,
+            "ruleScope": {
+                "filters": [{
+                    "source": "SCOPE_FILTER_SOURCE_ATTRIBUTE",
+                    "key": scope_key,
+                    "value": name,
+                    "operator": "SCOPE_FILTER_OPERATOR_EQUALS"
+                }]
+            },
             "enabled": false,
             "policies": [{ "builtinPolicyId": policy_id }],
             "labels": { "source": "cx-e2e" }

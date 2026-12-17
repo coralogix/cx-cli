@@ -86,7 +86,7 @@ main() {
         note "This script does not replace a Homebrew install. Run one of these:"
         note ""
         options "brew uninstall cx && curl -fsSL https://get.coralogix.dev/cli | sh" "preferred: switch to this installer" \
-            "brew upgrade cx" "or keep Homebrew and update it"
+            "brew upgrade cx" "or, on macOS, upgrade via Homebrew"
         exit 1
     fi
 

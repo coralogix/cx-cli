@@ -4722,7 +4722,10 @@ itself holds the API's own name for them (its resourceType), which that
 command shows too: pass it as --resource-type to filter by it directly.
 
 A page has at most 1000 rules. When more rules exist, the output has a
-next-page token: pass it as --page-token to read the next page.")]
+next-page token: pass it as --page-token to read the next page.
+
+Rules scoped by service, environment or team, and inherited default rules,
+are UI-only and not listed.")]
     List {
         /// Only rules for this category (discover with `cx infra resources types`).
         #[arg(long)]

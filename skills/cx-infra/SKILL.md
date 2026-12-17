@@ -244,8 +244,8 @@ Use the output of `get <id> -o json` as a template.
     the same way.
   - "The rule changed since it was read: read it again and retry": another
     write landed at the same moment. Retry the same command once.
-- A rule made in the UI with an ownership scope is not in this API: every
-  command answers 404 for it.
+- Rules scoped by service, environment or team, and inherited default rules,
+  are UI-only: `list` leaves them out and the other commands answer 404.
 
 ### Paging
 

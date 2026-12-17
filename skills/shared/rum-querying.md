@@ -39,7 +39,7 @@ DataPrime string literals take **single quotes** (`== 'error'`); double-quoted l
 | `--strict-fields-validation` / `--no-strict-fields-validation` | off (or `strict_fields_validation` in `~/.cx/config.toml`) | Reject queries that reference fields missing from the schema, instead of running them with a warning |
 | `--extended-information` | off | Add `queryId`, `warnings`, and `statistics` to stdout |
 
-Stderr warnings for this command are the same JSON lines as logs and spans. Read the Warnings section in `dataprime-reference.md` before treating a short result as complete.
+Stdout carries only the results. Progress (`Querying...`), warnings and update notices go to stderr, so do not merge stderr into stdout (`2>&1`) when parsing `-o json`. Stderr warnings for this command are the same JSON lines as logs and spans. Read the Warnings section in `dataprime-reference.md` before treating a short result as complete.
 
 **Note:** Use `--start now-7d` (or wider) for web vitals and page performance queries. Short time ranges produce unreliable percentiles - low-traffic pages have too few data points.
 
@@ -50,6 +50,7 @@ Stderr warnings for this command are the same JSON lines as logs and spans. Read
 ### Discovering Field Paths
 
 Most fields are listed in `rum-fields.md`. `cx search-fields` does **not** cover RUM - it supports only logs and spans. For a field that is not listed:
+- **List the keypaths** - `cx datasets fields --dataset rum.events --contains <word>` (or `--prefix '$d.web_vitals_context'`) lists the fields seen in the last hour with their types; widen with `--start now-7d`. A misspelled keypath does not fail the query: it returns nulls with a `keypath does not exist` warning on stderr.
 - **You have a literal value** (e.g. an app name or label value the user quoted) - run `cx dataprime query --source rum.events "wildfind '<literal>'" -o json`, then read the matching `$d.*` keypath off a returned record and use that path in the real query.
 - **You only have a concept** (no example value) - sample with `cx dataprime query --source rum.events 'limit 10' -o json` and inspect a record for the right keypath.
 
@@ -107,18 +108,18 @@ All RUM fields live under `$d.*`. The most commonly used:
 
 ### Error Detection
 
-RUM errors can come from multiple event types (`error`, `network-request`, `custom-log`). The universal error marker is `event_context.severity == 5`, which applies regardless of event type.
+RUM errors can come from multiple event types (`error`, `network-request`, `log`). The universal error marker is `event_context.severity == 5`, which applies regardless of event type.
 
 The `rum_template_id` field groups similar error events into distinct issues - always group by it when analyzing errors, and filter out nulls:
 
 ```bash
-cx dataprime query --source rum.events 'filter $d.event_context.severity:num == 5 && $d.rum_template_id != null | groupby $d.rum_template_id aggregate count() as error_count, any_value($d.version_metadata.app_name) as app_name, any_value($d.event_context.type) as event_type, any_value($d.error_context.error_message) as error_message, any_value($d.network_request_context.method) as method, any_value($d.network_request_context.fragments) as url_fragments, any_value($d.network_request_context.status_code) as status_code, any_value($d.custom_log_context.message) as custom_log_message, distinct_count($d.session_context.user_id) as affected_users | orderby error_count desc' --start now-7d
+cx dataprime query --source rum.events 'filter $d.event_context.severity:num == 5 && $d.rum_template_id != null | groupby $d.rum_template_id aggregate count() as error_count, any_value($d.version_metadata.app_name) as app_name, any_value($d.event_context.type) as event_type, any_value($d.error_context.error_message) as error_message, any_value($d.network_request_context.method) as method, any_value($d.network_request_context.fragments) as url_fragments, any_value($d.network_request_context.status_code) as status_code, any_value($d.log_context.message) as log_message, distinct_count($d.session_context.user_id) as affected_users | orderby error_count desc' --start now-7d
 ```
 
 Include `any_value()` for descriptive fields from all error types - irrelevant fields will be null. When composing error descriptions from grouped results, the relevant fields depend on the event type:
 - `error` → `error_message`
 - `network-request` → `"<method> <url_fragments> (status <status_code>)"`
-- `custom-log` → `custom_log_context.message`
+- `log` → `log_context.message`
 
 ---
 

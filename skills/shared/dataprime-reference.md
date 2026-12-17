@@ -54,6 +54,8 @@ All fields are accessed through three namespaces:
 | `object` | Key-value pairs | `{"name": "John"}` |
 | `null` | Missing value or key | `null` |
 
+Query results return timestamps as epoch nanoseconds. To read them, select `formatTimestamp($m.timestamp, '%F %T') as ts` (or `formatTimestamp($m.timestamp)` for ISO 8601) in `choose`.
+
 ## Commands
 
 ### Filtering and Selection
@@ -182,7 +184,7 @@ filter $m.severity == ERROR | groupby roundTime($m.timestamp, 15m) as interval a
 
 ## Multi-Value Matching
 
-Use `arrayContains` to match against a set of values:
+Use `arrayContains` or the `in` function to match against a set of values: `$l.subsystemname.in('api', 'web')`. The SQL form `x in ['a', 'b']` is not DataPrime and fails with `expected keyword '['`.
 
 ```dataprime
 # Match multiple subsystems

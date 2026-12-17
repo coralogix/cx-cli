@@ -6425,7 +6425,7 @@ async fn run(matches: clap::ArgMatches) -> Result<()> {
     // Docs commands fetch public documentation — no API credentials.
     if let Commands::Docs { ref cmd } = cli.command {
         let global_config = config::load_config().unwrap_or_default();
-        let output = cli.output.unwrap_or(global_config.default_output_format);
+        let output = explicit_output.unwrap_or(global_config.default_output_format);
         telemetry::record_output_format(output);
         let result = match cmd {
             DocsCmd::Search { query, limit } => {
@@ -6552,7 +6552,7 @@ async fn run(matches: clap::ArgMatches) -> Result<()> {
     if let Commands::Dataprime { ref cmd } = cli.command {
         if matches!(cmd, DataprimeCmd::List { .. } | DataprimeCmd::Show { .. }) {
             let global_config = config::load_config().unwrap_or_default();
-            let output = cli.output.unwrap_or(global_config.default_output_format);
+            let output = explicit_output.unwrap_or(global_config.default_output_format);
             telemetry::record_output_format(output);
             let result = match cmd {
                 DataprimeCmd::List { filter, name } => {

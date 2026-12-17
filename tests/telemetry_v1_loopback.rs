@@ -43,6 +43,26 @@ async fn wait_for_traces(server: &MockServer, expected: usize) -> Vec<wiremock::
     }
 }
 
+fn assert_ingress_headers(request: &wiremock::Request) {
+    for (name, expected) in [
+        ("cx-integration-agent", "cx-cli-otel-rust"),
+        ("cx-integration-agent-version", cli_otel::VERSION),
+        ("cx-source-integration-type", "cx-cli"),
+        ("cx-application-name", "cx-cli"),
+        ("cx-subsystem-name", "usage"),
+    ] {
+        assert_eq!(
+            request
+                .headers
+                .get(name)
+                .and_then(|value| value.to_str().ok()),
+            Some(expected),
+            "header {name}"
+        );
+    }
+    assert!(!request.headers.contains_key("authorization"));
+}
+
 fn base_command(home: &TempDir) -> Command {
     let mut cx = Command::new(env!("CARGO_BIN_EXE_cx"));
     cx.env_clear()
@@ -90,7 +110,7 @@ async fn telemetry_v1_posts_single_span_to_loopback() {
     let requests = wait_for_requests(&server, 1).await;
     assert_eq!(requests.len(), 1);
     let request = &requests[0];
-    assert!(!request.headers.contains_key("authorization"));
+    assert_ingress_headers(request);
     let trace = ExportTraceServiceRequest::decode(request.body.as_slice()).expect("OTLP trace");
     assert_eq!(trace.resource_spans.len(), 1);
     let span = &trace.resource_spans[0].scope_spans[0].spans[0];
@@ -273,6 +293,7 @@ async fn telemetry_classifies_help_version_and_invalid_arguments() {
         let output = base_command(&home)
             .env("CX_TELEMETRY", "1")
             .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", server.uri()))
+            .env("CX_OTLP_API_KEY", "private-key-sentinel")
             .arg(argument)
             .output()
             .expect("run cx");
@@ -287,7 +308,7 @@ async fn telemetry_classifies_help_version_and_invalid_arguments() {
             .iter()
             .find(|request| request.url.path() == "/v1/traces")
             .expect("trace request");
-        assert!(!trace_request.headers.contains_key("authorization"));
+        assert_ingress_headers(trace_request);
         let trace =
             ExportTraceServiceRequest::decode(trace_request.body.as_slice()).expect("OTLP trace");
         let spans = &trace.resource_spans[0].scope_spans[0].spans;
@@ -303,7 +324,7 @@ async fn telemetry_classifies_help_version_and_invalid_arguments() {
                 .iter()
                 .find(|request| request.url.path() == "/v1/logs")
                 .expect("log request");
-            assert!(!log_request.headers.contains_key("authorization"));
+            assert_ingress_headers(log_request);
             let logs =
                 ExportLogsServiceRequest::decode(log_request.body.as_slice()).expect("OTLP log");
             let record = &logs.resource_logs[0].scope_logs[0].log_records[0];

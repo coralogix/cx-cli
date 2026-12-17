@@ -3,7 +3,8 @@
 //! The proto (`com/coralogixapis/ai/v3`) annotates paths like `/ai/applications/v3`,
 //! but openapi-facade serves them under the management gateway mount `/mgmt/openapi/5`
 //! (the mount every management command uses) — hence the [`AI_BASE`] prefix. There is
-//! deliberately no delete for custom-evaluation policies, applications, or pricing.
+//! deliberately no delete for custom-evaluation policies or applications, and no
+//! whole-map pricing delete: pricing changes go through a read-merge-write of the map.
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -140,6 +141,17 @@ impl<'a> AiCenterApi<'a> {
             .await
     }
 
+    /// GET /ai/model-pricing/v3/defaults: built-in prices; models with no default are left out.
+    pub async fn get_default_model_pricing(&self, model_names: &[String]) -> Result<Value> {
+        let params: Vec<(&str, &str)> = model_names
+            .iter()
+            .map(|n| ("modelNames", n.as_str()))
+            .collect();
+        self.client
+            .get(&format!("{AI_BASE}/model-pricing/v3/defaults"), &params)
+            .await
+    }
+
     /// GET /insights/v1/{area}: the area's insights, or one dashboard's; passed through.
     pub async fn get_insights(
         &self,
@@ -233,8 +245,7 @@ impl<'a> AiCenterApi<'a> {
             .await
     }
 
-    /// PUT /ai/model-pricing/v3 — set the team's per-model pricing overrides.
-    /// `prices` is the model→price map; it is wrapped as `{"prices": …}` for the API.
+    /// PUT /ai/model-pricing/v3: replaces the whole override map, sent as `{"prices": …}`.
     pub async fn set_model_pricing(&self, prices: &Value) -> Result<Value> {
         let body = json!({ "prices": prices });
         self.client

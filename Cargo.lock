@@ -446,7 +446,7 @@ dependencies = [
  "opentelemetry-proto",
  "percent-encoding",
  "prost",
- "rand",
+ "rand 0.10.1",
  "ratatui-core",
  "regex",
  "reqwest",
@@ -2353,7 +2353,7 @@ dependencies = [
  "heck",
  "proc-macro2",
  "quote",
- "syn",
+ "syn 2.0.117",
 ]
 
 [[package]]

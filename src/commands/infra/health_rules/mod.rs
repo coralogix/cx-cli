@@ -87,7 +87,7 @@ impl ResourceTypeSelector {
     }
 }
 
-/// Finds the API resource type of a category and type among the team's mappings.
+/// Finds the API resource type of a category and type in the resource type catalog.
 fn resolve_resource_type(
     mappings: &[ResourceTypeMapping],
     category: &str,
@@ -118,7 +118,7 @@ fn resolve_resource_type(
     match (matches.next(), matches.next()) {
         (Some(resource_type), None) => Ok(resource_type.to_string()),
         (None, _) => bail!(
-            "{wanted} is not a resource type of this team. Run `cx infra resources types` to list them."
+            "{wanted} is not a resource type. Run `cx infra resources types` to list them."
         ),
         (Some(_), Some(_)) if type_name.is_none() => bail!(
             "--category {category} covers several resource types; add --type. Run `cx infra resources types` to list them."
@@ -130,7 +130,7 @@ fn resolve_resource_type(
 }
 
 /// The `resource_type` query value of one profile. A category and type are
-/// looked up in that profile's own resource types.
+/// looked up with `cx infra resources types`.
 async fn selected_resource_type(
     infra: &InfraApi<'_>,
     selector: &ResourceTypeSelector,

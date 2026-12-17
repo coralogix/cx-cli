@@ -4727,15 +4727,8 @@ next-page token: pass it as --page-token to read the next page.
 Rules scoped by service, environment or team, and inherited default rules,
 are UI-only and not listed.")]
     List {
-        /// Only rules for this category (discover with `cx infra resources types`).
-        #[arg(long)]
-        category: Option<String>,
-        /// Only rules for this type within the category.
-        #[arg(long, requires = "category")]
-        r#type: Option<String>,
-        /// Only rules of this exact resource type, as the API names it (for example: host_id).
-        #[arg(long, conflicts_with_all = ["category", "type"])]
-        resource_type: Option<String>,
+        #[command(flatten)]
+        resource_type: commands::infra::health_rules::ResourceTypeArgs,
         /// Maximum number of rules to return (1–1000).
         #[arg(long, value_parser = clap::value_parser!(u16).range(1..=1000))]
         page_size: Option<u16>,
@@ -4827,15 +4820,8 @@ core), `bytes` is bytes (1073741824 is 1 GiB). No unit means a plain number: a
 count, minutes or a multiplier, as the policy description says. To override
 it, a rule sends THRESHOLD KEY as the semanticKey of its policyCustomization.")]
     Policies {
-        /// Only policies for this category (discover with `cx infra resources types`).
-        #[arg(long)]
-        category: Option<String>,
-        /// Only policies for this type within the category.
-        #[arg(long, requires = "category")]
-        r#type: Option<String>,
-        /// Only policies of this exact resource type, as the API names it (for example: host_id).
-        #[arg(long, conflicts_with_all = ["category", "type"])]
-        resource_type: Option<String>,
+        #[command(flatten)]
+        resource_type: commands::infra::health_rules::ResourceTypeArgs,
     },
 }
 
@@ -8474,21 +8460,13 @@ async fn main() -> Result<()> {
                 },
                 InfraCmd::HealthRules { cmd } => match cmd {
                     InfraHealthRulesCmd::List {
-                        category,
-                        r#type,
                         resource_type,
                         page_size,
                         page_token,
                     } => {
-                        let selector =
-                            commands::infra::health_rules::ResourceTypeSelector::from_flags(
-                                category,
-                                r#type,
-                                resource_type,
-                            );
                         commands::infra::health_rules::run_list(
                             &targets,
-                            &selector,
+                            &resource_type.selector(),
                             page_size,
                             page_token.as_deref(),
                             output,
@@ -8552,20 +8530,10 @@ async fn main() -> Result<()> {
                         )
                         .await?;
                     }
-                    InfraHealthRulesCmd::Policies {
-                        category,
-                        r#type,
-                        resource_type,
-                    } => {
-                        let selector =
-                            commands::infra::health_rules::ResourceTypeSelector::from_flags(
-                                category,
-                                r#type,
-                                resource_type,
-                            );
+                    InfraHealthRulesCmd::Policies { resource_type } => {
                         commands::infra::health_rules::run_policies(
                             &targets,
-                            &selector,
+                            &resource_type.selector(),
                             output,
                         )
                         .await?;

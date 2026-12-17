@@ -70,19 +70,29 @@ pub enum ResourceTypeSelector {
     },
 }
 
-impl ResourceTypeSelector {
-    pub fn from_flags(
-        category: Option<String>,
-        type_name: Option<String>,
-        resource_type: Option<String>,
-    ) -> Self {
-        match (resource_type, category) {
-            (Some(resource_type), _) => Self::Exact(resource_type),
-            (None, Some(category)) => Self::CategoryType {
-                category,
-                type_name,
+/// The resource type flags of `list` and `policies`.
+#[derive(clap::Args, Clone, Debug, Default)]
+pub struct ResourceTypeArgs {
+    /// Only this category (discover with `cx infra resources types`).
+    #[arg(long)]
+    pub category: Option<String>,
+    /// Only this type within the category.
+    #[arg(long, requires = "category")]
+    pub r#type: Option<String>,
+    /// Only this exact resource type, as the API names it (for example: host_id).
+    #[arg(long, conflicts_with_all = ["category", "type"])]
+    pub resource_type: Option<String>,
+}
+
+impl ResourceTypeArgs {
+    pub fn selector(&self) -> ResourceTypeSelector {
+        match (&self.resource_type, &self.category) {
+            (Some(resource_type), _) => ResourceTypeSelector::Exact(resource_type.clone()),
+            (None, Some(category)) => ResourceTypeSelector::CategoryType {
+                category: category.clone(),
+                type_name: self.r#type.clone(),
             },
-            (None, None) => Self::All,
+            (None, None) => ResourceTypeSelector::All,
         }
     }
 }
@@ -802,11 +812,26 @@ mod tests {
     #[test]
     fn selector_prefers_the_exact_resource_type() {
         assert_eq!(
-            ResourceTypeSelector::from_flags(None, None, Some("host_id".to_string())),
+            ResourceTypeArgs {
+                resource_type: Some("host_id".to_string()),
+                ..Default::default()
+            }
+            .selector(),
             ResourceTypeSelector::Exact("host_id".to_string())
         );
         assert_eq!(
-            ResourceTypeSelector::from_flags(None, None, None),
+            ResourceTypeArgs {
+                category: Some("Hosts".to_string()),
+                ..Default::default()
+            }
+            .selector(),
+            ResourceTypeSelector::CategoryType {
+                category: "Hosts".to_string(),
+                type_name: None
+            }
+        );
+        assert_eq!(
+            ResourceTypeArgs::default().selector(),
             ResourceTypeSelector::All
         );
     }

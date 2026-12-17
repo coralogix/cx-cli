@@ -263,6 +263,14 @@ cx alerts suppression-rules create --from-file suppression-rule.json
 cx alerts suppression-rules delete <unique-identifier> --yes
 ```
 
+## Show it to the user
+
+When the user asks to see or show data, draw it in the terminal.
+
+- `cx alerts get <alert-id> -o visualize`
+
+Tell the user to expand the tool output to see the drawing. Set `CLICOLOR_FORCE=1` when you run it, for example `CLICOLOR_FORCE=1 cx logs 'limit 10' -o visualize`, so that the expanded tool output keeps the colours. To read the numbers yourself, run the same command with `-o json`. Give the user the Coralogix link that the command prints. Use `--start` and `--end` to set the time range. Use `--open` to open the view in the browser. `-o visualize` only reads data.
+
 ## Key Principles
 
 - **Always ask for priority** (P1–P5) when creating alerts - never assume

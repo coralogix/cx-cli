@@ -71,6 +71,8 @@ It lists only ingest-only keys, with their `presets`; never reuse a key based on
 
 **Create one if none exists.** This is a write - describe it to the user and get approval before passing `--yes` (same rules as `cx-platform-admin`).
 
+Shortcut: `cx iam api-keys ensure --name "<app-name> RUM" --preset SendRUMData --show-value -p <profile>` reuses a key with that name or creates it (it asks for approval first; rerun with `--yes` once approved). RUM keys are public, so `--show-value` is fine here. The manual steps below do the same by hand.
+
 ```bash
 cat > rum-key.json <<'EOF'
 {

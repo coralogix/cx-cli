@@ -411,6 +411,236 @@ pub async fn run_send_data_keys(
     Ok(())
 }
 
+/// What `ensure` found among the team's keys for a given name.
+#[derive(Debug)]
+enum EnsureMatch<'a> {
+    /// An active, unhashed key with that name and exactly the wanted presets.
+    Reuse(&'a KeyInfo),
+    /// A key with that name exists but can't be reused, with the reason.
+    Unusable(&'a KeyInfo, String),
+    /// No key has that name.
+    Missing,
+}
+
+/// Find a key named `name` that `ensure` can hand back as is. A key is
+/// reusable only if it is active, not hashed (so its value is readable),
+/// carries exactly `presets` and no direct permissions. Keys are matched by
+/// name, so a rerun of the same flow finds the key the first run created.
+fn find_reusable_key<'a>(keys: &'a [KeyInfo], name: &str, presets: &[String]) -> EnsureMatch<'a> {
+    let mut wanted: Vec<&str> = presets.iter().map(String::as_str).collect();
+    wanted.sort_unstable();
+    let why_unusable = |key: &KeyInfo| -> Option<String> {
+        if key.active != Some(true) {
+            return Some("it is not active".to_string());
+        }
+        if key.hashed == Some(true) || key.value.is_none() {
+            return Some("it is hashed, so its value can't be read back".to_string());
+        }
+        let mut have = preset_names(key);
+        have.sort_unstable();
+        let direct = key
+            .key_permissions
+            .as_ref()
+            .and_then(|kp| kp["permissions"].as_array())
+            .is_some_and(|p| !p.is_empty());
+        if have != wanted || direct {
+            return Some(format!(
+                "it has presets {have:?}{}, not exactly {wanted:?}",
+                if direct {
+                    " plus direct permissions"
+                } else {
+                    ""
+                }
+            ));
+        }
+        None
+    };
+    let mut first_unusable = None;
+    for key in keys.iter().filter(|k| k.name.as_deref() == Some(name)) {
+        match why_unusable(key) {
+            None => return EnsureMatch::Reuse(key),
+            Some(reason) => {
+                first_unusable.get_or_insert((key, reason));
+            }
+        }
+    }
+    match first_unusable {
+        Some((key, reason)) => EnsureMatch::Unusable(key, reason),
+        None => EnsureMatch::Missing,
+    }
+}
+
+/// Write a key value to `path`, readable only by the current user.
+fn write_secret_file(path: &std::path::Path, value: &str) -> Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|e| anyhow::anyhow!("could not write {}: {e}", path.display()))?;
+    // `mode` above only applies when the file is created. Tighten an existing
+    // file too, before the secret goes into it.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(value.as_bytes())?;
+    Ok(())
+}
+
+/// Options for [`run_ensure`].
+pub struct EnsureOptions<'a> {
+    pub name: &'a str,
+    pub presets: &'a [String],
+    /// Print the key value on stdout.
+    pub show_value: bool,
+    /// Write the key value to this file (mode 0600) instead of stdout.
+    pub value_file: Option<&'a std::path::Path>,
+    /// Skip the confirmation before creating a key.
+    pub yes: bool,
+    pub agent_mode: bool,
+}
+
+/// Reuse the key named `opts.name` if it fits, or create it. Creating asks
+/// for confirmation; reusing doesn't, since nothing changes. The value is
+/// kept off stdout unless `show_value` is set, so an agent running the
+/// command doesn't copy the secret into its transcript.
+pub async fn run_ensure(
+    targets: &[Arc<ExecutionTarget>],
+    opts: EnsureOptions<'_>,
+    output: OutputFormat,
+) -> Result<()> {
+    let [target] = targets else {
+        anyhow::bail!("`ensure` runs against one profile at a time. Pass a single --profile.");
+    };
+    if opts.presets.is_empty() {
+        anyhow::bail!("pass at least one --preset");
+    }
+    let profile = target.profile_name.as_str();
+    let api = ApiKeysApi::new(&target.client);
+
+    eprintln!(
+        "{}",
+        format!("Looking for API key '{}'...", opts.name).dimmed()
+    );
+    let listed = api.list().await.map_err(|e| {
+        anyhow::anyhow!("could not list API keys, so can't check for an existing one: {e}")
+    })?;
+
+    let (status, key_id, value) = match find_reusable_key(&listed.keys, opts.name, opts.presets) {
+        EnsureMatch::Reuse(key) => {
+            render::print_created(
+                "Reused",
+                "API key",
+                key.name.as_deref(),
+                key.id.as_deref(),
+                profile,
+            );
+            ("reused", key.id.clone(), key.value.clone())
+        }
+        EnsureMatch::Unusable(key, reason) => anyhow::bail!(
+            "API key '{}' (ID: {}) already exists, but can't be reused: {reason}.\n\
+             Pass another --name, or fix or delete that key.",
+            opts.name,
+            key.id.as_deref().unwrap_or("-"),
+        ),
+        EnsureMatch::Missing => {
+            crate::safety::confirm_destructive(
+                &format!(
+                    "Create API key '{}' with presets {}?",
+                    opts.name,
+                    opts.presets.join(", ")
+                ),
+                opts.yes,
+                opts.agent_mode,
+            )?;
+            let team_id: i64 = crate::identity::resolve_team_id(&target.client)
+                .await?
+                .parse()
+                .map_err(|e| anyhow::anyhow!("/identity/whoami returned a bad team_id: {e}"))?;
+            let body = json!({
+                "name": opts.name,
+                "owner": { "teamId": team_id },
+                "keyPermissions": { "presets": opts.presets, "permissions": [] },
+                "hashed": false,
+            });
+            eprintln!("{}", "Creating API key...".dimmed());
+            let resp = api.create(&body).await.map_err(|e| match e {
+                crate::error::CxError::Permission(_) => anyhow::anyhow!(
+                    "{e}\nCreating a Send-Your-Data key needs the \
+                     DATA-INGEST-API-KEYS:MANAGE permission. Ask an admin to \
+                     grant it, or to create the key in Settings -> API Keys."
+                ),
+                other => anyhow::anyhow!("{other}"),
+            })?;
+            render::print_created(
+                "Created",
+                "API key",
+                resp.name.as_deref(),
+                resp.key_id.as_deref(),
+                profile,
+            );
+            ("created", resp.key_id, resp.value)
+        }
+    };
+
+    let mut row = json!({
+        "status": status,
+        "key_id": key_id,
+        "name": opts.name,
+        "presets": opts.presets,
+    });
+    if let Some(path) = opts.value_file {
+        let value = value
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("the API returned no key value to write"))?;
+        write_secret_file(path, value)?;
+        eprintln!(
+            "{}",
+            format!("Wrote the key value to {}.", path.display()).green()
+        );
+        row["value_file"] = json!(path.display().to_string());
+    }
+    if opts.show_value {
+        row["value"] = json!(value);
+    }
+    crate::execution::emit_console_link_for_profile(
+        targets,
+        profile,
+        crate::console_url::iam_api_keys_url,
+    )
+    .await;
+
+    let rows = [row];
+    match output {
+        OutputFormat::Json => render::render_json_auto(&rows)?,
+        OutputFormat::Toon => render::render_toon(&rows)?,
+        OutputFormat::Text => {
+            for line in ensure_text_lines(&rows[0]) {
+                println!("{line}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Stdout lines for `ensure` in text mode. Status, name and ID already went
+/// to stderr; stdout carries only what was asked for: the value with
+/// `--show-value`, so `$(cx ... --show-value)` captures just the key.
+fn ensure_text_lines(row: &Value) -> Vec<String> {
+    row["value"]
+        .as_str()
+        .map(str::to_string)
+        .into_iter()
+        .collect()
+}
+
 pub async fn run_admin_list(targets: &[Arc<ExecutionTarget>], output: OutputFormat) -> Result<()> {
     eprintln!("{}", "Fetching all team members' API keys...".dimmed());
     let include_profile = targets.len() > 1;
@@ -559,6 +789,114 @@ mod tests {
 
     fn preset(name: &str, permissions: &[&str]) -> Value {
         json!({ "name": name, "permissions": permissions })
+    }
+
+    fn ensure_key(name: &str, active: bool, hashed: bool, presets: &[&str]) -> KeyInfo {
+        serde_json::from_value(json!({
+            "id": format!("id-{name}-{active}-{hashed}"),
+            "name": name,
+            "active": active,
+            "hashed": hashed,
+            "value": if hashed { Value::Null } else { json!("secret") },
+            "keyPermissions": {
+                "presets": presets.iter().map(|p| preset(p, &["x:SendData"])).collect::<Vec<_>>(),
+                "permissions": [],
+            },
+        }))
+        .unwrap()
+    }
+
+    fn send_data() -> Vec<String> {
+        vec!["SendData".to_string()]
+    }
+
+    #[test]
+    fn ensure_reuses_matching_key() {
+        let keys = [
+            ensure_key("other", true, false, &["SendData"]),
+            ensure_key("claude-code", true, false, &["SendData"]),
+        ];
+        let EnsureMatch::Reuse(found) = find_reusable_key(&keys, "claude-code", &send_data())
+        else {
+            panic!("expected a reusable key");
+        };
+        assert_eq!(found.name.as_deref(), Some("claude-code"));
+    }
+
+    #[test]
+    fn ensure_reports_missing_when_no_key_has_the_name() {
+        let keys = [ensure_key("other", true, false, &["SendData"])];
+        assert!(matches!(
+            find_reusable_key(&keys, "claude-code", &send_data()),
+            EnsureMatch::Missing
+        ));
+    }
+
+    #[test]
+    fn ensure_refuses_inactive_hashed_or_wrong_preset_keys() {
+        for (key, reason) in [
+            (ensure_key("k", false, false, &["SendData"]), "not active"),
+            (ensure_key("k", true, true, &["SendData"]), "hashed"),
+            (
+                ensure_key("k", true, false, &["SendRUMData"]),
+                "SendRUMData",
+            ),
+            (
+                ensure_key("k", true, false, &["SendData", "SendRUMData"]),
+                "not exactly",
+            ),
+        ] {
+            let keys = [key];
+            match find_reusable_key(&keys, "k", &send_data()) {
+                EnsureMatch::Unusable(_, why) => assert!(why.contains(reason), "{why}"),
+                other => panic!("expected Unusable({reason}), got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn ensure_prefers_a_usable_key_over_an_unusable_one_with_the_same_name() {
+        let keys = [
+            ensure_key("k", false, false, &["SendData"]),
+            ensure_key("k", true, false, &["SendData"]),
+        ];
+        assert!(matches!(
+            find_reusable_key(&keys, "k", &send_data()),
+            EnsureMatch::Reuse(_)
+        ));
+    }
+
+    #[test]
+    fn ensure_ignores_preset_order() {
+        let keys = [ensure_key("k", true, false, &["SendRUMData", "SendData"])];
+        let wanted = vec!["SendData".to_string(), "SendRUMData".to_string()];
+        assert!(matches!(
+            find_reusable_key(&keys, "k", &wanted),
+            EnsureMatch::Reuse(_)
+        ));
+    }
+
+    #[test]
+    fn ensure_text_output_prints_value_only_when_requested() {
+        let shown = json!({ "status": "reused", "key_id": "k", "value": "cxtp_x" });
+        assert_eq!(ensure_text_lines(&shown), vec!["cxtp_x".to_string()]);
+        let hidden = json!({ "status": "reused", "key_id": "k", "value_file": "/tmp/f" });
+        assert!(ensure_text_lines(&hidden).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_secret_file_tightens_an_existing_readable_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("cx_secret_perm_{}", std::process::id()));
+        std::fs::write(&path, "old").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_secret_file(&path, "cxtp_new").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        let content = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(mode, 0o600);
+        assert_eq!(content, "cxtp_new");
     }
 
     #[test]

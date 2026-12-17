@@ -320,9 +320,96 @@ pub fn olly_chat_url(base: &str, chat_id: &str) -> String {
     format!("{}/olly/chat/{}", trim_base(base), chat_id)
 }
 
+/// Build the console URL for an Explore query with a fixed time range:
+/// `{base}/explore?query=..&queryType=..&datasets=..&from={ms}&to={ms}&page=logs`.
+pub fn explore_query_url(
+    base: &str,
+    query: &str,
+    language: &str,
+    dataset: &str,
+    from_ms: i64,
+    to_ms: i64,
+) -> String {
+    let q: String = form_urlencoded::byte_serialize(query.as_bytes()).collect();
+    let ds: String = form_urlencoded::byte_serialize(dataset.as_bytes()).collect();
+    format!(
+        "{}/explore?query={q}&queryType={language}&datasets={ds}&from={from_ms}&to={to_ms}&page=logs",
+        trim_base(base)
+    )
+}
+
+/// Build the console URL that opens one trace in the Explore tracing drilldown.
+// Same as cx-web-workspace buildExploreTraceDrilldownUrl, libs/ai-center/root/src/lib/cxai-span-dialog/cxai-span-dialog.utils.ts:44
+pub fn trace_url(base: &str, trace_id: &str, start_us: u64, end_us: u64) -> String {
+    let drilldown = form_urlencoded::Serializer::new(String::new())
+        .append_pair("tdd_referrerPageName", "Explore")
+        .append_pair("tdd_start", &start_us.to_string())
+        .append_pair("tdd_end", &end_us.to_string())
+        .append_pair("tdd_traceId", trace_id)
+        .append_pair("tdd_viewType", "gantt")
+        .append_pair("tdd_selectedLogicalLayerServiceType", "0")
+        .append_pair("tdd_graphView", "1")
+        .append_pair("isTracingSidebarOpened", "true")
+        .finish();
+    format!(
+        "{}/explore?dataset=spans&from={}&to={}&{drilldown}",
+        trim_base(base),
+        start_us / 1000,
+        end_us / 1000
+    )
+}
+
+/// Build the console URL for the Metrics Explorer with a PromQL query and range.
+pub fn metrics_explorer_url(base: &str, promql: &str, from_ms: i64, to_ms: i64) -> String {
+    let q: String = form_urlencoded::byte_serialize(promql.as_bytes()).collect();
+    format!(
+        "{}/explore/metrics?query={q}&from={from_ms}&to={to_ms}",
+        trim_base(base)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trace_url_opens_the_explore_trace_drilldown() {
+        assert_eq!(
+            trace_url(
+                "https://team.example.com/",
+                "204e20e9",
+                1_000_500,
+                2_000_900
+            ),
+            "https://team.example.com/explore?dataset=spans&from=1000&to=2000\
+             &tdd_referrerPageName=Explore&tdd_start=1000500&tdd_end=2000900&tdd_traceId=204e20e9\
+             &tdd_viewType=gantt&tdd_selectedLogicalLayerServiceType=0&tdd_graphView=1\
+             &isTracingSidebarOpened=true"
+        );
+    }
+
+    #[test]
+    fn explore_query_url_encodes_query() {
+        let url = explore_query_url(
+            "https://x.app.eu1.coralogix.com/",
+            "source logs | filter $m.severity == ERROR",
+            "dataprime",
+            "default/logs",
+            1,
+            2,
+        );
+        assert!(url.starts_with("https://x.app.eu1.coralogix.com/explore?query=source+logs+%7C"));
+        assert!(url.contains("queryType=dataprime&datasets=default%2Flogs&from=1&to=2"));
+        assert!(!url.contains(' ') && !url.contains('|'));
+    }
+
+    #[test]
+    fn metrics_explorer_url_carries_query_and_range() {
+        assert_eq!(
+            metrics_explorer_url("https://b", "rate(http_requests_total[5m])", 1, 2),
+            "https://b/explore/metrics?query=rate%28http_requests_total%5B5m%5D%29&from=1&to=2"
+        );
+    }
 
     #[test]
     fn dashboard_url_joins_base_and_id() {

@@ -1175,13 +1175,13 @@ pub(crate) fn team_hint(profile: &Profile) -> Option<String> {
 /// `region_overridden`: then the sign-in is for another endpoint, where the
 /// profile's team means nothing.
 fn profile_login_options(profile: &Profile, region_overridden: bool) -> oauth::LoginOptions {
+    if region_overridden {
+        return oauth::LoginOptions::default();
+    }
     oauth::LoginOptions {
-        force_account_selection: false,
-        team_id: (!region_overridden)
-            .then_some(profile.cached_team_id)
-            .flatten(),
-        signup: false,
-        team_hint: (!region_overridden).then(|| team_hint(profile)).flatten(),
+        team_id: profile.cached_team_id,
+        team_hint: team_hint(profile),
+        ..oauth::LoginOptions::default()
     }
 }
 

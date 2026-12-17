@@ -4818,9 +4818,11 @@ A rule names its policies by the IDs this command returns (builtinPolicyId),
 and must have the resource type of its policies (resourceType).
 
 THRESHOLD is set only for the policies whose threshold a rule can override.
-UNIT says how to read it: `ratio` is a fraction from 0 to 1 (0.9 is 90%), and
-no unit is a plain number. To override it, a rule sends THRESHOLD KEY as the
-semanticKey of its policyCustomization.")]
+UNIT says how to read it and an override value: `ratio` is a fraction from 0
+to 1 (0.9 is 90%), `millicores` is thousandths of a CPU core (500 is half a
+core), `bytes` is bytes (1073741824 is 1 GiB). No unit means a plain number: a
+count, minutes or a multiplier, as the policy description says. To override
+it, a rule sends THRESHOLD KEY as the semanticKey of its policyCustomization.")]
     Policies {
         /// Only policies for this category (discover with `cx infra resources types`).
         #[arg(long)]

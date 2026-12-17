@@ -177,12 +177,13 @@ fn policy_row(policy: &Value, profile: &str) -> Vec<String> {
     ]
 }
 
-/// `THRESHOLD_UNIT_RATIO` reads as `ratio`.
+/// `THRESHOLD_UNIT_RATIO` reads as `ratio`; `THRESHOLD_UNIT_UNSPECIFIED` as no unit.
 fn unit_text(value: Option<&Value>) -> String {
     let unit = field_text(value);
-    unit.strip_prefix("THRESHOLD_UNIT_")
-        .unwrap_or(&unit)
-        .to_ascii_lowercase()
+    match unit.strip_prefix("THRESHOLD_UNIT_").unwrap_or(&unit) {
+        "UNSPECIFIED" => String::new(),
+        unit => unit.to_ascii_lowercase(),
+    }
 }
 
 fn tag_profile(value: &mut Value, include_profile: bool, profile: &str) {
@@ -714,6 +715,28 @@ mod tests {
             policy_row(&policy, "default")[4..7],
             ["0.8", "ratio", "cpu_utilization_threshold"]
         );
+    }
+
+    #[test]
+    fn policy_row_shows_no_unit_for_an_unspecified_one() {
+        let policy = json!({
+            "id": "6e4e8287-8111-4a87-a69a-7a0cd2e39a9c",
+            "name": "Deployment pod restarts high",
+            "resourceType": "k8s_cluster_name:k8s_deployment_name:k8s_namespace_name",
+            "enabled": true,
+            "threshold": 0,
+            "semanticKey": "max_restart_count",
+            "thresholdUnit": "THRESHOLD_UNIT_UNSPECIFIED"
+        });
+        assert_eq!(
+            policy_row(&policy, "default")[4..7],
+            ["0", "", "max_restart_count"]
+        );
+        assert_eq!(
+            unit_text(Some(&json!("THRESHOLD_UNIT_MILLICORES"))),
+            "millicores"
+        );
+        assert_eq!(unit_text(Some(&json!("THRESHOLD_UNIT_BYTES"))), "bytes");
     }
 
     fn mapping(category: &str, type_name: &str, resource_type: &str) -> ResourceTypeMapping {

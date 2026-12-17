@@ -201,9 +201,17 @@ Use the output of `get <id> -o json` as a template.
   policy. Only a policy with a `threshold` in `policies` takes one. Take
   `semanticKey` from `policies`: a wrong key is refused, and the error names
   the right one.
-- `value` has at most 2 decimal places. A percentage (`thresholdUnit`
-  `THRESHOLD_UNIT_RATIO`) is a fraction from 0 to 1: `0.9` is 90%, and `90` is
-  refused.
+- `value` has at most 2 decimal places, in the policy's `thresholdUnit`:
+  - `THRESHOLD_UNIT_RATIO`: a fraction from 0 to 1. `0.9` is 90%; `90` is
+    refused.
+  - `THRESHOLD_UNIT_MILLICORES`: thousandths of a CPU core. `500` is half a
+    core.
+  - `THRESHOLD_UNIT_BYTES`: bytes. `1073741824` is 1 GiB, not `1` or `1024`.
+  - `THRESHOLD_UNIT_UNSPECIFIED`: a plain number; the policy `description`
+    says what it counts. `max_restart_count` and `max_unready_pods` are counts,
+    `max_minutes_on_mixed_versions` is minutes, and `cpu_outlier_ratio` is a
+    multiplier: `2` is twice the CPU of a typical pod. Go by the unit, not the
+    key name.
 - A filter in `ruleScope.filters` is `{"source": "SCOPE_FILTER_SOURCE_ATTRIBUTE",
   "key": "k8s_cluster_name", "value": "prod-", "operator": "SCOPE_FILTER_OPERATOR_PREFIX"}`.
   `key` is one of the names in the `resourceType`.

@@ -2,7 +2,7 @@
 
 > **PromQL syntax:** See `promql-guidelines.md` + `metrics-querying.md` for the query language reference.
 
-Gemini CLI reports all data via **PromQL metrics** under the `gemini_cli_*` family.
+Gemini CLI reports all data via **PromQL metrics** under the `gemini_cli_*` family. The metrics carry no cost: any $ is tokens × a public Gemini list rate that you compute, an estimate.
 
 ---
 
@@ -18,7 +18,7 @@ Important labels: `user_email`, `model`, `type`, `programming_language`, `functi
 | `gemini_cli_file_operation_count_total` | File operations by `programming_language` |
 | `gemini_cli_tool_call_count_total` | Tool calls by `function_name` and `decision` |
 
-> **Note:** `gemini_cli_session_count_total` has no `model` label. If a model filter is active, approximate Gemini sessions by distributing session totals according to API-request share by model — call this out in the answer.
+> **Note:** `gemini_cli_session_count_total` has no `model` label. When the question is scoped to a model, approximate Gemini sessions by distributing session totals according to API-request share by model, and say so in the answer.
 
 ---
 
@@ -28,8 +28,7 @@ Important labels: `user_email`, `model`, `type`, `programming_language`, `functi
 
 ```bash
 # Total sessions over the last week
-cx metrics query-range 'sum(increase(gemini_cli_session_count_total{<filters>}[1w]))' \
-  --start now-7d
+cx metrics query 'sum(increase(gemini_cli_session_count_total{<filters>}[7d]))'
 ```
 
 ```promql
@@ -50,8 +49,8 @@ count(count by (user_email) (increase(gemini_cli_token_usage_total{<filters>}[<r
 ### Token Usage
 
 ```bash
-# Total tokens broken down by user (top 10)
-cx metrics query 'topk(10, sum by (user_email) (increase(gemini_cli_token_usage_total[7d])))'
+# Total tokens broken down by user (top N)
+cx metrics query 'topk(<N>, sum by (user_email) (increase(gemini_cli_token_usage_total[7d])))'
 ```
 
 ```promql
@@ -84,22 +83,25 @@ sum by (model) (increase(gemini_cli_api_request_count_total{<filters>}[<range>])
 sum by (model) (increase(gemini_cli_token_usage_total{<filters>}[<range>]))
 ```
 
-### Top Programming Language
+### Programming Languages
 
 ```promql
-topk(1, sum by (programming_language) (increase(gemini_cli_file_operation_count_total{<filters>}[<range>])))
+topk(<N>, sum by (programming_language) (increase(gemini_cli_file_operation_count_total{<filters>}[<range>])))
 ```
 
 ### Tool Calls
 
 ```bash
 # Top tools by call count
-cx metrics query 'topk(10, sum by (function_name) (increase(gemini_cli_tool_call_count_total[7d])))'
+cx metrics query 'topk(<N>, sum by (function_name) (increase(gemini_cli_tool_call_count_total[7d])))'
 ```
 
 ```promql
 sum(increase(gemini_cli_tool_call_count_total{decision=~"accept|auto_accept",<filters>}[<range>]))
+/ sum(increase(gemini_cli_tool_call_count_total{<filters>}[<range>]))
 ```
+
+Tool-call acceptance rate: calls accepted or auto-accepted ÷ all tool-call decisions.
 
 ```promql
 topk(<N>, sum by (function_name) (increase(gemini_cli_tool_call_count_total{<filters>}[<range>])))

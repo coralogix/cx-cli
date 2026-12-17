@@ -280,6 +280,7 @@ src/
 ├── safety.rs            # Read-only enforcement, agent-mode detection, destructive op confirmation
 ├── config.rs            # Config/profile loading, resolution, Region enum
 ├── execution.rs         # ExecutionTarget, fan_out(), tag_rows(), merge_tagged_results()
+├── paged_list.rs        # Shared helpers for lists paged with --page-token (per-profile tokens, next-page command)
 ├── render.rs            # Shared rendering helpers (render_table, render_json, bool_display, etc.)
 ├── error.rs             # CxError enum
 ├── spill.rs             # TOON output spilling + transform_for_toon()

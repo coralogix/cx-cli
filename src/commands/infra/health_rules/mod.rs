@@ -9,7 +9,6 @@ use serde_json::{json, Map, Value};
 use toon_format::encode_default as toon_encode;
 
 use super::api::{InfraApi, ResourceTypeMapping};
-use super::check_enabled;
 use crate::config::OutputFormat;
 use crate::execution::{fan_out, report_errors_and_collect_successes, ExecutionTarget};
 use crate::render;
@@ -259,7 +258,6 @@ pub async fn run_list(
         let page_token = owned_page_token.clone();
         async move {
             let infra = InfraApi::new(&target.client);
-            check_enabled(&infra, &target.profile_name).await?;
             let resource_type = selected_resource_type(&infra, selector).await?;
             let api = HealthRulesApi::new(&target.client);
             Ok(api
@@ -345,7 +343,6 @@ pub async fn run_get(
     let per_profile = fan_out(targets, |target| {
         let id = id.clone();
         async move {
-            check_enabled(&InfraApi::new(&target.client), &target.profile_name).await?;
             let api = HealthRulesApi::new(&target.client);
             Ok(api.get(&id).await?)
         }
@@ -386,7 +383,6 @@ pub async fn run_policies(
     let include_profile = targets.len() > 1;
     let per_profile = fan_out(targets, |target| async move {
         let infra = InfraApi::new(&target.client);
-        check_enabled(&infra, &target.profile_name).await?;
         let resource_type = selected_resource_type(&infra, selector).await?;
         let api = HealthRulesApi::new(&target.client);
         Ok(api.built_in_policies(resource_type.as_deref()).await?)
@@ -444,7 +440,6 @@ pub async fn run_create(
     let per_profile = fan_out(targets, |target| {
         let body = body.clone();
         async move {
-            check_enabled(&InfraApi::new(&target.client), &target.profile_name).await?;
             let api = HealthRulesApi::new(&target.client);
             Ok(api.create(&body).await?)
         }
@@ -531,7 +526,6 @@ async fn patch_rule(
         let id = id.clone();
         let update_mask = update_mask.clone();
         async move {
-            check_enabled(&InfraApi::new(&target.client), &target.profile_name).await?;
             let api = HealthRulesApi::new(&target.client);
             Ok(api.update(&id, &update_mask, &body).await?)
         }
@@ -573,7 +567,6 @@ pub async fn run_delete(targets: &[Arc<ExecutionTarget>], id: &str) -> Result<()
     let per_profile = fan_out(targets, |target| {
         let id = id.clone();
         async move {
-            check_enabled(&InfraApi::new(&target.client), &target.profile_name).await?;
             let api = HealthRulesApi::new(&target.client);
             api.delete(&id).await?;
             Ok(())

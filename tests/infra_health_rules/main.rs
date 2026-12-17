@@ -18,17 +18,6 @@ const TYPES: &str = "/mgmt/api/infrastructure/resources/v1/types";
 const DEPLOYMENTS: &str = "k8s_cluster_name:k8s_deployment_name:k8s_namespace_name";
 const RULE_ID: &str = "0193c2a4-5b6c-7d8e-9f01-23456789abcd";
 
-/// A mock server whose team has infrastructure monitoring enabled or not.
-async fn server_with_enablement(enabled: bool) -> MockServer {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path(ENABLEMENT))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "enabled": enabled })))
-        .mount(&server)
-        .await;
-    server
-}
-
 fn write_json_file(value: &serde_json::Value) -> std::path::PathBuf {
     let path =
         std::env::temp_dir().join(format!("cx-cli-health-rule-{}.json", uuid::Uuid::new_v4()));
@@ -94,7 +83,7 @@ fn rule() -> serde_json::Value {
 
 #[tokio::test]
 async fn list_forwards_the_resource_type_and_pagination() {
-    let server = server_with_enablement(true).await;
+    let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(RULES))
         .and(query_param("resource_type", DEPLOYMENTS))
@@ -121,7 +110,7 @@ async fn list_forwards_the_resource_type_and_pagination() {
 
 #[tokio::test]
 async fn list_without_options_sends_no_query() {
-    let server = server_with_enablement(true).await;
+    let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(RULES))
         .and(query_param_is_missing("resource_type"))
@@ -147,8 +136,8 @@ async fn list_without_options_sends_no_query() {
 
 #[tokio::test]
 async fn list_merges_profiles_and_rejects_a_page_token_for_several() {
-    let first = server_with_enablement(true).await;
-    let second = server_with_enablement(true).await;
+    let first = MockServer::start().await;
+    let second = MockServer::start().await;
     for server in [&first, &second] {
         Mock::given(method("GET"))
             .and(path(RULES))
@@ -188,33 +177,8 @@ async fn list_merges_profiles_and_rejects_a_page_token_for_several() {
 }
 
 #[tokio::test]
-async fn list_stops_when_infrastructure_monitoring_is_disabled() {
-    let server = server_with_enablement(false).await;
-    Mock::given(method("GET"))
-        .and(path(RULES))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "rules": [] })))
-        .expect(0)
-        .mount(&server)
-        .await;
-
-    let error = run_list(
-        &[common::test_target("test-profile", &server.uri())],
-        &ResourceTypeSelector::All,
-        None,
-        None,
-        OutputFormat::Json,
-    )
-    .await
-    .expect_err("a disabled team should fail");
-    assert!(
-        format!("{error:#}").contains("not enabled for this team"),
-        "{error:#}"
-    );
-}
-
-#[tokio::test]
 async fn get_reads_the_rule_by_id() {
-    let server = server_with_enablement(true).await;
+    let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(format!("{RULES}/{RULE_ID}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(rule()))
@@ -235,7 +199,7 @@ async fn get_reads_the_rule_by_id() {
 
 #[tokio::test]
 async fn get_reports_a_missing_rule() {
-    let server = server_with_enablement(true).await;
+    let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(format!("{RULES}/{RULE_ID}")))
         .respond_with(
@@ -257,7 +221,7 @@ async fn get_reports_a_missing_rule() {
 
 #[tokio::test]
 async fn policies_forwards_the_resource_type() {
-    let server = server_with_enablement(true).await;
+    let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(POLICIES))
         .and(query_param("resource_type", DEPLOYMENTS))
@@ -287,7 +251,7 @@ async fn policies_forwards_the_resource_type() {
 
 /// A mock server with infrastructure monitoring on and these resource types.
 async fn server_with_types(types: serde_json::Value) -> MockServer {
-    let server = server_with_enablement(true).await;
+    let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(TYPES))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "resourceTypes": types })))
@@ -377,7 +341,7 @@ async fn list_stops_before_the_rules_call_for_an_unknown_or_ambiguous_category()
 
 #[tokio::test]
 async fn policies_without_a_resource_type_lists_all() {
-    let server = server_with_enablement(true).await;
+    let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(POLICIES))
         .and(query_param_is_missing("resource_type"))
@@ -397,7 +361,7 @@ async fn policies_without_a_resource_type_lists_all() {
 
 #[tokio::test]
 async fn create_posts_the_file_as_the_rule() {
-    let server = server_with_enablement(true).await;
+    let server = MockServer::start().await;
     let file = write_json_file(&writable_rule());
     Mock::given(method("POST"))
         .and(path(RULES))
@@ -421,7 +385,7 @@ async fn create_posts_the_file_as_the_rule() {
 /// removed before the request.
 #[tokio::test]
 async fn create_removes_the_read_only_fields_of_a_rule_saved_with_get() {
-    let server = server_with_enablement(true).await;
+    let server = MockServer::start().await;
     let file = write_json_file(&rule());
     Mock::given(method("POST"))
         .and(path(RULES))
@@ -443,7 +407,7 @@ async fn create_removes_the_read_only_fields_of_a_rule_saved_with_get() {
 
 #[tokio::test]
 async fn update_patches_with_the_mask_and_removes_the_read_only_fields() {
-    let server = server_with_enablement(true).await;
+    let server = MockServer::start().await;
     let file = write_json_file(&rule());
     Mock::given(method("PATCH"))
         .and(path(format!("{RULES}/{RULE_ID}")))
@@ -468,7 +432,7 @@ async fn update_patches_with_the_mask_and_removes_the_read_only_fields() {
 
 #[tokio::test]
 async fn update_reports_a_rule_that_changed_since_it_was_read() {
-    let server = server_with_enablement(true).await;
+    let server = MockServer::start().await;
     let file = write_json_file(&json!({ "name": "Renamed" }));
     Mock::given(method("PATCH"))
         .and(path(format!("{RULES}/{RULE_ID}")))
@@ -494,7 +458,7 @@ async fn update_reports_a_rule_that_changed_since_it_was_read() {
 
 #[tokio::test]
 async fn update_refuses_a_file_that_is_not_an_object() {
-    let server = server_with_enablement(true).await;
+    let server = MockServer::start().await;
     let file = write_json_file(&json!([]));
     Mock::given(method("PATCH"))
         .respond_with(ResponseTemplate::new(200).set_body_json(rule()))
@@ -517,7 +481,7 @@ async fn update_refuses_a_file_that_is_not_an_object() {
 
 #[tokio::test]
 async fn update_refuses_a_masked_field_missing_from_the_file() {
-    let server = server_with_enablement(true).await;
+    let server = MockServer::start().await;
     let file = write_json_file(&json!({ "name": "Renamed", "labels": null }));
     Mock::given(method("PATCH"))
         .respond_with(ResponseTemplate::new(200).set_body_json(rule()))
@@ -545,7 +509,7 @@ async fn update_refuses_a_masked_field_missing_from_the_file() {
 
 #[tokio::test]
 async fn enable_and_disable_patch_only_the_enabled_field() {
-    let server = server_with_enablement(true).await;
+    let server = MockServer::start().await;
     for enabled in [true, false] {
         Mock::given(method("PATCH"))
             .and(path(format!("{RULES}/{RULE_ID}")))
@@ -572,7 +536,7 @@ async fn enable_and_disable_patch_only_the_enabled_field() {
 
 #[tokio::test]
 async fn delete_removes_the_rule_by_id() {
-    let server = server_with_enablement(true).await;
+    let server = MockServer::start().await;
     Mock::given(method("DELETE"))
         .and(path(format!("{RULES}/{RULE_ID}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
@@ -589,18 +553,40 @@ async fn delete_removes_the_rule_by_id() {
 }
 
 #[tokio::test]
-async fn writes_stop_when_infrastructure_monitoring_is_disabled() {
-    let server = server_with_enablement(false).await;
-    Mock::given(method("DELETE"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+async fn health_rules_do_not_check_infrastructure_monitoring() {
+    // Rules are stored config, not infrastructure data: a team without data
+    // can still list them and clean them up.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(ENABLEMENT))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "enabled": false })))
         .expect(0)
         .mount(&server)
         .await;
+    Mock::given(method("GET"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "rules": [rule()] })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("{RULES}/{RULE_ID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let target = common::test_target("test-profile", &server.uri());
 
-    run_delete(
-        &[common::test_target("test-profile", &server.uri())],
-        RULE_ID,
+    run_list(
+        std::slice::from_ref(&target),
+        &ResourceTypeSelector::All,
+        None,
+        None,
+        OutputFormat::Json,
     )
     .await
-    .expect_err("a disabled team should fail");
+    .expect("list should succeed");
+    run_delete(std::slice::from_ref(&target), RULE_ID)
+        .await
+        .expect("delete should succeed");
 }

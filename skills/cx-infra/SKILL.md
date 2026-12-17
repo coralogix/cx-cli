@@ -24,6 +24,10 @@ A stderr line starting `warning: ... could not verify that infrastructure
 monitoring is enabled` is informational: the enablement check itself failed and
 the command still ran.
 
+Both apply to `cx infra resources` only. Health rules are stored settings, not
+infrastructure data: they work on a team without data, for example to set
+rules up before data arrives or to clean them up after.
+
 | Command          | Answers                                                        |
 |------------------|----------------------------------------------------------------|
 | `types`          | which `(category, type)` pairs exist, and their `resourceType` |

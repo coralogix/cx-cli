@@ -17,7 +17,7 @@ clap = { version = "=4.5.37", features = ["derive", "env", "color"] }
 clap_complete = { version = "4.5", features = ["unstable-dynamic"] }
 
 # CLI execution telemetry
-cli-otel = { git = "https://github.com/coralogix/cli-otel", rev = "994854f5ef59684ac27cecbd56817993401e1496", features = ["clap", "coralogix", "command-failure-logs", "background-export"] }
+cli-otel = { git = "https://github.com/coralogix/cli-otel-rust", rev = "a9d22b5507971ee3f8409f16c582e0ec729f28e8", features = ["clap", "coralogix", "command-failure-logs", "background-export"] }
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }

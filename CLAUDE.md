@@ -140,6 +140,7 @@ This per-command layout drives `CODEOWNERS`: each domain in the file maps direct
 - **`src/commands/dataprime/api.rs`** - DataPrime query API (logs & traces via NDJSON)
 - **`src/commands/dataprime/semantic_search.rs`** - Semantic Search HTTP API (fields + metrics)
 - **`src/commands/metrics/api.rs`** - PromQL queries (instant, range, search, labels)
+- **`src/commands/visualize/`** - `-o visualize`: builds a `View` per target, draws it with `ratatui` into an off-screen buffer, prints ANSI text. `entry.rs` holds the flags (`--open`, `--trace`, `--widget`, `--start`/`--end`) and one entry point per command; `main.rs` routes to it before the normal handlers
 - **`src/commands/<command>/mod.rs`** - Per-command handler (logs, metrics, spans, dashboards, alerts, notifications, webhooks, enrichments, parsing-rules, tco, usage, archive, integrations, iam, slos, search-fields, profiles, cleanup, dataprime docs, schema)
 - **`src/time.rs`** - Parses relative timestamps (`now-1h`, `now - 3d`) and ISO-8601
 - **`src/render.rs`** - Shared rendering helpers (`render_table`, `render_json`, `bool_display`, etc.) for text/JSON/toon output
@@ -152,6 +153,7 @@ This per-command layout drives `CODEOWNERS`: each domain in the file maps direct
 - **Text** - Human-readable tables via `tabled` + `colored`
 - **JSON** - Pretty-printed raw API responses
 - **Agents** - TOON-encoded, metadata-stripped, spill-aware format for AI consumption
+- **Visualize** - Charts in the terminal (`-o visualize`). Only `logs`, `spans`, `metrics query`, `metrics query-range`, `views get`, `dashboards get`, `cases get` and `alerts get` accept it; other commands fail. It is never the default: as a config default it means text. Colour follows the terminal, `NO_COLOR` turns it off and `CLICOLOR_FORCE=1` turns it on when stdout is not a terminal (agent tool output)
 
 ### Config & Environment
 
@@ -218,6 +220,7 @@ Which CLI commands have user-facing skills in `skills/`:
 | `cx configuration-groups` | `cx-observability-setup` | Covered |
 | `cx configuration-overlays` | `cx-observability-setup` | Covered |
 | `cx schema` | `cx-telemetry-querying` | Covered (via gateway) |
+| `-o visualize` | `cx-telemetry-querying`, `cx-dashboards`, `cx-cases`, `cx-alerts` | Covered (section `Show it to the user` in each) |
 | `cx olly` | `cx-olly` | Covered |
 | `cx infra` | `cx-infra` | Covered |
 | `cx product-analytics` | `cx-product-analytics` | Covered |

@@ -8,11 +8,12 @@ use clap_complete::aot::Shell;
 use clap_complete::engine::ArgValueCompleter;
 use clap_complete::env::CompleteEnv;
 use clap_complete::CompletionCandidate;
-use config::OutputFormat;
+use config::{OutputArg, OutputFormat};
 
 use coralogix_cli::banner;
 use coralogix_cli::commands;
 use coralogix_cli::commands::dataprime::DataprimeFilter;
+use coralogix_cli::commands::visualize::entry::{self, VisualizeFlags, VisualizeRange};
 use coralogix_cli::config;
 use coralogix_cli::execution::build_targets;
 use coralogix_cli::managed_policy;
@@ -323,9 +324,9 @@ struct Cli {
     )]
     http_timeout: Option<u64>,
 
-    /// Output format: text, json, or toon. Overrides the default set in config.
+    /// Output format: text, json, toon, or visualize. Overrides the default set in config.
     #[arg(long, short = 'o', global = true, help_heading = "Global Options")]
-    output: Option<OutputFormat>,
+    output: Option<OutputArg>,
 
     /// Skip confirmation prompts for destructive operations.
     #[arg(long, global = true, help_heading = "Global Options")]
@@ -556,7 +557,7 @@ Legacy cx_rum logs are only a fallback when rum.events has no data.")]
         #[arg(long, default_value = "now")]
         end: String,
 
-        /// Maximum number of results.
+        /// Maximum number of results. Ignored with -o visualize.
         #[arg(long, default_value_t = 100)]
         limit: u32,
 
@@ -567,6 +568,9 @@ Legacy cx_rum logs are only a fallback when rum.events has no data.")]
 
         #[command(flatten)]
         query_options: commands::dataprime::QueryOptions,
+
+        #[command(flatten)]
+        visualize: VisualizeFlags,
     },
 
     /// Query metrics using PromQL.
@@ -584,7 +588,8 @@ Examples:
   cx spans 'filter $m.duration > 1000000' --tier archive -o json")]
     Spans {
         /// DataPrime query string. 'source spans' is automatically prepended if not present.
-        query: String,
+        #[arg(required_unless_present = "trace")]
+        query: Option<String>,
 
         /// Start time in ISO 8601 or relative format. e.g. "2024-01-01T00:00:00Z" or "now-1h"
         #[arg(long, default_value = "now-1h")]
@@ -594,7 +599,7 @@ Examples:
         #[arg(long, default_value = "now")]
         end: String,
 
-        /// Maximum number of results.
+        /// Maximum number of results. Ignored with -o visualize.
         #[arg(long, default_value_t = 200)]
         limit: u32,
 
@@ -605,6 +610,13 @@ Examples:
 
         #[command(flatten)]
         query_options: commands::dataprime::QueryOptions,
+
+        /// Draw one trace as a waterfall: its ID, or the first 8 or more characters. Needs -o visualize.
+        #[arg(long, help_heading = "Visualize Options")]
+        trace: Option<String>,
+
+        #[command(flatten)]
+        visualize: VisualizeFlags,
     },
 
     /// Manage and inspect dashboards.
@@ -2077,6 +2089,9 @@ Examples:
         /// Evaluation timestamp (Unix timestamp or RFC3339). Defaults to now.
         #[arg(long)]
         time: Option<String>,
+
+        #[command(flatten)]
+        visualize: VisualizeFlags,
     },
 
     /// Execute a PromQL range query.
@@ -2096,9 +2111,12 @@ Examples:
         #[arg(long, default_value = "now")]
         end: String,
 
-        /// Query resolution step. e.g. "1m", "30s"
+        /// Query resolution step. e.g. "1m", "30s". Ignored with -o visualize.
         #[arg(long, default_value = "1m")]
         step: String,
+
+        #[command(flatten)]
+        visualize: VisualizeFlags,
     },
 
     /// Search available metric names.
@@ -2135,6 +2153,16 @@ Examples:
     Get {
         /// Dashboard ID.
         dashboard_id: String,
+
+        /// Draw only the widget with this title (not case-sensitive). Needs -o visualize.
+        #[arg(long, help_heading = "Visualize Options")]
+        widget: Option<String>,
+
+        #[command(flatten)]
+        range: VisualizeRange,
+
+        #[command(flatten)]
+        visualize: VisualizeFlags,
     },
     /// Create a new dashboard from a JSON definition file [requires --yes].
     #[command(after_help = "\
@@ -2289,6 +2317,12 @@ Examples:
         /// Alert definition ID or alert version ID (UUID). The alert definition ID is tried
         /// first; if not found, the ID is retried as an alert version ID.
         alert_id: String,
+
+        #[command(flatten)]
+        range: VisualizeRange,
+
+        #[command(flatten)]
+        visualize: VisualizeFlags,
     },
     /// Create an alert from a JSON definition file [requires --yes].
     #[command(after_help = "\
@@ -2406,6 +2440,9 @@ Examples:
     Get {
         /// Case ID (UUID or readable ID, e.g. CASE-123).
         id: String,
+
+        #[command(flatten)]
+        visualize: VisualizeFlags,
     },
     /// Show a case's console deep links: the case page, and per alert indicator
     /// the alert definition and a drilldown into its logs, metric, RUM, SLO or
@@ -3433,6 +3470,12 @@ enum ViewsCmd {
     Get {
         /// View ID.
         id: String,
+
+        #[command(flatten)]
+        range: VisualizeRange,
+
+        #[command(flatten)]
+        visualize: VisualizeFlags,
     },
     /// Create a view from a JSON file [requires --yes].
     Create {
@@ -5821,6 +5864,151 @@ fn should_migrate_profiles_command(command: &ProfilesCmd) -> bool {
     !matches!(command, ProfilesCmd::Delete { .. })
 }
 
+/// Rejects `-o visualize` on a command that cannot draw, and its flags without it.
+fn check_visualize(command: &Commands, visualize: bool) -> Result<()> {
+    let (flags, extra) = match command {
+        Commands::Logs { visualize, .. }
+        | Commands::Metrics {
+            cmd: MetricsCmd::Query { visualize, .. } | MetricsCmd::QueryRange { visualize, .. },
+        } => (visualize, None),
+        Commands::Spans {
+            visualize, trace, ..
+        } => (visualize, trace.as_ref().map(|_| "--trace")),
+        Commands::Dashboards {
+            cmd:
+                DashboardsCmd::Get {
+                    visualize,
+                    range,
+                    widget,
+                    ..
+                },
+        } => (
+            visualize,
+            widget.as_ref().map(|_| "--widget").or(range.used()),
+        ),
+        Commands::Cases {
+            cmd: CasesCmd::Get { visualize, .. },
+        } => (visualize, None),
+        Commands::Views {
+            cmd: ViewsCmd::Get {
+                visualize, range, ..
+            },
+        }
+        | Commands::Alerts {
+            cmd: AlertsCmd::Get {
+                visualize, range, ..
+            },
+        } => (visualize, range.used()),
+        _ if visualize => bail!(entry::UNSUPPORTED),
+        _ => return Ok(()),
+    };
+    match flags.used().or(extra) {
+        Some(flag) if !visualize => bail!("{flag} needs -o visualize"),
+        _ => Ok(()),
+    }
+}
+
+/// Runs a command that `check_visualize` accepted, drawing its result.
+async fn run_visualize(
+    targets: &[std::sync::Arc<coralogix_cli::execution::ExecutionTarget>],
+    command: Commands,
+    strict_default: bool,
+) -> Result<()> {
+    match command {
+        Commands::Logs {
+            query,
+            start,
+            end,
+            tier,
+            query_options,
+            mut visualize,
+            ..
+        } => {
+            visualize.strict = query_options
+                .with_config_default(strict_default)
+                .strict_fields_validation;
+            entry::logs(targets, &query, tier, &start, &end, &visualize).await
+        }
+        Commands::Spans {
+            query,
+            start,
+            end,
+            tier,
+            trace,
+            query_options,
+            mut visualize,
+            ..
+        } => {
+            visualize.strict = query_options
+                .with_config_default(strict_default)
+                .strict_fields_validation;
+            entry::spans(
+                targets,
+                query.as_deref(),
+                trace.as_deref(),
+                tier,
+                &start,
+                &end,
+                &visualize,
+            )
+            .await
+        }
+        Commands::Metrics { cmd } => match cmd {
+            MetricsCmd::Query {
+                expr,
+                time,
+                visualize,
+            } => entry::metrics_instant(targets, &expr, time.as_deref(), &visualize).await,
+            MetricsCmd::QueryRange {
+                expr,
+                start,
+                end,
+                visualize,
+                ..
+            } => entry::metrics_range(targets, &expr, &start, &end, &visualize).await,
+            _ => bail!(entry::UNSUPPORTED),
+        },
+        Commands::Views {
+            cmd:
+                ViewsCmd::Get {
+                    id,
+                    range,
+                    visualize,
+                },
+        } => entry::view(targets, &id, &range, &visualize).await,
+        Commands::Dashboards {
+            cmd:
+                DashboardsCmd::Get {
+                    dashboard_id,
+                    widget,
+                    range,
+                    visualize,
+                },
+        } => {
+            entry::dashboard(
+                targets,
+                &dashboard_id,
+                widget.as_deref(),
+                &range,
+                &visualize,
+            )
+            .await
+        }
+        Commands::Cases {
+            cmd: CasesCmd::Get { id, visualize },
+        } => entry::case(targets, &id, &visualize).await,
+        Commands::Alerts {
+            cmd:
+                AlertsCmd::Get {
+                    alert_id,
+                    range,
+                    visualize,
+                },
+        } => entry::alert(targets, &alert_id, &range, &visualize).await,
+        _ => bail!(entry::UNSUPPORTED),
+    }
+}
+
 fn should_migrate_command(command: &Commands) -> bool {
     !matches!(
         command,
@@ -5939,6 +6127,9 @@ async fn main() -> Result<()> {
 
     let matches = cmd.get_matches();
     let cli = Cli::from_arg_matches(&matches)?;
+    let visualize = cli.output == Some(OutputArg::Visualize);
+    check_visualize(&cli.command, visualize)?;
+    let explicit_output = cli.output.and_then(OutputArg::format);
     // A managed credential-storage policy applies before every executed CLI
     // command, including local commands that do not otherwise resolve API
     // credentials (such as `cx profiles list`). `cx profiles delete` is
@@ -6086,7 +6277,7 @@ async fn main() -> Result<()> {
     // Docs commands fetch public documentation — no API credentials.
     if let Commands::Docs { ref cmd } = cli.command {
         let global_config = config::load_config().unwrap_or_default();
-        let output = cli.output.unwrap_or(global_config.default_output_format);
+        let output = explicit_output.unwrap_or(global_config.default_output_format);
         let result = match cmd {
             DocsCmd::Search { query, limit } => {
                 commands::docs::run_search(query, *limit, output).await
@@ -6183,7 +6374,7 @@ async fn main() -> Result<()> {
     // the stderr notice covers TTY human users (or plain text for toon mode).
     if let Commands::Schema = cli.command {
         let result = commands::schema::run(Cli::command());
-        let output = cli.output.unwrap_or(OutputFormat::Text);
+        let output = explicit_output.unwrap_or(OutputFormat::Text);
         update_check::maybe_print_notice(output);
         return result;
     }
@@ -6207,7 +6398,7 @@ async fn main() -> Result<()> {
     if let Commands::Dataprime { ref cmd } = cli.command {
         if matches!(cmd, DataprimeCmd::List { .. } | DataprimeCmd::Show { .. }) {
             let global_config = config::load_config().unwrap_or_default();
-            let output = cli.output.unwrap_or(global_config.default_output_format);
+            let output = explicit_output.unwrap_or(global_config.default_output_format);
             let result = match cmd {
                 DataprimeCmd::List { filter, name } => {
                     commands::dataprime::run_list(*filter, name.as_deref(), output)
@@ -6349,8 +6540,7 @@ async fn main() -> Result<()> {
 
     // Load global config for defaults (non-fatal - fall back to defaults).
     let global_config = config::load_config().unwrap_or_default();
-    let output = cli
-        .output
+    let output = explicit_output
         .or_else(|| config::first_profile_output_format(&selected_profiles))
         .unwrap_or(global_config.default_output_format);
     let max_direct = global_config.max_dataprime_direct_output_size;
@@ -6420,6 +6610,9 @@ async fn main() -> Result<()> {
     // Wrap the dispatch in an async block so we can capture its Result and
     // always run the update notice afterwards (even on error).
     let cmd_result = async {
+        if visualize {
+            return run_visualize(&targets, cli.command, global_config.strict_fields_validation).await;
+        }
         match cli.command {
             Commands::Profiles { .. } => unreachable!("handled by ProfilesCli above"),
             Commands::Init { .. } => unreachable!("handled above"),
@@ -6467,6 +6660,7 @@ async fn main() -> Result<()> {
                 limit,
                 tier,
                 query_options,
+                ..
             } => {
                 commands::logs::run(
                     &targets,
@@ -6484,7 +6678,7 @@ async fn main() -> Result<()> {
             }
 
             Commands::Metrics { cmd } => match cmd {
-                MetricsCmd::Query { expr, time } => {
+                MetricsCmd::Query { expr, time, .. } => {
                     commands::metrics::run_query(&targets, &expr, time.as_deref(), output).await?;
                 }
                 MetricsCmd::QueryRange {
@@ -6492,6 +6686,7 @@ async fn main() -> Result<()> {
                     start,
                     end,
                     step,
+                    ..
                 } => {
                     commands::metrics::run_query_range(
                         &targets, &expr, &start, &end, &step, output,
@@ -6519,10 +6714,12 @@ async fn main() -> Result<()> {
                 limit,
                 tier,
                 query_options,
+                ..
             } => {
                 commands::spans::run(
                     &targets,
-                    &query,
+                    // clap requires the query unless --trace, and --trace needs -o visualize.
+                    &query.unwrap_or_default(),
                     &start,
                     &end,
                     limit,
@@ -6539,7 +6736,7 @@ async fn main() -> Result<()> {
                 DashboardsCmd::Catalog => {
                     commands::dashboards::run_catalog(&targets, output).await?;
                 }
-                DashboardsCmd::Get { dashboard_id } => {
+                DashboardsCmd::Get { dashboard_id, .. } => {
                     commands::dashboards::run_get(&targets, &dashboard_id, output).await?;
                 }
                 DashboardsCmd::Create { from_file, folder } => {
@@ -6632,7 +6829,7 @@ async fn main() -> Result<()> {
                 AlertsCmd::List { name } => {
                     commands::alerts::run_list(&targets, name.as_deref(), output).await?;
                 }
-                AlertsCmd::Get { alert_id } => {
+                AlertsCmd::Get { alert_id, .. } => {
                     commands::alerts::run_get(&targets, &alert_id, output).await?;
                 }
                 AlertsCmd::Create { from_file } => {
@@ -6715,7 +6912,7 @@ async fn main() -> Result<()> {
                     };
                     commands::cases::run_create(&targets, &args, output).await?;
                 }
-                CasesCmd::Get { id } => {
+                CasesCmd::Get { id, .. } => {
                     commands::cases::run_get(&targets, &id, output).await?;
                 }
                 CasesCmd::DeepLinks { id } => {
@@ -7536,7 +7733,7 @@ async fn main() -> Result<()> {
                 ViewsCmd::List => {
                     commands::views::run_list(&targets, output).await?;
                 }
-                ViewsCmd::Get { id } => {
+                ViewsCmd::Get { id, .. } => {
                     commands::views::run_get(&targets, &id, output).await?;
                 }
                 ViewsCmd::Create { from_file } => {

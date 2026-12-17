@@ -51,5 +51,6 @@ pub mod tco_policies;
 pub mod team_groups;
 pub mod users;
 pub mod views;
+pub mod visualize;
 pub mod webhooks;
 pub mod whoami;

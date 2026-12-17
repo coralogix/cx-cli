@@ -143,6 +143,7 @@ This per-command layout drives `CODEOWNERS`: each domain in the file maps direct
 - **`src/commands/visualize/`** - `-o visualize`: builds a `View` per target, draws it with `ratatui` into an off-screen buffer, prints ANSI text. `entry.rs` holds the flags (`--open`, `--trace`, `--widget`, `--start`/`--end`) and one entry point per command; `main.rs` routes to it before the normal handlers
 - **`src/commands/<command>/mod.rs`** - Per-command handler (logs, metrics, spans, dashboards, alerts, notifications, webhooks, enrichments, parsing-rules, tco, usage, archive, integrations, iam, slos, search-fields, profiles, cleanup, dataprime docs, schema)
 - **`src/time.rs`** - Parses relative timestamps (`now-1h`, `now - 3d`) and ISO-8601
+- **`src/paged_list.rs`** - Shared helpers for list commands paged with `--page-token`: `render_paged_list`, `next_page_command`, `validate_page_token_for_profiles`, `render_write_results`
 - **`src/render.rs`** - Shared rendering helpers (`render_table`, `render_json`, `bool_display`, etc.) for text/JSON/toon output
 - **`src/spill.rs`** - Large result spilling + `transform_for_toon()` (shrinks output for AI consumers)
 - **`src/tier.rs`** - Storage tier enum (FrequentSearch vs Archive)

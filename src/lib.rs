@@ -15,6 +15,7 @@ mod macos_security;
 pub mod managed_policy;
 pub mod oauth;
 pub mod onboarding;
+pub mod paged_list;
 pub mod region;
 pub mod render;
 pub mod safety;

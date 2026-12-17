@@ -7,10 +7,11 @@ description: >
   notifications", "create a case", "open a case", "mute a case", "link cases",
   "make this a child of", "unlink a case", "find the parent case", "find child
   cases", "find where a case came from", "which cases should be linked", "find
-  related cases", "group cases under a parent", or wants to inspect or drive Coralogix Cases through their lifecycle using
+  related cases", "group cases under a parent", "which case should I look at next",
+  "is this case's priority right", "who can help with this case", or wants to inspect or drive Coralogix Cases through their lifecycle using
   the cx CLI.
 metadata:
-  version: "0.5.0"
+  version: "0.6.0"
 ---
 
 # Cases Management Skill
@@ -149,6 +150,9 @@ on: new findings, the confirmed root cause, the mitigation.
 - Show the user the full new description and confirm before running the update.
 
 ## Triage Workflow
+
+To pick the next case from the queue, check whether a case's priority is right, or
+find who can help, follow [`references/case-triage.md`](references/case-triage.md).
 
 1. **Inspect** — `cx cases get <id>`. The payload includes `groupings`,
    `labels`, `impactedEntities`, `kpiBreaches`, `aiSummary`, and both
@@ -303,6 +307,16 @@ opened by an **Olly scheduled task**: a recurring Olly run that loads the
 There are no bulk endpoints. To act on many cases, pipe IDs through a loop, e.g.
 `... | jq -r '.[].id' | xargs -I {} cx cases acknowledge {}`.
 
+## Show it to the user
+
+When the user asks to see or show data, draw it in the terminal.
+
+- `cx cases get <case-id> -o visualize`
+
+Tell the user to expand the tool output to see the drawing. Set `CLICOLOR_FORCE=1` when you run it, for example `CLICOLOR_FORCE=1 cx logs 'limit 10' -o visualize`, so that the expanded tool output keeps the colours. To read the numbers yourself, run the same command with `-o json`. Give the user the Coralogix link that the command prints. The alert chart uses the case window. Use `--open` to open the case in the browser.
+
+`-o visualize` only reads data. To change a case, run `cx cases assign|acknowledge|set-priority|comment|resolve|close`.
+
 ## Key Principles
 
 - **Use emails, never user IDs** — for `assign --user` and in all output.
@@ -333,6 +347,7 @@ There are no bulk endpoints. To act on many cases, pipe IDs through a loop, e.g.
 - Case analytics: [`references/case-analytics.md`](references/case-analytics.md)
 - Single case investigation: [`references/single-case.md`](references/single-case.md)
 - Case link suggestions: [`references/link-suggestions.md`](references/link-suggestions.md)
+- Case triage: [`references/case-triage.md`](references/case-triage.md)
 
 ## Related Skills
 

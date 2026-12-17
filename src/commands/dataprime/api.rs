@@ -54,6 +54,7 @@ pub struct DataprimeApi<'a> {
     client: &'a CxClient,
     strict_fields_validation: bool,
     warning_profile: Option<&'a str>,
+    silent_warnings: bool,
 }
 
 impl<'a> DataprimeApi<'a> {
@@ -62,7 +63,14 @@ impl<'a> DataprimeApi<'a> {
             client,
             strict_fields_validation: false,
             warning_profile: None,
+            silent_warnings: false,
         }
+    }
+
+    /// Do not print warnings to stderr; they stay in the response.
+    pub fn with_silent_warnings(mut self) -> Self {
+        self.silent_warnings = true;
+        self
     }
 
     pub fn with_strict_fields_validation(mut self, enabled: bool) -> Self {
@@ -98,6 +106,9 @@ impl<'a> DataprimeApi<'a> {
             .await
             .map_err(|error| self.with_field_validation_hint(error))?;
         parse_ndjson_with_warnings(&raw, |warning| {
+            if self.silent_warnings {
+                return;
+            }
             let mut envelope = json!({"warning": warning});
             if let Some(profile) = self.warning_profile {
                 envelope["profile"] = profile.into();

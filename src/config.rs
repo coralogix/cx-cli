@@ -80,6 +80,35 @@ pub enum OutputFormat {
     Toon,
 }
 
+/// Value of the `-o` flag: an `OutputFormat`, or `visualize`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum OutputArg {
+    /// Human-readable text output (default).
+    Text,
+    /// Raw JSON output.
+    Json,
+    /// Token-aware, AI-agent-optimised TOON output.
+    ///
+    /// `agents` is accepted as a deprecated alias for backward compatibility
+    /// (both on the `-o/--output` flag and in config/profile files).
+    #[value(alias = "agents")]
+    Toon,
+    /// Draw the result as charts in the terminal (logs, spans, metrics, views get, dashboards get, cases get, alerts get).
+    Visualize,
+}
+
+impl OutputArg {
+    /// The output format of the normal handlers; None for `visualize`.
+    pub fn format(self) -> Option<OutputFormat> {
+        match self {
+            OutputArg::Text => Some(OutputFormat::Text),
+            OutputArg::Json => Some(OutputFormat::Json),
+            OutputArg::Toon => Some(OutputFormat::Toon),
+            OutputArg::Visualize => None,
+        }
+    }
+}
+
 impl OutputFormat {
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -1753,6 +1782,12 @@ mod tests {
         let profile: Profile =
             toml::from_str("region = \"eu2\"\ndefault_output_format = \"agents\"\n").unwrap();
         assert_eq!(profile.default_output_format, Some(OutputFormat::Toon));
+    }
+
+    #[test]
+    fn visualize_output_arg_has_no_format() {
+        assert_eq!(OutputArg::Visualize.format(), None);
+        assert_eq!(OutputArg::Toon.format(), Some(OutputFormat::Toon));
     }
 
     #[test]

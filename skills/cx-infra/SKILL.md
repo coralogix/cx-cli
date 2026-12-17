@@ -227,8 +227,11 @@ Use the output of `get <id> -o json` as a template.
   before it is sent: `id`, `createdAt`, `updatedAt`, `createdBy`, `modifiedBy`,
   and `policyId` inside each policy. A stderr line names what was removed. Tell
   the user: an edit to one of those fields is ignored.
-- A 409 means the name is already used, or the rule changed since it was read.
-  For the second case, `get` it again and retry.
+- A 409 has two causes; the message says which:
+  - "A rule with this name already exists": pick another name. A retry fails
+    the same way.
+  - "The rule changed since it was read: read it again and retry": another
+    write landed at the same moment. Retry the same command once.
 - A rule made in the UI with an ownership scope is not in this API: every
   command answers 404 for it.
 

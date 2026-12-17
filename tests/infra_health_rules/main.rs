@@ -474,7 +474,7 @@ async fn update_reports_a_rule_that_changed_since_it_was_read() {
         .and(path(format!("{RULES}/{RULE_ID}")))
         .respond_with(
             ResponseTemplate::new(409)
-                .set_body_json(json!({ "code": 10, "message": "the rule changed" })),
+                .set_body_json(json!({ "code": 10, "message": "The rule changed since it was read: read it again and retry" })),
         )
         .expect(1)
         .mount(&server)

@@ -1478,6 +1478,9 @@ async fn network_and_timeout_failures_use_bounded_categories() {
         let unavailable = format!("http://{}", closed.local_addr().unwrap());
         drop(closed);
         let address = if timeout { api.uri() } else { unavailable };
+        // Windows can take longer than one second to report a refused connection.
+        // Give that case time to produce a network error; keep the timeout case short.
+        let http_timeout = if timeout { "1" } else { "10" };
         let home = TempDir::new().unwrap();
         let profiles = home.path().join(".cx/profiles");
         std::fs::create_dir_all(&profiles).unwrap();
@@ -1485,7 +1488,14 @@ async fn network_and_timeout_failures_use_bounded_categories() {
         let output = base_command(&home)
             .env("CX_OTLP_ENDPOINT", format!("{}/v1/traces", collector.uri()))
             .env("CX_NO_CONSOLE_LINK", "1")
-            .args(["--profile", "test", "--http-timeout", "1", "alerts", "list"])
+            .args([
+                "--profile",
+                "test",
+                "--http-timeout",
+                http_timeout,
+                "alerts",
+                "list",
+            ])
             .output()
             .unwrap();
         assert!(!output.status.success());

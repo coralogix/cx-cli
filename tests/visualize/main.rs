@@ -79,6 +79,7 @@ fn target_with_console(base_url: &str) -> Arc<ExecutionTarget> {
         default_tier: coralogix_cli::Tier::Archive,
         console_url: Some("https://team.example.com".into()),
         credentials_overridden: false,
+        credential_storage: None,
     };
     Arc::new(ExecutionTarget::new(cfg).unwrap())
 }

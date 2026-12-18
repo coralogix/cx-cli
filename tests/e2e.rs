@@ -54,6 +54,8 @@ mod enrichments;
 mod extensions;
 #[path = "e2e/infra.rs"]
 mod infra;
+#[path = "e2e/infra_health_rules.rs"]
+mod infra_health_rules;
 #[path = "e2e/integrations.rs"]
 mod integrations;
 #[path = "e2e/ip_access.rs"]

@@ -15,7 +15,7 @@ Supports Claude Code, Cursor, Codex, OpenCode, and [other supported agents](http
 | `coralogix-docs` | Search and fetch official Coralogix product documentation (`cx docs search`, `cx docs fetch`) — not live tenant data                              |
 | `cx-alerts` | Manage and debug Coralogix alert definitions - list, inspect, create, enable/disable, diagnose why an alert fired or not, find duplicates via `cx alerts` |
 | `cx-dashboards` | Build and deploy Coralogix dashboards - telemetry discovery, PromQL/DataPrime verification, JSON generation                                       |
-| `cx-infra` | Explore infrastructure resources - discover resource types and filterable attributes, list and filter resources, check per-resource data                                     |
+| `cx-infra` | Explore infrastructure resources - discover resource types and filterable attributes, list and filter resources, check per-resource data; manage health rules |
 | `cx-service-catalog` | Query Service Catalog APM entities - services, databases, operations, JVMs, K8s pods; schema, entities, aggregated/timeseries data, and insights |
 | `cx-product-analytics` | Analyze user behavior from RUM - top pages, clicks and rage clicks, funnels and drop-off, page paths, heatmaps; manage saved funnels, pathways, heatmaps |
 | `cx-profiling` | Query continuous profiling - top CPU/memory services, profile types, filters, usage over time by pod/label, flame graphs and hot functions |

@@ -40,7 +40,7 @@ Observe:
   dashboards         Manage dashboards and dashboard folders
   views              Manage saved views and view folders
   slos               Manage SLO definitions
-  infra              Query infrastructure resources and their data
+  infra              Query infrastructure resources and manage health rules
   rum                Map RUM stack traces to source code with uploaded source maps
   product-analytics  Query RUM product analytics: funnels, pathways, heatmaps, views, actions
 

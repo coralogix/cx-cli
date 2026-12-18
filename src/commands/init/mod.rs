@@ -122,6 +122,10 @@ pub async fn run_init(args: InitArgs) -> Result<()> {
             labels: None,
         })
         .await?;
+        // Read back the saved profile: the selected store may have fallen back to file.
+        if let Ok(profile) = config::load_profile(DEFAULT_PROFILE_NAME) {
+            crate::telemetry::record_created_profile(&profile);
+        }
     } else {
         println!("A Coralogix profile is already configured - skipping profile setup.");
         // The profile flags only apply to a fresh setup. Say so, rather than
@@ -149,7 +153,7 @@ pub async fn run_init(args: InitArgs) -> Result<()> {
     // just created; on a re-run it is whatever the user already had configured.
     // Custom / BYOC endpoints skip the probe (returns `false`) — see
     // `verify_credentials` — since they may not expose the whoami route.
-    let verified = verify_credentials().await?;
+    let verified = verify_credentials(had_profile).await?;
 
     // Record the user as onboarded even when the profile already existed: the
     // in-app setup screen waits for this report, and a user who had cx set up
@@ -172,6 +176,7 @@ pub async fn run_init(args: InitArgs) -> Result<()> {
     // the npx/scope diagnostics and fails hard on a missing prerequisite; init
     // downgrades that to a warning and continues, so a working profile still
     // counts as a successful setup.
+    skills::record_skills_field("cx.skills.trigger", "init");
     if install_skills {
         println!("\nInstalling the cx agent skills for coding agents...");
         match skills::run_install(skills::InstallOptions {
@@ -193,6 +198,8 @@ pub async fn run_init(args: InitArgs) -> Result<()> {
             // to start) name their cause and need no retry hint.
             Err(error) => eprintln!("warning: skipped the agent-skills install: {error:#}"),
         }
+    } else {
+        skills::record_skills_field("cx.skills.outcome", "skipped");
     }
 
     // ── Step 4: shell completions ─────────────────────────────────────────────────
@@ -287,10 +294,14 @@ fn prompt_completions_shell() -> Result<Option<(Shell, Option<PathBuf>)>> {
 /// not expose `GET /identity/whoami` even when its query APIs work, so failing
 /// onboarding there would be a false negative. The caller reports the skip
 /// instead of the "Connected" box.
-async fn verify_credentials() -> Result<bool> {
+async fn verify_credentials(record_existing_profile: bool) -> Result<bool> {
     let cfg = config::resolve(None, None, None)
         .await
         .map_err(|e| anyhow::anyhow!("could not load the profile to verify it: {e:#}"))?;
+    if record_existing_profile {
+        crate::telemetry::record_authentication(std::slice::from_ref(&cfg));
+    }
+    crate::telemetry::record_customer_identity(std::slice::from_ref(&cfg));
 
     // Only known regions are guaranteed to serve the whoami health-check route.
     if matches!(region_from_url(&cfg.endpoint), RegionMatch::Unresolved) {
@@ -299,7 +310,17 @@ async fn verify_credentials() -> Result<bool> {
 
     let client = CxClient::new(&cfg.endpoint, &cfg.api_key)?;
     // The identity payload isn't shown; the probe succeeding is the signal.
-    identity::verify_identity(&client).await?;
+    let whoami = identity::verify_identity(&client).await?;
+    if cli_otel::is_recording_command() {
+        // Reuse this verified identity on later runs without another network request.
+        config::cache_team_identity(&cfg.profile_name, &whoami);
+        if let Some(id) = whoami.team_id.filter(|id| *id > 0) {
+            cli_otel::record_account_ids(&[id]);
+            if cfg.auth_kind == config::AuthKind::OAuth {
+                crate::telemetry::record_oauth_account_user(&cfg.api_key, &cfg.endpoint, id);
+            }
+        }
+    }
     Ok(true)
 }
 

@@ -33,6 +33,147 @@ const INSTALLED_SOURCE: &str = "coralogix/cx-cli";
 /// after an upgrade. Bump it on purpose, after trying the new version.
 pub const SKILLS_PACKAGE: &str = "skills@1.8.1";
 
+/// Agent identifiers from the pinned skills installer, not user-provided arbitrary labels.
+pub const TELEMETRY_AGENTS: &[&str] = &[
+    "aider-desk",
+    "amp",
+    "antigravity",
+    "antigravity-cli",
+    "astrbot",
+    "autohand-code",
+    "augment",
+    "bob",
+    "claude-code",
+    "openclaw",
+    "cline",
+    "codearts-agent",
+    "codebuddy",
+    "codemaker",
+    "codestudio",
+    "codex",
+    "command-code",
+    "continue",
+    "cortex",
+    "crush",
+    "cursor",
+    "deepagents",
+    "devin",
+    "dexto",
+    "droid",
+    "eve",
+    "firebender",
+    "forgecode",
+    "fx",
+    "gemini-cli",
+    "github-copilot",
+    "goose",
+    "grok",
+    "hermes-agent",
+    "inference-sh",
+    "jazz",
+    "junie",
+    "iflow-cli",
+    "kilo",
+    "kimchi",
+    "kimi-code-cli",
+    "kiro-cli",
+    "kode",
+    "lingma",
+    "loaf",
+    "mcpjam",
+    "minimax-code",
+    "mistral-vibe",
+    "moxby",
+    "mux",
+    "opencode",
+    "openhands",
+    "ona",
+    "pi",
+    "posit-assistant",
+    "qoder",
+    "qoder-cn",
+    "qwen-code",
+    "replit",
+    "reasonix",
+    "rovodev",
+    "roo",
+    "sarvam-code",
+    "tabnine-cli",
+    "terramind",
+    "tinycloud",
+    "trae",
+    "trae-cn",
+    "warp",
+    "windsurf",
+    "zed",
+    "zcode",
+    "zencoder",
+    "zenflow",
+    "neovate",
+    "pochi",
+    "promptscript",
+    "adal",
+    "universal",
+];
+
+pub fn record_skills_field(key: &'static str, value: &'static str) {
+    cli_otel::record_attribute(cli_otel::KeyValue::new(key, value));
+}
+
+fn record_scope(scope: SkillsScope) {
+    record_skills_field(
+        "cx.skills.scope",
+        match scope {
+            SkillsScope::Global => "global",
+            SkillsScope::Local => "local",
+        },
+    );
+}
+
+fn record_agents(agents: &[String]) {
+    let agents: BTreeSet<_> = agents
+        .iter()
+        .map(String::as_str)
+        .filter(|agent| TELEMETRY_AGENTS.contains(agent))
+        .take(32)
+        .collect();
+    if !agents.is_empty() {
+        let values = agents
+            .into_iter()
+            .map(|value| value.to_owned().into())
+            .collect();
+        cli_otel::record_attribute(cli_otel::KeyValue::new(
+            "cx.skills.agents",
+            cli_otel::Value::Array(cli_otel::Array::String(values)),
+        ));
+    }
+}
+
+fn record_install_error(error: &anyhow::Error) {
+    let missing = error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    });
+    record_skills_field(
+        "cx.skills.outcome",
+        if missing {
+            "npx_missing"
+        } else {
+            "installer_failed"
+        },
+    );
+}
+
+fn record_install_version(source: &str) {
+    let value = if source == SKILLS_SOURCE {
+        "default_branch".to_owned()
+    } else {
+        format!("v{CX_VERSION}")
+    };
+    cli_otel::record_attribute(cli_otel::KeyValue::new("cx.skills.version", value));
+}
+
 /// The running cx version. Installs are pinned to its release tag.
 const CX_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -146,11 +287,25 @@ fn preflight(
 /// Install with at most one question (scope), then a fully
 /// non-interactive `npx skills add` run.
 pub fn run_install(opts: InstallOptions) -> Result<InstallOutcome> {
-    let scope = match preflight(npx_available(), opts.scope, std::io::stdin().is_terminal()) {
-        Preflight::Fail(message) => bail!(message),
-        Preflight::Proceed { scope } => match scope {
-            Some(scope) => scope,
-            None => ask_scope()?,
+    record_agents(&opts.agents);
+    let available = npx_available();
+    let scope = match preflight(available, opts.scope, std::io::stdin().is_terminal()) {
+        Preflight::Fail(message) => {
+            if let Some(scope) = opts.scope {
+                record_scope(scope);
+            }
+            record_skills_field(
+                "cx.skills.outcome",
+                if available { "skipped" } else { "npx_missing" },
+            );
+            bail!(message)
+        }
+        Preflight::Proceed { scope } => match select_and_record_scope(scope, ask_scope) {
+            Ok(scope) => scope,
+            Err(error) => {
+                record_skills_field("cx.skills.outcome", "skipped");
+                return Err(error);
+            }
         },
     };
 
@@ -161,6 +316,7 @@ pub fn run_install(opts: InstallOptions) -> Result<InstallOutcome> {
     let installed = installed_cx_skills(scope);
     if !installed.is_empty() {
         if opts.skip_if_installed {
+            record_skills_field("cx.skills.outcome", "already_installed");
             return Ok(InstallOutcome::AlreadyInstalled);
         }
         println!(
@@ -176,8 +332,15 @@ pub fn run_install(opts: InstallOptions) -> Result<InstallOutcome> {
     // interactive walk (`run_advanced_install`) keeps full passthrough.
     println!("Installing cx agent skills…");
 
-    let output = run_npx_install(scope, &opts.agents, Run::Foreground)?;
+    let output = match run_npx_install(scope, &opts.agents, Run::Foreground) {
+        Ok(output) => output,
+        Err(error) => {
+            record_install_error(&error);
+            return Err(error);
+        }
+    };
     if !output.status.success() {
+        record_skills_field("cx.skills.outcome", "installer_failed");
         // Show the installer's own diagnostics before the retry hint. Node
         // CLIs report errors on either stream, so surface both.
         for captured in [&output.stdout, &output.stderr] {
@@ -196,6 +359,7 @@ pub fn run_install(opts: InstallOptions) -> Result<InstallOutcome> {
         );
     }
 
+    record_skills_field("cx.skills.outcome", "installed");
     print_install_summary(scope);
     // Only a global install is recorded: local skills belong to one project,
     // and the state file is shared by all of them.
@@ -203,6 +367,18 @@ pub fn run_install(opts: InstallOptions) -> Result<InstallOutcome> {
         crate::version_cache::record_global_skills_install(&opts.agents);
     }
     Ok(InstallOutcome::Installed)
+}
+
+fn select_and_record_scope(
+    scope: Option<SkillsScope>,
+    ask: impl FnOnce() -> Result<SkillsScope>,
+) -> Result<SkillsScope> {
+    let scope = match scope {
+        Some(scope) => scope,
+        None => ask()?,
+    };
+    record_scope(scope);
+    Ok(scope)
 }
 
 /// How the installer runs: attached to the user's terminal, or inside the
@@ -237,10 +413,18 @@ fn run_npx_install(
         }
     };
     let pinned = pinned_source(CX_VERSION);
-    let output = install(&pinned)?;
+    let output = match install(&pinned) {
+        Ok(output) => output,
+        Err(error) => {
+            record_install_version(&pinned);
+            return Err(error);
+        }
+    };
     if output.status.success() || pinned == SKILLS_SOURCE || !is_missing_ref(&output) {
+        record_install_version(&pinned);
         return Ok(output);
     }
+    record_install_version(SKILLS_SOURCE);
     install(SKILLS_SOURCE)
 }
 
@@ -344,13 +528,26 @@ fn is_missing_ref(output: &std::process::Output) -> bool {
 /// as `cx skills install --global` does. Exits quietly on any problem: the
 /// update notice is the fallback.
 pub fn run_auto_refresh() -> Result<()> {
+    record_skills_field("cx.skills.trigger", "auto_refresh");
+    record_scope(SkillsScope::Global);
     let Some(_lock) = RefreshLock::acquire() else {
+        record_skills_field("cx.skills.outcome", "skipped");
         return Ok(());
     };
     let agents = crate::version_cache::VersionCheckCache::load().skills_agents;
-    let output = run_npx_install(SkillsScope::Global, &agents, Run::Background)?;
+    record_agents(&agents);
+    let output = match run_npx_install(SkillsScope::Global, &agents, Run::Background) {
+        Ok(output) => output,
+        Err(error) => {
+            record_install_error(&error);
+            return Err(error);
+        }
+    };
     if output.status.success() {
+        record_skills_field("cx.skills.outcome", "installed");
         crate::version_cache::record_global_skills_install(&agents);
+    } else {
+        record_skills_field("cx.skills.outcome", "installer_failed");
     }
     Ok(())
 }
@@ -433,14 +630,23 @@ fn print_install_summary(scope: SkillsScope) {
 pub fn run_advanced_install() -> Result<()> {
     let source = pinned_source(CX_VERSION);
     println!("Running the skills installer interactively: npx {SKILLS_PACKAGE} add {source}");
+    record_install_version(&source);
     let status = Command::new(npx_program())
         .args([SKILLS_PACKAGE, "add", &source])
         .status()
         .context(
             "failed to run npx - Node.js is required for the skills install \
              (https://nodejs.org)",
-        )?;
+        );
+    let status = match status {
+        Ok(status) => status,
+        Err(error) => {
+            record_install_error(&error);
+            return Err(error);
+        }
+    };
     if !status.success() {
+        record_skills_field("cx.skills.outcome", "installer_failed");
         bail!("skills installer exited with {status}");
     }
     // Not recorded: the installer exits 0 when the user cancels, and the user
@@ -960,6 +1166,23 @@ mod tests {
             panic!("expected Fail");
         };
         assert!(message.contains("--global") && message.contains("--local"));
+    }
+
+    #[test]
+    fn scope_selection_preserves_the_prompted_value() {
+        assert_eq!(
+            select_and_record_scope(None, || Ok(SkillsScope::Global)).unwrap(),
+            SkillsScope::Global
+        );
+        assert_eq!(
+            select_and_record_scope(None, || Ok(SkillsScope::Local)).unwrap(),
+            SkillsScope::Local
+        );
+        assert_eq!(
+            select_and_record_scope(Some(SkillsScope::Global), || panic!("must not prompt"))
+                .unwrap(),
+            SkillsScope::Global
+        );
     }
 
     #[test]

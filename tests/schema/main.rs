@@ -21,7 +21,7 @@ fn schema_outputs_valid_json_with_expected_commands() {
     let commands = schema["commands"]
         .as_array()
         .expect("commands should be an array");
-    assert_eq!(commands.len(), 40, "expected 40 top-level commands");
+    assert_eq!(commands.len(), 41, "expected 41 top-level commands");
 
     let names: Vec<&str> = commands
         .iter()

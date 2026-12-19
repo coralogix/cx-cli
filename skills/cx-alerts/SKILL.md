@@ -33,7 +33,7 @@ Use this skill to list, inspect, create, delete, enable, and disable Coralogix a
 
 ## Alert Types Reference
 
-Coralogix supports 12 alert types:
+Coralogix supports these 15 alert types:
 
 | Type enum | Human name | Description |
 |---|---|---|
@@ -46,6 +46,9 @@ Coralogix supports 12 alert types:
 | `ALERT_DEF_TYPE_LOGS_TIME_RELATIVE_THRESHOLD` | Logs Time Relative | Compare current vs past time window |
 | `ALERT_DEF_TYPE_METRIC_THRESHOLD` | Metric Threshold | Trigger when a PromQL expression crosses a threshold |
 | `ALERT_DEF_TYPE_METRIC_ANOMALY` | Metric Anomaly | ML-based anomaly detection on metrics |
+| `ALERT_DEF_TYPE_METRIC_SUDDEN_CHANGE` | Metric Sudden Change (preview) | Trigger when a metric jumps outside its own recent behavior; no training |
+| `ALERT_DEF_TYPE_METRIC_FORECAST_DRIFT` | Metric Forecast Drift (preview) | Trigger when a metric drifts from its own trend; no training |
+| `ALERT_DEF_TYPE_METRIC_OUT_OF_SYNC` | Metric Out of Sync (preview) | Trigger when two metrics that usually move together stop doing so; no training |
 | `ALERT_DEF_TYPE_TRACING_IMMEDIATE` | Tracing Immediate | Trigger on every matching span |
 | `ALERT_DEF_TYPE_TRACING_THRESHOLD` | Tracing Threshold | Trigger when span count exceeds a threshold |
 | `ALERT_DEF_TYPE_FLOW` | Flow | Sequence-based alert combining multiple conditions |
@@ -82,16 +85,17 @@ Field details and JSON examples are in `references/alert-schemas.md` (Routing la
 
 - **Default:** routing labels when the user wants notifications, `notificationGroup` with **only `groupByKeys`** when the user wants one case per group (otherwise leave it out), and **no `incidentsSettings`**. The API fills in Cases-mode defaults.
 - **Routing labels** go in `entityLabels` as `routing.team`, `routing.service` and `routing.environment`. **The `routing.` prefix is required:** a bare `team` key is an ordinary label that no router matches, and nothing reports an error. Set only the labels the user gives; one is enough.
-- **Case grouping:** when the alert groups by something, ask whether each group should open its own case. If yes, set `"notificationGroup": {"groupByKeys": [...]}` with keys taken from the alert's own group-by keys (for metric alerts, only from the PromQL `by (...)` clause). Otherwise leave it out: the alert then opens one combined case for all groups.
+- **Case grouping:** when the alert groups by something, ask whether each group should open its own case. If yes, set `"notificationGroup": {"groupByKeys": [...]}` with keys taken from the alert's own group-by keys (for metric alerts, only from the PromQL `by (...)` clause). Otherwise leave it out: the alert then opens one combined case for all groups. Not for Sudden Change, Forecast Drift or Out of Sync (see below).
 - **Never add `notificationGroup.router`** unless the user explicitly asks for alert-based notifications, and tell them the notifications will then come from the alert rather than from its Cases.
 - **Don't add `notificationGroup.destinations` or `webhooks`.** They are older direct notifications sent by the alert itself. To send this alert's cases straight to a connector, use `caseSettings.destinations`.
-- **Copying an alert:** if you build the payload from `cx alerts get <id> -o json`, keep its `routing.*` labels and `notificationGroup.groupByKeys` but delete `notificationGroup.router`, `notificationGroup.destinations`, `notificationGroup.webhooks` and `incidentsSettings` unless the user wants them. A Logs Unique Count alert allows only one group-by key; if the source has more, ask the user which one to keep rather than picking one.
+- **Copying an alert:** if you build the payload from `cx alerts get <id> -o json`, keep its `routing.*` labels and `notificationGroup.groupByKeys` but delete `notificationGroup.router`, `notificationGroup.destinations`, `notificationGroup.webhooks` and `incidentsSettings` unless the user wants them. A Logs Unique Count alert allows only one group-by key; if the source has more, ask the user which one to keep rather than picking one. For Sudden Change, Forecast Drift and Out of Sync, delete `notificationGroup` entirely.
 - DataPrime (analytics) alerts notify through Cases only; the web editor offers no alert-based notifications for them.
+- Metric Sudden Change, Forecast Drift and Out of Sync alerts notify through Cases only, and take **no `notificationGroup` at all**: the API returns 400 if it has `groupByKeys`, `router`, `destinations` or `webhooks`. Skip the case-grouping question for them; routing labels and `caseSettings` work as usual.
 - Setting up the routers themselves is in `cx-observability-setup`.
 
 ## Create Workflow
 
-1. Ask the user what they want to alert on (logs, metrics, traces) and, if it groups by a field, whether each group should open its own case (see Rules for the payload)
+1. Ask the user what they want to alert on (logs, metrics, traces) and, if it groups by a field, whether each group should open its own case (see Rules for the payload; not asked for Sudden Change, Forecast Drift or Out of Sync)
 2. Ask for priority (P1–P5)
 3. Build the JSON payload with `alertDefProperties` - use the **API wire format** (see `references/alert-schemas.md` for all enum values). Keep it in **Cases mode**: routing labels if wanted, `notificationGroup` with only `groupByKeys` if wanted, no `incidentsSettings` (see Notifications above)
 4. **Tip:** use `cx alerts get <existing-id> -o json` to get a working template, modify it, and pipe into create - but remove the alert-mode notification fields from the copy first (keep `routing.*` labels and `notificationGroup.groupByKeys`)
@@ -289,7 +293,7 @@ Tell the user to expand the tool output to see the drawing. Set `CLICOLOR_FORCE=
 
 ### Reference Files
 
-- **[`references/alert-schemas.md`](references/alert-schemas.md)** - Complete JSON schema reference for all 12 alert types: field names, enum values (condition types, time windows, filter operations), common sub-objects (logs filter, tracing filter, routing labels, `caseSettings`, alert-mode notification groups, activity schedules), and important gotchas
+- **[`references/alert-schemas.md`](references/alert-schemas.md)** - Complete JSON schema reference for all 15 alert types: field names, enum values (condition types, time windows, filter operations), common sub-objects (logs filter, tracing filter, routing labels, `caseSettings`, alert-mode notification groups, activity schedules), and important gotchas
 - **[`references/dataprime-reference.md`](references/dataprime-reference.md)** - DataPrime query language reference for log-based and span-based alert conditions (filter syntax, operators, severity values)
 - **[`references/logs-querying.md`](references/logs-querying.md)** - Log data model, field discovery, and query patterns for building log alert conditions
 - **[`references/promql-guidelines.md`](references/promql-guidelines.md)** - PromQL reference for metric-based alert conditions (counters, gauges, histograms, threshold patterns)

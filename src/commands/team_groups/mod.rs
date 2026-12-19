@@ -52,22 +52,22 @@ pub async fn run_list(targets: &[Arc<ExecutionTarget>], output: OutputFormat) ->
 
     let per_profile = fan_out(targets, |t| async move {
         let api = TeamGroupsApi::new(&t.client);
-        Ok(api.list().await?)
+        Ok(api.list_all().await?)
     })
     .await;
 
     let mut all_json: Vec<Value> = Vec::new();
     let mut all_items: Vec<(String, TeamGroup)> = Vec::new();
-    for (profile, resp) in report_errors_and_collect_successes(per_profile)? {
+    for (profile, groups) in report_errors_and_collect_successes(per_profile)? {
         // Print the team groups list page link to stderr once per profile.
         // Skip when there are no groups, since there's nothing to view.
-        if !resp.groups.is_empty() {
+        if !groups.is_empty() {
             crate::execution::emit_console_link_for_profile(targets, &profile, |b| {
                 crate::console_url::iam_groups_url(b)
             })
             .await;
         }
-        for group in resp.groups {
+        for group in groups {
             all_json.push(group_to_json(&group, include_profile, &profile));
             all_items.push((profile.clone(), group));
         }
@@ -248,8 +248,8 @@ pub async fn run_users(
         let group_id = group_id.clone();
         async move {
             let api = TeamGroupsApi::new(&t.client);
-            let resp = api.get_users(&group_id).await?;
-            Ok(serde_json::to_value(resp.users)?)
+            let users = api.get_all_users(&group_id).await?;
+            Ok(serde_json::to_value(users)?)
         }
     })
     .await;

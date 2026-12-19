@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -108,6 +110,20 @@ pub struct GetGroupUsersResponse {
 
 // --- API ---
 
+/// Pick the token for the next page, or `None` to stop. Stops on an empty page, a missing
+/// or empty token, or a token we already followed (the server ignored `pageToken` or
+/// cycles), so paging never loops forever.
+fn next_token(
+    next: Option<String>,
+    page_len: usize,
+    seen_tokens: &mut HashSet<String>,
+) -> Option<String> {
+    match next {
+        Some(t) if page_len > 0 && !t.is_empty() && seen_tokens.insert(t.clone()) => Some(t),
+        _ => None,
+    }
+}
+
 const TEAM_GROUPS_BASE: &str = "/mgmt/openapi/5/aaa/team-groups/v2";
 
 pub struct TeamGroupsApi<'a> {
@@ -119,9 +135,27 @@ impl<'a> TeamGroupsApi<'a> {
         Self { client }
     }
 
-    /// List all team groups.
-    pub async fn list(&self) -> Result<ListTeamGroupsResponse> {
-        self.client.get(TEAM_GROUPS_BASE, &[]).await
+    /// List one page of team groups.
+    pub async fn list_page(&self, page_token: Option<&str>) -> Result<ListTeamGroupsResponse> {
+        let params: Vec<(&str, &str)> = page_token.map(|t| ("pageToken", t)).into_iter().collect();
+        self.client.get(TEAM_GROUPS_BASE, &params).await
+    }
+
+    /// List all team groups, following `nextPageToken` across every page.
+    pub async fn list_all(&self) -> Result<Vec<TeamGroup>> {
+        let mut groups = Vec::new();
+        let mut page_token: Option<String> = None;
+        let mut seen_tokens = HashSet::new();
+        loop {
+            let resp = self.list_page(page_token.as_deref()).await?;
+            let page_len = resp.groups.len();
+            groups.extend(resp.groups);
+            match next_token(resp.next_page_token, page_len, &mut seen_tokens) {
+                Some(next) => page_token = Some(next),
+                None => break,
+            }
+        }
+        Ok(groups)
     }
 
     /// Get a team group by ID.
@@ -139,9 +173,31 @@ impl<'a> TeamGroupsApi<'a> {
     /// Get users in a team group.
     ///
     /// Management API v5 serves this at `/users/list`. `/users` is the retired v4 route.
-    pub async fn get_users(&self, group_id: &str) -> Result<GetGroupUsersResponse> {
+    pub async fn get_users_page(
+        &self,
+        group_id: &str,
+        page_token: Option<&str>,
+    ) -> Result<GetGroupUsersResponse> {
         let path = format!("{TEAM_GROUPS_BASE}/{group_id}/users/list");
-        self.client.get(&path, &[]).await
+        let params: Vec<(&str, &str)> = page_token.map(|t| ("pageToken", t)).into_iter().collect();
+        self.client.get(&path, &params).await
+    }
+
+    /// Get all users in a team group, following `nextPageToken` across every page.
+    pub async fn get_all_users(&self, group_id: &str) -> Result<Vec<Value>> {
+        let mut users = Vec::new();
+        let mut page_token: Option<String> = None;
+        let mut seen_tokens = HashSet::new();
+        loop {
+            let resp = self.get_users_page(group_id, page_token.as_deref()).await?;
+            let page_len = resp.users.len();
+            users.extend(resp.users);
+            match next_token(resp.next_page_token, page_len, &mut seen_tokens) {
+                Some(next) => page_token = Some(next),
+                None => break,
+            }
+        }
+        Ok(users)
     }
 
     /// Create a new team group.

@@ -53,10 +53,10 @@ A chart can leave out data. A note under the chart tells you what it left out.
 
 | Note | Meaning |
 |---|---|
-| `+N groups not drawn` | The chart draws the 8 largest lines, the 10 largest bars, or 20 bars on a dashboard. `-o json` has all groups. |
+| `+N groups not drawn` | The chart draws the 8 largest lines, the 10 largest bars, or 20 bars on a dashboard. Run the same query with `-o json` to get all groups. |
 | `+N more series not drawn` | A metrics chart draws 8 series |
 | `the first point is not complete`, `the last point is not complete` | The time range cuts the first or the last time bucket. That bucket has less data, so it can look like a drop. |
-| `N drawn, errors and slowest first` | A trace has more than 40 spans. The waterfall draws the error spans first, then the slowest spans, each with its parent spans. `-o json` has all spans. |
+| `N drawn, errors and slowest first` | A trace has more than 40 spans. The waterfall draws the error spans first, then the slowest spans, each with its parent spans. To get all spans, run the query in the chart header with `-o json`, for example `cx spans "filter \$d.traceID == '<trace-id>'" --limit 1000 -o json`. |
 | `N of M rows` | A table draws 20 rows |
 | `Too many rows for this range. Use a shorter --start.` | The query returned more than 2000 rows, so a chart of it would be wrong |
 

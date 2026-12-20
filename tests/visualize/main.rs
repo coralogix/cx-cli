@@ -1182,6 +1182,37 @@ async fn dashboard_filter_with_values_hides_the_widget() {
 }
 
 #[tokio::test]
+async fn dashboard_bars_say_how_many_groups_are_not_drawn() {
+    let server = MockServer::start().await;
+    let dash = serde_json::json!({"dashboard": {"name": "B", "layout": {"sections": [{"rows": [{"widgets": [
+        {"title": "By svc", "definition": {"barChart": {"query": {"metrics": {
+            "promqlQuery": {"value": "sum by (svc) (up)"}}}}}}
+    ]}]}]}}});
+    Mock::given(method("GET"))
+        .and(path("/mgmt/openapi/5/dashboards/dashboards/v1/b1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(dash))
+        .mount(&server)
+        .await;
+    let result: Vec<_> = (0..25)
+        .map(|i| serde_json::json!({"metric": {"svc": format!("s{i}")}, "value": [1_797_415_200, (100 - i).to_string()]}))
+        .collect();
+    Mock::given(method("GET"))
+        .and(path("/metrics/api/v1/query"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "status": "success", "data": {"resultType": "vector", "result": result}
+        })))
+        .mount(&server)
+        .await;
+    let t = target_with_console(&server.uri());
+    let view = dashboard::build(&t, "b1", None, Some(&test_range()), Utc::now())
+        .await
+        .unwrap();
+    let v = to_json(&view);
+    assert_eq!(v["widgets"][0]["items"].as_array().unwrap().len(), 20);
+    assert!(v.to_string().contains("+5 groups not drawn"), "{v}");
+}
+
+#[tokio::test]
 async fn dashboard_too_many_rows_is_placeholder() {
     let server = MockServer::start().await;
     let dash = serde_json::json!({"dashboard": {"name": "T", "layout": {"sections": [{"rows": [{"widgets": [

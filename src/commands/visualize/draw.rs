@@ -1966,6 +1966,30 @@ mod tests {
     }
 
     #[test]
+    fn a_last_number_column_stays_next_to_its_numbers() {
+        let cell = |text: &str| Cell {
+            text: text.into(),
+            tone: None,
+            badge: false,
+        };
+        let right = |name: &str, width: u16| Column {
+            right: true,
+            ..col(name, width, 0)
+        };
+        let out = draw(
+            &one(Widget::Table {
+                title: "Results".into(),
+                columns: vec![col("svc", 3, 0), right("spans", 7), right("max_ms", 6)],
+                rows: vec![vec![cell("cart"), cell("704512"), cell("500")]],
+                total: None,
+            }),
+            &opts(100, ColorLevel::None),
+        );
+        let row = out.lines().find(|l| l.contains("704,512")).unwrap();
+        assert!(row.trim_end().ends_with("704,512     500"), "{row}");
+    }
+
+    #[test]
     fn waterfall_caps_at_40_spans() {
         let out = draw(&one(wf(45, None)), &opts(100, ColorLevel::None));
         assert_eq!(out.lines().filter(|l| l.contains("span-")).count(), 40);

@@ -167,7 +167,7 @@ Config lives in `~/.cx/`. Environment variables `CX_PROFILE`, `CX_API_KEY`, `CX_
 
 **Contributor guides:** [architecture](contributing/architecture.md), [adding a command](contributing/adding-a-command.md), [adding a skill](contributing/adding-a-skill.md), [development](contributing/development.md)
 
-**Reference docs:** [configuration](docs/configuration.md), [TOON output format](docs/toon-output.md), [multi-profile fan-out](docs/multi-profile.md), [time syntax](docs/time-syntax.md)
+**Reference docs:** [configuration](docs/configuration.md), [TOON output format](docs/toon-output.md), [multi-profile fan-out](docs/multi-profile.md), [time syntax](docs/time-syntax.md), [charts in the terminal](docs/visualize.md)
 
 ## Contributing
 

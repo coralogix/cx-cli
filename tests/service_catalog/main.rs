@@ -1984,6 +1984,54 @@ async fn facets_cli_says_when_a_type_offers_none_of_the_named_facets() {
 }
 
 #[tokio::test]
+async fn facets_cli_flags_a_related_service_list_at_the_api_limit_in_text_and_json() {
+    let server = MockServer::start().await;
+    let values: Vec<serde_json::Value> = (0..50)
+        .map(|i| json!({ "text": format!("s{i:02}"), "entityCount": 1 }))
+        .collect();
+    Mock::given(method("POST"))
+        .and(path(FACETS))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "perType": [{
+                "entityType": "ENTITY_TYPE_DATABASE",
+                "facets": [{ "facetId": "FACET_ID_RELATED_SERVICE", "values": values }]
+            }]
+        })))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let facets = |output: &str| {
+        run_cx(
+            &server,
+            &[
+                "service-catalog",
+                "facets",
+                "database",
+                "--facet",
+                "related-service",
+                "-o",
+                output,
+            ],
+        )
+    };
+
+    let text = facets("text");
+    assert!(text.status.success(), "{text:?}");
+    assert!(
+        String::from_utf8_lossy(&text.stdout)
+            .ends_with("s49 (1); more values (the API lists the 50 with the most entities)\n"),
+        "{text:?}"
+    );
+    let json_output = facets("json");
+    assert!(json_output.status.success(), "{json_output:?}");
+    let printed: serde_json::Value =
+        serde_json::from_slice(&json_output.stdout).expect("stdout should be JSON");
+    let facet = &printed["perType"][0]["facets"][0];
+    assert_eq!(facet["dimensionValuesPaging"]["hasMoreValues"], true);
+    assert_eq!(facet["values"].as_array().unwrap().len(), 50);
+}
+
+#[tokio::test]
 async fn facets_cli_prints_each_facet_in_text() {
     let server = MockServer::start().await;
 
@@ -2521,7 +2569,7 @@ async fn insights_reject_a_service_or_database_label_for_the_other_type_before_a
                 "--filter",
                 "service_name=checkout",
             ][..],
-            "insights narrow only services by service_name",
+            "service_name narrows only services; request service alone",
         ),
         (
             &[
@@ -2531,7 +2579,7 @@ async fn insights_reject_a_service_or_database_label_for_the_other_type_before_a
                 "--filter",
                 "service_name=checkout",
             ],
-            "insights narrow only services by service_name",
+            "service_name narrows only services; request service instead",
         ),
         (
             &[
@@ -2541,7 +2589,7 @@ async fn insights_reject_a_service_or_database_label_for_the_other_type_before_a
                 "--filter",
                 "db_system=postgresql",
             ],
-            "insights narrow only databases by db_system",
+            "db_system narrows only databases; request database alone",
         ),
     ] {
         let mut cli = vec!["service-catalog"];

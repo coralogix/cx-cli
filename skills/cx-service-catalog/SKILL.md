@@ -66,7 +66,9 @@ usage, etc.) via the v2 Service Catalog API.
 - `facets --facet <name>` lists the values the filter flag of the same name
   takes (`--facet owner` for `--owner`). Call it first only when the user's
   value is not exact ("the payments team", "the EU clusters"); pass an exact
-  value straight to the flag.
+  value straight to the flag. Give it the `--start`/`--end` of the query the
+  value is for: environment-type, namespace, cluster, tenant and
+  related-service values are read from that window (`now-1h` when omitted).
 - `--environment-type`, `--namespace` and `--tenant` (or `--filter` on their
   labels) fail when the account's metrics do not carry the label, since the
   API would drop the filter and return every entity: the account does not
@@ -78,16 +80,19 @@ usage, etc.) via the v2 Service Catalog API.
   flag cannot narrow by it) or `could not be read` (values unknown, not
   none). Owner, environment and the other catalog facets list at most 100
   values, those with the most entities, and related-service at most 50. A
-  cut facet ends with `more values` (`hasMoreValues` in json/toon); when its
-  last value is at 0, every value left out is at 0 too.
+  cut facet, and a related-service list of 50 (the API does not say whether
+  it cut one), ends with `more values` (`hasMoreValues` in json/toon); when
+  its last value is at 0, every value left out is at 0 too.
 - With a dimension filter, `data` lists only the entities that have a value
   for the requested column; `facets` counts every entity the filter matches.
 - Before answering "none" for `--environment-type`, `--namespace`,
   `--cluster` or `--tenant`, check the value with
-  `facets <type> --facet <name> --search <value>` and no other filters: it
-  exists only if listed above 0 exactly as filtered (`--search` matches part
-  of a value and ignores case; a similar value such as `payments-v2` is
-  another value, so retry with it). Not listed while the facet shows
+  `facets service --facet <name> --search <value>` (`facets database` after
+  a `database` or `database-operation` query), the `--start`/`--end` of the
+  query that returned none and no other filters: it exists only if listed
+  above 0 exactly as filtered (`--search` matches part of a value and
+  ignores case; a similar value such as `payments-v2` is another value, so
+  retry with it). Not listed while the facet shows
   `more values`: raise `--top-values`, and if still cut, say only that it
   was not among the values read.
 - `--aggregation` is `table` (default) or `timeseries`. **`--page-size`,

@@ -459,9 +459,14 @@ fn reject_insight_filters_of_other_types(
             .find(|filter| labels.contains(&filter.label_name.as_str()));
         if let Some(filter) = filtered {
             if entity_types.iter().any(|t| t != owning_type) {
+                let owning = short_enum_name(owning_type, ENTITY_TYPE_PREFIX);
+                let how = if entity_types.iter().any(|t| t == owning_type) {
+                    "alone"
+                } else {
+                    "instead"
+                };
                 bail!(
-                    "insights narrow only {}s by {}; request that entity type alone",
-                    short_enum_name(owning_type, ENTITY_TYPE_PREFIX),
+                    "{} narrows only {owning}s; request {owning} {how}",
                     filter.label_name
                 );
             }
@@ -1890,7 +1895,7 @@ fn default_facets(entity_types: &[String]) -> Vec<String> {
 
 const RELATED_SERVICE_FACET: &str = "FACET_ID_RELATED_SERVICE";
 /// The API's cut of the related-service facet (`MAX_RELATED_SERVICE_VALUES`),
-/// which it does not flag.
+/// which it does not flag, so 50 values may or may not be all of them.
 const RELATED_SERVICE_VALUES_LIMIT: usize = 50;
 
 /// `--facet`: the CLI name (`owner`) or the facet's own name in short
@@ -1960,15 +1965,23 @@ fn print_entity_facets(response: &Value, requested: &[String]) {
 const MAX_FACET_VALUES: usize = 100;
 
 /// Cuts each facet to its [`MAX_FACET_VALUES`] values with the most entities,
-/// flagged as the server flags a dimension facet it cut.
+/// flagged as the server flags a dimension facet it cut. A related-service
+/// facet at the API's [`RELATED_SERVICE_VALUES_LIMIT`] is flagged too, since
+/// the API cuts it there without saying so.
 fn cap_facet_values(response: &mut Value) {
     let cap = |facet: &mut Value| {
+        let related = json_str(facet, "facetId") == RELATED_SERVICE_FACET;
         let Some(values) = facet.get_mut("values").and_then(Value::as_array_mut) else {
             return;
         };
-        if values.len() > MAX_FACET_VALUES {
+        let cut = if values.len() > MAX_FACET_VALUES {
             values.sort_by_key(|value| std::cmp::Reverse(json_i64(value, "entityCount")));
             values.truncate(MAX_FACET_VALUES);
+            true
+        } else {
+            related && values.len() >= RELATED_SERVICE_VALUES_LIMIT
+        };
+        if cut {
             facet["dimensionValuesPaging"] = json!({ "hasMoreValues": true });
         }
     };
@@ -2080,20 +2093,16 @@ fn format_facet(facet: &Value) -> String {
     if has_more_values && last_count == Some(0) {
         line.push_str("; more values, all at 0");
     } else if has_more_values {
-        // The catalog facets keep zero-count values under any filter, so
-        // narrowing does not shorten their list.
         let narrow = if DIMENSION_FACETS.contains(&facet_id) {
             "raise --top-values or narrow with --search".to_string()
+        } else if facet_id == RELATED_SERVICE_FACET {
+            format!("the API lists the {RELATED_SERVICE_VALUES_LIMIT} with the most entities")
         } else {
+            // The catalog facets keep zero-count values under any filter, so
+            // narrowing does not shorten their list.
             format!("the {MAX_FACET_VALUES} with the most entities are listed")
         };
         line.push_str(&format!("; more values ({narrow})"));
-    } else if facet_id == RELATED_SERVICE_FACET
-        && json_array(facet, "values").count() >= RELATED_SERVICE_VALUES_LIMIT
-    {
-        line.push_str(&format!(
-            "; the API lists at most {RELATED_SERVICE_VALUES_LIMIT}"
-        ));
     }
     line
 }
@@ -3663,6 +3672,36 @@ mod tests {
     }
 
     #[test]
+    fn cap_facet_values_flags_a_related_service_list_at_the_api_limit() {
+        let related = |count: usize| -> Value {
+            let values: Vec<Value> = (0..count)
+                .map(|i| json!({ "text": format!("s{i:02}"), "entityCount": 1 }))
+                .collect();
+            let mut response = json!({
+                "perType": [{
+                    "entityType": "ENTITY_TYPE_DATABASE",
+                    "facets": [{ "facetId": "FACET_ID_RELATED_SERVICE", "values": values }]
+                }]
+            });
+            cap_facet_values(&mut response);
+            response["perType"][0]["facets"][0].clone()
+        };
+
+        let at_limit = related(RELATED_SERVICE_VALUES_LIMIT);
+        assert_eq!(at_limit["dimensionValuesPaging"]["hasMoreValues"], true);
+        assert_eq!(
+            at_limit["values"].as_array().unwrap().len(),
+            RELATED_SERVICE_VALUES_LIMIT
+        );
+        assert!(format_facet(&at_limit)
+            .ends_with("s49 (1); more values (the API lists the 50 with the most entities)"));
+
+        let below = related(RELATED_SERVICE_VALUES_LIMIT - 1);
+        assert!(below.get("dimensionValuesPaging").is_none());
+        assert!(format_facet(&below).ends_with("s48 (1)"));
+    }
+
+    #[test]
     fn normalize_facet_accepts_cli_short_and_full_names() {
         assert_eq!(normalize_facet("owner").unwrap(), "FACET_ID_METADATA_OWNER");
         assert_eq!(
@@ -3772,14 +3811,15 @@ mod tests {
             "namespace: payments (3), zzz (0); more values, all at 0"
         );
 
-        let related = |count: usize| {
-            let values: Vec<Value> = (0..count)
-                .map(|i| json!({ "text": format!("s{i}"), "entityCount": 1 }))
-                .collect();
-            format_facet(&json!({ "facetId": "FACET_ID_RELATED_SERVICE", "values": values }))
-        };
-        assert!(related(50).ends_with("s49 (1); the API lists at most 50"));
-        assert!(related(49).ends_with("s48 (1)"));
+        let facet = json!({
+            "facetId": "FACET_ID_RELATED_SERVICE",
+            "values": [{ "text": "checkout", "entityCount": 2 }],
+            "dimensionValuesPaging": { "hasMoreValues": true }
+        });
+        assert_eq!(
+            format_facet(&facet),
+            "related-service: checkout (2); more values (the API lists the 50 with the most entities)"
+        );
 
         let facet = json!({ "facetId": "FACET_ID_LANGUAGE" });
         assert_eq!(format_facet(&facet), "language: -");
@@ -3959,21 +3999,24 @@ mod tests {
         assert!(check("service_name=checkout", &[service]).is_ok());
         assert!(check("db_system=postgresql", &[database]).is_ok());
         assert!(check("deployment_environment_name=prod", &[service, database]).is_ok());
-        for entity_types in [&[database][..], &[service, database]] {
-            assert_eq!(
-                check("service.name=checkout", entity_types)
-                    .unwrap_err()
-                    .to_string(),
-                "insights narrow only services by service.name; request that entity type alone"
-            );
-        }
-        for entity_types in [&[service][..], &[service, database]] {
-            assert_eq!(
-                check("db_namespace=orders", entity_types)
-                    .unwrap_err()
-                    .to_string(),
-                "insights narrow only databases by db_namespace; request that entity type alone"
-            );
-        }
+        let error = |filter: &str, entity_types: &[&str]| {
+            check(filter, entity_types).unwrap_err().to_string()
+        };
+        assert_eq!(
+            error("service.name=checkout", &[database]),
+            "service.name narrows only services; request service instead"
+        );
+        assert_eq!(
+            error("service.name=checkout", &[service, database]),
+            "service.name narrows only services; request service alone"
+        );
+        assert_eq!(
+            error("db_namespace=orders", &[service]),
+            "db_namespace narrows only databases; request database instead"
+        );
+        assert_eq!(
+            error("db_namespace=orders", &[service, database]),
+            "db_namespace narrows only databases; request database alone"
+        );
     }
 }

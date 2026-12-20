@@ -324,7 +324,7 @@ Rules are instructions Olly follows when it answers. Olly skills are named instr
 **Read the reference file in full before running any of these commands.** The summary below is not enough to run them correctly.
 
 - **`cx olly rules ...`** - read [`references/olly-rules.md`](references/olly-rules.md): listing, creating and changing rules, errors and permissions.
-- **`cx olly skills ...`** - read [`references/olly-skills.md`](references/olly-skills.md): manual and disabled skills, reading skills without flooding the context, uploading a `SKILL.md`, limits, errors and extension skills.
+- **`cx olly skills ...`** - read [`references/olly-skills.md`](references/olly-skills.md): manual and disabled skills, reading skills without flooding the context, uploading a `SKILL.md`, moving a skill between personal and team, limits, errors and extension skills.
 
 Guidelines for both:
 

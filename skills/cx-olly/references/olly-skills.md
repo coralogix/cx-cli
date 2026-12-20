@@ -29,10 +29,10 @@ cx olly skills list -o json | jq -r '.[] | select(.name == "Checkout runbook") |
 
 There is no `skills get`. `list -o json` returns every skill with `id`, `name`, `description`, `content`, `enabled`, `created_at`, `scope` and `manual`. Team skills also have `updated_at`, `updated_by_display_name` and `extension_id`. The text table leaves the content out and cuts long descriptions.
 
-`list -o json` and `list -o toon` carry the full content of every skill (up to 40,960 characters each), so do not run them bare. To find a skill, use the text table. To read content, pipe `-o json` to `jq` with a `select` or a field list, as above.
+`list -o json` and `list -o toon` return the full content of every skill (up to 40,960 characters each). The text table is the short view; `-o json` and `-o toon` carry every field the API returns. A bare `list -o json` works, but it puts all of that content in your context: about 1.2 MB for 30 full-size skills. So find a skill with the text table, and read content by piping `-o json` to `jq` with a `select` or a field list, as above.
 
 - `-o json` is never size-limited: all of it goes to stdout, which is why it is piped to `jq`.
-- `-o toon` is written to a temp file only when it is over the size limit, 100 KiB by default (`max_dataprime_direct_output_size`). Below the limit it prints the full content of every skill, so the rule above stays: the table to find a skill, `-o json | jq` to read one.
+- `-o toon` is written to a temp file only when it is over the size limit, 100 KiB by default (`max_dataprime_direct_output_size`). Below the limit it prints the full content of every skill.
 - When `-o toon` does print `Written to: <path>` and no skills, the file is one JSON array, the same shape as `-o json`. Do not `cat` it; use the same filter on it: `jq -r '.[] | select(.name == "<name>") | .content' <path>`.
 
 ### Create and change skills
@@ -55,7 +55,7 @@ cx olly skills enable <skill-id> --team --yes
 cx olly skills delete <skill-id> --yes
 ```
 
-- `--content-file <path>` uploads the file's content unchanged. `--content-file -` reads it from stdin.
+- `--content-file <path>` uploads the file's content unchanged. `--content-file -` reads it from stdin. A file or stdin that starts with a frontmatter block (a first line of `---`, closed by a later `---` line) is rejected before any request.
 - **Uploading an agent `SKILL.md`:** the content is the body only. Olly writes its own frontmatter from `--name` and `--description` when it loads the skill, so a frontmatter block in the content becomes part of the instructions. Take `--name` and `--description` from the file's frontmatter, and upload the file without the frontmatter block. This holds for `update --content-file` as well as `create`:
 
   ```bash
@@ -63,7 +63,7 @@ cx olly skills delete <skill-id> --yes
     | cx olly skills create --name "<name>" --description "<description>" --content-file - --yes
   ```
 
-  If the frontmatter `name` does not pass the name rule below (for example it has an underscore or a slash), do not change it silently: propose a valid name to the user (underscores to hyphens) and use the one they approve. If the frontmatter `description` is over 1,200 characters, ask the user for a shorter one.
+  If the frontmatter `name` does not pass the name limit below (for example it has an underscore or a slash), do not change it silently: propose a valid name to the user (underscores to hyphens) and use the one they approve. If the frontmatter `description` is over 1,200 characters, ask the user for a shorter one.
 
   An Olly skill is one text. Before the upload, check the body for links to local files (`references/*.md`, scripts). Olly cannot open them. If there are any, tell the user that only the body goes up, and ask whether to inline the referenced text (the result must stay within 40,960 characters) or to upload it as it is.
 - `update` needs at least one of `--name`, `--description` and `--content-file`. Fields that are left out keep their value.
@@ -91,3 +91,20 @@ cx olly skills delete <skill-id> --yes
   - To turn it off for good, use `disable`. The extension keeps the enabled state the team set.
   - `delete` works, but a redeploy of the extension may create the skill again. Tell the user that when they ask to delete one, and offer `disable` instead.
   - To change it, create a new skill with a copy of its content under a new name. The original stays enabled next to the copy, so offer to `disable` the original; otherwise Olly has two near-identical skills to choose from.
+
+### Move a skill between personal and team
+
+Personal and team skills are two separate lists. `update` cannot change a skill's scope, and Olly has no move. To move a skill, create a copy in the other scope, then delete the original. Both are writes: show the user both steps and get their yes first.
+
+```bash
+# Personal to team. For team to personal, put --team on the two list lines and on delete, and leave it off create.
+cx olly skills list -o json | jq '.[] | select(.id == "<skill-id>") | {name, description, enabled, manual}'
+cx olly skills list -o json | jq -j '.[] | select(.id == "<skill-id>") | .content' \
+  | cx olly skills create --name "<name>" --description "<description>" --content-file - --team --yes
+cx olly skills delete <skill-id> --yes
+```
+
+- Run `delete` only after `create` succeeded.
+- The copy has a new ID and is enabled. If the original was disabled, `disable` the copy.
+- `manual` is not copied, because the CLI cannot set it. If the original has `manual: true`, tell the user before the move that the copy will also load by its description.
+- An extension skill's name has a slash, which `--name` rejects, so its copy needs a new name.

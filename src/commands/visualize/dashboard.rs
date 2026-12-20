@@ -732,8 +732,12 @@ async fn run(
                 let v = s.value[1].as_str()?.parse::<f64>().ok()?;
                 v.is_finite().then(|| (series_name(&s.metric, "value"), v))
             })
-            .collect();
-        return Ok((instant_widget(kind, title, items), vec![], None));
+            .collect::<Vec<_>>();
+        let hidden = items.len().saturating_sub(MAX_BARS);
+        let widget = instant_widget(kind, title, items);
+        let note = (matches!(widget, Widget::Bars { .. }) && hidden > 0)
+            .then(|| format!("+{hidden} groups not drawn"));
+        return Ok((widget, vec![], note));
     }
     let res = DataprimeApi::new(&t.client)
         .with_silent_warnings()

@@ -65,6 +65,26 @@ fn visualize_metrics_json() {
 
 #[test]
 #[ignore]
+fn visualize_metrics_range_uses_step() {
+    if harness::require_creds("visualize_metrics_range_uses_step").is_none() {
+        return;
+    }
+    let v = query_stdout(&[
+        "metrics",
+        "query-range",
+        "up",
+        "--start",
+        "now-6h",
+        "--step",
+        "1h",
+        "-o",
+        "visualize",
+    ]);
+    assert!(v.contains("step 1h"), "{v}");
+}
+
+#[test]
+#[ignore]
 fn visualize_view_json() {
     if harness::require_creds("visualize_view_json").is_none() {
         return;

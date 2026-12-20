@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use anyhow::{bail, Result};
 use serde_json::Value;
 
-use super::draw::fmt_us;
+use super::draw::{fmt_us, MAX_WF_SPANS};
 use super::range::{self, TimeRange};
 use super::view::{Language, QueryInfo, Tone, View, WfSpan, Widget};
 use crate::commands::dataprime::api::{extract_field, DataprimeApi, QueryGenericResponse};
@@ -91,15 +91,23 @@ pub async fn build(t: &ExecutionTarget, trace_id: &str, range: &TimeRange) -> Re
     let trace_id = trace_id.as_str();
     let rows = &res.raw_results;
     let text = exact_query(trace_id);
-    let spans = tree(rows);
-    let total = end_us(&spans);
-    let errors = spans.iter().filter(|s| s.error).count();
-    let footer = format!(
+    let all = tree(rows);
+    let total = end_us(&all);
+    let errors = all.iter().filter(|s| s.error).count();
+    let mut footer = format!(
         "{} · {} · {}",
         fmt_us(total),
-        span_count(rows.len(), spans.len()),
+        span_count(rows.len(), all.len()),
         plural(errors, "error")
     );
+    let count = all.len();
+    let spans = important(all, MAX_WF_SPANS);
+    if spans.len() < count {
+        footer.push_str(&format!(
+            " · {} drawn, errors and slowest first",
+            spans.len()
+        ));
+    }
     let legend = services(rows)
         .into_iter()
         .enumerate()
@@ -244,6 +252,42 @@ fn raw(r: &Value, tone: Tone) -> Raw {
     }
 }
 
+/// The `max` spans to draw, in tree order: errors first, then the slowest, each with its parents.
+fn important(spans: Vec<WfSpan>, max: usize) -> Vec<WfSpan> {
+    if spans.len() <= max {
+        return spans;
+    }
+    let mut ranked: Vec<usize> = (0..spans.len()).collect();
+    ranked.sort_by_key(|&i| (!spans[i].error, std::cmp::Reverse(spans[i].duration_us), i));
+    let mut keep = vec![false; spans.len()];
+    let mut kept = 0;
+    for i in ranked {
+        // In depth-first order, a span's parent is the nearest earlier span that is less deep.
+        let mut chain = vec![i];
+        let mut depth = spans[i].depth;
+        for j in (0..i).rev() {
+            if depth == 0 {
+                break;
+            }
+            if spans[j].depth < depth {
+                chain.push(j);
+                depth = spans[j].depth;
+            }
+        }
+        let new: Vec<usize> = chain.into_iter().filter(|&j| !keep[j]).collect();
+        if kept + new.len() > max {
+            continue;
+        }
+        kept += new.len();
+        new.into_iter().for_each(|j| keep[j] = true);
+    }
+    spans
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(s, k)| k.then_some(s))
+        .collect()
+}
+
 /// Orders spans depth first; a span with no parent in the set, or one in a cycle, starts a new root.
 pub fn tree(rows: &[Value]) -> Vec<WfSpan> {
     let services = services(rows);
@@ -321,6 +365,32 @@ mod tests {
 
     fn names(spans: &[WfSpan]) -> Vec<(&str, u16)> {
         spans.iter().map(|s| (s.name.as_str(), s.depth)).collect()
+    }
+
+    #[test]
+    fn a_cut_trace_keeps_the_slow_span_and_its_parents() {
+        let span = |name: &str, depth: u16, duration_us: u64| WfSpan {
+            depth,
+            name: name.into(),
+            start_us: 0,
+            duration_us,
+            error: false,
+            tone: Tone::Total,
+        };
+        let mut spans = vec![span("root", 0, 1000)];
+        spans.extend((0..50).map(|i| span(&format!("fast{i}"), 1, 1)));
+        spans.extend([span("checkout", 1, 900), span("charge", 2, 800)]);
+        let kept = important(spans, 5);
+        assert_eq!(
+            names(&kept),
+            [
+                ("root", 0),
+                ("fast0", 1),
+                ("fast1", 1),
+                ("checkout", 1),
+                ("charge", 2)
+            ]
+        );
     }
 
     #[test]

@@ -2121,9 +2121,9 @@ Examples:
         #[arg(long, default_value = "now")]
         end: String,
 
-        /// Query resolution step. e.g. "1m", "30s". Ignored with -o visualize.
-        #[arg(long, default_value = "1m")]
-        step: String,
+        /// Query resolution step. e.g. "1m", "30s". Default 1m; without --step, -o visualize picks one for the range.
+        #[arg(long)]
+        step: Option<String>,
 
         #[command(flatten)]
         visualize: VisualizeFlags,
@@ -4031,7 +4031,11 @@ enum UsersCmd {
 #[derive(Subcommand)]
 enum TeamGroupsCmd {
     /// List all team groups.
-    List {},
+    List {
+        /// Groups per request. Every page is still fetched (default: server default).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        page_size: Option<u32>,
+    },
     /// Get a single team group by ID.
     Get {
         /// Team group ID.
@@ -4046,6 +4050,9 @@ enum TeamGroupsCmd {
     Users {
         /// Team group ID.
         group_id: String,
+        /// Users per request. Every page is still fetched (default: server default).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        page_size: Option<u32>,
     },
     /// Create a team group from a JSON definition file [requires --yes].
     Create {
@@ -6117,9 +6124,12 @@ async fn run_visualize(
                 expr,
                 start,
                 end,
+                step,
                 visualize,
-                ..
-            } => entry::metrics_range(targets, &expr, &start, &end, &visualize).await,
+            } => {
+                entry::metrics_range(targets, &expr, &start, &end, step.as_deref(), &visualize)
+                    .await
+            }
             _ => bail!(entry::UNSUPPORTED),
         },
         Commands::Views {
@@ -6842,8 +6852,9 @@ async fn main() -> Result<()> {
                     step,
                     ..
                 } => {
+                    let step = step.as_deref().unwrap_or("1m");
                     commands::metrics::run_query_range(
-                        &targets, &expr, &start, &end, &step, output,
+                        &targets, &expr, &start, &end, step, output,
                     )
                     .await?;
                 }
@@ -8239,8 +8250,8 @@ async fn main() -> Result<()> {
                     }
                 },
                 IamCmd::TeamGroups { cmd } => match cmd {
-                    TeamGroupsCmd::List {} => {
-                        commands::team_groups::run_list(&targets, output).await?;
+                    TeamGroupsCmd::List { page_size } => {
+                        commands::team_groups::run_list(&targets, page_size, output).await?;
                     }
                     TeamGroupsCmd::Get { id } => {
                         commands::team_groups::run_get(&targets, &id, output).await?;
@@ -8248,8 +8259,12 @@ async fn main() -> Result<()> {
                     TeamGroupsCmd::GetByName { name } => {
                         commands::team_groups::run_get_by_name(&targets, &name, output).await?;
                     }
-                    TeamGroupsCmd::Users { group_id } => {
-                        commands::team_groups::run_users(&targets, &group_id, output).await?;
+                    TeamGroupsCmd::Users {
+                        group_id,
+                        page_size,
+                    } => {
+                        commands::team_groups::run_users(&targets, &group_id, page_size, output)
+                            .await?;
                     }
                     TeamGroupsCmd::Create { from_file } => {
                         confirm_destructive("Create a new team group?", yes, agent_mode)?;

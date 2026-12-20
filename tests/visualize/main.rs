@@ -711,7 +711,7 @@ async fn metrics_draws_line_and_json_has_link() {
         .mount(&server)
         .await;
     let t = target_with_console(&server.uri());
-    let view = coralogix_cli::commands::visualize::metrics::build(&t, "up", &test_range())
+    let view = coralogix_cli::commands::visualize::metrics::build(&t, "up", &test_range(), None)
         .await
         .unwrap();
     let v = to_json(&view);
@@ -726,6 +726,29 @@ async fn metrics_draws_line_and_json_has_link() {
     assert!(req.url.query().unwrap().contains("step=1m"));
     let drawn = draw(&view, &plain(100));
     assert!(drawn.contains("cart") && drawn.contains("pay"), "{drawn}");
+}
+
+#[tokio::test]
+async fn metrics_uses_the_step_the_user_gives() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/metrics/api/v1/query_range"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "status": "success",
+            "data": {"resultType": "matrix", "result": [
+                {"metric": {}, "values": [[1_797_411_600, "1"], [1_797_415_200, "3"]]}
+            ]}
+        })))
+        .mount(&server)
+        .await;
+    let t = target_with_console(&server.uri());
+    let step = Some((3_600_000, "1h".to_string()));
+    let view = coralogix_cli::commands::visualize::metrics::build(&t, "up", &test_range(), step)
+        .await
+        .unwrap();
+    assert_eq!(to_json(&view)["footer"][0], "step 1h · 1 series");
+    let req = &server.received_requests().await.unwrap()[0];
+    assert!(req.url.query().unwrap().contains("step=1h"));
 }
 
 fn view_now() -> chrono::DateTime<Utc> {
@@ -1156,6 +1179,37 @@ async fn dashboard_filter_with_values_hides_the_widget() {
         .unwrap()
         .starts_with("Some widgets cannot"));
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn dashboard_bars_say_how_many_groups_are_not_drawn() {
+    let server = MockServer::start().await;
+    let dash = serde_json::json!({"dashboard": {"name": "B", "layout": {"sections": [{"rows": [{"widgets": [
+        {"title": "By svc", "definition": {"barChart": {"query": {"metrics": {
+            "promqlQuery": {"value": "sum by (svc) (up)"}}}}}}
+    ]}]}]}}});
+    Mock::given(method("GET"))
+        .and(path("/mgmt/openapi/5/dashboards/dashboards/v1/b1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(dash))
+        .mount(&server)
+        .await;
+    let result: Vec<_> = (0..25)
+        .map(|i| serde_json::json!({"metric": {"svc": format!("s{i}")}, "value": [1_797_415_200, (100 - i).to_string()]}))
+        .collect();
+    Mock::given(method("GET"))
+        .and(path("/metrics/api/v1/query"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "status": "success", "data": {"resultType": "vector", "result": result}
+        })))
+        .mount(&server)
+        .await;
+    let t = target_with_console(&server.uri());
+    let view = dashboard::build(&t, "b1", None, Some(&test_range()), Utc::now())
+        .await
+        .unwrap();
+    let v = to_json(&view);
+    assert_eq!(v["widgets"][0]["items"].as_array().unwrap().len(), 20);
+    assert!(v.to_string().contains("+5 groups not drawn"), "{v}");
 }
 
 #[tokio::test]

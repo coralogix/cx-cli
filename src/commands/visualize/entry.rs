@@ -121,12 +121,15 @@ pub async fn metrics_range(
     expr: &str,
     start: &str,
     end: &str,
+    step: Option<&str>,
     flags: &VisualizeFlags,
 ) -> Result<()> {
     let range = range::resolve(start, end, Utc::now())?;
+    let step = step.map(range::step).transpose()?;
     present(targets, flags.open, |t| {
         let range = range.clone();
-        async move { metrics::build(&t, expr, &range).await }
+        let step = step.clone();
+        async move { metrics::build(&t, expr, &range, step).await }
     })
     .await
 }

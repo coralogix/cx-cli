@@ -13,15 +13,21 @@ use crate::execution::ExecutionTarget;
 
 const MAX_SERIES: usize = 8;
 
-pub async fn build(t: &ExecutionTarget, expr: &str, range: &TimeRange) -> Result<View> {
-    let (_, step) = range::bucket(range);
+/// `step` is the user's `--step`; without it the range picks one.
+pub async fn build(
+    t: &ExecutionTarget,
+    expr: &str,
+    range: &TimeRange,
+    step: Option<(u64, String)>,
+) -> Result<View> {
+    let (step_ms, step) = step.unwrap_or_else(|| range::bucket(range));
     let resp = MetricsApi::new(&t.client)
         .query_range(expr, &api_time(range.start), &api_time(range.end), &step)
         .await?;
     if resp.status != "success" {
         bail!("Query returned non-success status: {}", resp.status);
     }
-    let widget = to_widget(expr, &resp, range);
+    let widget = widget_at(expr, &resp, range, step_ms);
     let total = resp.data.result.len();
     let mut footer = vec![format!("step {step} · {total} series")];
     if matches!(widget, Widget::Line { .. }) {
@@ -51,6 +57,10 @@ pub async fn build(t: &ExecutionTarget, expr: &str, range: &TimeRange) -> Result
 }
 
 pub fn to_widget(expr: &str, resp: &PromQueryRangeResponse, range: &TimeRange) -> Widget {
+    widget_at(expr, resp, range, range::bucket(range).0)
+}
+
+fn widget_at(expr: &str, resp: &PromQueryRangeResponse, range: &TimeRange, step_ms: u64) -> Widget {
     let all = &resp.data.result;
     if all.is_empty() {
         return Widget::Placeholder {
@@ -59,7 +69,7 @@ pub fn to_widget(expr: &str, resp: &PromQueryRangeResponse, range: &TimeRange) -
             url: None,
         };
     }
-    let step_ms = range::bucket(range).0 as i64;
+    let step_ms = step_ms.max(1) as i64;
     let start_ms = range.start.timestamp_millis();
     let cols = ((range.end.timestamp_millis() - start_ms) / step_ms + 1).max(1) as usize;
     let grid: Vec<Vec<Option<f64>>> = all

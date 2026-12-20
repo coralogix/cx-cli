@@ -29,7 +29,7 @@ const LEGEND_GAP: u16 = 3;
 const SHADES: [char; 4] = ['█', '▓', '▒', '░'];
 const PARTS: [char; 7] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇'];
 const HEAT_SHADES: [char; 4] = ['░', '▒', '▓', '█'];
-const MAX_WF_SPANS: usize = 40;
+pub(super) const MAX_WF_SPANS: usize = 40;
 const WF_NAME: u16 = 38;
 const WF_DUR: u16 = 8;
 
@@ -574,8 +574,8 @@ fn render_table(
             break;
         }
         let left = right_edge - x;
-        // Without a grow column, the last visible column takes the free space.
-        let w = if growing.is_empty() && n == visible.len() - 1 {
+        // Without a grow column, the last visible text column takes the free space.
+        let w = if growing.is_empty() && n == visible.len() - 1 && !columns[c].right {
             left
         } else {
             grown(c).min(left)
@@ -1963,6 +1963,30 @@ mod tests {
                 assert!(row.ends_with("checkout-service-with-a-long-name"), "{row}");
             }
         }
+    }
+
+    #[test]
+    fn a_last_number_column_stays_next_to_its_numbers() {
+        let cell = |text: &str| Cell {
+            text: text.into(),
+            tone: None,
+            badge: false,
+        };
+        let right = |name: &str, width: u16| Column {
+            right: true,
+            ..col(name, width, 0)
+        };
+        let out = draw(
+            &one(Widget::Table {
+                title: "Results".into(),
+                columns: vec![col("svc", 3, 0), right("spans", 7), right("max_ms", 6)],
+                rows: vec![vec![cell("cart"), cell("704512"), cell("500")]],
+                total: None,
+            }),
+            &opts(100, ColorLevel::None),
+        );
+        let row = out.lines().find(|l| l.contains("704,512")).unwrap();
+        assert!(row.trim_end().ends_with("704,512     500"), "{row}");
     }
 
     #[test]

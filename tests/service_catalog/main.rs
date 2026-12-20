@@ -1984,7 +1984,7 @@ async fn facets_cli_says_when_a_type_offers_none_of_the_named_facets() {
 }
 
 #[tokio::test]
-async fn facets_cli_flags_a_related_service_list_at_the_api_limit_in_text_and_json() {
+async fn facets_cli_says_a_related_service_list_at_the_api_limit_may_have_more() {
     let server = MockServer::start().await;
     let values: Vec<serde_json::Value> = (0..50)
         .map(|i| json!({ "text": format!("s{i:02}"), "entityCount": 1 }))
@@ -2019,15 +2019,16 @@ async fn facets_cli_flags_a_related_service_list_at_the_api_limit_in_text_and_js
     assert!(text.status.success(), "{text:?}");
     assert!(
         String::from_utf8_lossy(&text.stdout)
-            .ends_with("s49 (1); more values (the API lists the 50 with the most entities)\n"),
+            .ends_with("s49 (1); maybe more values (the API lists at most 50)\n"),
         "{text:?}"
     );
     let json_output = facets("json");
     assert!(json_output.status.success(), "{json_output:?}");
     let printed: serde_json::Value =
         serde_json::from_slice(&json_output.stdout).expect("stdout should be JSON");
+    // As the API sent it: 50 values and no flag, since the list may be whole.
     let facet = &printed["perType"][0]["facets"][0];
-    assert_eq!(facet["dimensionValuesPaging"]["hasMoreValues"], true);
+    assert!(facet.get("dimensionValuesPaging").is_none(), "{facet}");
     assert_eq!(facet["values"].as_array().unwrap().len(), 50);
 }
 
@@ -2687,6 +2688,52 @@ async fn windowed_commands_reject_a_window_that_has_not_started_before_any_reque
                 "--start (now) must be before now: a window that has not started has no data"
             ),
             "{command:?}: {output:?}"
+        );
+    }
+    assert_eq!(server.received_requests().await.unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn dimension_group_by_on_a_type_without_dimensions_fails_before_any_request() {
+    let server = MockServer::start().await;
+    let window = ["--start", ISO_START, "--end", ISO_END];
+    for (command, label) in [
+        (
+            &[
+                "data",
+                "k8s-pod",
+                "--column",
+                "cpu",
+                "--group-by",
+                "tenant_name",
+            ][..],
+            "tenant_name",
+        ),
+        (
+            &[
+                "entity-data",
+                "jvm",
+                "checkout",
+                "--column",
+                "heap",
+                "--group-by",
+                "deployment_environment_type",
+            ],
+            "deployment_environment_type",
+        ),
+    ] {
+        let mut cli = vec!["service-catalog"];
+        cli.extend_from_slice(command);
+        cli.extend_from_slice(&window);
+        let output = run_cx(&server, &cli);
+        assert!(!output.status.success(), "{command:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(&format!(
+                "--group-by {label} groups services, databases, operations, database \
+                 operations and transactions only"
+            )),
+            "{command:?}: {stderr}"
         );
     }
     assert_eq!(server.received_requests().await.unwrap().len(), 0);

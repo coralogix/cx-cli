@@ -73,23 +73,30 @@ usage, etc.) via the v2 Service Catalog API.
 - `--environment-type`, `--namespace` and `--tenant` (or `--filter` or
   `--group-by` on their labels) fail when the account's metrics do not carry
   the label, since the API would drop it and return every entity, or the
-  results ungrouped: the account does not record that dimension.
+  results ungrouped: the account does not record that dimension. The four
+  dimensions, as filters or `--group-by`, apply to services, databases,
+  operations, database operations and transactions only.
 - `facets` notes on stderr each facet a type offers but leaves out, named
   with `--facet` or asked by default (environment and owner, plus health and
   language for services, system for databases):
   `not carried by this account's metrics` (no entity has a value, the filter
   flag cannot narrow by it) or `could not be read` (values unknown, not
   none). Owner, environment and the other catalog facets list at most 100
-  values, those with the most entities, and related-service at most 50. A
-  cut facet, and a related-service list of 50 (the API does not say whether
-  it cut one), ends with `more values` (`hasMoreValues` in json/toon); when
-  its last value is at 0, every value left out is at 0 too.
+  values, those with the most entities. A cut facet ends with `more values`
+  (`hasMoreValues` in json/toon); when its last value is at 0, every value
+  left out is at 0 too. Related-service lists at most 50 and the API does not
+  say whether it cut one: a list of 50 may have more (`maybe more values` in
+  text; in json/toon, 50 values and no `hasMoreValues`).
 - `data` with a metric column (`p99`, `errorRate`, ...) lists only the
   entities with a value for it in the window, so entities without traffic
   are left out: it can return fewer rows than `facets` or the insights count
-  for the same filter (e.g. `--health critical`). To list every matching
-  entity, rank (`--sort-column` with `--page-size`: those without a value
-  come last) or, without a dimension filter, request only `--column health`.
+  for the same filter (e.g. `--health critical`). Without a dimension filter,
+  ranking (`--sort-column` with `--page-size`: those without a value come
+  last) or `--column health` alone lists every matching entity.
+- With a dimension filter (`--environment-type`, `--namespace`, `--cluster`,
+  `--tenant`), `data` lists only the entities with a metric value in that
+  slice of the window, ranked or not, and `--column health` alone lists
+  none: count the matching entities with `facets`.
 - Before answering "none" for `--environment-type`, `--namespace`,
   `--cluster` or `--tenant`, check the value with
   `facets service --facet <name> --search <value>` (`facets database` after

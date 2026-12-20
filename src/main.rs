@@ -4799,7 +4799,9 @@ Examples:
 --owner, --language, --health and a --source without spans need --aggregation table.
 
 A metric column (p99, errorRate, ...) lists only the entities with a value for it in the window, so
-entities without traffic are left out; --sort-column with --page-size lists them too, last.")]
+entities without traffic are left out; --sort-column with --page-size lists them too, last. With a
+dimension filter (--environment-type, --namespace, --cluster, --tenant) neither ranking nor
+--column health lists them: count them with `facets`.")]
     Data(ServiceCatalogDataArgs),
     /// Get column data for exactly one named entity (drilldown).
     #[command(after_help = "\
@@ -4919,9 +4921,11 @@ struct ServiceCatalogDataArgs {
     columns: Vec<String>,
 
     /// Label to group rows by, on top of the entity identity. Repeatable.
-    /// Fails on deployment_environment_type, service_namespace or
-    /// tenant_name when the account's metrics do not carry it, as the API
-    /// would drop the grouping.
+    /// The dimension labels (deployment_environment_type, service_namespace,
+    /// k8s_cluster_name, tenant_name) apply to services, databases,
+    /// operations, database operations and transactions only, and all but
+    /// the cluster fail when the account's metrics do not carry them, as the
+    /// API would drop the grouping.
     #[arg(long = "group-by")]
     group_by: Vec<String>,
 
@@ -5000,9 +5004,11 @@ struct ServiceCatalogEntityDataArgs {
     columns: Vec<String>,
 
     /// Label to group rows by, on top of the entity identity. Repeatable.
-    /// Fails on deployment_environment_type, service_namespace or
-    /// tenant_name when the account's metrics do not carry it, as the API
-    /// would drop the grouping.
+    /// The dimension labels (deployment_environment_type, service_namespace,
+    /// k8s_cluster_name, tenant_name) apply to services, databases,
+    /// operations, database operations and transactions only, and all but
+    /// the cluster fail when the account's metrics do not carry them, as the
+    /// API would drop the grouping.
     #[arg(long = "group-by")]
     group_by: Vec<String>,
 

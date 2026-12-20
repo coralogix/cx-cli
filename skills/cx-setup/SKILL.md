@@ -9,7 +9,7 @@ description: >
   instructions to follow, and every step is reported so the setup page in the web app shows the run
   live.
 metadata:
-  version: "0.4.0"
+  version: "0.5.0"
 ---
 
 # Setup Skill
@@ -30,11 +30,16 @@ except `list` and `start` takes it.
 |---|---|
 | `cx setup list <type> -o json` | The graph, the `instructions`, and the team's `runs`, newest first |
 | `cx setup get <type> <run-id> -o json` | One run: `graph`, `instructions`, and `state` (status, flow, `next_node`, nodes, milestones, waiting) |
-| `cx setup start <type> [--flow <flow>]` | Start a new run. Every call creates one |
+| `cx setup start <type> [--flow <flow>] [--name '<name>']` | Start a new run. Every call creates one |
+| `cx setup name <type> <run-id> '<name>'` | Name the run (1-80 characters); `--clear` instead of a name removes it |
 | `cx setup flow <type> <run-id> <flow>` | Choose or change the flow |
 | `cx setup update <type> <run-id> <node> --status <status> [--details '<line>'] [--waiting-on <role> --reason '<why>']` | Report a node: `started`, `waiting`, `done`, `failed`, `skipped`, or back to `pending` |
 | `cx setup open <type> [<run-id>]` | Open the setup page in the browser |
 | `cx setup reset <type> <run-id>` | Delete a run (write - needs approval + `--yes`) |
+
+Name the run as soon as the choice that identifies it is made, such as the subsystem or the
+application it sets up, so the team can tell its runs apart in `list` and on the setup page.
+Rename it if that choice changes. Runs without a name show as `(unnamed)`.
 
 `--details` is one short line: answers later nodes need as `name=value`, and the evidence. The page
 shows the answers of the user's own questions from it. `--waiting-on` and `--reason` go together,

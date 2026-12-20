@@ -22,6 +22,7 @@ const WRITE_VERBS: &[&str] = &[
     "ensure",
     "flow",
     "mute",
+    "name",
     "overwrite",
     "remove",
     "rename",
@@ -410,6 +411,7 @@ mod tests {
             "run",
             "set-schedule",
             "share",
+            "name",
         ];
         for verb in verbs {
             assert!(

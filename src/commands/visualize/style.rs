@@ -26,7 +26,7 @@ const fn hex(v: u32) -> (u8, u8, u8) {
 }
 
 const PALETTE: [u32; 8] = [
-    0x6e9fff, 0xb18cff, 0x3ddc97, 0xff9a52, 0x3fc5d6, 0xf5b544, 0xf27d83, 0x9fbcff,
+    0x6e9fff, 0xb18cff, 0x3ddc97, 0xff9a52, 0x3fc5d6, 0xf5b544, 0xf27d83, 0xe36fd9,
 ];
 const RANK: [u32; 3] = [0xe5484d, 0xf27d83, 0xf7b0b4];
 const HEAT: [u32; 5] = [0x22508a, 0x2f86b0, 0x4cc0b5, 0xf1d35c, 0xef5a3c];
@@ -73,7 +73,8 @@ pub fn to_ansi256(r: u8, g: u8, b: u8) -> u8 {
 }
 
 pub fn marker(series_index: usize) -> char {
-    const MARKERS: [char; 5] = ['*', '+', 'x', 'o', '#'];
+    // One mark for each of the 8 series a chart draws.
+    const MARKERS: [char; 8] = ['*', '+', 'x', 'o', '#', '@', '%', '&'];
     MARKERS[series_index % MARKERS.len()]
 }
 
@@ -137,6 +138,7 @@ mod tests {
         assert_eq!(rgb(Tone::Error), (0xf0, 0x52, 0x5a));
         assert_eq!(rgb(Tone::Rank(9)), (0xf7, 0xb0, 0xb4));
         assert_eq!(rgb(Tone::Series(8)), rgb(Tone::Series(0)));
-        assert_eq!(marker(5), '*');
+        assert_ne!(marker(5), marker(0));
+        assert_eq!(marker(8), marker(0));
     }
 }

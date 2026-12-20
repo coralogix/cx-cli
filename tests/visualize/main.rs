@@ -711,7 +711,7 @@ async fn metrics_draws_line_and_json_has_link() {
         .mount(&server)
         .await;
     let t = target_with_console(&server.uri());
-    let view = coralogix_cli::commands::visualize::metrics::build(&t, "up", &test_range())
+    let view = coralogix_cli::commands::visualize::metrics::build(&t, "up", &test_range(), None)
         .await
         .unwrap();
     let v = to_json(&view);
@@ -726,6 +726,29 @@ async fn metrics_draws_line_and_json_has_link() {
     assert!(req.url.query().unwrap().contains("step=1m"));
     let drawn = draw(&view, &plain(100));
     assert!(drawn.contains("cart") && drawn.contains("pay"), "{drawn}");
+}
+
+#[tokio::test]
+async fn metrics_uses_the_step_the_user_gives() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/metrics/api/v1/query_range"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "status": "success",
+            "data": {"resultType": "matrix", "result": [
+                {"metric": {}, "values": [[1_797_411_600, "1"], [1_797_415_200, "3"]]}
+            ]}
+        })))
+        .mount(&server)
+        .await;
+    let t = target_with_console(&server.uri());
+    let step = Some((3_600_000, "1h".to_string()));
+    let view = coralogix_cli::commands::visualize::metrics::build(&t, "up", &test_range(), step)
+        .await
+        .unwrap();
+    assert_eq!(to_json(&view)["footer"][0], "step 1h · 1 series");
+    let req = &server.received_requests().await.unwrap()[0];
+    assert!(req.url.query().unwrap().contains("step=1h"));
 }
 
 fn view_now() -> chrono::DateTime<Utc> {

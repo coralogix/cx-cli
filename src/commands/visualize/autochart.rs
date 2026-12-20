@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-use super::draw::fmt_num;
+use super::draw::{fmt_num, grouped};
 use super::range::TimeRange;
 use super::view::{Cell, Column, Series, Tone, Widget};
 
@@ -134,7 +134,7 @@ fn time_axis(mut times: Vec<DateTime<Utc>>) -> Vec<DateTime<Utc>> {
 
 type Named = (String, Vec<Option<f64>>);
 
-/// The line and the number of groups not drawn.
+/// The line, the number of groups not drawn, and whether the last bucket ends after the range.
 /// None when two rows fall on the same series and time: a sum of them is not the query's number.
 fn line(
     title: &str,
@@ -143,7 +143,7 @@ fn line(
     time: &str,
     nums: &[&str],
     group: Option<&str>,
-) -> Option<(Widget, usize)> {
+) -> Option<(Widget, usize, bool)> {
     let times = time_axis(
         rows.iter()
             .filter_map(|r| r.get(time).and_then(parse_time))
@@ -205,13 +205,15 @@ fn line(
             dashed: false,
         })
         .collect();
+    // The last bucket of a range that ends now is still filling, so it looks like a drop.
+    let partial = matches!(times.as_slice(), [.., a, b] if *b + (*b - *a) > range.end);
     let widget = Widget::Line {
         title: title.into(),
         x_labels: x_labels(&times, range),
         unit: None,
         series,
     };
-    Some((widget, hidden))
+    Some((widget, hidden, partial))
 }
 
 fn table(title: &str, rows: &[Value], fields: &[(String, Kind)]) -> Widget {
@@ -221,7 +223,13 @@ fn table(title: &str, rows: &[Value], fields: &[(String, Kind)]) -> Widget {
             let width = rows
                 .iter()
                 .take(MAX_ROWS)
-                .map(|r| text(r.get(name)).chars().count())
+                .map(|r| {
+                    let t = text(r.get(name));
+                    match kind {
+                        Kind::Num => grouped(&t).chars().count(),
+                        _ => t.chars().count(),
+                    }
+                })
                 .chain([name.chars().count()])
                 .max()
                 .unwrap_or(0)
@@ -354,9 +362,15 @@ pub fn auto_widget(query: &str, rows: &[Value], range: &TimeRange) -> (Widget, O
             }
             _ => None,
         };
-        if let Some((widget, hidden)) = drawn {
-            let note = (hidden > 0).then(|| format!("+{hidden} groups not drawn"));
-            return (widget, note);
+        if let Some((widget, hidden, partial)) = drawn {
+            let notes: Vec<String> = [
+                (hidden > 0).then(|| format!("+{hidden} groups not drawn")),
+                partial.then(|| "the last point is not complete".to_string()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            return (widget, (!notes.is_empty()).then(|| notes.join(" · ")));
         }
     }
     if !strs.is_empty() && nums.len() == 1 && times.is_empty() {
@@ -373,12 +387,16 @@ pub fn auto_widget(query: &str, rows: &[Value], range: &TimeRange) -> (Widget, O
             })
             .collect();
         items.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let hidden = items.len().saturating_sub(MAX_BARS);
         items.truncate(MAX_BARS);
         let widget = Widget::Bars {
             title: format!("{} by {}", shown(nums[0]), join(&strs)),
             items,
         };
-        return (widget, None);
+        return (
+            widget,
+            (hidden > 0).then(|| format!("+{hidden} groups not drawn")),
+        );
     }
     (table("Results", rows, &fields), None)
 }
@@ -586,6 +604,35 @@ mod tests {
         assert_eq!(series[0].name, "g0");
         assert!(series.iter().all(|s| s.name != "other"));
         assert_eq!(note.as_deref(), Some("+3 groups not drawn"));
+    }
+
+    #[test]
+    fn a_last_bucket_that_ends_after_the_range_has_a_note() {
+        let rows = [0, 20, 40].map(|m| json!({"t": ts(m), "n": 5}));
+        let (_, note) = auto_widget("T", &rows, &range());
+        assert_eq!(note.as_deref(), Some("the last point is not complete"));
+    }
+
+    #[test]
+    fn more_than_10_bars_are_left_out_with_a_note() {
+        let rows: Vec<_> = (0..25)
+            .map(|i| json!({"svc": format!("s{i}"), "n": 100 - i}))
+            .collect();
+        let (Widget::Bars { items, .. }, note) = auto_widget("T", &rows, &range()) else {
+            panic!("not bars")
+        };
+        assert_eq!(items.len(), 10);
+        assert_eq!(note.as_deref(), Some("+15 groups not drawn"));
+    }
+
+    #[test]
+    fn a_number_column_is_as_wide_as_its_grouped_text() {
+        let rows = [json!({"svc": "a", "spans": 704512, "max_ms": 5})];
+        let Widget::Table { columns, .. } = chart("T", &rows, &range()) else {
+            panic!("not table")
+        };
+        let spans = columns.iter().find(|c| c.name == "spans").unwrap();
+        assert_eq!(spans.width, "704,512".len() as u16);
     }
 
     #[test]

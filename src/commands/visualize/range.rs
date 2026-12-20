@@ -77,6 +77,22 @@ pub fn bucket(r: &TimeRange) -> (u64, String) {
     (*ms, (*name).to_string())
 }
 
+/// A `--step` such as `1h` or `30s`, or plain seconds such as `60`, as milliseconds and its text.
+pub fn step(text: &str) -> Result<(u64, String)> {
+    let ms = match text.trim().parse::<f64>() {
+        Ok(secs) => (secs * 1000.0) as u64,
+        Err(_) => humantime::parse_duration(text.trim())
+            .map_err(|e| {
+                anyhow::anyhow!("Could not parse step '{text}': {e}. Examples: '30s', '5m', '1h'.")
+            })?
+            .as_millis() as u64,
+    };
+    if ms == 0 {
+        bail!("Step '{text}' must be more than 0.");
+    }
+    Ok((ms, text.trim().to_string()))
+}
+
 pub fn api_time(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
@@ -152,6 +168,14 @@ mod tests {
         assert_eq!(r.label, "last 3h");
         let r = resolve("now-3h", "now-1h", now()).unwrap();
         assert_eq!(r.label, "custom");
+    }
+
+    #[test]
+    fn step_takes_a_duration_or_seconds() {
+        assert_eq!(step("1h").unwrap(), (3_600_000, "1h".into()));
+        assert_eq!(step("60").unwrap().0, 60_000);
+        assert!(step("0").is_err());
+        assert!(step("soon").is_err());
     }
 
     #[test]

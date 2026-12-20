@@ -29,7 +29,7 @@ const LEGEND_GAP: u16 = 3;
 const SHADES: [char; 4] = ['█', '▓', '▒', '░'];
 const PARTS: [char; 7] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇'];
 const HEAT_SHADES: [char; 4] = ['░', '▒', '▓', '█'];
-const MAX_WF_SPANS: usize = 40;
+pub(super) const MAX_WF_SPANS: usize = 40;
 const WF_NAME: u16 = 38;
 const WF_DUR: u16 = 8;
 
@@ -574,8 +574,8 @@ fn render_table(
             break;
         }
         let left = right_edge - x;
-        // Without a grow column, the last visible column takes the free space.
-        let w = if growing.is_empty() && n == visible.len() - 1 {
+        // Without a grow column, the last visible text column takes the free space.
+        let w = if growing.is_empty() && n == visible.len() - 1 && !columns[c].right {
             left
         } else {
             grown(c).min(left)

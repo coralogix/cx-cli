@@ -131,7 +131,7 @@ Based on discovery results, pick the pillar with the clearest signal, load its r
 
 ### Step 5: Show the Evidence
 
-Before you write the answer, draw the 2 or 3 main findings: run the query that proves each one again with `CLICOLOR_FORCE=1 cx … -o visualize`, so the user sees the chart (see [Show it to the user](#show-it-to-the-user)). Draw a chart for a finding, not for each query. To read numbers yourself, use `-o toon`, not `-o json` and a script.
+Before you write the answer, draw the 2 or 3 main findings: run the query that proves each one again with `cx … -o visualize`, so the user sees the chart (see [Show it to the user](#show-it-to-the-user)). Draw a chart for a finding, not for each query. To read numbers yourself, use `-o toon`, not `-o json` and a script.
 
 ---
 
@@ -226,7 +226,13 @@ When the user asks to see or show data, draw it in the terminal. In an investiga
 - `cx metrics query '<promql>' -o visualize` (the value now: a stat tile or bars)
 - `cx views get <view-id> -o visualize`
 
-In Claude Code with the Coralogix plugin (`coralogix`), the drawing shows under the tool call. Elsewhere, tell the user to expand the tool output to see the drawing. Set `CLICOLOR_FORCE=1` when you run it, for example `CLICOLOR_FORCE=1 cx logs 'limit 10' -o visualize`, so that the expanded tool output keeps the colours. To read the numbers yourself, run the same command with `-o json`. Give the user the Coralogix link that the command prints. Use `--start` and `--end` to set the time range. Use `--open` to open the view in the browser. `-o visualize` only reads data.
+With the Coralogix plugin (`coralogix`) in Claude Code, the chart shows under the tool call. Set `CLICOLOR_FORCE=1` when you run it, for example `CLICOLOR_FORCE=1 cx logs 'limit 10' -o visualize`, so that the chart keeps its colours.
+
+Without the plugin, Claude Code folds the tool output. Copy the chart into your answer as a code block. Do not tell the user to expand the tool output. Do not set `CLICOLOR_FORCE=1`, because the colour codes only add tokens.
+
+If the query returns no data, do not draw a chart. Tell the user that there is no data.
+
+To read the numbers yourself, run the same command with `-o json`. Give the user the Coralogix link that the command prints. Use `--start` and `--end` to set the time range. Use `--open` to open the view in the browser. `-o visualize` only reads data.
 
 ## Beyond Investigation
 

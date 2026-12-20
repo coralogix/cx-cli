@@ -376,7 +376,13 @@ When `cx dashboards create` did **not** print a `View in Coralogix:` line (no co
 
 When the user asks to see a dashboard, run `cx dashboards get <dashboard-id> -o visualize`. Add `--widget <title>` for one widget. `-o visualize` only reads data.
 
-Tell the user to expand the tool output to see the drawing. Set `CLICOLOR_FORCE=1` when you run it, for example `CLICOLOR_FORCE=1 cx logs 'limit 10' -o visualize`, so that the expanded tool output keeps the colours. To read the numbers yourself, run the same command with `-o json`. Give the user the Coralogix link that the command prints. Use `--start` and `--end` to set the time range. Use `--open` to open the view in the browser.
+With the Coralogix plugin (`coralogix`) in Claude Code, the chart shows under the tool call. Set `CLICOLOR_FORCE=1` when you run it, for example `CLICOLOR_FORCE=1 cx logs 'limit 10' -o visualize`, so that the chart keeps its colours.
+
+Without the plugin, Claude Code folds the tool output. Copy the chart into your answer as a code block. Do not tell the user to expand the tool output. Do not set `CLICOLOR_FORCE=1`, because the colour codes only add tokens.
+
+If the query returns no data, do not draw a chart. Tell the user that there is no data.
+
+To read the numbers yourself, run the same command with `-o json`. Give the user the Coralogix link that the command prints. Use `--start` and `--end` to set the time range. Use `--open` to open the view in the browser.
 
 ## References
 

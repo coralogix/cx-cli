@@ -14,6 +14,12 @@ use api::IntegrationRunsApi;
 /// Where each integration's setup page lives in the web app.
 const SETUP_PAGE_BASE: &str = "/ai-center/code-agents-setup";
 
+/// The longest run name the service takes, in characters after trimming.
+const MAX_NAME_CHARS: usize = 80;
+
+/// Shown in text output for a run without a name.
+const UNNAMED: &str = "(unnamed)";
+
 /// The team's runs of the integration, newest first.
 pub async fn run_list(
     targets: &[Arc<ExecutionTarget>],
@@ -53,12 +59,30 @@ pub async fn run_start(
     targets: &[Arc<ExecutionTarget>],
     integration: &str,
     flow: Option<&str>,
+    name: Option<&str>,
     output: OutputFormat,
 ) -> Result<()> {
+    let name = name.map(valid_name).transpose()?;
     let target = single(targets)?;
     eprintln!("{}", format!("Starting the {integration} run...").dimmed());
     let raw = IntegrationRunsApi::new(&target.client)
-        .start(integration, flow)
+        .start(integration, flow, name)
+        .await?;
+    print_run(&raw, output)
+}
+
+/// Name the run, or clear its name with `None`.
+pub async fn run_set_name(
+    targets: &[Arc<ExecutionTarget>],
+    integration: &str,
+    run: &str,
+    name: Option<&str>,
+    output: OutputFormat,
+) -> Result<()> {
+    let name = name.map(valid_name).transpose()?;
+    let target = single(targets)?;
+    let raw = IntegrationRunsApi::new(&target.client)
+        .set_name(integration, run, name)
         .await?;
     print_run(&raw, output)
 }
@@ -158,6 +182,19 @@ fn setup_page_url(console_base: &str, integration: &str, run: Option<&str>) -> S
     }
 }
 
+/// The name as the service stores it: trimmed, 1 to 80 characters.
+fn valid_name(name: &str) -> Result<&str> {
+    let trimmed = name.trim();
+    let chars = trimmed.chars().count();
+    if chars == 0 {
+        bail!("A run name can't be empty. Use --clear to remove the name.");
+    }
+    if chars > MAX_NAME_CHARS {
+        bail!("A run name is at most {MAX_NAME_CHARS} characters; this one has {chars}.");
+    }
+    Ok(trimmed)
+}
+
 fn update_body(args: &NodeUpdateArgs<'_>) -> Result<Value> {
     let mut body = Map::new();
     body.insert("status".into(), json!(args.status));
@@ -204,6 +241,7 @@ fn run_summary(response: &Value) -> Value {
     json!({
         "integration_type": response["integration_type"],
         "integration_id": response["integration_id"],
+        "name": response["name"],
         "status": state["status"],
         "flow": state["flow"],
         "needs_flow": state["needs_flow"],
@@ -217,8 +255,9 @@ fn render_text(response: &Value) {
     let state = &response["state"];
     let text = |value: &Value| value.as_str().unwrap_or("-").to_string();
     println!(
-        "{} {} · {} · flow {} · next {}",
+        "{} {} {} · {} · flow {} · next {}",
         text(&response["integration_type"]).bold(),
+        run_name(response),
         text(&response["integration_id"]).dimmed(),
         text(&state["status"]),
         text(&state["flow"]),
@@ -277,6 +316,7 @@ fn render_runs(integration: &str, response: &Value) {
             vec![
                 String::new(),
                 text(&run["integration_id"]),
+                run_name(run),
                 text(&run["status"]),
                 text(&run["flow"]),
                 text(&run["next_node"]),
@@ -288,6 +328,7 @@ fn render_runs(integration: &str, response: &Value) {
     render::render_table(
         &[
             "Run",
+            "Name",
             "Status",
             "Flow",
             "Next node",
@@ -297,6 +338,10 @@ fn render_runs(integration: &str, response: &Value) {
         rows,
         false,
     );
+}
+
+fn run_name(run: &Value) -> String {
+    run["name"].as_str().unwrap_or(UNNAMED).to_string()
 }
 
 /// The run's nodes in order: the chosen flow's, or the nodes every flow starts with. The order
@@ -408,6 +453,45 @@ mod tests {
         })
         .unwrap();
         assert_eq!(body, json!({ "status": "done" }));
+    }
+
+    #[test]
+    fn valid_name_trims_the_name() {
+        assert_eq!(
+            valid_name("  payments service ").unwrap(),
+            "payments service"
+        );
+    }
+
+    #[test]
+    fn valid_name_refuses_an_empty_name() {
+        assert!(valid_name("   ")
+            .unwrap_err()
+            .to_string()
+            .contains("--clear"));
+    }
+
+    #[test]
+    fn valid_name_counts_characters_not_bytes() {
+        assert!(valid_name(&"é".repeat(80)).is_ok());
+        assert!(valid_name(&"a".repeat(81))
+            .unwrap_err()
+            .to_string()
+            .contains("at most 80"));
+    }
+
+    #[test]
+    fn run_name_falls_back_when_unnamed() {
+        assert_eq!(run_name(&json!({ "name": "payments" })), "payments");
+        assert_eq!(run_name(&json!({ "name": null })), UNNAMED);
+        assert_eq!(run_name(&json!({})), UNNAMED);
+    }
+
+    #[test]
+    fn run_summary_keeps_the_name() {
+        let mut run = response(json!("A"));
+        run["name"] = json!("payments");
+        assert_eq!(run_summary(&run)["name"], json!("payments"));
     }
 
     #[test]

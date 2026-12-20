@@ -9,7 +9,7 @@ description: >
   integration-flows service returns the integration's graph, the team's run and the instructions to
   follow, and every step is reported so the setup page in the web app shows the run live.
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 # Integration Flows Skill
@@ -30,11 +30,16 @@ except `list` and `start` takes it.
 |---|---|
 | `cx integrations run list <type> -o json` | The graph, the `instructions`, and the team's `runs`, newest first |
 | `cx integrations run get <type> <run-id> -o json` | One run: `graph`, `instructions`, and `state` (status, flow, `next_node`, nodes, milestones, waiting) |
-| `cx integrations run start <type> [--flow <flow>]` | Start a new run. Every call creates one |
+| `cx integrations run start <type> [--flow <flow>] [--name '<name>']` | Start a new run. Every call creates one |
+| `cx integrations run name <type> <run-id> '<name>'` | Name the run (1-80 characters); `--clear` instead of a name removes it |
 | `cx integrations run flow <type> <run-id> <flow>` | Choose or change the flow |
 | `cx integrations run update <type> <run-id> <node> --status <status> [--details '<line>'] [--waiting-on <role> --reason '<why>']` | Report a node: `started`, `waiting`, `done`, `failed`, `skipped`, or back to `pending` |
 | `cx integrations run open <type> [<run-id>]` | Open the setup page in the browser |
 | `cx integrations run reset <type> <run-id>` | Delete a run (write - needs approval + `--yes`) |
+
+Name the run as soon as the choice that identifies it is made, such as the subsystem or the
+application it sets up, so the team can tell its runs apart in `list` and on the setup page.
+Rename it if that choice changes. Runs without a name show as `(unnamed)`.
 
 `--details` is one short line: answers later nodes need as `name=value`, and the evidence. The page
 shows the answers of the user's own questions from it. `--waiting-on` and `--reason` go together,

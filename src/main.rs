@@ -3253,6 +3253,26 @@ enum IntegrationRunCmd {
         /// The flow to follow, when already known.
         #[arg(long)]
         flow: Option<String>,
+        /// The run's name, 1 to 80 characters, when already known. See `name`.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Name the run, or clear its name with --clear.
+    ///
+    /// The name tells the team's runs apart in `list` and on the setup page. Name the run as soon
+    /// as the choice that identifies it is made, such as the subsystem or the application it sets
+    /// up, and rename it if that choice changes.
+    Name {
+        /// Integration type.
+        integration: String,
+        /// The run's ID.
+        run: String,
+        /// The name, 1 to 80 characters after trimming.
+        #[arg(required_unless_present = "clear", conflicts_with = "clear")]
+        name: Option<String>,
+        /// Remove the run's name.
+        #[arg(long)]
+        clear: bool,
     },
     /// Choose or change the flow the run follows.
     Flow {
@@ -7506,11 +7526,31 @@ async fn main() -> Result<()> {
                         commands::integration_runs::run_get(&targets, &integration, &run, output)
                             .await?;
                     }
-                    IntegrationRunCmd::Start { integration, flow } => {
+                    IntegrationRunCmd::Start {
+                        integration,
+                        flow,
+                        name,
+                    } => {
                         commands::integration_runs::run_start(
                             &targets,
                             &integration,
                             flow.as_deref(),
+                            name.as_deref(),
+                            output,
+                        )
+                        .await?;
+                    }
+                    IntegrationRunCmd::Name {
+                        integration,
+                        run,
+                        name,
+                        clear: _,
+                    } => {
+                        commands::integration_runs::run_set_name(
+                            &targets,
+                            &integration,
+                            &run,
+                            name.as_deref(),
                             output,
                         )
                         .await?;

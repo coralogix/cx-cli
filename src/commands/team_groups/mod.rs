@@ -46,13 +46,17 @@ fn read_from_file(path: &str) -> Result<Value> {
     Ok(serde_json::from_str(&raw)?)
 }
 
-pub async fn run_list(targets: &[Arc<ExecutionTarget>], output: OutputFormat) -> Result<()> {
+pub async fn run_list(
+    targets: &[Arc<ExecutionTarget>],
+    page_size: Option<u32>,
+    output: OutputFormat,
+) -> Result<()> {
     eprintln!("{}", "Fetching team groups...".dimmed());
     let include_profile = targets.len() > 1;
 
     let per_profile = fan_out(targets, |t| async move {
         let api = TeamGroupsApi::new(&t.client);
-        Ok(api.list_all().await?)
+        Ok(api.list_all(page_size).await?)
     })
     .await;
 
@@ -235,6 +239,7 @@ pub async fn run_get_by_name(
 pub async fn run_users(
     targets: &[Arc<ExecutionTarget>],
     group_id: &str,
+    page_size: Option<u32>,
     output: OutputFormat,
 ) -> Result<()> {
     eprintln!(
@@ -248,7 +253,7 @@ pub async fn run_users(
         let group_id = group_id.clone();
         async move {
             let api = TeamGroupsApi::new(&t.client);
-            let users = api.get_all_users(&group_id).await?;
+            let users = api.get_all_users(&group_id, page_size).await?;
             Ok(serde_json::to_value(users)?)
         }
     })

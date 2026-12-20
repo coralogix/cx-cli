@@ -29,7 +29,7 @@ async fn list_team_groups_from_mock() {
         .await;
 
     let target = common::test_target("test-profile", &server.uri());
-    run_list(&[target], OutputFormat::Json)
+    run_list(&[target], None, OutputFormat::Json)
         .await
         .expect("run_list should succeed");
 }
@@ -55,7 +55,7 @@ async fn list_group_users_uses_v5_path() {
         .await;
 
     let target = common::test_target("test-profile", &server.uri());
-    run_users(&[target], "grp-001", OutputFormat::Json)
+    run_users(&[target], "grp-001", None, OutputFormat::Json)
         .await
         .expect("run_users should succeed");
 }
@@ -99,11 +99,92 @@ async fn list_team_groups_walks_every_page() {
 
     let target = common::test_target("test-profile", &server.uri());
     let groups = TeamGroupsApi::new(&target.client)
-        .list_all()
+        .list_all(None)
         .await
         .expect("list_all should succeed");
     let ids: Vec<_> = groups.iter().map(|g| g.group_id.clone().unwrap()).collect();
     assert_eq!(ids, ["1", "2", "3"]);
+}
+
+/// The command runners must walk every page too, not only the API helpers.
+/// Each mounted page `.expect(1)`s, so a runner that stops after page one fails.
+#[tokio::test]
+async fn run_list_and_run_users_walk_every_page() {
+    let server = MockServer::start().await;
+    mount_pages(
+        &server,
+        GROUPS_PATH,
+        vec![
+            (
+                None,
+                json!({ "groups": [{ "groupId": 1, "name": "a" }], "nextPageToken": "t1" }),
+            ),
+            (
+                Some("t1"),
+                json!({ "groups": [{ "groupId": 2, "name": "b" }] }),
+            ),
+        ],
+    )
+    .await;
+    mount_pages(
+        &server,
+        USERS_PATH,
+        vec![
+            (
+                None,
+                json!({ "users": [{ "userId": "u-1" }], "nextPageToken": "t1" }),
+            ),
+            (Some("t1"), json!({ "users": [{ "userId": "u-2" }] })),
+        ],
+    )
+    .await;
+
+    let target = common::test_target("test-profile", &server.uri());
+    run_list(std::slice::from_ref(&target), None, OutputFormat::Json)
+        .await
+        .expect("run_list should succeed");
+    run_users(&[target], "grp-001", None, OutputFormat::Json)
+        .await
+        .expect("run_users should succeed");
+}
+
+/// `--page-size` is sent as `pageSize` on every page, including follow-ups.
+#[tokio::test]
+async fn page_size_is_sent_on_every_page() {
+    let server = MockServer::start().await;
+    for route in [GROUPS_PATH, USERS_PATH] {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .and(query_param("pageSize", "1"))
+            .and(query_param_is_missing("pageToken"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({ "groups": [{ "groupId": 1 }], "users": [{ "userId": "u-1" }], "nextPageToken": "t1" }),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(route))
+            .and(query_param("pageSize", "1"))
+            .and(query_param("pageToken", "t1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+
+    let target = common::test_target("test-profile", &server.uri());
+    let api = TeamGroupsApi::new(&target.client);
+    let groups = api
+        .list_all(Some(1))
+        .await
+        .expect("list_all should succeed");
+    assert_eq!(groups.len(), 1);
+    let users = api
+        .get_all_users("grp-001", Some(1))
+        .await
+        .expect("get_all_users should succeed");
+    assert_eq!(users.len(), 1);
 }
 
 #[tokio::test]
@@ -127,7 +208,7 @@ async fn list_group_users_walks_every_page() {
 
     let target = common::test_target("test-profile", &server.uri());
     let users = TeamGroupsApi::new(&target.client)
-        .get_all_users("grp-001")
+        .get_all_users("grp-001", None)
         .await
         .expect("get_all_users should succeed");
     let ids: Vec<_> = users
@@ -171,8 +252,8 @@ async fn paging_stops_when_a_page_token_repeats() {
         let target = common::test_target("test-profile", &server.uri());
         let api = TeamGroupsApi::new(&target.client);
         let walk = async {
-            api.list_all().await.expect("list_all should succeed");
-            api.get_all_users("grp-001")
+            api.list_all(None).await.expect("list_all should succeed");
+            api.get_all_users("grp-001", None)
                 .await
                 .expect("get_all_users should succeed");
         };

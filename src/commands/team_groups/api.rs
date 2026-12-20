@@ -124,6 +124,21 @@ fn next_token(
     }
 }
 
+/// Query params for one page: `pageToken` to continue, `pageSize` to override the server default.
+fn page_params<'p>(
+    page_token: Option<&'p str>,
+    page_size: &'p Option<String>,
+) -> Vec<(&'p str, &'p str)> {
+    let mut params = Vec::new();
+    if let Some(t) = page_token {
+        params.push(("pageToken", t));
+    }
+    if let Some(s) = page_size {
+        params.push(("pageSize", s.as_str()));
+    }
+    params
+}
+
 const TEAM_GROUPS_BASE: &str = "/mgmt/openapi/5/aaa/team-groups/v2";
 
 pub struct TeamGroupsApi<'a> {
@@ -136,18 +151,25 @@ impl<'a> TeamGroupsApi<'a> {
     }
 
     /// List one page of team groups.
-    pub async fn list_page(&self, page_token: Option<&str>) -> Result<ListTeamGroupsResponse> {
-        let params: Vec<(&str, &str)> = page_token.map(|t| ("pageToken", t)).into_iter().collect();
-        self.client.get(TEAM_GROUPS_BASE, &params).await
+    pub async fn list_page(
+        &self,
+        page_token: Option<&str>,
+        page_size: Option<u32>,
+    ) -> Result<ListTeamGroupsResponse> {
+        let page_size = page_size.map(|s| s.to_string());
+        self.client
+            .get(TEAM_GROUPS_BASE, &page_params(page_token, &page_size))
+            .await
     }
 
     /// List all team groups, following `nextPageToken` across every page.
-    pub async fn list_all(&self) -> Result<Vec<TeamGroup>> {
+    /// `page_size` sets the groups per request; `None` uses the server default.
+    pub async fn list_all(&self, page_size: Option<u32>) -> Result<Vec<TeamGroup>> {
         let mut groups = Vec::new();
         let mut page_token: Option<String> = None;
         let mut seen_tokens = HashSet::new();
         loop {
-            let resp = self.list_page(page_token.as_deref()).await?;
+            let resp = self.list_page(page_token.as_deref(), page_size).await?;
             let page_len = resp.groups.len();
             groups.extend(resp.groups);
             match next_token(resp.next_page_token, page_len, &mut seen_tokens) {
@@ -177,19 +199,29 @@ impl<'a> TeamGroupsApi<'a> {
         &self,
         group_id: &str,
         page_token: Option<&str>,
+        page_size: Option<u32>,
     ) -> Result<GetGroupUsersResponse> {
         let path = format!("{TEAM_GROUPS_BASE}/{group_id}/users/list");
-        let params: Vec<(&str, &str)> = page_token.map(|t| ("pageToken", t)).into_iter().collect();
-        self.client.get(&path, &params).await
+        let page_size = page_size.map(|s| s.to_string());
+        self.client
+            .get(&path, &page_params(page_token, &page_size))
+            .await
     }
 
     /// Get all users in a team group, following `nextPageToken` across every page.
-    pub async fn get_all_users(&self, group_id: &str) -> Result<Vec<Value>> {
+    /// `page_size` sets the users per request; `None` uses the server default.
+    pub async fn get_all_users(
+        &self,
+        group_id: &str,
+        page_size: Option<u32>,
+    ) -> Result<Vec<Value>> {
         let mut users = Vec::new();
         let mut page_token: Option<String> = None;
         let mut seen_tokens = HashSet::new();
         loop {
-            let resp = self.get_users_page(group_id, page_token.as_deref()).await?;
+            let resp = self
+                .get_users_page(group_id, page_token.as_deref(), page_size)
+                .await?;
             let page_len = resp.users.len();
             users.extend(resp.users);
             match next_token(resp.next_page_token, page_len, &mut seen_tokens) {

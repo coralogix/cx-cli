@@ -267,7 +267,7 @@ When the user asks to see or show data, draw it in the terminal.
 
 With the Coralogix plugin (`coralogix`) in Claude Code, the chart shows under the tool call. Set `CLICOLOR_FORCE=1` when you run it, for example `CLICOLOR_FORCE=1 cx logs 'limit 10' -o visualize`, so that the chart keeps its colours.
 
-Without the plugin, Claude Code folds the tool output. Copy the chart into your answer as a code block. Do not tell the user to expand the tool output. Do not set `CLICOLOR_FORCE=1`, because the colour codes only add tokens.
+If you do not know that the plugin is installed, act as without the plugin. Without the plugin, Claude Code folds the tool output. Copy the chart into your answer as a code block. Do not tell the user to expand the tool output. Do not set `CLICOLOR_FORCE=1`, because the colour codes only add tokens.
 
 Without the plugin, do not copy a trend with more than 1 line into your answer. Without colours, the lines are hard to tell apart. Draw the totals as bars, or draw the main series alone, and give the Coralogix link for the full trend.
 

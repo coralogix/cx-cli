@@ -2112,7 +2112,7 @@ Examples:
         #[arg(long, default_value = "now")]
         end: String,
 
-        /// Query resolution step. e.g. "1m", "30s". Default 1m; -o visualize picks one for the range.
+        /// Query resolution step. e.g. "1m", "30s". Default 1m; without --step, -o visualize picks one for the range.
         #[arg(long)]
         step: Option<String>,
 

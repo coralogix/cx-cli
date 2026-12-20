@@ -134,7 +134,7 @@ fn time_axis(mut times: Vec<DateTime<Utc>>) -> Vec<DateTime<Utc>> {
 
 type Named = (String, Vec<Option<f64>>);
 
-/// The line, the number of groups not drawn, and whether the last bucket ends after the range.
+/// The line, the number of groups not drawn, and the note on buckets that the range cuts.
 /// None when two rows fall on the same series and time: a sum of them is not the query's number.
 fn line(
     title: &str,
@@ -143,7 +143,7 @@ fn line(
     time: &str,
     nums: &[&str],
     group: Option<&str>,
-) -> Option<(Widget, usize, bool)> {
+) -> Option<(Widget, usize, Option<&'static str>)> {
     let times = time_axis(
         rows.iter()
             .filter_map(|r| r.get(time).and_then(parse_time))
@@ -205,8 +205,21 @@ fn line(
             dashed: false,
         })
         .collect();
-    // The last bucket of a range that ends now is still filling, so it looks like a drop.
-    let partial = matches!(times.as_slice(), [.., a, b] if *b + (*b - *a) > range.end);
+    // A bucket that the range cuts has less data, so it looks like a drop.
+    let partial = match times.as_slice() {
+        [a, b, ..] => {
+            let step = *b - *a;
+            let first = *a < range.start;
+            let last = times[times.len() - 1] + step > range.end;
+            match (first, last) {
+                (true, true) => Some("the first and last points are not complete"),
+                (true, false) => Some("the first point is not complete"),
+                (false, true) => Some("the last point is not complete"),
+                (false, false) => None,
+            }
+        }
+        _ => None,
+    };
     let widget = Widget::Line {
         title: title.into(),
         x_labels: x_labels(&times, range),
@@ -365,7 +378,7 @@ pub fn auto_widget(query: &str, rows: &[Value], range: &TimeRange) -> (Widget, O
         if let Some((widget, hidden, partial)) = drawn {
             let notes: Vec<String> = [
                 (hidden > 0).then(|| format!("+{hidden} groups not drawn")),
-                partial.then(|| "the last point is not complete".to_string()),
+                partial.map(str::to_string),
             ]
             .into_iter()
             .flatten()
@@ -611,6 +624,16 @@ mod tests {
         let rows = [0, 20, 40].map(|m| json!({"t": ts(m), "n": 5}));
         let (_, note) = auto_widget("T", &rows, &range());
         assert_eq!(note.as_deref(), Some("the last point is not complete"));
+    }
+
+    #[test]
+    fn a_first_bucket_that_starts_before_the_range_has_a_note() {
+        let rows = [
+            json!({"t": "2026-12-16T09:40:00Z", "n": 5}),
+            json!({"t": ts(0), "n": 5}),
+        ];
+        let (_, note) = auto_widget("T", &rows, &range());
+        assert_eq!(note.as_deref(), Some("the first point is not complete"));
     }
 
     #[test]

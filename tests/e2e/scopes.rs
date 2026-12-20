@@ -5,6 +5,38 @@ use serde_json::json;
 
 const NONEXISTENT_SCOPE_ID: &str = "00000000-0000-0000-0000-000000000000";
 
+/// The scopes API now and then rejects a valid `"<v1>true"` default
+/// expression with this 412; the same body passes on the next call. A 412
+/// creates nothing, so retrying is safe.
+const FLAKY_DEFAULT_EXPRESSION_ERROR: &str = "The default expression must be either";
+
+/// `cx iam scopes create --from-file <path>`, retried on the flaky 412 above.
+fn create_scope(path: &str) -> serde_json::Value {
+    let args = [
+        "iam",
+        "scopes",
+        "create",
+        "--from-file",
+        path,
+        "-o",
+        "json",
+        "--yes",
+    ];
+    for _ in 0..2 {
+        let out = harness::run_raw(&args);
+        if out.status.success() {
+            return harness::parse_json(&out.stdout)
+                .unwrap_or_else(|| panic!("scope create returned invalid JSON"));
+        }
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if !stderr.contains(FLAKY_DEFAULT_EXPRESSION_ERROR) {
+            panic!("scope create failed: {}", harness::redact(&stderr));
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    harness::run_ok_json(&args)
+}
+
 #[test]
 #[ignore]
 fn scopes_list() {
@@ -44,15 +76,7 @@ fn scopes_lifecycle() {
             "filters": [{ "entityType": "ENTITY_TYPE_LOGS", "expression": "<v1>true" }]
         }),
     );
-    let created = harness::run_write_json(&[
-        "iam",
-        "scopes",
-        "create",
-        "--from-file",
-        file.path(),
-        "-o",
-        "json",
-    ]);
+    let created = create_scope(file.path());
     let id = harness::id_from_response(&created)
         .unwrap_or_else(|| panic!("scope create returned no id: {created}"));
     assert_eq!(created["name"], name);

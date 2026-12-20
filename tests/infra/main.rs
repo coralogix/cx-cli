@@ -43,7 +43,7 @@ fn types_body() -> serde_json::Value {
         "resourceTypes": [
             {
                 "categoryType": { "category": "Hosts", "type": "EC2_Instances" },
-                "resourceType": "aws_ec2_instance",
+                "resourceType": "host_id",
                 "label": "EC2 Instances"
             }
         ]

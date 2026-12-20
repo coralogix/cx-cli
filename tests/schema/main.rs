@@ -21,7 +21,7 @@ fn schema_outputs_valid_json_with_expected_commands() {
     let commands = schema["commands"]
         .as_array()
         .expect("commands should be an array");
-    assert_eq!(commands.len(), 39, "expected 39 top-level commands");
+    assert_eq!(commands.len(), 40, "expected 40 top-level commands");
 
     let names: Vec<&str> = commands
         .iter()
@@ -44,6 +44,7 @@ fn schema_outputs_valid_json_with_expected_commands() {
     assert!(names.contains(&"usage"), "missing usage");
     assert!(names.contains(&"archive"), "missing archive");
     assert!(names.contains(&"schema"), "missing schema");
+    assert!(names.contains(&"whoami"), "missing whoami");
     assert!(names.contains(&"docs"), "missing docs");
     assert!(names.contains(&"olly"), "missing olly");
     assert!(names.contains(&"ai-center"), "missing ai-center");
@@ -102,6 +103,24 @@ fn schema_outputs_valid_json_with_expected_commands() {
             .collect();
         assert_eq!(subcommands, ["list", "get", "create", "update", "archive"]);
     }
+
+    let infra = commands.iter().find(|c| c["name"] == "infra").unwrap();
+    let health_rules = infra["subcommands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|subcommand| subcommand["name"] == "health-rules")
+        .expect("missing infra health-rules");
+    let health_rules_subs: Vec<&str> = health_rules["subcommands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|subcommand| subcommand["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        health_rules_subs,
+        ["list", "get", "create", "update", "delete", "enable", "disable", "policies"]
+    );
 
     // Verify iam subcommands
     let iam = commands.iter().find(|c| c["name"] == "iam").unwrap();

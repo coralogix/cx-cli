@@ -234,7 +234,7 @@ Commands are grouped by domain. Run `cx --help` for the full organized listing, 
 | `cx dashboards` | Manage or search dashboards and folders                                |
 | `cx views`      | Manage saved views and view folders                                    |
 | `cx slos`       | Manage SLO definitions                                                 |
-| `cx infra`      | Get infrastructure data: `types`, `list`, `health-history`, `raw-data` |
+| `cx infra`      | Get infrastructure data: `types`, `list`, `health-history`, `raw-data`; manage `health-rules` |
 | `cx service-catalog` | Query service-catalog entities and their RED / health / saturation data |
 | `cx rum`        | Map RUM stack traces to source code: `source-maps list`, `stacktrace`  |
 
@@ -242,7 +242,7 @@ Commands are grouped by domain. Run `cx --help` for the full organized listing, 
 
 | Command | Purpose |
 |---|---|
-| `cx ai-center` (risky) | Manage AI Center applications, evaluations, policies, and pricing: `applications`, `evaluations`, `custom-evaluations`, `coverage`, `model-pricing` |
+| `cx ai-center` (risky) | Manage AI Center applications, evaluations, policies, pricing, and insights: `applications`, `evaluations`, `custom-evaluations`, `coverage`, `model-pricing`, `insights` |
 
 **Detect & Respond**
 

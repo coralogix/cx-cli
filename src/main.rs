@@ -4796,7 +4796,10 @@ Examples:
   cx service-catalog data service --start now-1h --end now --column p99 --language go --health critical
   cx service-catalog data service --start now-1h --end now --column totalRequests --span-kind internal
 
---owner, --language, --health and a --source without spans need --aggregation table.")]
+--owner, --language, --health and a --source without spans need --aggregation table.
+
+A metric column (p99, errorRate, ...) lists only the entities with a value for it in the window, so
+entities without traffic are left out; --sort-column with --page-size lists them too, last.")]
     Data(ServiceCatalogDataArgs),
     /// Get column data for exactly one named entity (drilldown).
     #[command(after_help = "\
@@ -4902,7 +4905,7 @@ struct ServiceCatalogDataArgs {
     /// Entity type (see `schema` for accepted values).
     entity_type: String,
 
-    /// Start of the time range: `now`, `now-1h`, `now - 3d`, or ISO-8601.
+    /// Start of the time range, before now: `now-1h`, `now - 3d`, or ISO-8601.
     #[arg(long)]
     start: String,
 
@@ -4916,6 +4919,9 @@ struct ServiceCatalogDataArgs {
     columns: Vec<String>,
 
     /// Label to group rows by, on top of the entity identity. Repeatable.
+    /// Fails on deployment_environment_type, service_namespace or
+    /// tenant_name when the account's metrics do not carry it, as the API
+    /// would drop the grouping.
     #[arg(long = "group-by")]
     group_by: Vec<String>,
 
@@ -4980,7 +4986,7 @@ struct ServiceCatalogEntityDataArgs {
     /// Entity id, exactly as returned by `cx service-catalog entities`.
     entity_id: String,
 
-    /// Start of the time range: `now`, `now-1h`, `now - 3d`, or ISO-8601.
+    /// Start of the time range, before now: `now-1h`, `now - 3d`, or ISO-8601.
     #[arg(long)]
     start: String,
 
@@ -4994,6 +5000,9 @@ struct ServiceCatalogEntityDataArgs {
     columns: Vec<String>,
 
     /// Label to group rows by, on top of the entity identity. Repeatable.
+    /// Fails on deployment_environment_type, service_namespace or
+    /// tenant_name when the account's metrics do not carry it, as the API
+    /// would drop the grouping.
     #[arg(long = "group-by")]
     group_by: Vec<String>,
 
@@ -5090,10 +5099,11 @@ struct FacetsArgs {
     #[command(flatten)]
     population: commands::service_catalog::PopulationFilterArgs,
 
-    /// Start of the window read from the metrics: by the environment-type,
-    /// namespace, cluster, tenant and related-service facets, and by filters
-    /// on those labels or on a database's service_name. `now-1h`,
-    /// `now - 3d`, or ISO-8601. The other facets count the whole catalog.
+    /// Start of the window read from the metrics, before now: by the
+    /// environment-type, namespace, cluster, tenant and related-service
+    /// facets, and by filters on those labels or on a database's
+    /// service_name. `now-1h`, `now - 3d`, or ISO-8601. The other facets
+    /// count the whole catalog.
     #[arg(long, default_value = "now-1h")]
     start: String,
 

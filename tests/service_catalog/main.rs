@@ -2428,6 +2428,70 @@ async fn data_cli_warns_and_sends_the_request_when_a_filtered_dimension_cannot_b
 }
 
 #[tokio::test]
+async fn data_cli_checks_a_grouped_dimension_is_carried() {
+    // (facets response for tenant, data requests expected, success, stderr)
+    let cases = [
+        (
+            json!({ "perType": [{ "entityType": "ENTITY_TYPE_SERVICE" }] }),
+            0,
+            false,
+            "this account's service metrics do not carry tenant_name, so the API would \
+             ignore --group-by tenant_name and return the results ungrouped",
+        ),
+        (
+            json!({ "perType": [{
+                "entityType": "ENTITY_TYPE_SERVICE",
+                "unavailableFacets": ["FACET_ID_TENANT"]
+            }] }),
+            1,
+            true,
+            "could not check that this account's service metrics carry tenant_name; if they \
+             do not, --group-by tenant_name is ignored and the results returned ungrouped",
+        ),
+    ];
+    for (facets_response, data_requests, succeeds, expected) in cases {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(FACETS))
+            .and(body_partial_json(json!({ "facets": ["FACET_ID_TENANT"] })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(facets_response))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(format!("{BASE}/ENTITY_TYPE_SERVICE/data")))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "table": { "rows": [] } })),
+            )
+            .expect(data_requests)
+            .mount(&server)
+            .await;
+
+        let output = run_cx(
+            &server,
+            &[
+                "service-catalog",
+                "data",
+                "service",
+                "--start",
+                ISO_START,
+                "--end",
+                ISO_END,
+                "--column",
+                "p99",
+                "--group-by",
+                "tenant_name",
+                "-o",
+                "json",
+            ],
+        );
+        assert_eq!(output.status.success(), succeeds, "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(expected), "{stderr}");
+    }
+}
+
+#[tokio::test]
 async fn facets_cli_sends_the_dimension_flags_as_filters() {
     let mut args = vec![
         "service-catalog",
@@ -2599,6 +2663,30 @@ async fn insights_reject_a_service_or_database_label_for_the_other_type_before_a
         assert!(
             String::from_utf8_lossy(&output.stderr).contains(expected),
             "{args:?}: {output:?}"
+        );
+    }
+    assert_eq!(server.received_requests().await.unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn windowed_commands_reject_a_window_that_has_not_started_before_any_request() {
+    let server = MockServer::start().await;
+    let window = ["--start", "now", "--end", "2999-01-01T00:00:00Z"];
+    for command in [
+        &["data", "service", "--column", "p99"][..],
+        &["entity-data", "service", "checkout", "--column", "p99"],
+        &["facets", "service"],
+    ] {
+        let mut cli = vec!["service-catalog"];
+        cli.extend_from_slice(command);
+        cli.extend_from_slice(&window);
+        let output = run_cx(&server, &cli);
+        assert!(!output.status.success(), "{command:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(
+                "--start (now) must be before now: a window that has not started has no data"
+            ),
+            "{command:?}: {output:?}"
         );
     }
     assert_eq!(server.received_requests().await.unwrap().len(), 0);

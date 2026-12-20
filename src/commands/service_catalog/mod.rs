@@ -475,9 +475,9 @@ fn reject_insight_filters_of_other_types(
     Ok(())
 }
 
-/// The dimension labels the API drops, returning every entity, when the
-/// account's metrics do not carry them, with their facets. A cluster filter is
-/// kept and then matches nothing.
+/// The dimension labels the API drops, from the filters (returning every
+/// entity) and from `--group-by`, when the account's metrics do not carry them,
+/// with their facets. A cluster filter is kept and then matches nothing.
 const DROPPED_DIMENSION_FACETS: [(&str, &str); 3] = [
     (ENVIRONMENT_TYPE_LABEL, "FACET_ID_ENVIRONMENT_TYPE"),
     (NAMESPACE_LABEL, "FACET_ID_NAMESPACE"),
@@ -493,20 +493,24 @@ fn faceted_entity_type(entity_type: &str) -> String {
     .to_string()
 }
 
-/// Fails when `filters` name a label of [`DROPPED_DIMENSION_FACETS`] that the
-/// metrics of `faceted_entity_types` do not carry, since the API would drop
-/// the filter and return every entity. One `facets` request, only when such a
-/// filter is set.
-async fn ensure_filtered_dimensions_carried(
+/// Fails when `filters` or `group_by` name a label of
+/// [`DROPPED_DIMENSION_FACETS`] that the metrics of `faceted_entity_types` do
+/// not carry, since the API would drop it: a filter returns every entity, a
+/// grouping returns the results ungrouped. One `facets` request, only when
+/// such a label is named.
+async fn ensure_named_dimensions_carried(
     api: &ServiceCatalogApi<'_>,
     faceted_entity_types: &[String],
     filters: &[ApmFilterInput],
+    group_by: &[String],
     start: i64,
     end: i64,
 ) -> Result<()> {
+    let filtered = |label: &str| filters.iter().any(|filter| filter.label_name == label);
+    let named = |label: &str| filtered(label) || group_by.iter().any(|g| g == label);
     let facets: Vec<String> = DROPPED_DIMENSION_FACETS
         .iter()
-        .filter(|(label, _)| filters.iter().any(|filter| filter.label_name == *label))
+        .filter(|(label, _)| named(label))
         .map(|(_, facet_id)| facet_id.to_string())
         .collect();
     if facets.is_empty() {
@@ -524,33 +528,45 @@ async fn ensure_filtered_dimensions_carried(
             values_limit: Some(1),
         })
         .await?;
-    for per_type in json_array(&response, "perType") {
-        let entity_type = short_enum_name(json_str(per_type, "entityType"), ENTITY_TYPE_PREFIX);
-        // The label and the filter as given: the flag or `--filter`.
-        let label_and_filter = |facet_id: &str| {
-            let label = DROPPED_DIMENSION_FACETS
-                .iter()
-                .find(|(_, id)| *id == facet_id)
-                .map_or("", |(label, _)| *label);
+    // The label, the flag as given, and what the API returns when it drops it
+    // (active, then passive).
+    let use_of = |facet_id: &str| {
+        let label = DROPPED_DIMENSION_FACETS
+            .iter()
+            .find(|(_, id)| *id == facet_id)
+            .map_or("", |(label, _)| *label);
+        if filtered(label) {
             (
                 label,
                 format!("--{} (or --filter {label}=)", facet_name(facet_id)),
+                "return every entity",
+                "every entity returned",
             )
-        };
+        } else {
+            (
+                label,
+                format!("--group-by {label}"),
+                "return the results ungrouped",
+                "the results returned ungrouped",
+            )
+        }
+    };
+    for per_type in json_array(&response, "perType") {
+        let entity_type = short_enum_name(json_str(per_type, "entityType"), ENTITY_TYPE_PREFIX);
         if let Some(facet_id) = missing_facets(per_type, &facets).first() {
-            let (label, filter) = label_and_filter(facet_id);
+            let (label, given, returns, _) = use_of(facet_id);
             bail!(
                 "this account's {entity_type} metrics do not carry {label}, so the API would \
-                 ignore {filter} and return every entity"
+                 ignore {given} and {returns}"
             );
         }
         for facet_id in json_array(per_type, "unavailableFacets").filter_map(Value::as_str) {
-            let (label, filter) = label_and_filter(facet_id);
+            let (label, given, _, returned) = use_of(facet_id);
             eprintln!(
                 "{}",
                 format!(
                     "could not check that this account's {entity_type} metrics carry {label}; \
-                     if they do not, {filter} is ignored and every entity returned"
+                     if they do not, {given} is ignored and {returned}"
                 )
                 .yellow()
             );
@@ -704,10 +720,11 @@ pub async fn run_data(
         let validated_filters = clone_filters(&validated_filters);
         async move {
             let api = ServiceCatalogApi::new(&target.client);
-            ensure_filtered_dimensions_carried(
+            ensure_named_dimensions_carried(
                 &api,
                 &[faceted_entity_type(&normalized_entity_type)],
                 &validated_filters,
+                &validated_group_by,
                 start_epoch,
                 end_epoch,
             )
@@ -783,10 +800,11 @@ pub async fn run_entity_data(
         let validated_filters = clone_filters(&validated_filters);
         async move {
             let api = ServiceCatalogApi::new(&target.client);
-            ensure_filtered_dimensions_carried(
+            ensure_named_dimensions_carried(
                 &api,
                 &[faceted_entity_type(&normalized_entity_type)],
                 &validated_filters,
+                &validated_group_by,
                 start_epoch,
                 end_epoch,
             )
@@ -1164,10 +1182,11 @@ pub async fn run_facets(
         let params = &params;
         async move {
             let api = ServiceCatalogApi::new(&target.client);
-            ensure_filtered_dimensions_carried(
+            ensure_named_dimensions_carried(
                 &api,
                 params.entity_types,
                 params.filters,
+                &[],
                 params.start,
                 params.end,
             )
@@ -1332,11 +1351,17 @@ fn require_non_empty<'v>(value: &'v str, field_name: &str) -> Result<&'v str> {
     Ok(trimmed)
 }
 
+/// Also fails on a window that has not started (`--start now` or later), for
+/// which the API returns no rows rather than an error.
 fn parse_time_range(start: &str, end: &str) -> Result<(i64, i64)> {
+    let now = chrono::Utc::now().timestamp();
     let start_epoch = crate::time::parse_timestamp_epoch_seconds(start)?;
     let end_epoch = crate::time::parse_timestamp_epoch_seconds(end)?;
     if end_epoch <= start_epoch {
         bail!("--end ({end}) must be strictly after --start ({start})");
+    }
+    if start_epoch >= now {
+        bail!("--start ({start}) must be before now: a window that has not started has no data");
     }
     Ok((start_epoch, end_epoch))
 }
@@ -3973,6 +3998,28 @@ mod tests {
                 "{entity_type}"
             );
         }
+    }
+
+    #[test]
+    fn parse_time_range_rejects_a_window_that_has_not_started() {
+        let future = "2999-01-01T00:00:00Z";
+        assert!(parse_time_range("now-1h", "now").is_ok());
+        // An end past now still reads the window up to now.
+        assert!(parse_time_range("now-1h", future).is_ok());
+        for start in ["now", future] {
+            assert_eq!(
+                parse_time_range(start, "2999-01-01T01:00:00Z")
+                    .unwrap_err()
+                    .to_string(),
+                format!(
+                    "--start ({start}) must be before now: a window that has not started has no data"
+                )
+            );
+        }
+        assert_eq!(
+            parse_time_range("now", "now-1h").unwrap_err().to_string(),
+            "--end (now-1h) must be strictly after --start (now)"
+        );
     }
 
     #[test]

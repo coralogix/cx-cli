@@ -48,7 +48,8 @@ usage, etc.) via the v2 Service Catalog API.
   hyphens or underscores). The full proto name (`ENTITY_TYPE_K8S_POD`) also works.
   Unknown values are rejected client-side before any request is made.
 - `--start`/`--end` accept `now`, `now-1h`-style relative expressions, or
-  RFC3339 timestamps.
+  RFC3339 timestamps. `--start` must be before now: the CLI rejects a window
+  that has not started, for which the API returns no metric values.
 - `--column` is **required** and repeatable — discover valid column ids with
   `cx service-catalog schema <entity-type>` first; the API rejects unknown ones.
 - `data` and `entity-data` need a `--filter` on each label in the entity
@@ -69,10 +70,10 @@ usage, etc.) via the v2 Service Catalog API.
   value straight to the flag. Give it the `--start`/`--end` of the query the
   value is for: environment-type, namespace, cluster, tenant and
   related-service values are read from that window (`now-1h` when omitted).
-- `--environment-type`, `--namespace` and `--tenant` (or `--filter` on their
-  labels) fail when the account's metrics do not carry the label, since the
-  API would drop the filter and return every entity: the account does not
-  record that dimension.
+- `--environment-type`, `--namespace` and `--tenant` (or `--filter` or
+  `--group-by` on their labels) fail when the account's metrics do not carry
+  the label, since the API would drop it and return every entity, or the
+  results ungrouped: the account does not record that dimension.
 - `facets` notes on stderr each facet a type offers but leaves out, named
   with `--facet` or asked by default (environment and owner, plus health and
   language for services, system for databases):
@@ -83,8 +84,12 @@ usage, etc.) via the v2 Service Catalog API.
   cut facet, and a related-service list of 50 (the API does not say whether
   it cut one), ends with `more values` (`hasMoreValues` in json/toon); when
   its last value is at 0, every value left out is at 0 too.
-- With a dimension filter, `data` lists only the entities that have a value
-  for the requested column; `facets` counts every entity the filter matches.
+- `data` with a metric column (`p99`, `errorRate`, ...) lists only the
+  entities with a value for it in the window, so entities without traffic
+  are left out: it can return fewer rows than `facets` or the insights count
+  for the same filter (e.g. `--health critical`). To list every matching
+  entity, rank (`--sort-column` with `--page-size`: those without a value
+  come last) or, without a dimension filter, request only `--column health`.
 - Before answering "none" for `--environment-type`, `--namespace`,
   `--cluster` or `--tenant`, check the value with
   `facets service --facet <name> --search <value>` (`facets database` after

@@ -1,7 +1,10 @@
 #[path = "../common/mod.rs"]
 mod common;
 
-use serde_json::json;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -98,6 +101,42 @@ async fn entity_subtypes_use_entity_subtypes_segment() {
         .expect("run_entity_subtypes should succeed");
 }
 
+/// A throwaway `CX_HOME` whose default profile points at `base_url`.
+fn cli_home(base_url: &str) -> PathBuf {
+    let home = std::env::temp_dir().join(format!("cx_connectors_cli_test_{}", std::process::id()));
+    let profiles = home.join(".cx").join("profiles");
+    fs::create_dir_all(&profiles).unwrap();
+    fs::write(
+        profiles.join("default.toml"),
+        format!("auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"test-key\"\nregion = \"{base_url}\"\n"),
+    )
+    .unwrap();
+    fs::write(
+        home.join(".cx").join("config.toml"),
+        "default_profile = \"default\"\n",
+    )
+    .unwrap();
+    home
+}
+
+fn stdout_of(home: &Path, args: &[&str]) -> String {
+    let output = assert_cmd::Command::cargo_bin("cx")
+        .expect("cx binary should build")
+        .env("CX_HOME", home)
+        .env_remove("CX_API_KEY")
+        .env_remove("CX_REGION")
+        .env_remove("CX_PROFILE")
+        .args(args)
+        .output()
+        .expect("cx must run");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
 #[tokio::test]
 async fn recipients_read_configs_from_one_list_call() {
     let server = MockServer::start().await;
@@ -113,6 +152,11 @@ async fn recipients_read_configs_from_one_list_call() {
                 { "fieldName": "integrationId", "value": "i1" },
                 { "fieldName": "channel", "value": "ops" },
                 { "fieldName": "replyInThread", "value": true }
+            ]}},
+            { "id": "t1", "name": "Platform", "type": "MICROSOFT_TEAMS", "connectorConfig": { "fields": [
+                { "fieldName": "integrationId", "value": "i2" },
+                { "fieldName": "teamId", "value": "team-1" },
+                { "fieldName": "channelId", "value": "19:abc@thread.tacv2" }
             ]}},
             { "id": "s2", "name": "Dynamic", "type": "SLACK", "connectorConfig": { "fields": [
                 { "fieldName": "channel", "value": "{{ alert.channel }}" }
@@ -132,10 +176,33 @@ async fn recipients_read_configs_from_one_list_call() {
         .mount(&server)
         .await;
 
-    for output in [OutputFormat::Json, OutputFormat::Text, OutputFormat::Toon] {
-        let target = common::test_target("test-profile", &server.uri());
-        run_recipients(&[target], output)
-            .await
-            .expect("run_recipients should succeed");
+    // Templated (s2) and non-recipient (h1) connectors are left out.
+    let home = cli_home(&server.uri());
+    let args = ["notifications", "connectors", "recipients"];
+    let rows: Value =
+        serde_json::from_str(&stdout_of(&home, &[&args[..], &["-o", "json"]].concat())).unwrap();
+    assert_eq!(
+        rows,
+        json!([
+            { "id": "e1", "name": "Oncall", "type": "EMAIL", "emails": ["oncall@example.com"] },
+            { "id": "s1", "name": "Ops", "type": "SLACK", "channel": "#ops" },
+            { "id": "t1", "name": "Platform", "type": "MICROSOFT_TEAMS", "team_id": "team-1", "channel_id": "19:abc@thread.tacv2" }
+        ])
+    );
+
+    let text = stdout_of(&home, &args);
+    for cell in [
+        "oncall@example.com",
+        "#ops",
+        "channel 19:abc@thread.tacv2 in team team-1",
+    ] {
+        assert!(text.contains(cell), "missing {cell:?} in:\n{text}");
     }
+    assert!(!text.contains("s2") && !text.contains("h1"), "{text}");
+    let _ = fs::remove_dir_all(&home);
+
+    let target = common::test_target("test-profile", &server.uri());
+    run_recipients(&[target], OutputFormat::Toon)
+        .await
+        .expect("run_recipients should succeed");
 }

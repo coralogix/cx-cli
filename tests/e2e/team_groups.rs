@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::harness;
-use serde_json::json;
+use serde_json::{json, Value};
 
 #[test]
 #[ignore]
@@ -13,6 +13,95 @@ fn team_groups_list() {
     // The test team has seed groups.
     let v = harness::run_ok_json(&["iam", "groups", "list", "-o", "json"]);
     harness::assert_nonempty_array_of_objects_with_keys(&v, &["group_id", "name", "team_id"]);
+}
+
+/// `--page-size 1` forces one group per request, so the command must follow
+/// `nextPageToken` to return them all. Before the paging fix it returned one group.
+/// Only seed groups are compared, because parallel PRs create and delete e2e groups.
+#[test]
+#[ignore]
+fn team_groups_list_walks_every_page() {
+    if harness::require_creds("team_groups_list_walks_every_page").is_none() {
+        return;
+    }
+    let seed_ids = |v: &Value| -> Vec<String> {
+        let mut ids: Vec<String> = v
+            .as_array()
+            .unwrap_or_else(|| panic!("groups list should be an array: {v}"))
+            .iter()
+            .filter(|g| !harness::is_e2e_item(g))
+            .map(|g| g["group_id"].to_string())
+            .collect();
+        ids.sort();
+        ids
+    };
+    let full = seed_ids(&harness::run_ok_json(&[
+        "iam", "groups", "list", "-o", "json",
+    ]));
+    assert!(
+        full.len() >= 2,
+        "the test team needs 2+ seed groups to test paging, got {full:?}"
+    );
+    let paged = seed_ids(&harness::run_ok_json(&[
+        "iam",
+        "groups",
+        "list",
+        "--page-size",
+        "1",
+        "-o",
+        "json",
+    ]));
+    assert_eq!(paged, full, "--page-size 1 must still return every group");
+}
+
+/// Same check for group members: a seed group with 2+ members, read one per page.
+#[test]
+#[ignore]
+fn team_groups_users_walks_every_page() {
+    if harness::require_creds("team_groups_users_walks_every_page").is_none() {
+        return;
+    }
+    let user_ids = |v: &Value| -> Vec<String> {
+        let mut ids: Vec<String> = v
+            .as_array()
+            .unwrap_or_else(|| panic!("group users should be an array: {v}"))
+            .iter()
+            .map(|u| u["userId"].to_string())
+            .collect();
+        ids.sort();
+        ids
+    };
+    let groups = harness::run_ok_json(&["iam", "groups", "list", "-o", "json"]);
+    let found = groups
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|g| !harness::is_e2e_item(g))
+        .filter_map(|g| match &g["group_id"] {
+            Value::String(s) => Some(s.clone()),
+            Value::Null => None,
+            other => Some(other.to_string()),
+        })
+        .find_map(|id| {
+            let users = harness::run_ok_json(&["iam", "groups", "users", &id, "-o", "json"]);
+            let ids = user_ids(&users);
+            (ids.len() >= 2).then_some((id, ids))
+        });
+    let (id, full) = found.expect("the test team needs a seed group with 2+ members");
+    let paged = user_ids(&harness::run_ok_json(&[
+        "iam",
+        "groups",
+        "users",
+        &id,
+        "--page-size",
+        "1",
+        "-o",
+        "json",
+    ]));
+    assert_eq!(
+        paged, full,
+        "--page-size 1 must still return every member of {id}"
+    );
 }
 
 #[test]

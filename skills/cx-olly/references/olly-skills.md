@@ -5,7 +5,7 @@ Loaded from the `cx-olly` skill. Read it in full before running any `cx olly ski
 An Olly skill is a named set of instructions with a description. Olly loads an enabled skill in a chat when its description fits the question. Two kinds never load that way:
 
 - A **disabled** skill (`enabled: false`) never loads.
-- A **manual** skill (`manual: true`) is left out of the list Olly chooses from. It loads only when a message names it with a mention: `/<name>`, `/personal/<name>` or `/team/<name>`. In a mention the name is in lowercase with a hyphen for each space, so the skill "Checkout runbook" is `/checkout-runbook`. The `jq` field list below shows `manual`, but the CLI has no flag to set or change it.
+- A **manual** skill (`manual: true`) is left out of the list Olly chooses from. It loads only when a message names it with a mention: `/<name>`, `/personal/<name>` or `/team/<name>`. In a mention the name is in lowercase with a hyphen for each space, so the skill "Checkout runbook" is `/checkout-runbook`. A skill with an `extension_id` has a slash in its name, and its mention must be `/team/<name>`, for example `/team/okta/okta-mfa-reset`; `/okta/okta-mfa-reset` stays plain text. The `jq` field list below shows `manual`, but the CLI has no flag to set or change it.
 
 So when Olly does not use a skill, check `enabled` and `manual` before rewriting its description.
 
@@ -82,8 +82,8 @@ cx olly skills delete <skill-id> --yes
 
 **Errors:**
 
-- **409:** read the error text first. If it says the limit of skills is reached, the user has to delete a skill before creating one. If it says the name already exists, pick another name: names are compared without case, and a space counts as a hyphen, so `My Runbook` and `my-runbook` are the same name. Only when the text names both causes, list the **same scope as the failed command** (`cx olly skills list`, or `cx olly skills list --team` after a `--team` write) and look for the name.
-- **404** on `update`, `enable`, `disable` or `delete` means the ID is not in that scope. It does not mean the skill is gone: a team skill's ID without `--team`, or a personal skill's ID with `--team`, is "not found". Check both `cx olly skills list` and `cx olly skills list --team` before concluding anything.
+- **409:** read the error text first. If it says the limit of skills is reached, the user has to delete a skill before creating one. If it says the name already exists, pick another name: names are compared without case, and a space counts as a hyphen, so `My Runbook` and `my-runbook` are the same name.
+- **404** on `update`, `enable`, `disable` or `delete` means the ID is not in that scope, not that the skill is gone: the error names the other scope's `list` to check before you conclude anything.
 - **422** means Olly rejected the skill: the name is the name of a built-in skill, or the content looks like a prompt injection or contains foul language. The error shows Olly's reason.
 - **403 on personal skills** usually means the profile uses a team API key. Personal skills need a personal API key or a logged-in profile. Team skills work with any API key that has the permissions below.
 - **Team skill permissions:** reading needs `olly-team-skills:View` or `olly-team-skills:Manage`; writing needs `olly-team-skills:Manage`.

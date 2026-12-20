@@ -21,14 +21,11 @@ use crate::spill::{maybe_spill, SpillOutcome};
 const NAME_MAX_CHARS: usize = 64;
 const DESCRIPTION_MAX_CHARS: usize = 1_200;
 const CONTENT_MAX_CHARS: usize = 40_960;
-/// Skills one user, or one team, can have.
-const MAX_SKILLS: usize = 30;
 
-/// Which write ran. The API answers some errors with the same generic body
-/// for different causes, and the cause depends on the write.
+/// Which kind of update ran. A 403 on a team skill means an extension's
+/// skill only when the update changes a field.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Write {
-    Create,
     /// `update` with at least one of name, description and content.
     Edit,
     /// `enable` or `disable`.
@@ -111,49 +108,61 @@ pub fn check_skill_fields(
 }
 
 /// Turn the API's generic answers into ones that say what to do.
+/// `skill_id` is the ID the command acted on (`update`, `enable`, `disable`
+/// and `delete`).
 ///
 /// - 403 for a team API key on personal skills: see
 ///   [`super::explain_personal_key`].
-/// - 409 "Resource already exists": the name is taken. Older Olly versions
-///   sent the same body when the quota was reached, so `create` names both.
-///   A newer Olly sends its own quota message, which is passed on as it is.
+/// - 409 "Resource already exists": the name is taken. Olly's quota answer is
+///   also a 409, but with its own text, which is passed on as it is.
+/// - 404 "Resource not found" for an ID: Olly looks the ID up only in the
+///   scope of the call, so the skill may be in the other scope.
 /// - 403 "Access denied" when editing a team skill: an extension's skill can
 ///   only be turned on or off, or deleted.
-fn explain(scope: Scope, write: Option<Write>, err: CxError) -> CxError {
+fn explain(scope: Scope, write: Option<Write>, skill_id: Option<&str>, err: CxError) -> CxError {
     let kind = scope.label();
-    match (write, err) {
+    match (skill_id, err) {
         (
-            Some(write),
+            _,
             CxError::Api {
                 status: 409,
                 message,
             },
-        ) if message == "Resource already exists" => {
-            let name_taken = format!(
-                "a {kind} skill with this name already exists (names are compared \
-                 without case, and a space counts as a hyphen)"
-            );
-            let message = if write == Write::Create {
-                format!(
-                    "Either {name_taken}, or the limit of {MAX_SKILLS} {kind} skills is \
-                     reached. Check `cx olly skills list{}`.",
-                    if scope == Scope::Team { " --team" } else { "" }
-                )
-            } else {
-                format!("Olly refused the change: {name_taken}.")
+        ) if message == "Resource already exists" => CxError::Api {
+            status: 409,
+            message: format!(
+                "A {kind} skill with this name already exists (names are compared \
+                 without case, and a space counts as a hyphen)."
+            ),
+        },
+        (
+            Some(id),
+            CxError::Api {
+                status: 404,
+                message,
+            },
+        ) if message == "Resource not found" => {
+            let hint = match scope {
+                Scope::Personal => {
+                    "If it is a team skill, pass --team (see `cx olly skills list --team`)."
+                }
+                Scope::Team => {
+                    "If it is a personal skill, leave out --team (see `cx olly skills list`)."
+                }
             };
             CxError::Api {
-                status: 409,
-                message,
+                status: 404,
+                message: format!("No {kind} Olly skill has ID {id}. {hint}"),
             }
         }
-        (Some(Write::Edit), CxError::Permission(detail))
-            if scope == Scope::Team && detail == "Access denied" =>
+        (_, CxError::Permission(detail))
+            if write == Some(Write::Edit) && scope == Scope::Team && detail == "Access denied" =>
         {
             CxError::Permission(format!(
                 "{detail}\nIf this skill is managed by a Coralogix Extension (it has an \
-                 extension_id in `cx olly skills list --team -o json`), it can only be \
-                 enabled, disabled or deleted. Copy it to a new skill to change it."
+                 extension_id in `cx olly skills list --team -o json | jq '.[] | {{id, name, \
+                 extension_id}}'`), it can only be enabled, disabled or deleted. Copy it to a \
+                 new skill to change it."
             ))
         }
         (_, err) => super::explain_personal_key(scope, "skills", err),
@@ -185,7 +194,7 @@ pub async fn run_skills_list(
     let skills = api
         .list_skills(scope)
         .await
-        .map_err(|e| explain(scope, None, e))?;
+        .map_err(|e| explain(scope, None, None, e))?;
 
     match output {
         OutputFormat::Json => render::render_json(&skills)?,
@@ -240,7 +249,7 @@ pub async fn run_skills_create(
     let skill = api
         .create_skill(scope, fields)
         .await
-        .map_err(|e| explain(scope, Some(Write::Create), e))?;
+        .map_err(|e| explain(scope, None, None, e))?;
     eprintln!(
         "{}",
         format!(
@@ -272,7 +281,7 @@ pub async fn run_skills_update(
     let skill = api
         .update_skill(scope, skill_id, fields)
         .await
-        .map_err(|e| explain(scope, Some(write), e))?;
+        .map_err(|e| explain(scope, Some(write), Some(skill_id), e))?;
     eprintln!(
         "{}",
         format!("{verb} {} Olly skill {skill_id}.", scope.label()).green()
@@ -288,7 +297,7 @@ pub async fn run_skills_delete(
     single_api(targets)?
         .delete_skill(scope, skill_id)
         .await
-        .map_err(|e| explain(scope, None, e))?;
+        .map_err(|e| explain(scope, None, Some(skill_id), e))?;
     eprintln!(
         "{}",
         format!("Deleted {} Olly skill {skill_id}.", scope.label()).green()
@@ -347,13 +356,39 @@ mod tests {
     }
 
     #[test]
-    fn a_generic_conflict_on_create_names_both_causes() {
-        let text = explain(Scope::Team, Some(Write::Create), conflict()).to_string();
-        assert!(text.contains("name already exists"), "{text}");
-        assert!(text.contains("limit of 30 team skills"), "{text}");
-        assert!(text.contains("cx olly skills list --team"), "{text}");
-        let update = explain(Scope::Personal, Some(Write::Edit), conflict()).to_string();
-        assert!(update.contains("name already exists") && !update.contains("limit of"));
+    fn a_generic_conflict_means_the_name_is_taken() {
+        let create = explain(Scope::Team, None, None, conflict()).to_string();
+        assert_eq!(
+            create,
+            "API request failed (409): A team skill with this name already exists \
+             (names are compared without case, and a space counts as a hyphen)."
+        );
+        let update = explain(Scope::Personal, Some(Write::Edit), Some("x"), conflict()).to_string();
+        assert!(update.contains("name already exists") && !update.contains("limit"));
+    }
+
+    #[test]
+    fn not_found_points_at_the_other_scope() {
+        let missing = || CxError::Api {
+            status: 404,
+            message: "Resource not found".into(),
+        };
+        let personal = explain(Scope::Personal, None, Some("abc"), missing()).to_string();
+        assert_eq!(
+            personal,
+            "API request failed (404): No personal Olly skill has ID abc. \
+             If it is a team skill, pass --team (see `cx olly skills list --team`)."
+        );
+        let team = explain(Scope::Team, Some(Write::Toggle), Some("abc"), missing()).to_string();
+        assert!(
+            team.contains(
+                "No team Olly skill has ID abc. If it is a personal skill, leave out --team"
+            ),
+            "{team}"
+        );
+        // Without an ID (list) the answer is passed on as it is.
+        let list = explain(Scope::Personal, None, None, missing()).to_string();
+        assert_eq!(list, "API request failed (404): Resource not found");
     }
 
     #[test]
@@ -364,7 +399,7 @@ mod tests {
             status: 409,
             message: quota.into(),
         };
-        let text = explain(Scope::Personal, Some(Write::Create), err).to_string();
+        let text = explain(Scope::Personal, None, None, err).to_string();
         assert_eq!(text, format!("API request failed (409): {quota}"));
     }
 
@@ -372,17 +407,23 @@ mod tests {
     fn forbidden_answers_get_the_hint_that_fits() {
         let team_key =
             "A user identity is required. Team API keys are not supported for this endpoint.";
-        let personal = explain(Scope::Personal, None, CxError::Permission(team_key.into()));
+        let personal = explain(
+            Scope::Personal,
+            None,
+            None,
+            CxError::Permission(team_key.into()),
+        );
         assert!(personal
             .to_string()
             .contains("Personal skills need a personal API key"));
 
         let denied = || CxError::Permission("Access denied".into());
-        let edit = explain(Scope::Team, Some(Write::Edit), denied()).to_string();
+        let edit = explain(Scope::Team, Some(Write::Edit), Some("x"), denied()).to_string();
         assert!(edit.contains("Coralogix Extension"), "{edit}");
-        let toggle = explain(Scope::Team, Some(Write::Toggle), denied()).to_string();
+        let toggle = explain(Scope::Team, Some(Write::Toggle), Some("x"), denied()).to_string();
         assert_eq!(toggle, "Permission denied: Access denied");
-        let personal_edit = explain(Scope::Personal, Some(Write::Edit), denied()).to_string();
+        let personal_edit =
+            explain(Scope::Personal, Some(Write::Edit), Some("x"), denied()).to_string();
         assert_eq!(personal_edit, "Permission denied: Access denied");
     }
 

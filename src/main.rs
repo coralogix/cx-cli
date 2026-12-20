@@ -1029,7 +1029,7 @@ Examples:
   cx olly rules list
   cx olly rules create --rule \"Answer in English\" --team --yes
   cx olly skills list
-  cx olly skills create --name \"Checkout runbook\" --description \"Steps for checkout incidents\" --content-file SKILL.md --yes")]
+  cx olly skills create --name \"Checkout runbook\" --description \"Steps for checkout incidents\" --content-file runbook.md --yes")]
     Olly {
         #[command(subcommand)]
         cmd: OllyCmd,
@@ -1464,13 +1464,13 @@ a personal API key or a logged-in profile; a team API key gets a 403.
 With --team they act on team skills, which every chat on the team can use.
 Changing team skills needs the olly-team-skills:Manage permission.
 
-There is no `get`: `cx olly skills list -o json` returns every skill with its
-full content.
+There is no `get`. `list -o json` carries the full content of every skill
+(up to 40,960 characters each), so pipe it to jq to pick fields or one skill.
 
 Examples:
   cx olly skills list
-  cx olly skills list --team -o json
-  cx olly skills create --name \"Checkout runbook\" --description \"Steps for checkout incidents\" --content-file SKILL.md --yes
+  cx olly skills list --team -o json | jq '.[] | {id, name, enabled, manual}'
+  cx olly skills create --name \"Checkout runbook\" --description \"Steps for checkout incidents\" --content-file runbook.md --yes
   cx olly skills disable <skill-id> --team --yes")]
     Skills {
         /// Act on team skills instead of your personal skills.
@@ -1719,15 +1719,16 @@ fn parse_rule_id(raw: &str) -> Result<String, String> {
 enum OllySkillsCmd {
     /// List Olly skills.
     #[command(after_help = "\
-The table cuts long descriptions and leaves out the content; -o json has
-every field, including the full content.
+The table cuts long descriptions and leaves out the content. -o json has
+every field, including the full content of every skill, so pipe it to jq.
 With -o toon, a list over the configured size limit is written to a temp
 file and the path is printed.
 
 Examples:
   cx olly skills list
   cx olly skills list --team
-  cx olly skills list -o json")]
+  cx olly skills list -o json | jq '.[] | {id, name, enabled, manual}'
+  cx olly skills list -o json | jq -r '.[] | select(.name == \"Checkout runbook\") | .content'")]
     List,
 
     /// Create an Olly skill [requires --yes].
@@ -1739,9 +1740,9 @@ team, can have 30 skills.
 Olly checks the content and rejects prompt injection and foul language (422).
 
 Examples:
-  cx olly skills create --name \"Checkout runbook\" --description \"Steps for checkout incidents\" --content-file SKILL.md --yes
-  cx olly skills create --name deploy-checks --description \"What to verify after a deploy\" --content-file SKILL.md --team --yes
-  cat SKILL.md | cx olly skills create --name notes --description \"Team notes\" --content-file - --yes")]
+  cx olly skills create --name \"Checkout runbook\" --description \"Steps for checkout incidents\" --content-file runbook.md --yes
+  cx olly skills create --name deploy-checks --description \"What to verify after a deploy\" --content-file deploy-checks.md --team --yes
+  cat notes.md | cx olly skills create --name notes --description \"Team notes\" --content-file - --yes")]
     Create {
         /// Skill name: 1-64 letters, digits, hyphens and spaces.
         #[arg(long)]
@@ -1766,8 +1767,8 @@ only be enabled, disabled or deleted.
 
 Examples:
   cx olly skills update <skill-id> --description \"Steps for checkout and payment incidents\" --yes
-  cx olly skills update <skill-id> --content-file SKILL.md --team --yes
-  cat SKILL.md | cx olly skills update <skill-id> --content-file - --yes"
+  cx olly skills update <skill-id> --content-file deploy-checks.md --team --yes
+  cat runbook.md | cx olly skills update <skill-id> --content-file - --yes"
     )]
     Update {
         /// Skill ID (from `cx olly skills list`).

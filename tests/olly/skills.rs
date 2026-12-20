@@ -406,13 +406,50 @@ async fn conflicts_and_rejections_are_explained() {
 
     let generic = create();
     assert!(generic.contains("name already exists"), "{generic}");
-    assert!(generic.contains("limit of 30 personal skills"), "{generic}");
+    assert!(!generic.contains("limit"), "{generic}");
     let own_quota = create();
     assert!(own_quota.contains(quota), "{own_quota}");
     let flagged = create();
     assert!(
         flagged.contains("422") && flagged.contains(rejected),
         "{flagged}"
+    );
+}
+
+#[tokio::test]
+async fn not_found_points_at_the_other_scope() {
+    let (server, home) = server_with_profile().await;
+    let not_found =
+        || ResponseTemplate::new(404).set_body_json(json!({"detail": "Resource not found"}));
+    Mock::given(method("DELETE"))
+        .and(path(format!("{PERSONAL}/{ID}")))
+        .respond_with(not_found())
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(format!("{TEAM}/{ID}")))
+        .respond_with(not_found())
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let personal = stderr_of_failure(cx(&home).args(["olly", "skills", "delete", ID, "--yes"]));
+    assert!(
+        personal.contains(&format!(
+            "API request failed (404): No personal Olly skill has ID {ID}. \
+             If it is a team skill, pass --team (see `cx olly skills list --team`)."
+        )),
+        "{personal}"
+    );
+    let team =
+        stderr_of_failure(cx(&home).args(["olly", "skills", "enable", ID, "--team", "--yes"]));
+    assert!(
+        team.contains(&format!(
+            "API request failed (404): No team Olly skill has ID {ID}. \
+             If it is a personal skill, leave out --team (see `cx olly skills list`)."
+        )),
+        "{team}"
     );
 }
 

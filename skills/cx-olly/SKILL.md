@@ -47,7 +47,7 @@ Use this skill to interact with Coralogix's Observability Agent (Olly) via the `
 | `cx olly skills enable <skill-id>` / `disable <skill-id>` | Turn a skill on or off | `--team`, `--yes` |
 | `cx olly skills delete <skill-id>` | Delete a skill | `--team`, `--yes` |
 
-**Before any `cx olly rules` or `cx olly skills` command, read [`references/olly-rules.md`](references/olly-rules.md) or [`references/olly-skills.md`](references/olly-skills.md) in full.** The rows above are not enough to run them correctly: for example, a `SKILL.md` must be uploaded without its frontmatter block, and `skills list -o json` must not be run bare.
+**Before any `cx olly rules` or `cx olly skills` command, read [`references/olly-rules.md`](references/olly-rules.md) or [`references/olly-skills.md`](references/olly-skills.md) in full.** The rows above are not enough to run them correctly: for example, a `SKILL.md` must be uploaded without its frontmatter block, and `skills list -o json` returns the full content of every skill (up to 40,960 characters each), while the text table leaves it out.
 
 **Output format:** append `-o json` or `-o toon` for machine-readable output.
 
@@ -326,7 +326,7 @@ Rules are instructions Olly follows when it answers. Olly skills are named instr
 - **`cx olly rules ...`** - read [`references/olly-rules.md`](references/olly-rules.md): listing, creating and changing rules, errors and permissions.
 - **`cx olly skills ...`** - read [`references/olly-skills.md`](references/olly-skills.md): manual and disabled skills, reading skills without flooding the context, uploading a `SKILL.md`, limits, errors and extension skills.
 
-Rules that hold for both:
+Guidelines for both:
 
 - **Before any write, get the user's yes.** Show them the scope (personal or team) and what will be written, then run the command with `--yes`. The examples carry `--yes` because the command needs it in agent mode; it is not a reason to skip the confirmation. `--read-only` blocks every write.
 - **403 on a personal command** usually means the profile uses a team API key. Personal rules and skills need a personal API key or a logged-in profile.

@@ -31,7 +31,7 @@ except `list` and `start` takes it.
 | `cx integrations run list <type> -o json` | The graph, the `instructions`, and the team's `runs`, newest first |
 | `cx integrations run get <type> <run-id> -o json` | One run: `graph`, `instructions`, and `state` (status, flow, `next_node`, nodes, milestones, waiting) |
 | `cx integrations run start <type> [--flow <flow>] [--name '<name>']` | Start a new run. Every call creates one |
-| `cx integrations run name <type> <run-id> '<name>'` | Name the run (1-80 characters); `--clear` instead of a name removes it |
+| `cx integrations run name <type> <run-id> '<name>'` | Name the run (1-80 characters, one line); `--clear` instead of a name removes it |
 | `cx integrations run flow <type> <run-id> <flow>` | Choose or change the flow |
 | `cx integrations run update <type> <run-id> <node> --status <status> [--details '<line>'] [--waiting-on <role> --reason '<why>']` | Report a node: `started`, `waiting`, `done`, `failed`, `skipped`, or back to `pending` |
 | `cx integrations run open <type> [<run-id>]` | Open the setup page in the browser |

@@ -182,7 +182,7 @@ fn setup_page_url(console_base: &str, integration: &str, run: Option<&str>) -> S
     }
 }
 
-/// The name as the service stores it: trimmed, 1 to 80 characters.
+/// The name as the service stores it: trimmed, 1 to 80 characters, no control characters.
 fn valid_name(name: &str) -> Result<&str> {
     let trimmed = name.trim();
     let chars = trimmed.chars().count();
@@ -191,6 +191,9 @@ fn valid_name(name: &str) -> Result<&str> {
     }
     if chars > MAX_NAME_CHARS {
         bail!("A run name is at most {MAX_NAME_CHARS} characters; this one has {chars}.");
+    }
+    if trimmed.chars().any(char::is_control) {
+        bail!("A run name can't contain control characters, such as a newline or a tab.");
     }
     Ok(trimmed)
 }
@@ -478,6 +481,15 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("at most 80"));
+    }
+
+    #[test]
+    fn valid_name_refuses_control_characters() {
+        assert!(valid_name("pay\nments")
+            .unwrap_err()
+            .to_string()
+            .contains("control characters"));
+        assert!(valid_name("pay\tments").is_err());
     }
 
     #[test]

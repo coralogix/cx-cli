@@ -4031,7 +4031,11 @@ enum UsersCmd {
 #[derive(Subcommand)]
 enum TeamGroupsCmd {
     /// List all team groups.
-    List {},
+    List {
+        /// Groups per request. Every page is still fetched (default: server default).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        page_size: Option<u32>,
+    },
     /// Get a single team group by ID.
     Get {
         /// Team group ID.
@@ -4046,6 +4050,9 @@ enum TeamGroupsCmd {
     Users {
         /// Team group ID.
         group_id: String,
+        /// Users per request. Every page is still fetched (default: server default).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        page_size: Option<u32>,
     },
     /// Create a team group from a JSON definition file [requires --yes].
     Create {
@@ -8239,8 +8246,8 @@ async fn main() -> Result<()> {
                     }
                 },
                 IamCmd::TeamGroups { cmd } => match cmd {
-                    TeamGroupsCmd::List {} => {
-                        commands::team_groups::run_list(&targets, output).await?;
+                    TeamGroupsCmd::List { page_size } => {
+                        commands::team_groups::run_list(&targets, page_size, output).await?;
                     }
                     TeamGroupsCmd::Get { id } => {
                         commands::team_groups::run_get(&targets, &id, output).await?;
@@ -8248,8 +8255,12 @@ async fn main() -> Result<()> {
                     TeamGroupsCmd::GetByName { name } => {
                         commands::team_groups::run_get_by_name(&targets, &name, output).await?;
                     }
-                    TeamGroupsCmd::Users { group_id } => {
-                        commands::team_groups::run_users(&targets, &group_id, output).await?;
+                    TeamGroupsCmd::Users {
+                        group_id,
+                        page_size,
+                    } => {
+                        commands::team_groups::run_users(&targets, &group_id, page_size, output)
+                            .await?;
                     }
                     TeamGroupsCmd::Create { from_file } => {
                         confirm_destructive("Create a new team group?", yes, agent_mode)?;

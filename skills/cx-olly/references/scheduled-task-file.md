@@ -27,9 +27,9 @@
 - `every_run` sends to `connector_ids`: 1 to 5 email, Slack or Microsoft Teams connector IDs (see "Connectors" below). It takes no `delivery`.
 - `olly_judges` and `on_condition` also need `delivery`:
   - `"notification_center"` sends to `connector_ids` the same way.
-  - `"case"` opens a Coralogix case when a run finds an issue, and notifies no connector. Keep the key as `"connector_ids": []` and add `case_priority_prompt`: how Olly picks the case priority (P1 to P5), in the user's words, up to 2000 characters. If the user gave no priority rules, ask for them before you create the task; do not make them up.
+  - `"case"` opens a Coralogix case when a run finds an issue, and notifies no connector. Keep the key as `"connector_ids": []` and add `case_priority_prompt`: how Olly picks the case priority (P1 to P5), in the user's words, up to 2000 characters.
 - Only case delivery takes `case_priority_prompt`.
-- Olly shares a case task with the whole organization, whatever `shared_options` says, and every run that finds an issue opens a new case. Tell the user both before you confirm.
+- Olly shares a case task with the whole organization, whatever `shared_options` says, and every run that finds an issue opens a new case.
 
 A case notification:
 
@@ -40,7 +40,7 @@ A case notification:
 ## Connectors
 
 - `cx notifications connectors recipients -o json` lists the email, Slack and Microsoft Teams connectors with who each one notifies, in one call: `emails` for email, `channel` for Slack, `team_id` and `channel_id` for Teams. It leaves out connectors whose target is a template (`{{` or `{%`), because they never match.
-- Reuse a connector only if its recipients are exactly who the user named. Slack matches by channel; ignore a leading `#`. An email connector matches only if it mails exactly those people: a shared one that also mails others is not a match for "just me", but is the right one when the user asked for that group.
+- Reuse a connector only if its recipients are exactly who the user named. Slack matches by channel; ignore a leading `#`. An email connector matches only if it mails exactly those people: a shared one that also mails others is not a match for "just me", but is the right one when the user asked for that group. If the user says "email me" and gave no address, ask for the address; do not guess it.
 - A Microsoft Teams connector stores the team and channel IDs, not the channel name. It matches when both IDs are in the channel link the user copies from Teams: `https://teams.microsoft.com/l/channel/<channel_id>/<name>?groupId=<team_id>&...`, with `channel_id` URL-encoded (`19%3a...%40thread.tacv2` is `19:...@thread.tacv2`). If the user gives only a channel name, ask for that link, or reuse the connector they name.
 - When you talk to the user, refer to a connector by its channel, email address or name, not only by its ID.
 - If none matches, create one with `cx notifications connectors create --from-file connector.json`. It is a write: ask first, then add `--yes`. An email connector file:

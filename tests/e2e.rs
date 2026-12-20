@@ -54,6 +54,8 @@ mod enrichments;
 mod extensions;
 #[path = "e2e/infra.rs"]
 mod infra;
+#[path = "e2e/infra_health_rules.rs"]
+mod infra_health_rules;
 #[path = "e2e/integrations.rs"]
 mod integrations;
 #[path = "e2e/ip_access.rs"]
@@ -108,5 +110,9 @@ mod team_groups;
 mod users;
 #[path = "e2e/views.rs"]
 mod views;
+#[path = "e2e/visualize.rs"]
+mod visualize;
 #[path = "e2e/webhooks.rs"]
 mod webhooks;
+#[path = "e2e/whoami.rs"]
+mod whoami;

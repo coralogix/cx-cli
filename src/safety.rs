@@ -19,6 +19,7 @@ const WRITE_VERBS: &[&str] = &[
     "deploy",
     "disable",
     "enable",
+    "ensure",
     "mute",
     "overwrite",
     "remove",

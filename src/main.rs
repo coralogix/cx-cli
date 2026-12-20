@@ -3344,7 +3344,7 @@ enum SetupCmd {
         integration: String,
         /// The run's ID.
         run: String,
-        /// The name, 1 to 80 characters after trimming.
+        /// The name, 1 to 80 characters after trimming, on one line.
         #[arg(required_unless_present = "clear", conflicts_with = "clear")]
         name: Option<String>,
         /// Remove the run's name.

@@ -31,7 +31,7 @@ except `list` and `start` takes it.
 | `cx setup list <type> -o json` | The graph, the `instructions`, and the team's `runs`, newest first |
 | `cx setup get <type> <run-id> -o json` | One run: `graph`, `instructions`, and `state` (status, flow, `next_node`, nodes, milestones, waiting) |
 | `cx setup start <type> [--flow <flow>] [--name '<name>']` | Start a new run. Every call creates one |
-| `cx setup name <type> <run-id> '<name>'` | Name the run (1-80 characters); `--clear` instead of a name removes it |
+| `cx setup name <type> <run-id> '<name>'` | Name the run (1-80 characters, one line); `--clear` instead of a name removes it |
 | `cx setup flow <type> <run-id> <flow>` | Choose or change the flow |
 | `cx setup update <type> <run-id> <node> --status <status> [--details '<line>'] [--waiting-on <role> --reason '<why>']` | Report a node: `started`, `waiting`, `done`, `failed`, `skipped`, or back to `pending` |
 | `cx setup open <type> [<run-id>]` | Open the setup page in the browser |

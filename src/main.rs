@@ -1770,7 +1770,7 @@ Examples:
         #[arg(long, value_name = "TEXT")]
         description: String,
 
-        /// File with the skill content, up to 40,960 characters. Pass `-` to read stdin.
+        /// File with the skill content, up to 40,960 characters. Pass `-` to read stdin. No frontmatter block: use --name and --description.
         #[arg(long, value_name = "PATH")]
         content_file: String,
     },
@@ -1801,7 +1801,7 @@ Examples:
         #[arg(long, value_name = "TEXT")]
         description: Option<String>,
 
-        /// File with the new content, up to 40,960 characters. Pass `-` to read stdin.
+        /// File with the new content, up to 40,960 characters. Pass `-` to read stdin. No frontmatter block: use --name and --description.
         #[arg(long, value_name = "PATH")]
         content_file: Option<String>,
     },

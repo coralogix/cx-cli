@@ -35,12 +35,28 @@ enum Write {
 /// The content of `--content-file`. `-` reads it from stdin. The content is
 /// sent as it is in the file, so the skill reads back exactly as written.
 pub fn read_skill_content(path: &str) -> Result<String> {
-    if path == "-" {
+    let content = if path == "-" {
         let mut buf = String::new();
         std::io::stdin().read_to_string(&mut buf)?;
-        return Ok(buf);
+        buf
+    } else {
+        std::fs::read_to_string(path)
+            .with_context(|| format!("Cannot read --content-file '{path}'"))?
+    };
+    if has_frontmatter(&content) {
+        bail!(
+            "--content-file '{path}' starts with a frontmatter block. Olly writes the \
+             frontmatter from --name and --description, so upload the body only: \
+             remove the block and pass its name and description as flags."
+        );
     }
-    std::fs::read_to_string(path).with_context(|| format!("Cannot read --content-file '{path}'"))
+    Ok(content)
+}
+
+/// A first line of `---` with a later `---` line closing it.
+fn has_frontmatter(content: &str) -> bool {
+    let mut lines = content.lines().map(str::trim_end);
+    lines.next() == Some("---") && lines.any(|l| l == "---")
 }
 
 /// Check the fields against Olly's limits before any request, so a field that
@@ -433,6 +449,24 @@ mod tests {
         let cut = one_line_cut(&"é".repeat(200));
         assert_eq!(cut.chars().count(), 80);
         assert!(cut.ends_with('…'));
+    }
+
+    #[test]
+    fn frontmatter_is_found_only_as_a_closed_block_at_the_top() {
+        assert!(has_frontmatter("---\nname: x\n---\nBody"));
+        assert!(has_frontmatter("---\r\nname: x\r\n---\r\nBody"));
+        assert!(!has_frontmatter("Body\n---\nmore"));
+        assert!(!has_frontmatter("---\nno closing line"));
+        assert!(!has_frontmatter("# Title\n\nBody"));
+    }
+
+    #[test]
+    fn a_content_file_with_frontmatter_is_rejected() {
+        let path = std::env::temp_dir().join(format!("cx-skill-fm-{}.md", std::process::id()));
+        std::fs::write(&path, "---\nname: x\ndescription: y\n---\nBody\n").unwrap();
+        let err = read_skill_content(path.to_str().unwrap()).unwrap_err();
+        std::fs::remove_file(&path).unwrap();
+        assert!(err.to_string().contains("frontmatter"));
     }
 
     #[test]

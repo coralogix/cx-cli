@@ -2112,9 +2112,9 @@ Examples:
         #[arg(long, default_value = "now")]
         end: String,
 
-        /// Query resolution step. e.g. "1m", "30s". Ignored with -o visualize.
-        #[arg(long, default_value = "1m")]
-        step: String,
+        /// Query resolution step. e.g. "1m", "30s". Default 1m; without --step, -o visualize picks one for the range.
+        #[arg(long)]
+        step: Option<String>,
 
         #[command(flatten)]
         visualize: VisualizeFlags,
@@ -6107,9 +6107,12 @@ async fn run_visualize(
                 expr,
                 start,
                 end,
+                step,
                 visualize,
-                ..
-            } => entry::metrics_range(targets, &expr, &start, &end, &visualize).await,
+            } => {
+                entry::metrics_range(targets, &expr, &start, &end, step.as_deref(), &visualize)
+                    .await
+            }
             _ => bail!(entry::UNSUPPORTED),
         },
         Commands::Views {
@@ -6832,8 +6835,9 @@ async fn main() -> Result<()> {
                     step,
                     ..
                 } => {
+                    let step = step.as_deref().unwrap_or("1m");
                     commands::metrics::run_query_range(
-                        &targets, &expr, &start, &end, &step, output,
+                        &targets, &expr, &start, &end, step, output,
                     )
                     .await?;
                 }

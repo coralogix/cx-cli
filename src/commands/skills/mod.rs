@@ -5,15 +5,17 @@
 //! question (global vs local) and passing flags through to the installer.
 //! Installs are pinned to this version's release tag. `run_auto_refresh` is the
 //! hidden background refresh that the update check starts after an upgrade.
+//! Both also add the skills of the experimental features that are on
+//! (`crate::experimental`) from `skills-experimental/`.
 
 use std::collections::BTreeSet;
 use std::io::IsTerminal;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
-use inquire::Select;
+use inquire::{Confirm, Select};
 use serde::Deserialize;
 
 /// The source passed to `skills add`. Points at the repo's user-facing
@@ -28,6 +30,35 @@ pub const SKILLS_SOURCE: &str = "coralogix/cx-cli/skills";
 /// detection matches on this rather than [`SKILLS_SOURCE`].
 const INSTALLED_SOURCE: &str = "coralogix/cx-cli";
 
+/// Experimental skills are marked internal, so the installer shows them only
+/// with `INSTALL_INTERNAL_SKILLS=1`.
+const EXPERIMENTAL_SKILLS_SOURCE: &str = "coralogix/cx-cli/skills-experimental";
+
+/// What one installer run adds.
+#[derive(Clone, Copy)]
+enum Bundle<'a> {
+    /// Every skill in `skills/`.
+    Published,
+    /// The named skills in `skills-experimental/`.
+    Experimental(&'a [&'a str]),
+}
+
+impl<'a> Bundle<'a> {
+    fn source(self) -> &'static str {
+        match self {
+            Bundle::Published => SKILLS_SOURCE,
+            Bundle::Experimental(_) => EXPERIMENTAL_SKILLS_SOURCE,
+        }
+    }
+
+    fn skills(self) -> &'a [&'a str] {
+        match self {
+            Bundle::Published => &["*"],
+            Bundle::Experimental(skills) => skills,
+        }
+    }
+}
+
 /// The vercel-labs installer package, pinned so a new installer release never
 /// runs on users' machines untested, now that cx also runs it on its own
 /// after an upgrade. Bump it on purpose, after trying the new version.
@@ -36,21 +67,24 @@ pub const SKILLS_PACKAGE: &str = "skills@1.8.1";
 /// The running cx version. Installs are pinned to its release tag.
 const CX_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The installer source pinned to the release tag of `version`
+/// `source` pinned to the release tag of `version`
 /// (`coralogix/cx-cli/skills#v0.1.31`), so the skills match the binary instead
 /// of the default branch. A pre-release version (`0.1.32-dev`) has no tag, so
 /// it gets the unpinned source.
-fn pinned_source(version: &str) -> String {
+fn pinned_source(source: &str, version: &str) -> String {
     if version.contains('-') {
-        SKILLS_SOURCE.to_string()
+        source.to_string()
     } else {
-        format!("{SKILLS_SOURCE}#v{version}")
+        format!("{source}#v{version}")
     }
 }
 
 /// The command a user can run by hand when cx fails the install.
 fn manual_install_cmd() -> String {
-    format!("npx {SKILLS_PACKAGE} add {}", pinned_source(CX_VERSION))
+    format!(
+        "npx {SKILLS_PACKAGE} add {}",
+        pinned_source(SKILLS_SOURCE, CX_VERSION)
+    )
 }
 
 /// The `cx skills install` command to repeat an install, carrying the scope
@@ -63,6 +97,47 @@ fn install_command(scope: Option<SkillsScope>) -> String {
         SkillsScope::Global => "cx skills install --global".to_string(),
         SkillsScope::Local => "cx skills install --local".to_string(),
     }
+}
+
+/// The command that repeats a failed install. It names the experimental
+/// features and agents: a `CX_EXPERIMENTAL=...` typed before the failed
+/// command does not carry over to the retry.
+fn retry_command(scope: SkillsScope, agents: &[String]) -> String {
+    let features: Vec<&str> = crate::experimental::enabled()
+        .iter()
+        .map(|f| f.name)
+        .collect();
+    retry_command_for(&features, scope, agents, cfg!(windows))
+}
+
+fn retry_command_for(
+    features: &[&str],
+    scope: SkillsScope,
+    agents: &[String],
+    windows: bool,
+) -> String {
+    let mut command = String::new();
+    if !features.is_empty() {
+        let env = crate::experimental::ENV_VAR;
+        let list = features.join(",");
+        command = if windows {
+            format!("$env:{env}='{list}'; ")
+        } else {
+            format!("{env}={list} ")
+        };
+    }
+    command.push_str(&install_command(Some(scope)));
+    for agent in agents {
+        if agent
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            command.push_str(&format!(" --agent {agent}"));
+        } else {
+            command.push_str(&format!(" --agent '{agent}'"));
+        }
+    }
+    command
 }
 
 /// Where to browse the installed skills and read their contents. Shown in the
@@ -158,9 +233,18 @@ pub fn run_install(opts: InstallOptions) -> Result<InstallOutcome> {
     // cold first run — so callers must not duplicate it). Detection is scoped
     // to the scope we're about to install into, so skills present in the
     // other scope don't muddy the result.
-    let installed = installed_cx_skills(scope);
+    let (installed, installed_experimental): (Vec<String>, Vec<String>) =
+        installed_cx_skills(scope)
+            .into_iter()
+            .partition(|name| !is_experimental(name));
+    let mut experimental = crate::experimental::skills(&crate::experimental::enabled());
+    // Init is idempotent: it leaves experimental skills already there alone.
+    if opts.skip_if_installed {
+        experimental.retain(|skill| !installed_experimental.iter().any(|i| i == skill));
+    }
     if !installed.is_empty() {
         if opts.skip_if_installed {
+            install_experimental(scope, &opts.agents, &experimental)?;
             return Ok(InstallOutcome::AlreadyInstalled);
         }
         println!(
@@ -176,33 +260,61 @@ pub fn run_install(opts: InstallOptions) -> Result<InstallOutcome> {
     // interactive walk (`run_advanced_install`) keeps full passthrough.
     println!("Installing cx agent skills…");
 
-    let output = run_npx_install(scope, &opts.agents, Run::Foreground)?;
+    let output = run_npx_install(Bundle::Published, scope, &opts.agents, Run::Foreground)?;
     if !output.status.success() {
-        // Show the installer's own diagnostics before the retry hint. Node
-        // CLIs report errors on either stream, so surface both.
-        for captured in [&output.stdout, &output.stderr] {
-            let text = String::from_utf8_lossy(captured);
-            let trimmed = text.trim();
-            if !trimmed.is_empty() {
-                eprintln!("{trimmed}");
-            }
-        }
+        print_installer_output(&output);
         bail!(
             "skills installer exited with {}.\n\
              Retry with `{}`, or run the installer directly: {}",
             output.status,
-            install_command(Some(scope)),
+            retry_command(scope, &opts.agents),
             manual_install_cmd()
         );
     }
 
     print_install_summary(scope);
     // Only a global install is recorded: local skills belong to one project,
-    // and the state file is shared by all of them.
+    // and the state file is shared by all of them. Recorded before the
+    // experimental skills, so a failure there, which this command reports,
+    // keeps the chosen agents for the next refresh.
     if scope == SkillsScope::Global {
         crate::version_cache::record_global_skills_install(&opts.agents);
     }
+    install_experimental(scope, &opts.agents, &experimental)?;
     Ok(InstallOutcome::Installed)
+}
+
+/// Adds the skills of the experimental features that are on.
+fn install_experimental(scope: SkillsScope, agents: &[String], skills: &[&str]) -> Result<()> {
+    if skills.is_empty() {
+        return Ok(());
+    }
+    let names = skills.join(", ");
+    println!("Installing experimental skills: {names}…");
+    let output = run_npx_install(Bundle::Experimental(skills), scope, agents, Run::Foreground)?;
+    if !output.status.success() {
+        print_installer_output(&output);
+        bail!(
+            "skills installer exited with {} on the experimental skills ({names}).\n\
+             Retry with `{}`.",
+            output.status,
+            retry_command(scope, agents)
+        );
+    }
+    println!("✓ Installed experimental skills: {names}");
+    Ok(())
+}
+
+/// The installer's own diagnostics, shown before a retry hint. Node CLIs
+/// report errors on either stream, so both are shown.
+fn print_installer_output(output: &std::process::Output) {
+    for captured in [&output.stdout, &output.stderr] {
+        let text = String::from_utf8_lossy(captured);
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            eprintln!("{trimmed}");
+        }
+    }
 }
 
 /// How the installer runs: attached to the user's terminal, or inside the
@@ -210,12 +322,13 @@ pub fn run_install(opts: InstallOptions) -> Result<InstallOutcome> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Run {
     Foreground,
-    Background,
+    /// Stopped at the deadline, shared by every installer run of one refresh.
+    Background(Instant),
 }
 
-/// How long the background refresh lets the installer run before it stops it.
-/// Shorter than [`RefreshLock::STALE_AFTER`], so a stopped run never overlaps
-/// the next one.
+/// How long the background refresh lets its installer runs go before it stops
+/// them. Shorter than [`RefreshLock::STALE_AFTER`], so a stopped refresh never
+/// overlaps the next.
 const BACKGROUND_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 /// Run the non-interactive install from this version's release tag. If the
@@ -224,24 +337,31 @@ const BACKGROUND_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// is returned as is: falling back then would install unpinned skills that
 /// may not match this binary.
 fn run_npx_install(
+    bundle: Bundle,
     scope: SkillsScope,
     agents: &[String],
     run: Run,
 ) -> Result<std::process::Output> {
     let install = |source: &str| {
         let mut cmd = Command::new(npx_program());
-        cmd.args(build_install_args(source, scope, agents));
+        cmd.args(build_install_args(source, bundle.skills(), scope, agents));
+        if let Bundle::Experimental(_) = bundle {
+            cmd.env("INSTALL_INTERNAL_SKILLS", "1");
+        }
         match run {
             Run::Foreground => cmd.output().context("failed to run npx"),
-            Run::Background => output_in_background(cmd, BACKGROUND_TIMEOUT),
+            Run::Background(deadline) => {
+                output_in_background(cmd, deadline.saturating_duration_since(Instant::now()))
+            }
         }
     };
-    let pinned = pinned_source(CX_VERSION);
+    let source = bundle.source();
+    let pinned = pinned_source(source, CX_VERSION);
     let output = install(&pinned)?;
-    if output.status.success() || pinned == SKILLS_SOURCE || !is_missing_ref(&output) {
+    if output.status.success() || pinned == source || !is_missing_ref(&output) {
         return Ok(output);
     }
-    install(SKILLS_SOURCE)
+    install(source)
 }
 
 /// Run `cmd` with its output captured, for the background refresh:
@@ -348,10 +468,24 @@ pub fn run_auto_refresh() -> Result<()> {
         return Ok(());
     };
     let agents = crate::version_cache::VersionCheckCache::load().skills_agents;
-    let output = run_npx_install(SkillsScope::Global, &agents, Run::Background)?;
-    if output.status.success() {
-        crate::version_cache::record_global_skills_install(&agents);
+    let run = Run::Background(Instant::now() + BACKGROUND_TIMEOUT);
+    let output = run_npx_install(Bundle::Published, SkillsScope::Global, &agents, run)?;
+    if !output.status.success() {
+        return Ok(());
     }
+    let skills = crate::experimental::skills(&crate::experimental::enabled());
+    if !skills.is_empty() {
+        let output = run_npx_install(
+            Bundle::Experimental(&skills),
+            SkillsScope::Global,
+            &agents,
+            run,
+        )?;
+        if !output.status.success() {
+            return Ok(());
+        }
+    }
+    crate::version_cache::record_global_skills_install(&agents);
     Ok(())
 }
 
@@ -412,7 +546,10 @@ fn print_install_summary(scope: SkillsScope) {
         SkillsScope::Local => "local",
     };
     // Re-query so the count reflects what's actually on disk now.
-    let count = installed_cx_skills(scope).len();
+    let count = installed_cx_skills(scope)
+        .iter()
+        .filter(|name| !is_experimental(name))
+        .count();
     if count > 0 {
         println!(
             "✓ Installed {count} cx agent skills ({scope_label}). \
@@ -431,7 +568,7 @@ fn print_install_summary(scope: SkillsScope) {
 /// Advanced install: run the raw installer with no flags and let the user
 /// walk its full interactive flow (skill/agent selection, scope, method).
 pub fn run_advanced_install() -> Result<()> {
-    let source = pinned_source(CX_VERSION);
+    let source = pinned_source(SKILLS_SOURCE, CX_VERSION);
     println!("Running the skills installer interactively: npx {SKILLS_PACKAGE} add {source}");
     let status = Command::new(npx_program())
         .args([SKILLS_PACKAGE, "add", &source])
@@ -442,6 +579,33 @@ pub fn run_advanced_install() -> Result<()> {
         )?;
     if !status.success() {
         bail!("skills installer exited with {status}");
+    }
+    let skills = crate::experimental::skills(&crate::experimental::enabled());
+    // The installer exits 0 when the user cancels it too, so ask before
+    // starting a second one.
+    if !skills.is_empty()
+        && Confirm::new(&format!(
+            "Also install the experimental skills ({})?",
+            skills.join(", ")
+        ))
+        .with_default(true)
+        .prompt()?
+    {
+        let source = pinned_source(EXPERIMENTAL_SKILLS_SOURCE, CX_VERSION);
+        let names = skills.join(" ");
+        println!(
+            "Running the skills installer interactively for the experimental skills: \
+             npx {SKILLS_PACKAGE} add {source} --skill {names}"
+        );
+        let status = Command::new(npx_program())
+            .args([SKILLS_PACKAGE, "add", &source, "--skill"])
+            .args(&skills)
+            .env("INSTALL_INTERNAL_SKILLS", "1")
+            .status()
+            .context("failed to run npx")?;
+        if !status.success() {
+            bail!("skills installer exited with {status} on the experimental skills");
+        }
     }
     // Not recorded: the installer exits 0 when the user cancels, and the user
     // may pick local scope or only some skills, so success says nothing about
@@ -475,12 +639,17 @@ struct LsSkill {
     name: String,
     #[serde(default)]
     source: Option<String>,
+    /// `missing` for a lock-file entry with nothing on disk.
+    #[serde(default)]
+    status: Option<String>,
 }
 
 /// cx skills already installed in `scope`, according to the installer itself
 /// (`npx skills ls [-g] --json`). A skill counts as ours when its lock-file
 /// source is [`INSTALLED_SOURCE`]. Any failure (old installer without `--json`,
 /// unparseable output) counts as nothing installed, so the install proceeds.
+/// Experimental skills are included: the listing shows internal skills only
+/// with `INSTALL_INTERNAL_SKILLS=1`.
 ///
 /// Copy installs (`--copy`) drop the lock-file source and so are not detected;
 /// the installer's default is symlink, which preserves it.
@@ -490,23 +659,36 @@ fn installed_cx_skills(scope: SkillsScope) -> Vec<String> {
     if scope == SkillsScope::Global {
         cmd.arg("-g");
     }
-    cmd.arg("--json");
+    cmd.arg("--json").env("INSTALL_INTERNAL_SKILLS", "1");
     let Ok(output) = cmd.output() else {
         return Vec::new();
     };
     if !output.status.success() {
         return Vec::new();
     }
-    let Ok(skills) = serde_json::from_slice::<Vec<LsSkill>>(&output.stdout) else {
+    cx_skills_in_listing(&output.stdout)
+}
+
+fn cx_skills_in_listing(json: &[u8]) -> Vec<String> {
+    let Ok(skills) = serde_json::from_slice::<Vec<LsSkill>>(json) else {
         return Vec::new();
     };
     skills
         .into_iter()
         .filter(|skill| skill.source.as_deref() == Some(INSTALLED_SOURCE))
+        .filter(|skill| skill.status.as_deref() != Some("missing"))
         .map(|skill| skill.name)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
+}
+
+/// Experimental skills share the lock-file source of the published ones, so
+/// they are told apart by name.
+fn is_experimental(name: &str) -> bool {
+    crate::experimental::FEATURES
+        .iter()
+        .any(|f| f.skills.contains(&name))
 }
 
 /// cx skills listed in the installer's global lock file.
@@ -589,16 +771,21 @@ fn lock_cx_skills(contents: &str) -> Option<LockedCxSkills> {
 ///
 /// The leading `-y` is npx's own auto-approve (first-run package download
 /// prompt); the trailing `-y` is the installer's skip-all-confirmations.
-fn build_install_args(source: &str, scope: SkillsScope, agents: &[String]) -> Vec<String> {
+fn build_install_args(
+    source: &str,
+    skills: &[&str],
+    scope: SkillsScope,
+    agents: &[String],
+) -> Vec<String> {
     let mut args: Vec<String> = vec![
         "-y".into(),
         SKILLS_PACKAGE.into(),
         "add".into(),
         source.into(),
         "--skill".into(),
-        "*".into(),
-        "-y".into(),
     ];
+    args.extend(skills.iter().map(|s| s.to_string()));
+    args.push("-y".into());
     if scope == SkillsScope::Global {
         args.push("-g".into());
     }
@@ -646,7 +833,7 @@ mod tests {
 
     #[test]
     fn install_args_local_scope() {
-        let args = build_install_args(SKILLS_SOURCE, SkillsScope::Local, &[]);
+        let args = build_install_args(SKILLS_SOURCE, &["*"], SkillsScope::Local, &[]);
         assert_eq!(
             args,
             [
@@ -663,7 +850,7 @@ mod tests {
 
     #[test]
     fn install_args_global_scope() {
-        let args = build_install_args(SKILLS_SOURCE, SkillsScope::Global, &[]);
+        let args = build_install_args(SKILLS_SOURCE, &["*"], SkillsScope::Global, &[]);
         assert_eq!(
             args,
             [
@@ -683,6 +870,7 @@ mod tests {
     fn install_args_pass_agents_through() {
         let args = build_install_args(
             SKILLS_SOURCE,
+            &["*"],
             SkillsScope::Global,
             &["claude-code".to_string(), "cursor".to_string()],
         );
@@ -853,12 +1041,40 @@ mod tests {
 
     #[test]
     fn release_versions_pin_to_their_tag() {
-        assert_eq!(pinned_source("0.1.31"), "coralogix/cx-cli/skills#v0.1.31");
-        // Pre-release builds have no tag: use the default branch.
-        assert_eq!(pinned_source("0.1.32-dev"), SKILLS_SOURCE);
         assert_eq!(
-            build_install_args(&pinned_source("0.1.31"), SkillsScope::Global, &[])[3],
+            pinned_source(SKILLS_SOURCE, "0.1.31"),
             "coralogix/cx-cli/skills#v0.1.31"
+        );
+        assert_eq!(
+            pinned_source(EXPERIMENTAL_SKILLS_SOURCE, "0.1.31"),
+            "coralogix/cx-cli/skills-experimental#v0.1.31"
+        );
+        // Pre-release builds have no tag: use the default branch.
+        assert_eq!(pinned_source(SKILLS_SOURCE, "0.1.32-dev"), SKILLS_SOURCE);
+    }
+
+    #[test]
+    fn experimental_install_names_its_skills() {
+        let bundle = Bundle::Experimental(&["cx-one", "cx-two"]);
+        let args = build_install_args(
+            &pinned_source(bundle.source(), "0.1.31"),
+            bundle.skills(),
+            SkillsScope::Global,
+            &[],
+        );
+        assert_eq!(
+            args,
+            [
+                "-y",
+                SKILLS_PACKAGE,
+                "add",
+                "coralogix/cx-cli/skills-experimental#v0.1.31",
+                "--skill",
+                "cx-one",
+                "cx-two",
+                "-y",
+                "-g"
+            ]
         );
     }
 
@@ -897,13 +1113,33 @@ mod tests {
             {"name": "cx-other", "source": "someone/else"},
             {"name": "cx-copied", "source": null}
         ]"#;
-        let skills: Vec<LsSkill> = serde_json::from_str(json).unwrap();
-        let ours: Vec<&str> = skills
-            .iter()
-            .filter(|s| s.source.as_deref() == Some(INSTALLED_SOURCE))
-            .map(|s| s.name.as_str())
-            .collect();
-        assert_eq!(ours, ["cx-alerts"]);
+        assert_eq!(cx_skills_in_listing(json.as_bytes()), ["cx-alerts"]);
+    }
+
+    #[test]
+    fn listing_skips_entries_missing_on_disk() {
+        let json = r#"[
+            {"name": "cx-one", "source": "coralogix/cx-cli", "status": "missing"},
+            {"name": "cx-alerts", "source": "coralogix/cx-cli", "status": "tracked"}
+        ]"#;
+        assert_eq!(cx_skills_in_listing(json.as_bytes()), ["cx-alerts"]);
+    }
+
+    #[test]
+    fn retry_names_features_scope_and_agents() {
+        let agents = ["cursor".to_string(), "*".to_string()];
+        assert_eq!(
+            retry_command_for(&["new-search"], SkillsScope::Global, &agents, false),
+            "CX_EXPERIMENTAL=new-search cx skills install --global --agent cursor --agent '*'"
+        );
+        assert_eq!(
+            retry_command_for(&["new-search"], SkillsScope::Local, &[], true),
+            "$env:CX_EXPERIMENTAL='new-search'; cx skills install --local"
+        );
+        assert_eq!(
+            retry_command_for(&[], SkillsScope::Global, &[], false),
+            "cx skills install --global"
+        );
     }
 
     // ── preflight: both failure branches and the two proceed branches ─────────

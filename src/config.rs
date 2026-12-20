@@ -19,6 +19,7 @@ use crate::safety::KeychainSandbox;
 /// migration.
 const CONSOLE_URL_CACHE_TTL_DAYS: i64 = 7;
 static INVALID_READ_ONLY_WARNING: std::sync::Once = std::sync::Once::new();
+static INVALID_EXPERIMENTAL_WARNING: std::sync::Once = std::sync::Once::new();
 
 /// Authentication method used by a profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
@@ -284,6 +285,15 @@ pub struct Config {
     #[serde(default = "default_true")]
     pub auto_update_skills: bool,
 
+    /// Experimental features turned on by name (see `crate::experimental`).
+    /// A TOML array, or one comma-separated string.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "deserialize_experimental"
+    )]
+    pub experimental: Vec<String>,
+
     /// Shell completion scripts installed and tracked by `cx completions install`.
     /// Only files recorded here are touched by `cx completions refresh`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -329,9 +339,39 @@ impl Default for Config {
             strict_fields_validation: false,
             no_console_link: false,
             auto_update_skills: true,
+            experimental: vec![],
             managed_completions: vec![],
         }
     }
+}
+
+/// An invalid value turns no feature on and keeps the rest of the config:
+/// failing the parse would drop settings such as `read_only`.
+fn deserialize_experimental<'de, D>(deserializer: D) -> std::result::Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum ExperimentalValue {
+        List(Vec<String>),
+        One(String),
+        // Not `toml::Value`: it rejects integers above `i64::MAX`.
+        Invalid(serde::de::IgnoredAny),
+    }
+
+    Ok(match ExperimentalValue::deserialize(deserializer)? {
+        ExperimentalValue::List(names) => names,
+        ExperimentalValue::One(names) => vec![names],
+        ExperimentalValue::Invalid(_) => {
+            INVALID_EXPERIMENTAL_WARNING.call_once(|| {
+                eprintln!(
+                    "warning: ignoring the invalid experimental value in config.toml; expected a list of feature names"
+                );
+            });
+            vec![]
+        }
+    })
 }
 
 /// Custom serde module that maps the integer -1 in TOML/JSON to `None`
@@ -1861,6 +1901,30 @@ mod tests {
         let restored: Config = toml::from_str(&toml).unwrap();
         assert_eq!(restored.managed_completions.len(), 1);
         assert_eq!(restored.managed_completions[0], mc);
+    }
+
+    #[test]
+    fn experimental_accepts_a_list_or_one_string() {
+        let config: Config = toml::from_str("experimental = [\"a\", \"b\"]").unwrap();
+        assert_eq!(config.experimental, ["a", "b"]);
+        let config: Config = toml::from_str("experimental = \"a,b\"").unwrap();
+        assert_eq!(config.experimental, ["a,b"]);
+    }
+
+    #[test]
+    fn invalid_experimental_keeps_the_rest_of_the_config() {
+        for value in ["1", "0xffffffffffffffff", "[1, {a = 2}]", "{a = 1}"] {
+            let config: Config =
+                toml::from_str(&format!("read_only = true\nexperimental = {value}")).unwrap();
+            assert!(config.experimental.is_empty(), "{value}");
+            assert!(config.read_only, "{value}");
+        }
+    }
+
+    #[test]
+    fn empty_experimental_is_not_written() {
+        let toml = toml::to_string_pretty(&Config::default()).unwrap();
+        assert!(!toml.contains("experimental"), "{toml}");
     }
 
     #[test]

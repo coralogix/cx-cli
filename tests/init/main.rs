@@ -57,6 +57,7 @@ fn cx(home: &Path, path_dir: &Path) -> Command {
         .env_remove("CX_API_KEY")
         .env_remove("CX_REGION")
         .env_remove("CX_PROFILE")
+        .env_remove("CX_EXPERIMENTAL")
         .current_dir(cwd);
     cmd
 }

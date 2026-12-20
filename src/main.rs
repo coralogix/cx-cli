@@ -16,6 +16,7 @@ use coralogix_cli::commands::dataprime::DataprimeFilter;
 use coralogix_cli::commands::visualize::entry::{self, VisualizeFlags, VisualizeRange};
 use coralogix_cli::config;
 use coralogix_cli::execution::build_targets;
+use coralogix_cli::experimental;
 use coralogix_cli::managed_policy;
 use coralogix_cli::onboarding;
 use coralogix_cli::safety;
@@ -1064,6 +1065,39 @@ impl Commands {
     fn is_olly(&self) -> bool {
         matches!(self, Self::Olly { .. })
     }
+}
+
+/// Builds the command tree for the parser, `cx schema`, completions and the
+/// completion entry point, so experimental commands are hidden in all of them.
+fn cli_command() -> clap::Command {
+    command_with_hidden(&experimental::hidden_commands(&experimental::enabled()))
+}
+
+/// clap_complete still offers a hidden command when it is the only match for
+/// a typed prefix, and clap cannot remove a command, so completion gets the
+/// hidden experimental commands under names no typed prefix matches. A
+/// command already typed in full keeps its name, so its own arguments still
+/// complete.
+fn completion_command() -> clap::Command {
+    let hidden = experimental::hidden_commands(&experimental::enabled());
+    let typed: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let mut cmd = command_with_hidden(&hidden);
+    for name in hidden {
+        if typed.iter().any(|arg| arg == name) {
+            continue;
+        }
+        let unmatchable: &'static str = format!("\0{name}").leak();
+        cmd = cmd.mut_subcommand(name, |c| c.name(unmatchable));
+    }
+    cmd
+}
+
+fn command_with_hidden(hidden: &[&str]) -> clap::Command {
+    let mut cmd = Cli::command();
+    for name in hidden {
+        cmd = cmd.mut_subcommand(name, |c| c.hide(true));
+    }
+    cmd
 }
 
 #[derive(Subcommand)]
@@ -6398,7 +6432,7 @@ async fn main() -> Result<()> {
     // Handle shell completions before any stdout output.
     // When the COMPLETE env var is set (e.g. `COMPLETE=zsh cx`), this generates
     // completion scripts and exits. Otherwise it is a no-op.
-    CompleteEnv::with_factory(Cli::command).complete();
+    CompleteEnv::with_factory(completion_command).complete();
 
     rustls::crypto::ring::default_provider()
         .install_default()
@@ -6467,7 +6501,7 @@ async fn main() -> Result<()> {
     // When global flags precede `profiles` (e.g. `cx --read-only profiles list`),
     // the early check above misses it. The main Cli parser handles it below.
 
-    let mut cmd = Cli::command();
+    let mut cmd = cli_command();
     if banner::should_show() {
         cmd = cmd.before_help(banner::render()).help_template(
             "{before-help}\n{usage-heading} {usage}{after-help}\n\n\x1b[1m\x1b[4mGlobal Options:\x1b[0m\n{options}",
@@ -6711,7 +6745,7 @@ async fn main() -> Result<()> {
     // The _meta.update block is already embedded in the JSON output for toon mode;
     // the stderr notice covers TTY human users (or plain text for toon mode).
     if let Commands::Schema = cli.command {
-        let result = commands::schema::run(Cli::command());
+        let result = commands::schema::run(cli_command());
         let output = explicit_output.unwrap_or(OutputFormat::Text);
         update_check::maybe_print_notice(output);
         return result;
@@ -6721,12 +6755,12 @@ async fn main() -> Result<()> {
     if let Commands::Completions { cmd } = cli.command {
         let result = match cmd {
             CompletionsCmd::Generate { shell } => {
-                commands::completions::run_generate(shell, &mut Cli::command())
+                commands::completions::run_generate(shell, &mut cli_command())
             }
             CompletionsCmd::Install { shell, path } => {
                 commands::completions::run_install(shell, path)
             }
-            CompletionsCmd::Refresh => commands::completions::run_refresh(Cli::command),
+            CompletionsCmd::Refresh => commands::completions::run_refresh(cli_command),
         };
         update_check::maybe_print_notice(OutputFormat::Text);
         return result;
@@ -9613,6 +9647,26 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_experimental_command_is_a_top_level_command() {
+        let all: Vec<&str> = experimental::FEATURES
+            .iter()
+            .flat_map(|f| f.commands.iter().copied())
+            .collect();
+        let cmd = command_with_hidden(&all);
+        for name in all {
+            let sub = cmd.find_subcommand(name).expect(name);
+            assert!(sub.is_hide_set(), "{name} not hidden");
+        }
+    }
+
+    #[test]
+    fn hidden_commands_leave_the_rest_visible() {
+        let cmd = command_with_hidden(&["cleanup"]);
+        assert!(cmd.find_subcommand("cleanup").unwrap().is_hide_set());
+        assert!(!cmd.find_subcommand("logs").unwrap().is_hide_set());
+    }
 
     #[test]
     fn parse_target_percentage_keeps_decimals_and_rejects_out_of_range() {

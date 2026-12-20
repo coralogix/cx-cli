@@ -28,6 +28,7 @@ fn cx(home: &Path, path_dir: &Path) -> Command {
     cmd.env("HOME", home)
         .env("CX_HOME", home)
         .env("PATH", path_dir)
+        .env_remove("CX_EXPERIMENTAL")
         .current_dir(cwd);
     cmd
 }

@@ -83,7 +83,7 @@ cx olly skills delete <skill-id> --yes
 **Errors:**
 
 - **409:** read the error text first. If it says the limit of skills is reached, the user has to delete a skill before creating one. If it says the name already exists, pick another name: names are compared without case, and a space counts as a hyphen, so `My Runbook` and `my-runbook` are the same name.
-- **404** on `update`, `enable`, `disable` or `delete` means the ID is not in that scope, not that the skill is gone: the error names the other scope's `list` to check before you conclude anything.
+- **404** on `update`, `enable`, `disable` or `delete`: no skill has that ID in that scope. Check the `list` the error names. If the skill is there, show the user the skill and its real scope, and get a new yes before you run the write again in that scope. If it is in neither list, the skill was deleted or the ID is wrong.
 - **422** means Olly rejected the skill: the name is the name of a built-in skill, or the content looks like a prompt injection or contains foul language. The error shows Olly's reason.
 - **403 on personal skills** usually means the profile uses a team API key. Personal skills need a personal API key or a logged-in profile. Team skills work with any API key that has the permissions below.
 - **Team skill permissions:** reading needs `olly-team-skills:View` or `olly-team-skills:Manage`; writing needs `olly-team-skills:Manage`.

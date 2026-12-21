@@ -69,13 +69,13 @@ Use **`cx docs search`** + **`cx docs fetch`** when the user wants:
 
 1. **`cx docs search`** with the user's question in plain words, or with keywords.
 2. Pick the most relevant hit. Its section (after `›`) is where to start reading.
-3. **`cx docs fetch`** on that hit's suffix. It returns the whole page; read from the section's heading.
+3. **`cx docs fetch`** on that hit's suffix. It returns the whole page; read from the section's heading. A section can match on a single word, so when it does not answer, check the page's other headings.
 4. Answer from the fetched content. Fetch additional pages only when needed.
 
 ```
-User: "How do I show spans in the Coralogix website?"
+User: "How do I view spans in Explore?"
 
-1. cx docs search "explore spans"
+1. cx docs search "how do I view spans in Explore?"
 2. cx docs fetch user-guides/data_exploration/spans
 3. Summarize: Explore → spans dataset → Spans/Traces/Flows tabs → drilldown
 ```
@@ -87,7 +87,7 @@ User: "How do I show spans in the Coralogix website?"
 - Plain-words questions work, and so do keywords.
 - Words match exactly: no stemming, no typo tolerance, no synonyms. Common words (`how`, `the`, `my`) are ignored. Use the words the docs use: `OpenTelemetry`, not `OTel`.
 - A section such as "What you need" or "Related resources" only says where the words matched; the page itself is still the answer.
-- API reference pages rank last unless the query names the API (`api`, `endpoint`, `curl`, `grpc`, an HTTP status code). Leave those words out to find the UI guide: `"team keys"` finds the API keys guide, `"API keys"` finds the API Keys service.
+- API reference pages (`api-reference/`) rank last unless the query names the API (`api`, `endpoint`, `curl`, `grpc`, an HTTP status code). Leave those words out to find the UI guide: `"team keys"` finds the API keys guide, `"API keys"` finds the API Keys service. Other API pages, such as `developer-portal/apis/`, are not moved.
 - Increase `--limit` when the first hits are ambiguous.
 - Results use **path suffixes** under `/docs/` (not full URLs) — pass them directly to **`cx docs fetch`**.
 
@@ -95,6 +95,7 @@ User: "How do I show spans in the Coralogix website?"
 
 - Pass the **suffix** from **`cx docs search`** (e.g. `user-guides/data_exploration/spans`, or `user-guides/data_exploration/spans/explore-spans#step-1-open-explore`). It returns the whole page. Full URLs are rejected.
 - **`cx docs fetch` one page at a time** — pick the best match first.
+- Links inside a fetched page are full URLs. Drop the `https://coralogix.com/docs/` prefix to fetch one.
 
 ## Troubleshooting
 

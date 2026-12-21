@@ -46,28 +46,32 @@ fn read_from_file(path: &str) -> Result<Value> {
     Ok(serde_json::from_str(&raw)?)
 }
 
-pub async fn run_list(targets: &[Arc<ExecutionTarget>], output: OutputFormat) -> Result<()> {
+pub async fn run_list(
+    targets: &[Arc<ExecutionTarget>],
+    page_size: Option<u32>,
+    output: OutputFormat,
+) -> Result<()> {
     eprintln!("{}", "Fetching team groups...".dimmed());
     let include_profile = targets.len() > 1;
 
     let per_profile = fan_out(targets, |t| async move {
         let api = TeamGroupsApi::new(&t.client);
-        Ok(api.list().await?)
+        Ok(api.list_all(page_size).await?)
     })
     .await;
 
     let mut all_json: Vec<Value> = Vec::new();
     let mut all_items: Vec<(String, TeamGroup)> = Vec::new();
-    for (profile, resp) in report_errors_and_collect_successes(per_profile)? {
+    for (profile, groups) in report_errors_and_collect_successes(per_profile)? {
         // Print the team groups list page link to stderr once per profile.
         // Skip when there are no groups, since there's nothing to view.
-        if !resp.groups.is_empty() {
+        if !groups.is_empty() {
             crate::execution::emit_console_link_for_profile(targets, &profile, |b| {
                 crate::console_url::iam_groups_url(b)
             })
             .await;
         }
-        for group in resp.groups {
+        for group in groups {
             all_json.push(group_to_json(&group, include_profile, &profile));
             all_items.push((profile.clone(), group));
         }
@@ -235,6 +239,7 @@ pub async fn run_get_by_name(
 pub async fn run_users(
     targets: &[Arc<ExecutionTarget>],
     group_id: &str,
+    page_size: Option<u32>,
     output: OutputFormat,
 ) -> Result<()> {
     eprintln!(
@@ -248,8 +253,8 @@ pub async fn run_users(
         let group_id = group_id.clone();
         async move {
             let api = TeamGroupsApi::new(&t.client);
-            let resp = api.get_users(&group_id).await?;
-            Ok(serde_json::to_value(resp.users)?)
+            let users = api.get_all_users(&group_id, page_size).await?;
+            Ok(serde_json::to_value(users)?)
         }
     })
     .await;

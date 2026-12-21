@@ -45,69 +45,100 @@ fn read_from_file(path: &str) -> Result<Value> {
     Ok(serde_json::from_str(&raw)?)
 }
 
+/// Case-insensitive substring match on the user's name or email.
+/// `query_lower` must already be lowercase. Uses the raw fields, not the
+/// `display_*` helpers, whose "-" placeholder would match `--query -`.
+fn matches_query(user: &User, query_lower: &str) -> bool {
+    let name = format!(
+        "{} {}",
+        user.first_name.as_deref().unwrap_or(""),
+        user.last_name.as_deref().unwrap_or("")
+    );
+    [name.trim(), user.username.as_deref().unwrap_or("")]
+        .iter()
+        .any(|field| field.to_lowercase().contains(query_lower))
+}
+
+/// `--query` is filtered here, not by the API: the endpoint has no
+/// substring search (its `username` param is an exact email match), so a
+/// query walks every page, like `--all`.
 pub async fn run_search(
     targets: &[Arc<ExecutionTarget>],
     query: Option<&str>,
     status: Option<&str>,
-    page_size: Option<&str>,
+    page_size: Option<u32>,
     page_token: Option<&str>,
+    all: bool,
     output: OutputFormat,
 ) -> Result<()> {
     eprintln!("{}", "Searching users...".dimmed());
     let include_profile = targets.len() > 1;
 
-    let query = query.map(String::from);
+    let query_lower = query.map(str::to_lowercase);
+    let walk_all = all || query.is_some();
+    // pageSize is required — the server returns an empty list without it.
+    let page_size = page_size.unwrap_or(api::MAX_PAGE_SIZE).to_string();
     let status = status.map(String::from);
-    let page_size = page_size.map(String::from);
     let page_token = page_token.map(String::from);
 
     let per_profile = fan_out(targets, |t| {
-        let query = query.clone();
-        let status = status.clone();
         let page_size = page_size.clone();
+        let status = status.clone();
         let page_token = page_token.clone();
         async move {
             let api = UsersApi::new(&t.client);
             let team_id = crate::identity::resolve_team_id(&t.client).await?;
-            let team_id = team_id.as_str();
-            let mut params: Vec<(&str, String)> = Vec::new();
-            if let Some(ref q) = query {
-                params.push(("query", q.clone()));
-            }
+            let mut params = vec![("pageSize", page_size.as_str())];
             if let Some(ref s) = status {
-                params.push(("status", s.clone()));
+                params.push(("status", s.as_str()));
             }
-            // pageSize is required — the server returns an empty list without it.
-            params.push((
-                "pageSize",
-                page_size.clone().unwrap_or_else(|| "300".to_string()),
-            ));
+            if walk_all {
+                return Ok((api.search_all(&team_id, &params).await?, None));
+            }
             if let Some(ref pt) = page_token {
-                params.push(("pageToken", pt.clone()));
+                params.push(("pageToken", pt.as_str()));
             }
-            let params_refs: Vec<(&str, &str)> =
-                params.iter().map(|(k, v)| (*k, v.as_str())).collect();
-            Ok(api.search_with_params(team_id, &params_refs).await?)
+            let resp = api.search_with_params(&team_id, &params).await?;
+            Ok((resp.users, resp.next_page_token))
         }
     })
     .await;
 
     let mut all_json: Vec<Value> = Vec::new();
     let mut all_items: Vec<(String, User)> = Vec::new();
-    for (profile, resp) in report_errors_and_collect_successes(per_profile)? {
+    for (profile, (users, next_page_token)) in report_errors_and_collect_successes(per_profile)? {
+        let users: Vec<User> = users
+            .into_iter()
+            .filter(|u| query_lower.as_deref().is_none_or(|q| matches_query(u, q)))
+            .collect();
+        // The API omits nextPageToken on the last page.
+        if let Some(next) = next_page_token {
+            let scope = if include_profile {
+                format!("[{profile}] ")
+            } else {
+                String::new()
+            };
+            eprintln!(
+                "{}",
+                format!(
+                    "{scope}More users are available: rerun with --page-token {next}, or use --all."
+                )
+                .dimmed()
+            );
+        }
         // One static team-members page link per profile - printed to stderr
         // only. Not embedded in -o json/-o agents: unlike other list
         // commands, this link isn't any individual user's own link, so
         // tagging one arbitrary row with it is misleading rather than
         // helpful. Skip printing entirely when the profile's result is
         // empty, since there's nothing to view.
-        if !resp.users.is_empty() {
+        if !users.is_empty() {
             crate::execution::emit_console_link_for_profile(targets, &profile, |b| {
                 crate::console_url::iam_users_url(b)
             })
             .await;
         }
-        for user in resp.users {
+        for user in users {
             let user_json = user_to_json(&user, include_profile, &profile);
             all_json.push(user_json);
             all_items.push((profile.clone(), user));
@@ -331,4 +362,27 @@ pub async fn run_set_status(
         .await;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn query_matches_name_or_email_ignoring_case() {
+        let user: User = serde_json::from_value(json!({
+            "username": "aviv@example.com",
+            "firstName": "Aviv",
+            "lastName": "Gold"
+        }))
+        .unwrap();
+        assert!(matches_query(&user, "aviv g"));
+        assert!(matches_query(&user, "gold"));
+        assert!(matches_query(&user, "@example"));
+        assert!(!matches_query(&user, "zzzz"));
+
+        // A user with no name must not match the "-" display placeholder.
+        let nameless: User = serde_json::from_value(json!({ "username": "a@b.c" })).unwrap();
+        assert!(!matches_query(&nameless, "-"));
+    }
 }

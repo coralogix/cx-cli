@@ -21,6 +21,11 @@ allow = [
     "CDLA-Permissive-2.0",
 ]
 
+# serde_json >= 1.0.157 depends on foldhash; allow its Zlib license for it only.
+[[licenses.exceptions]]
+crate = "foldhash"
+allow = ["Zlib"]
+
 [[licenses.clarify]]
 name = "ring"
 expression = "Apache-2.0 AND ISC"

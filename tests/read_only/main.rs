@@ -87,6 +87,53 @@ fn read_only_flag_allows_read_command() {
 }
 
 #[test]
+fn read_only_flag_blocks_every_health_rule_write() {
+    let writes: [&[&str]; 5] = [
+        &["create", "--from-file", "/dev/null"],
+        &[
+            "update",
+            "rule-id",
+            "--update-mask",
+            "name",
+            "--from-file",
+            "/dev/null",
+        ],
+        &["delete", "rule-id"],
+        &["enable", "rule-id"],
+        &["disable", "rule-id"],
+    ];
+    for write in writes {
+        let output = cx()
+            .args(["--read-only", "--yes", "infra", "health-rules"])
+            .args(write)
+            .args(["--api-key", "fake", "--region", "us1"])
+            .output()
+            .expect("failed to run cx");
+        assert!(!output.status.success(), "{write:?} should be blocked");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("read-only mode"), "{write:?}: {stderr}");
+    }
+}
+
+#[test]
+fn read_only_flag_allows_health_rule_reads() {
+    let reads: [&[&str]; 3] = [&["list"], &["get", "rule-id"], &["policies"]];
+    for read in reads {
+        let output = cx()
+            .args(["--read-only", "infra", "health-rules"])
+            .args(read)
+            .args(["--api-key", "fake", "--region", "us1", "--help"])
+            .output()
+            .expect("failed to run cx");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !stderr.contains("read-only mode"),
+            "{read:?} should not be blocked, stderr: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn read_only_env_true_blocks_write() {
     let output = cx()
         .env("CX_READ_ONLY", "true")

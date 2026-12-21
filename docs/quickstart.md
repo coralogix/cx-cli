@@ -89,11 +89,11 @@ What it asks you:
 > credential-storage policy](configuration.md#managed-credential-storage-policy)
 > for Jamf, Group Policy, and Intune deployment.
 
-> **Managed read-only access:** IT can require read-only mode on managed macOS
-> and Windows devices. This blocks all remote write operations regardless of
-> user configuration. See [Managed read-only
-> policy](configuration.md#managed-read-only-policy) for the Jamf, Group
-> Policy, and Intune configuration.
+> **Managed CLI read-only mode:** IT can require `cx` to block write commands on
+> managed macOS and Windows devices, regardless of user configuration. This
+> client-side check does not change the credential's permissions. See
+> [Managed read-only policy](configuration.md#managed-read-only-policy) for
+> the Jamf, Group Policy, and Intune configuration.
 
 Everything else is defaulted rather than asked: profile name `default`, no
 label, and `json` as the profile's default output format
@@ -234,7 +234,7 @@ Commands are grouped by domain. Run `cx --help` for the full organized listing, 
 | `cx dashboards` | Manage or search dashboards and folders                                |
 | `cx views`      | Manage saved views and view folders                                    |
 | `cx slos`       | Manage SLO definitions                                                 |
-| `cx infra`      | Get infrastructure data: `types`, `list`, `health-history`, `raw-data` |
+| `cx infra`      | Get infrastructure data: `types`, `list`, `health-history`, `raw-data`; manage `health-rules` |
 | `cx service-catalog` | Query service-catalog entities and their RED / health / saturation data |
 | `cx rum`        | Map RUM stack traces to source code: `source-maps list`, `stacktrace`  |
 
@@ -242,7 +242,7 @@ Commands are grouped by domain. Run `cx --help` for the full organized listing, 
 
 | Command | Purpose |
 |---|---|
-| `cx ai-center` (risky) | Manage AI Center applications, evaluations, policies, and pricing: `applications`, `evaluations`, `custom-evaluations`, `coverage`, `model-pricing` |
+| `cx ai-center` (risky) | Manage AI Center applications, evaluations, policies, pricing, and insights: `applications`, `evaluations`, `custom-evaluations`, `coverage`, `model-pricing`, `insights` |
 
 **Detect & Respond**
 

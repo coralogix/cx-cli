@@ -8,11 +8,12 @@ use clap_complete::aot::Shell;
 use clap_complete::engine::ArgValueCompleter;
 use clap_complete::env::CompleteEnv;
 use clap_complete::CompletionCandidate;
-use config::OutputFormat;
+use config::{OutputArg, OutputFormat};
 
 use coralogix_cli::banner;
 use coralogix_cli::commands;
 use coralogix_cli::commands::dataprime::DataprimeFilter;
+use coralogix_cli::commands::visualize::entry::{self, VisualizeFlags, VisualizeRange};
 use coralogix_cli::config;
 use coralogix_cli::execution::build_targets;
 use coralogix_cli::managed_policy;
@@ -220,14 +221,14 @@ struct FieldValuesArgs {
   \x1b[1mdashboards\x1b[0m         Manage dashboards and dashboard folders
   \x1b[1mviews\x1b[0m              Manage saved views and view folders
   \x1b[1mslos\x1b[0m               Manage SLO definitions
-  \x1b[1minfra\x1b[0m              Query infrastructure resources and their data
+  \x1b[1minfra\x1b[0m              Query infrastructure resources and manage health rules
   \x1b[1mservice-catalog\x1b[0m    Query service-catalog entities, their RED/health/saturation data, and insights
   \x1b[1mprofiling\x1b[0m          Query continuous-profiling data: services, metrics, flame graphs
   \x1b[1mrum\x1b[0m                Map RUM stack traces to source code with uploaded source maps
   \x1b[1mproduct-analytics\x1b[0m  Query RUM product analytics: funnels, pathways, heatmaps, views, actions
 
 \x1b[1m\x1b[4mAI:\x1b[0m
-  \x1b[1mai-center\x1b[0m (risky)  Manage AI Center applications, evaluations, policies, and pricing
+  \x1b[1mai-center\x1b[0m (risky)  Manage AI Center applications, evaluations, policies, pricing, and insights
 
 \x1b[1m\x1b[4mDetect & Respond:\x1b[0m
   \x1b[1malerts\x1b[0m             Manage alert definitions and suppression rules
@@ -258,6 +259,7 @@ struct FieldValuesArgs {
 
 \x1b[1m\x1b[4mAccess:\x1b[0m
   \x1b[1miam\x1b[0m (risky)        Manage API keys, roles, scopes, users, groups, and IP access
+  \x1b[1mwhoami\x1b[0m             Show the team ID, team, and user behind each profile
 
 \x1b[1m\x1b[4mAgent:\x1b[0m
   \x1b[1mschema\x1b[0m             Output the full command tree as JSON for agent consumption
@@ -322,9 +324,9 @@ struct Cli {
     )]
     http_timeout: Option<u64>,
 
-    /// Output format: text, json, or toon. Overrides the default set in config.
+    /// Output format: text, json, toon, or visualize. Overrides the default set in config.
     #[arg(long, short = 'o', global = true, help_heading = "Global Options")]
-    output: Option<OutputFormat>,
+    output: Option<OutputArg>,
 
     /// Skip confirmation prompts for destructive operations.
     #[arg(long, global = true, help_heading = "Global Options")]
@@ -555,7 +557,7 @@ Legacy cx_rum logs are only a fallback when rum.events has no data.")]
         #[arg(long, default_value = "now")]
         end: String,
 
-        /// Maximum number of results.
+        /// Maximum number of results. Ignored with -o visualize.
         #[arg(long, default_value_t = 100)]
         limit: u32,
 
@@ -566,6 +568,9 @@ Legacy cx_rum logs are only a fallback when rum.events has no data.")]
 
         #[command(flatten)]
         query_options: commands::dataprime::QueryOptions,
+
+        #[command(flatten)]
+        visualize: VisualizeFlags,
     },
 
     /// Query metrics using PromQL.
@@ -583,7 +588,8 @@ Examples:
   cx spans 'filter $m.duration > 1000000' --tier archive -o json")]
     Spans {
         /// DataPrime query string. 'source spans' is automatically prepended if not present.
-        query: String,
+        #[arg(required_unless_present = "trace")]
+        query: Option<String>,
 
         /// Start time in ISO 8601 or relative format. e.g. "2024-01-01T00:00:00Z" or "now-1h"
         #[arg(long, default_value = "now-1h")]
@@ -593,7 +599,7 @@ Examples:
         #[arg(long, default_value = "now")]
         end: String,
 
-        /// Maximum number of results.
+        /// Maximum number of results. Ignored with -o visualize.
         #[arg(long, default_value_t = 200)]
         limit: u32,
 
@@ -604,6 +610,13 @@ Examples:
 
         #[command(flatten)]
         query_options: commands::dataprime::QueryOptions,
+
+        /// Draw one trace as a waterfall: its ID, or the first 8 or more characters. Needs -o visualize.
+        #[arg(long, help_heading = "Visualize Options")]
+        trace: Option<String>,
+
+        #[command(flatten)]
+        visualize: VisualizeFlags,
     },
 
     /// Manage and inspect dashboards.
@@ -857,7 +870,7 @@ Examples:
         cmd: DataArchiveCmd,
     },
 
-    /// Manage AI Center (GenAI) applications, evaluations, policies, and pricing.
+    /// Manage AI Center (GenAI) applications, evaluations, policies, pricing, and insights.
     #[command(
         name = "ai-center",
         after_help = "\
@@ -866,7 +879,8 @@ Examples:
   cx ai-center evaluations list --application <app> --subsystem <sub>
   cx ai-center coverage
   cx ai-center custom-evaluations list
-  cx ai-center model-pricing get"
+  cx ai-center model-pricing get
+  cx ai-center insights --area code-agents --dashboard cursor --tab cost -o json"
     )]
     AiCenter {
         #[command(subcommand)]
@@ -887,11 +901,12 @@ Examples:
         cmd: SlosCmd,
     },
 
-    /// Query infrastructure resources and their data.
+    /// Query infrastructure resources and manage health rules.
     #[command(after_help = "\
 Examples:
   cx infra resources types
-  cx infra resources list --category Hosts --type EC2_Instances")]
+  cx infra resources list --category Hosts --type EC2_Instances
+  cx infra health-rules list")]
     Infra {
         #[command(subcommand)]
         cmd: InfraCmd,
@@ -1010,6 +1025,9 @@ Examples:
 
     /// Output the full command tree as JSON for agent consumption.
     Schema,
+
+    /// Show the team ID, team name, and user behind each profile's credentials.
+    Whoami,
 
     /// Interact with the AI assistant (single-profile only).
     #[command(after_help = "\
@@ -1823,7 +1841,8 @@ Example file (only title, prompt, model_choice and next_run_at are required):
     \"notification\": {
       \"type\": \"on_condition\",
       \"condition\": \"error rate above 5%\",
-      \"connector_ids\": [\"<id from `cx notifications connectors list`>\"]
+      \"delivery\": \"notification_center\",
+      \"connector_ids\": [\"<id from `cx notifications connectors recipients`>\"]
     },
     \"shared_options\": {\"shared_type\": \"entire_organization\"}
   }
@@ -1833,9 +1852,15 @@ Example file (only title, prompt, model_choice and next_run_at are required):
 add up to 5 more run times in `future_runs`, each 1 hour to 1 month after the
 one before. `kind` is `standard` (default, no
 `metadata`) or `watch_dashboard`. `notification.type` is `every_run`,
-`olly_judges` or `on_condition` (the only one with `condition`), with 1 to 5
-email, Slack or Microsoft Teams connectors. A key the API does not read
-(a typo, for example) fails the command before any request.
+`olly_judges` or `on_condition` (the only one with `condition`). `every_run`
+takes no `delivery`; `olly_judges` and `on_condition` need it. `every_run` and
+`notification_center` delivery take 1 to 5 email, Slack or Microsoft Teams
+connectors in `connector_ids`; `case` delivery opens a Coralogix case instead
+and needs `\"connector_ids\": []` and `case_priority_prompt` (how Olly picks
+the case priority, P1 to P5). Olly shares a case task with the
+whole organization.
+A key the API does not read (a typo, for example) fails the command before
+any request.
 
 Examples:
   cx olly scheduled-tasks create --title \"Daily errors\" --prompt \"Summarize new errors\" \\
@@ -1891,7 +1916,9 @@ Examples:
 Only the fields you pass change. The notification can only be set from a
 file; `\"notification\": null` stops notifications. A file may hold title,
 prompt, model_choice, reasoning_effort and notification; any other key fails
-the command. To change when the task runs, use `set-schedule`.
+the command. A notification is replaced whole, so give every key the new one
+needs (`create --help` lists them); when `delivery` changes, drop the keys the
+new delivery does not take. To change when the task runs, use `set-schedule`.
 
 Example file:
   {
@@ -2073,6 +2100,9 @@ Examples:
         /// Evaluation timestamp (Unix timestamp or RFC3339). Defaults to now.
         #[arg(long)]
         time: Option<String>,
+
+        #[command(flatten)]
+        visualize: VisualizeFlags,
     },
 
     /// Execute a PromQL range query.
@@ -2092,9 +2122,12 @@ Examples:
         #[arg(long, default_value = "now")]
         end: String,
 
-        /// Query resolution step. e.g. "1m", "30s"
-        #[arg(long, default_value = "1m")]
-        step: String,
+        /// Query resolution step. e.g. "1m", "30s". Default 1m; without --step, -o visualize picks one for the range.
+        #[arg(long)]
+        step: Option<String>,
+
+        #[command(flatten)]
+        visualize: VisualizeFlags,
     },
 
     /// Search available metric names.
@@ -2131,6 +2164,16 @@ Examples:
     Get {
         /// Dashboard ID.
         dashboard_id: String,
+
+        /// Draw only the widget with this title (not case-sensitive). Needs -o visualize.
+        #[arg(long, help_heading = "Visualize Options")]
+        widget: Option<String>,
+
+        #[command(flatten)]
+        range: VisualizeRange,
+
+        #[command(flatten)]
+        visualize: VisualizeFlags,
     },
     /// Create a new dashboard from a JSON definition file [requires --yes].
     #[command(after_help = "\
@@ -2285,6 +2328,12 @@ Examples:
         /// Alert definition ID or alert version ID (UUID). The alert definition ID is tried
         /// first; if not found, the ID is retried as an alert version ID.
         alert_id: String,
+
+        #[command(flatten)]
+        range: VisualizeRange,
+
+        #[command(flatten)]
+        visualize: VisualizeFlags,
     },
     /// Create an alert from a JSON definition file [requires --yes].
     #[command(after_help = "\
@@ -2402,6 +2451,9 @@ Examples:
     Get {
         /// Case ID (UUID or readable ID, e.g. CASE-123).
         id: String,
+
+        #[command(flatten)]
+        visualize: VisualizeFlags,
     },
     /// Show a case's console deep links: the case page, and per alert indicator
     /// the alert definition and a drilldown into its logs, metric, RUM, SLO or
@@ -2627,6 +2679,7 @@ enum NotificationsCmd {
     #[command(after_help = "\
 Examples:
   cx notifications connectors list
+  cx notifications connectors recipients
   cx notifications connectors get <connector-id>
   cx notifications connectors types")]
     Connectors {
@@ -2662,6 +2715,13 @@ Examples:
 enum ConnectorsCmd {
     /// List all notification connectors.
     List,
+    /// List email, Slack and Microsoft Teams connectors with who they notify.
+    ///
+    /// One row per connector: `emails` for email, `channel` for Slack,
+    /// `team_id` and `channel_id` for Microsoft Teams. Connectors of other
+    /// types, and connectors whose target is empty or a template (`{{` or
+    /// `{%`), are left out. Use it to find a connector to reuse by recipient.
+    Recipients,
     /// Get a single connector by ID.
     Get { id: String },
     /// Create a connector from a JSON definition file [requires --yes].
@@ -3429,6 +3489,12 @@ enum ViewsCmd {
     Get {
         /// View ID.
         id: String,
+
+        #[command(flatten)]
+        range: VisualizeRange,
+
+        #[command(flatten)]
+        visualize: VisualizeFlags,
     },
     /// Create a view from a JSON file [requires --yes].
     Create {
@@ -3531,6 +3597,45 @@ Examples:
     ModelPricing {
         #[command(subcommand)]
         cmd: ModelPricingCmd,
+    },
+    /// Show the team's insights from the last daily run (read only).
+    #[command(after_help = "\
+With `-o json` the API's JSON is printed as returned; the default table is a short form.
+State marks `hidden` insights and `not fired` ones: rules that did not fire at the last run
+(with `--dashboard` they come back only when the org changed that rule's threshold, flagged
+`filteredByThreshold: true`).
+
+Examples:
+  cx ai-center insights --area code-agents -o json
+  cx ai-center insights --area code-agents --dashboard cursor --tab cost -o json
+  cx ai-center insights --area code-agents --dashboard code-agents-overview
+  cx ai-center insights --area compliance -o json")]
+    Insights {
+        #[arg(
+            long,
+            value_enum,
+            help = "Which part of AI Center to read: ai-apps, ai-app-drilldown, code-agents, ai-spm or compliance"
+        )]
+        area: commands::ai_center::insights::InsightArea,
+        #[arg(
+            long,
+            value_enum,
+            help = "Only this dashboard of the area (default: every dashboard of the area). \
+ai-apps: ai-apps-overview, mcp-overview, mcp-server; \
+ai-app-drilldown: ai-apps-application; \
+code-agents: code-agents-overview, claude-code, claude-products, copilot-cli, cursor, codex, openai-admin, chatgpt, kiro; \
+ai-spm: aispm; \
+compliance: openai-compliance, codex-compliance, cursor-compliance, chatgpt-compliance"
+        )]
+        dashboard: Option<commands::ai_center::insights::InsightDashboard>,
+        #[arg(
+            long,
+            value_enum,
+            help = "Only one tab's insights: activity, cost or impact (default: every tab). \
+Tabs are set on code-agents-overview, cursor, codex, claude-products and copilot-cli; \
+other dashboards have none, so --tab returns nothing there"
+        )]
+        tab: Option<commands::ai_center::insights::InsightTab>,
     },
 }
 
@@ -3663,6 +3768,7 @@ Examples:
   cx iam api-keys get <id>
   cx iam api-keys create --from-file key.json
   cx iam api-keys send-data-keys
+  cx iam api-keys ensure --name claude-code --preset SendData --value-file ~/.cx/claude-code.key
   cx iam api-keys admin list")]
     ApiKeys {
         #[command(subcommand)]
@@ -3692,10 +3798,10 @@ Examples:
     /// Search and manage team users.
     #[command(after_help = "\
 Examples:
-  cx iam users search
-  cx iam users get <user-id>
+  cx iam users search --query jane
+  cx iam users get <user-account-id>
   cx iam users create --from-file users.json
-  cx iam users set-status --user-ids <id> --status ACTIVE")]
+  cx iam users set-status --user-ids <user-account-id> --status ACTIVE")]
     Users {
         #[command(subcommand)]
         cmd: UsersCmd,
@@ -3761,6 +3867,31 @@ enum ApiKeysCmd {
     /// all data-ingest (`...:SendData`), such as keys created with the
     /// `SendData` or `SendRUMData` presets. Shows each key's presets.
     SendDataKeys,
+    /// Reuse or create an API key by name, with exact presets [requires --yes to create].
+    ///
+    /// Looks for an active, unhashed key named --name whose presets are exactly
+    /// --preset. Reuses it if found (no confirmation, nothing changes), else
+    /// creates it, owned by the profile's team. Safe to rerun. The key value is
+    /// left off stdout unless --show-value; --value-file writes it to a file
+    /// readable only by you. Runs against a single profile.
+    #[command(after_help = "\
+Examples:
+  cx iam api-keys ensure --name claude-code --preset SendData --value-file ~/.cx/claude-code.key --yes
+  cx iam api-keys ensure --name my-app-rum --preset SendRUMData --show-value --yes")]
+    Ensure {
+        /// Key name. A rerun with the same name finds the same key.
+        #[arg(long)]
+        name: String,
+        /// Preset the key must have, such as SendData or SendRUMData. Repeat for more.
+        #[arg(long = "preset", required = true)]
+        presets: Vec<String>,
+        /// Print the key value on stdout.
+        #[arg(long)]
+        show_value: bool,
+        /// Write the key value to this file, readable only by you.
+        #[arg(long)]
+        value_file: Option<std::path::PathBuf>,
+    },
     /// Admin operations on team members' API keys.
     Admin {
         #[command(subcommand)]
@@ -3853,22 +3984,26 @@ enum ScopesCmd {
 enum UsersCmd {
     /// Search users.
     Search {
-        /// Search query string.
-        #[arg(long)]
+        /// Show only users whose name or email contains this text
+        /// (case-insensitive). Searches all pages.
+        #[arg(long, conflicts_with = "page_token")]
         query: Option<String>,
         /// Filter by status.
         #[arg(long)]
         status: Option<String>,
-        /// Maximum number of results per page.
-        #[arg(long)]
-        page_size: Option<String>,
-        /// Pagination token.
+        /// Maximum number of results per page (1-300, default 300).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=commands::users::api::MAX_PAGE_SIZE as i64))]
+        page_size: Option<u32>,
+        /// Page to fetch, as printed in the "More users are available" hint.
         #[arg(long)]
         page_token: Option<String>,
+        /// Fetch every page instead of one.
+        #[arg(long, conflicts_with = "page_token")]
+        all: bool,
     },
-    /// Get a single user by ID.
+    /// Get a single user by user account ID.
     Get {
-        /// User ID.
+        /// User account ID: the numeric `user_account_id` from search, not the `user_id` UUID.
         user_id: String,
     },
     /// Create user(s) from a JSON definition file [requires --yes].
@@ -3885,7 +4020,7 @@ enum UsersCmd {
     },
     /// Set status for one or more users [requires --yes].
     SetStatus {
-        /// User IDs to update.
+        /// User account IDs to update: the numeric `user_account_id` from search.
         #[arg(long, num_args = 1..)]
         user_ids: Vec<String>,
         /// Status to set (e.g. ACTIVE, INACTIVE).
@@ -3897,7 +4032,11 @@ enum UsersCmd {
 #[derive(Subcommand)]
 enum TeamGroupsCmd {
     /// List all team groups.
-    List {},
+    List {
+        /// Groups per request. Every page is still fetched (default: server default).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        page_size: Option<u32>,
+    },
     /// Get a single team group by ID.
     Get {
         /// Team group ID.
@@ -3912,6 +4051,9 @@ enum TeamGroupsCmd {
     Users {
         /// Team group ID.
         group_id: String,
+        /// Users per request. Every page is still fetched (default: server default).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        page_size: Option<u32>,
     },
     /// Create a team group from a JSON definition file [requires --yes].
     Create {
@@ -4569,6 +4711,142 @@ Examples:
     Resources {
         #[command(subcommand)]
         cmd: InfraResourcesCmd,
+    },
+    /// Query and manage infrastructure health rules.
+    #[command(after_help = "\
+Examples:
+  cx infra health-rules list
+  cx infra health-rules list --category Kubernetes --type Deployments --page-size 50
+  cx infra health-rules get <rule-id>
+  cx infra health-rules policies --category Kubernetes --type Deployments
+  cx infra health-rules create --from-file rule.json
+  cx infra health-rules update <rule-id> --update-mask name,enabled --from-file rule.json
+  cx infra health-rules enable <rule-id>
+  cx infra health-rules disable <rule-id>
+  cx infra health-rules delete <rule-id>")]
+    HealthRules {
+        #[command(subcommand)]
+        cmd: InfraHealthRulesCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum InfraHealthRulesCmd {
+    /// List a page of the team's health rules, sorted by name.
+    #[command(after_help = "\
+Examples:
+  cx infra health-rules list
+  cx infra health-rules list --category Kubernetes --type Deployments
+  cx infra health-rules list --category Hosts
+  cx infra health-rules list --resource-type host_id
+  cx infra health-rules list --page-size 50
+  cx infra health-rules list --page-size 50 --page-token <token>
+
+--category and --type take the names `cx infra resources types` lists. A rule
+itself holds the API's own name for them (its resourceType), which that
+command shows too: pass it as --resource-type to filter by it directly.
+
+A page has at most 1000 rules. When more rules exist, the output has a
+next-page token: pass it as --page-token to read the next page.
+
+Rules scoped by service, environment or team, and inherited default rules,
+are UI-only and not listed.")]
+    List {
+        #[command(flatten)]
+        resource_type: commands::infra::health_rules::ResourceTypeArgs,
+        /// Maximum number of rules to return (1–1000).
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..=1000))]
+        page_size: Option<u16>,
+        /// Opaque token from the previous list response for one profile.
+        #[arg(long)]
+        page_token: Option<String>,
+    },
+    /// Get a health rule by ID.
+    Get {
+        /// Health rule ID.
+        id: String,
+    },
+    /// Create a health rule from a JSON file [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx infra health-rules create --from-file rule.json
+  cx infra health-rules get <rule-id> -o json > rule.json   # then edit and create a copy
+
+The file holds the rule: name, resourceType, policies (find the IDs and the
+resourceType with `cx infra health-rules policies`), and optionally enabled,
+ruleScope, labels, caseGroupByKeys, caseAutoResolveDisabled.
+
+The fields that only the server sets are removed from the file before it is
+sent, so the output of `get` can be used as a template: id, createdAt,
+updatedAt, createdBy, modifiedBy, and policyId inside each policy. The removed
+fields are named on stderr.")]
+    Create {
+        /// Path to the JSON rule. Use '-' for stdin.
+        #[arg(long, default_value = "-")]
+        from_file: String,
+    },
+    /// Update selected fields of a health rule from a JSON file [requires --yes].
+    #[command(after_help = "\
+Examples:
+  cx infra health-rules get <rule-id> -o json > rule.json   # then edit rule.json
+  cx infra health-rules update <rule-id> --update-mask name --from-file rule.json
+  cx infra health-rules update <rule-id> --update-mask ruleScope.filters,labels --from-file rule.json
+
+Only the fields that --update-mask names change; the other fields keep their
+stored values, whatever the file holds. Fields: name, resourceType, ruleScope,
+ruleScope.filters, ruleScope.excluded, enabled, policies, labels,
+caseGroupByKeys, caseAutoResolveDisabled. With policies in the mask, the list
+in the file replaces the stored one. A masked field missing from the file is
+refused, since the server would clear it; set it to null to clear it on purpose.
+
+The fields that only the server sets are removed from the file before it is
+sent, so the output of `get` can be edited and sent back: id, createdAt,
+updatedAt, createdBy, modifiedBy, and policyId inside each policy. The removed
+fields are named on stderr.")]
+    Update {
+        /// Health rule ID.
+        id: String,
+        /// Comma-separated fields to update (for example: name,enabled,ruleScope.filters).
+        #[arg(long)]
+        update_mask: String,
+        /// Path to the JSON rule. Use '-' for stdin.
+        #[arg(long, default_value = "-")]
+        from_file: String,
+    },
+    /// Delete a health rule [requires --yes].
+    Delete {
+        /// Health rule ID.
+        id: String,
+    },
+    /// Enable a health rule [requires --yes].
+    Enable {
+        /// Health rule ID.
+        id: String,
+    },
+    /// Disable a health rule [requires --yes].
+    Disable {
+        /// Health rule ID.
+        id: String,
+    },
+    /// List the built-in health policies a rule can run.
+    #[command(after_help = "\
+Examples:
+  cx infra health-rules policies
+  cx infra health-rules policies --category Kubernetes --type Deployments
+  cx infra health-rules policies --resource-type host_id
+
+A rule names its policies by the IDs this command returns (builtinPolicyId),
+and must have the resource type of its policies (resourceType).
+
+THRESHOLD is set only for the policies whose threshold a rule can override.
+UNIT says how to read it and an override value: `ratio` is a fraction from 0
+to 1 (0.9 is 90%), `millicores` is thousandths of a CPU core (500 is half a
+core), `bytes` is bytes (1073741824 is 1 GiB). No unit means a plain number: a
+count, minutes or a multiplier, as the policy description says. To override
+it, a rule sends THRESHOLD KEY as the semanticKey of its policyCustomization.")]
+    Policies {
+        #[command(flatten)]
+        resource_type: commands::infra::health_rules::ResourceTypeArgs,
     },
 }
 
@@ -5887,6 +6165,154 @@ fn should_migrate_profiles_command(command: &ProfilesCmd) -> bool {
     !matches!(command, ProfilesCmd::Delete { .. })
 }
 
+/// Rejects `-o visualize` on a command that cannot draw, and its flags without it.
+fn check_visualize(command: &Commands, visualize: bool) -> Result<()> {
+    let (flags, extra) = match command {
+        Commands::Logs { visualize, .. }
+        | Commands::Metrics {
+            cmd: MetricsCmd::Query { visualize, .. } | MetricsCmd::QueryRange { visualize, .. },
+        } => (visualize, None),
+        Commands::Spans {
+            visualize, trace, ..
+        } => (visualize, trace.as_ref().map(|_| "--trace")),
+        Commands::Dashboards {
+            cmd:
+                DashboardsCmd::Get {
+                    visualize,
+                    range,
+                    widget,
+                    ..
+                },
+        } => (
+            visualize,
+            widget.as_ref().map(|_| "--widget").or(range.used()),
+        ),
+        Commands::Cases {
+            cmd: CasesCmd::Get { visualize, .. },
+        } => (visualize, None),
+        Commands::Views {
+            cmd: ViewsCmd::Get {
+                visualize, range, ..
+            },
+        }
+        | Commands::Alerts {
+            cmd: AlertsCmd::Get {
+                visualize, range, ..
+            },
+        } => (visualize, range.used()),
+        _ if visualize => bail!(entry::UNSUPPORTED),
+        _ => return Ok(()),
+    };
+    match flags.used().or(extra) {
+        Some(flag) if !visualize => bail!("{flag} needs -o visualize"),
+        _ => Ok(()),
+    }
+}
+
+/// Runs a command that `check_visualize` accepted, drawing its result.
+async fn run_visualize(
+    targets: &[std::sync::Arc<coralogix_cli::execution::ExecutionTarget>],
+    command: Commands,
+    strict_default: bool,
+) -> Result<()> {
+    match command {
+        Commands::Logs {
+            query,
+            start,
+            end,
+            tier,
+            query_options,
+            mut visualize,
+            ..
+        } => {
+            visualize.strict = query_options
+                .with_config_default(strict_default)
+                .strict_fields_validation;
+            entry::logs(targets, &query, tier, &start, &end, &visualize).await
+        }
+        Commands::Spans {
+            query,
+            start,
+            end,
+            tier,
+            trace,
+            query_options,
+            mut visualize,
+            ..
+        } => {
+            visualize.strict = query_options
+                .with_config_default(strict_default)
+                .strict_fields_validation;
+            entry::spans(
+                targets,
+                query.as_deref(),
+                trace.as_deref(),
+                tier,
+                &start,
+                &end,
+                &visualize,
+            )
+            .await
+        }
+        Commands::Metrics { cmd } => match cmd {
+            MetricsCmd::Query {
+                expr,
+                time,
+                visualize,
+            } => entry::metrics_instant(targets, &expr, time.as_deref(), &visualize).await,
+            MetricsCmd::QueryRange {
+                expr,
+                start,
+                end,
+                step,
+                visualize,
+            } => {
+                entry::metrics_range(targets, &expr, &start, &end, step.as_deref(), &visualize)
+                    .await
+            }
+            _ => bail!(entry::UNSUPPORTED),
+        },
+        Commands::Views {
+            cmd:
+                ViewsCmd::Get {
+                    id,
+                    range,
+                    visualize,
+                },
+        } => entry::view(targets, &id, &range, &visualize).await,
+        Commands::Dashboards {
+            cmd:
+                DashboardsCmd::Get {
+                    dashboard_id,
+                    widget,
+                    range,
+                    visualize,
+                },
+        } => {
+            entry::dashboard(
+                targets,
+                &dashboard_id,
+                widget.as_deref(),
+                &range,
+                &visualize,
+            )
+            .await
+        }
+        Commands::Cases {
+            cmd: CasesCmd::Get { id, visualize },
+        } => entry::case(targets, &id, &visualize).await,
+        Commands::Alerts {
+            cmd:
+                AlertsCmd::Get {
+                    alert_id,
+                    range,
+                    visualize,
+                },
+        } => entry::alert(targets, &alert_id, &range, &visualize).await,
+        _ => bail!(entry::UNSUPPORTED),
+    }
+}
+
 fn should_migrate_command(command: &Commands) -> bool {
     !matches!(
         command,
@@ -6005,6 +6431,9 @@ async fn main() -> Result<()> {
 
     let matches = cmd.get_matches();
     let cli = Cli::from_arg_matches(&matches)?;
+    let visualize = cli.output == Some(OutputArg::Visualize);
+    check_visualize(&cli.command, visualize)?;
+    let explicit_output = cli.output.and_then(OutputArg::format);
     // A managed credential-storage policy applies before every executed CLI
     // command, including local commands that do not otherwise resolve API
     // credentials (such as `cx profiles list`). `cx profiles delete` is
@@ -6152,7 +6581,7 @@ async fn main() -> Result<()> {
     // Docs commands fetch public documentation — no API credentials.
     if let Commands::Docs { ref cmd } = cli.command {
         let global_config = config::load_config().unwrap_or_default();
-        let output = cli.output.unwrap_or(global_config.default_output_format);
+        let output = explicit_output.unwrap_or(global_config.default_output_format);
         let result = match cmd {
             DocsCmd::Search { query, limit } => {
                 commands::docs::run_search(query, *limit, output).await
@@ -6249,7 +6678,7 @@ async fn main() -> Result<()> {
     // the stderr notice covers TTY human users (or plain text for toon mode).
     if let Commands::Schema = cli.command {
         let result = commands::schema::run(Cli::command());
-        let output = cli.output.unwrap_or(OutputFormat::Text);
+        let output = explicit_output.unwrap_or(OutputFormat::Text);
         update_check::maybe_print_notice(output);
         return result;
     }
@@ -6273,7 +6702,7 @@ async fn main() -> Result<()> {
     if let Commands::Dataprime { ref cmd } = cli.command {
         if matches!(cmd, DataprimeCmd::List { .. } | DataprimeCmd::Show { .. }) {
             let global_config = config::load_config().unwrap_or_default();
-            let output = cli.output.unwrap_or(global_config.default_output_format);
+            let output = explicit_output.unwrap_or(global_config.default_output_format);
             let result = match cmd {
                 DataprimeCmd::List { filter, name } => {
                     commands::dataprime::run_list(*filter, name.as_deref(), output)
@@ -6415,8 +6844,7 @@ async fn main() -> Result<()> {
 
     // Load global config for defaults (non-fatal - fall back to defaults).
     let global_config = config::load_config().unwrap_or_default();
-    let output = cli
-        .output
+    let output = explicit_output
         .or_else(|| config::first_profile_output_format(&selected_profiles))
         .unwrap_or(global_config.default_output_format);
     let max_direct = global_config.max_dataprime_direct_output_size;
@@ -6486,6 +6914,9 @@ async fn main() -> Result<()> {
     // Wrap the dispatch in an async block so we can capture its Result and
     // always run the update notice afterwards (even on error).
     let cmd_result = async {
+        if visualize {
+            return run_visualize(&targets, cli.command, global_config.strict_fields_validation).await;
+        }
         match cli.command {
             Commands::Profiles { .. } => unreachable!("handled by ProfilesCli above"),
             Commands::Init { .. } => unreachable!("handled above"),
@@ -6533,6 +6964,7 @@ async fn main() -> Result<()> {
                 limit,
                 tier,
                 query_options,
+                ..
             } => {
                 commands::logs::run(
                     &targets,
@@ -6550,7 +6982,7 @@ async fn main() -> Result<()> {
             }
 
             Commands::Metrics { cmd } => match cmd {
-                MetricsCmd::Query { expr, time } => {
+                MetricsCmd::Query { expr, time, .. } => {
                     commands::metrics::run_query(&targets, &expr, time.as_deref(), output).await?;
                 }
                 MetricsCmd::QueryRange {
@@ -6558,9 +6990,11 @@ async fn main() -> Result<()> {
                     start,
                     end,
                     step,
+                    ..
                 } => {
+                    let step = step.as_deref().unwrap_or("1m");
                     commands::metrics::run_query_range(
-                        &targets, &expr, &start, &end, &step, output,
+                        &targets, &expr, &start, &end, step, output,
                     )
                     .await?;
                 }
@@ -6585,10 +7019,12 @@ async fn main() -> Result<()> {
                 limit,
                 tier,
                 query_options,
+                ..
             } => {
                 commands::spans::run(
                     &targets,
-                    &query,
+                    // clap requires the query unless --trace, and --trace needs -o visualize.
+                    &query.unwrap_or_default(),
                     &start,
                     &end,
                     limit,
@@ -6605,7 +7041,7 @@ async fn main() -> Result<()> {
                 DashboardsCmd::Catalog => {
                     commands::dashboards::run_catalog(&targets, output).await?;
                 }
-                DashboardsCmd::Get { dashboard_id } => {
+                DashboardsCmd::Get { dashboard_id, .. } => {
                     commands::dashboards::run_get(&targets, &dashboard_id, output).await?;
                 }
                 DashboardsCmd::Create { from_file, folder } => {
@@ -6698,7 +7134,7 @@ async fn main() -> Result<()> {
                 AlertsCmd::List { name } => {
                     commands::alerts::run_list(&targets, name.as_deref(), output).await?;
                 }
-                AlertsCmd::Get { alert_id } => {
+                AlertsCmd::Get { alert_id, .. } => {
                     commands::alerts::run_get(&targets, &alert_id, output).await?;
                 }
                 AlertsCmd::Create { from_file } => {
@@ -6781,7 +7217,7 @@ async fn main() -> Result<()> {
                     };
                     commands::cases::run_create(&targets, &args, output).await?;
                 }
-                CasesCmd::Get { id } => {
+                CasesCmd::Get { id, .. } => {
                     commands::cases::run_get(&targets, &id, output).await?;
                 }
                 CasesCmd::DeepLinks { id } => {
@@ -6912,6 +7348,9 @@ async fn main() -> Result<()> {
                 NotificationsCmd::Connectors { cmd } => match cmd {
                     ConnectorsCmd::List => {
                         commands::connectors::run_list(&targets, output).await?;
+                    }
+                    ConnectorsCmd::Recipients => {
+                        commands::connectors::run_recipients(&targets, output).await?;
                     }
                     ConnectorsCmd::Get { id } => {
                         commands::connectors::run_get(&targets, &id, output).await?;
@@ -7141,6 +7580,8 @@ async fn main() -> Result<()> {
                         .await?;
                 }
             },
+
+            Commands::Whoami => commands::whoami::run(&targets, output).await?,
 
             Commands::Retentions { cmd } => match cmd {
                 RetentionsCmd::List => {
@@ -7600,7 +8041,7 @@ async fn main() -> Result<()> {
                 ViewsCmd::List => {
                     commands::views::run_list(&targets, output).await?;
                 }
-                ViewsCmd::Get { id } => {
+                ViewsCmd::Get { id, .. } => {
                     commands::views::run_get(&targets, &id, output).await?;
                 }
                 ViewsCmd::Create { from_file } => {
@@ -7795,6 +8236,14 @@ async fn main() -> Result<()> {
                             .await?;
                     }
                 },
+                AiCenterCmd::Insights {
+                    area,
+                    dashboard,
+                    tab,
+                } => {
+                    commands::ai_center::run_insights(&targets, area, dashboard, tab, output)
+                        .await?;
+                }
             },
             Commands::Iam { cmd } => match cmd {
                 IamCmd::ApiKeys { cmd } => match cmd {
@@ -7818,6 +8267,26 @@ async fn main() -> Result<()> {
                     }
                     ApiKeysCmd::SendDataKeys => {
                         commands::api_keys::run_send_data_keys(&targets, output).await?;
+                    }
+                    ApiKeysCmd::Ensure {
+                        name,
+                        presets,
+                        show_value,
+                        value_file,
+                    } => {
+                        commands::api_keys::run_ensure(
+                            &targets,
+                            commands::api_keys::EnsureOptions {
+                                name: &name,
+                                presets: &presets,
+                                show_value,
+                                value_file: value_file.as_deref(),
+                                yes,
+                                agent_mode,
+                            },
+                            output,
+                        )
+                        .await?;
                     }
                     ApiKeysCmd::Admin { cmd } => match cmd {
                         ApiKeysAdminCmd::List => {
@@ -7887,13 +8356,15 @@ async fn main() -> Result<()> {
                         status,
                         page_size,
                         page_token,
+                        all,
                     } => {
                         commands::users::run_search(
                             &targets,
                             query.as_deref(),
                             status.as_deref(),
-                            page_size.as_deref(),
+                            page_size,
                             page_token.as_deref(),
+                            all,
                             output,
                         )
                         .await?;
@@ -7919,8 +8390,8 @@ async fn main() -> Result<()> {
                     }
                 },
                 IamCmd::TeamGroups { cmd } => match cmd {
-                    TeamGroupsCmd::List {} => {
-                        commands::team_groups::run_list(&targets, output).await?;
+                    TeamGroupsCmd::List { page_size } => {
+                        commands::team_groups::run_list(&targets, page_size, output).await?;
                     }
                     TeamGroupsCmd::Get { id } => {
                         commands::team_groups::run_get(&targets, &id, output).await?;
@@ -7928,8 +8399,12 @@ async fn main() -> Result<()> {
                     TeamGroupsCmd::GetByName { name } => {
                         commands::team_groups::run_get_by_name(&targets, &name, output).await?;
                     }
-                    TeamGroupsCmd::Users { group_id } => {
-                        commands::team_groups::run_users(&targets, &group_id, output).await?;
+                    TeamGroupsCmd::Users {
+                        group_id,
+                        page_size,
+                    } => {
+                        commands::team_groups::run_users(&targets, &group_id, page_size, output)
+                            .await?;
                     }
                     TeamGroupsCmd::Create { from_file } => {
                         confirm_destructive("Create a new team group?", yes, agent_mode)?;
@@ -8153,6 +8628,87 @@ async fn main() -> Result<()> {
                             &targets,
                             &resource_id,
                             timestamp.as_deref(),
+                            output,
+                        )
+                        .await?;
+                    }
+                },
+                InfraCmd::HealthRules { cmd } => match cmd {
+                    InfraHealthRulesCmd::List {
+                        resource_type,
+                        page_size,
+                        page_token,
+                    } => {
+                        commands::infra::health_rules::run_list(
+                            &targets,
+                            &resource_type.selector(),
+                            page_size,
+                            page_token.as_deref(),
+                            output,
+                        )
+                        .await?;
+                    }
+                    InfraHealthRulesCmd::Get { id } => {
+                        commands::infra::health_rules::run_get(&targets, &id, output).await?;
+                    }
+                    InfraHealthRulesCmd::Create { from_file } => {
+                        confirm_destructive("Create a new health rule?", yes, agent_mode)?;
+                        commands::infra::health_rules::run_create(&targets, &from_file, output)
+                            .await?;
+                    }
+                    InfraHealthRulesCmd::Update {
+                        id,
+                        update_mask,
+                        from_file,
+                    } => {
+                        confirm_destructive(
+                            &format!("Update health rule '{id}'?"),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::infra::health_rules::run_update(
+                            &targets,
+                            &id,
+                            &update_mask,
+                            &from_file,
+                            output,
+                        )
+                        .await?;
+                    }
+                    InfraHealthRulesCmd::Delete { id } => {
+                        confirm_destructive(
+                            &format!("Delete health rule '{id}'?"),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::infra::health_rules::run_delete(&targets, &id).await?;
+                    }
+                    InfraHealthRulesCmd::Enable { id } => {
+                        confirm_destructive(
+                            &format!("Enable health rule '{id}'?"),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::infra::health_rules::run_set_enabled(
+                            &targets, &id, true, output,
+                        )
+                        .await?;
+                    }
+                    InfraHealthRulesCmd::Disable { id } => {
+                        confirm_destructive(
+                            &format!("Disable health rule '{id}'?"),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::infra::health_rules::run_set_enabled(
+                            &targets, &id, false, output,
+                        )
+                        .await?;
+                    }
+                    InfraHealthRulesCmd::Policies { resource_type } => {
+                        commands::infra::health_rules::run_policies(
+                            &targets,
+                            &resource_type.selector(),
                             output,
                         )
                         .await?;
@@ -9054,6 +9610,17 @@ mod tests {
     #[test]
     fn parse_completions_shell_rejects_garbage() {
         assert!(parse_completions_shell("not-a-shell").is_err());
+    }
+
+    #[test]
+    fn users_search_caps_page_size_and_keeps_page_token_apart() {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(["cx", "iam", "users", "search"].iter().chain(args)).map(|_| ())
+        };
+        assert!(parse(&["--page-size", "300"]).is_ok());
+        assert!(parse(&["--page-size", "301"]).is_err());
+        assert!(parse(&["--query", "a", "--page-token", "300"]).is_err());
+        assert!(parse(&["--all", "--page-token", "300"]).is_err());
     }
 
     fn datasets_command(args: &[&str]) -> Result<DatasetsCmd, clap::Error> {

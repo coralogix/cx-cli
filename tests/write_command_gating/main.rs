@@ -181,6 +181,61 @@ fn parsing_rules_delete() {
 }
 
 #[test]
+fn infra_health_rules_create() {
+    assert_gated(
+        &[
+            "infra",
+            "health-rules",
+            "create",
+            "--from-file",
+            "/dev/null",
+        ],
+        "infra health-rules create",
+    );
+}
+
+#[test]
+fn infra_health_rules_update() {
+    assert_gated(
+        &[
+            "infra",
+            "health-rules",
+            "update",
+            "rule-id",
+            "--update-mask",
+            "name",
+            "--from-file",
+            "/dev/null",
+        ],
+        "infra health-rules update",
+    );
+}
+
+#[test]
+fn infra_health_rules_delete() {
+    assert_gated(
+        &["infra", "health-rules", "delete", "rule-id"],
+        "infra health-rules delete",
+    );
+}
+
+#[test]
+fn infra_health_rules_enable() {
+    assert_gated(
+        &["infra", "health-rules", "enable", "rule-id"],
+        "infra health-rules enable",
+    );
+}
+
+#[test]
+fn infra_health_rules_disable() {
+    assert_gated(
+        &["infra", "health-rules", "disable", "rule-id"],
+        "infra health-rules disable",
+    );
+}
+
+#[test]
 fn configuration_groups_create() {
     assert_gated(
         &["configuration-groups", "create", "--from-file", "/dev/null"],

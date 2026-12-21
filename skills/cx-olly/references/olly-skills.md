@@ -30,11 +30,11 @@ cx olly skills get <skill-id> --team
 
 `get` prints one skill with its full content. Take the ID from the `list` table. `list -o json` returns every skill with `id`, `name`, `description`, `content`, `enabled`, `created_at`, `scope` and `manual`. Team skills also have `updated_at`, `updated_by_display_name` and `extension_id`. The text table leaves the content out and cuts long descriptions.
 
-`list -o json` and `list -o toon` return the full content of every skill (up to 40,960 characters each). The text table is the short view; `-o json` and `-o toon` carry every field the API returns. A bare `list -o json` works, but it puts all of that content in your context: about 1.2 MB for 30 full-size skills. So find a skill with the text table, and read content by piping `-o json` to `jq` with a `select` or a field list, as above.
+`list -o json` and `list -o toon` return the full content of every skill (up to 40,960 characters each). A bare `list -o json` works, but it puts all of that content in your context: about 1.2 MB for 30 full-size skills. So find the skill in the text table, then read its content with `get`. To see more fields of every skill, pipe `-o json` to `jq` with a field list, as above.
 
 - `-o json` is never size-limited: all of it goes to stdout, which is why it is piped to `jq`.
 - `-o toon` is written to a temp file only when it is over the size limit, 100 KiB by default (`max_dataprime_direct_output_size`). Below the limit it prints the full content of every skill.
-- When `-o toon` does print `Written to: <path>` and no skills, the file is one JSON array, the same shape as `-o json`. Do not `cat` it; use the same filter on it: `jq -r '.[] | select(.name == "<name>") | .content' <path>`.
+- When `-o toon` does print `Written to: <path>` and no skills, the file is one JSON array, the same shape as `-o json`. Do not `cat` it. List the skills without their content with `jq '.[] | {id, name, description}' <path>`, then read one with `cx olly skills get <skill-id>` (with `--team` if the list had it).
 
 ### Create and change skills
 
@@ -98,9 +98,9 @@ cx olly skills delete <skill-id> --yes
 Personal and team skills are two separate lists. `update` cannot change a skill's scope, and Olly has no move. To move a skill, create a copy in the other scope, then delete the original. Both are writes: show the user both steps and get their yes first.
 
 ```bash
-# Personal to team. For team to personal, put --team on the two list lines and on delete, and leave it off create.
-cx olly skills list -o json | jq '.[] | select(.id == "<skill-id>") | {name, description, enabled, manual}'
-cx olly skills list -o json | jq -j '.[] | select(.id == "<skill-id>") | .content' \
+# Personal to team. For team to personal, put --team on the two get lines and on delete, and leave it off create.
+cx olly skills get <skill-id> -o json | jq '{name, description, enabled, manual}'
+cx olly skills get <skill-id> -o json | jq -j '.content' \
   | cx olly skills create --name "<name>" --description "<description>" --content-file - --team --yes
 cx olly skills delete <skill-id> --yes
 ```

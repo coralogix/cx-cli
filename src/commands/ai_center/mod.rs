@@ -774,7 +774,16 @@ fn parse_pricing_change(file: &Value) -> Result<PriceMap> {
         bail!("the pricing file names no models to update");
     }
     let mut problems = Vec::new();
-    for (model, price) in models {
+    let mut change = PriceMap::new();
+    for (raw, price) in models {
+        let model = raw.trim();
+        if model.is_empty() {
+            problems.push("a model name is empty".to_string());
+            continue;
+        }
+        if change.insert(model.to_string(), price.clone()).is_some() {
+            problems.push(format!("{model}: given more than once"));
+        }
         let Some(fields) = price.as_object() else {
             problems.push(format!("{model}: the price must be a JSON object"));
             continue;
@@ -800,7 +809,18 @@ fn parse_pricing_change(file: &Value) -> Result<PriceMap> {
     if !problems.is_empty() {
         bail!("invalid pricing file: {}", problems.join("; "));
     }
-    Ok(models.clone())
+    Ok(change)
+}
+
+/// Trimmed model names, sorted and deduplicated; an empty name is an error.
+pub fn model_names(models: &[String]) -> Result<Vec<String>> {
+    let mut names: Vec<String> = models.iter().map(|m| m.trim().to_string()).collect();
+    if names.iter().any(String::is_empty) {
+        bail!("a model name is empty");
+    }
+    names.sort();
+    names.dedup();
+    Ok(names)
 }
 
 fn current_prices(resp: &Value) -> Result<PriceMap> {
@@ -930,9 +950,7 @@ pub async fn run_model_pricing_remove(
     models: &[String],
     output: OutputFormat,
 ) -> Result<()> {
-    let mut models = models.to_vec();
-    models.sort();
-    models.dedup();
+    let models = model_names(models)?;
     eprintln!("{}", "Removing model pricing...".dimmed());
     let include_profile = targets.len() > 1;
 

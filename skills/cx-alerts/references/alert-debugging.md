@@ -135,18 +135,19 @@ The main discrepancy between the engines is tokenization and `.keyword` modifier
 
 ## Dataset Source: `system/alerts.history`
 
-- Notifications sent through Notification Center can be queried. Filter by the Alert Definition ID and raise
-  `--limit` (the default is 100):
+- Notifications sent through Notification Center can be queried. Filter by the Alert Definition ID, and `choose`
+  only the fields you need, since each record is a full notification:
 
   ```bash
-  cx dataprime query "source system/alerts.history | filter \$d.alertDef.id == '<Alert Definition ID>'" \
-    --start <time> --end <time> --limit 1000
+  cx dataprime query "source system/alerts.history | filter \$d.alertDef.id == '<Alert Definition ID>' | choose \$m.timestamp, \$d.alert.status, \$d.alertDef.alertVersionId" \
+    --start <time> --end <time>
   ```
 
-  `$d.alertDef.alertVersionId` is the Version ID and `$d.alert.status` is `Triggered` or `Resolved`.
+  `$d.alertDef.alertVersionId` is the Version ID and `$d.alert.status` is `Triggered` or `Resolved`. Start with the
+  default `--limit` (100) and a tight time range.
 - The result is incomplete if it has exactly `--limit` rows, or if a limit warning is printed to stderr (such as
-  `numberOfResultsLimitWarning`, `bytesScannedLimitWarning` or `filesReadLimitWarning`): narrow the time range before
-  concluding that a notification is missing.
+  `numberOfResultsLimitWarning`, `bytesScannedLimitWarning` or `filesReadLimitWarning`): only then narrow the time
+  range or rerun with `--limit 1000`, before concluding that a notification is missing.
 - If it fails, the user may not have permission to access this dataset; use the other sources.
 - It only contains notifications that were sent to Notification Center. An alert configured to notify through Cases
   has no record here.

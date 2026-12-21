@@ -31,7 +31,7 @@ cx olly rules delete <rule-id> --yes
 
 - `--rule -` reads the rule text from stdin.
 - `create`, `update`, `enable`, `disable` and `delete` fail in agent mode without `--yes`. `--read-only` blocks all five.
-- `create` and `update` print the rule with `-o json`, so the new rule's `id` can be read from the output.
+- In text mode, every write prints one status line with the rule's ID, for example `Created personal rule <id>.`. With `-o json`, `create`, `update`, `enable` and `disable` also print the whole rule.
 - **422** means Olly rejected the rule text (it looks like a prompt injection or contains foul language). The error shows Olly's reason.
 - **403 on personal rules** usually means the profile uses a team API key. Personal rules need a personal API key or a logged-in profile. Team rules work with any API key that has the permissions below.
 - **Team rule permissions:** reading needs `olly-team-rules:Read` or `olly-team-rules:Manage`; writing needs `olly-team-rules:Manage`.

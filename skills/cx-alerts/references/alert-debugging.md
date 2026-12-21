@@ -104,7 +104,7 @@ The main discrepancy between the engines is tokenization and `.keyword` modifier
   ```
 
 - Currently, only the following alert types support it: log threshold, metric threshold, analytics/dataprime
-  (pre-release, only enabled for some customers)
+  (may not be available on every account)
 - For log-threshold, the reported value is the count during the evaluated window, this is the value we compare against
   the threshold
 - For analytics threshold, the reported value is the value of the column selected as the threshold target
@@ -135,8 +135,17 @@ The main discrepancy between the engines is tokenization and `.keyword` modifier
 
 ## Dataset Source: `system/alerts.history`
 
-- Notifications sent through Notification Center can be queried with
-  `cx dataprime query "source system/alerts.history" --start <time> --end <time>`.
+- Notifications sent through Notification Center can be queried. Filter by the Alert Definition ID and raise
+  `--limit` (the default is 100):
+
+  ```bash
+  cx dataprime query "source system/alerts.history | filter \$d.alertDef.id == '<Alert Definition ID>'" \
+    --start <time> --end <time> --limit 1000
+  ```
+
+  `$d.alertDef.alertVersionId` is the Version ID and `$d.alert.status` is `Triggered` or `Resolved`.
+- A result with exactly `--limit` rows is cut off: narrow the time range before concluding that a notification is
+  missing.
 - If it fails, the user may not have permission to access this dataset; use the other sources.
 - It only contains notifications that were sent to Notification Center. An alert configured to notify through Cases
   has no record here.
@@ -160,9 +169,11 @@ cases (`system/labs.cases.state_updates`, see the `cx-cases` skill's `case-analy
 `cx_alert_evaluation_status` metric. Then fetch their definitions with `cx alerts get <id> -o json` and see if any
 alerts look like they check the same thing.
 
-Use the rest of this section to make that comparison precise. **Only report and suggest. Do not run
-`cx alerts create`, `delete`, `enable` or `disable` as part of this flow.** If the user then asks for a change, show
-the exact command and run it only after they confirm it. There is no `cx alerts update`: a change to a query,
+Use the rest of this section to make that comparison precise. **Only report and suggest. Do not run any `cx`
+command that changes state as part of this flow**: nothing that creates, updates, deletes, enables or disables
+anything (alerts, suppression rules, routers, connectors), and no case action such as acknowledge, assign, resolve,
+close, mute or set priority. Many of these do not ask for `--yes`, so that prompt is no guide. If the user then asks
+for a change, show the exact command and run it only after they confirm it. There is no `cx alerts update`: a change to a query,
 condition or notification settings is made in Coralogix (UI, API or Terraform). Never recreate an alert to edit it:
 the copy gets a new Alert Definition ID and loses the original's history. Do not claim that any alert was changed
 unless a command you ran changed it.
@@ -192,17 +203,25 @@ two definitions with the same name are separate Alert Definitions, and a copy ca
 - **Every page comes from the same Alert Definition ID** (also when the Version IDs differ): this is not a
   duplicate-definition question. Repeated activity from one Alert Definition comes from retriggering, group-by
   permutations, Cases or notification delivery. Do not compare definitions here. Say that the pages come from one
-  Alert Definition, then find how it notified:
-  - **Alerts mode** (`notificationGroup.router` or `incidentsSettings` is set): `incidentsSettings.minutes` is the
-    retriggering period and `incidentsSettings.notifyOn` says whether a resolve also notifies. Query
-    `system/alerts.history` for the notifications that were sent, and `cx_alert_evaluation_status` to tell
-    retriggering of one permutation from separate permutations.
+  Alert Definition, then find how it notified. The mode is set only by whether `notificationGroup.router` exists
+  (see `SKILL.md`); `incidentsSettings` alone does not decide it.
+  - **Alerts mode** (`notificationGroup.router` is set): the alert sends its own notifications through the routers.
+    `incidentsSettings.minutes` is the retriggering period and `incidentsSettings.notifyOn` says whether a resolve
+    also notifies. Query `system/alerts.history` for the notifications that were sent, and
+    `cx_alert_evaluation_status` to tell retriggering of one permutation from separate permutations.
   - **Cases mode** (the default, no `notificationGroup.router`): notifications follow the alert's cases. Query
     `system/labs.cases.state_updates` for cases of this Alert Definition (`indicators.alerts[].alertDefinitionId`)
     over the time of the pages; see the `cx-cases` skill's `case-analytics.md` reference. "None found" counts only if
     the query succeeded. The dataset has a TTL: if the pages are older than the oldest record the dataset returns, say
-    that the case history doesn't reach back that far. For a case that covers the pages, use `cx cases get` and
-    `cx cases events list` to see its lifecycle.
+    that the case history doesn't reach back that far. For a case that covers the pages:
+    - `cx cases notifications <case-id>` lists each notification the case delivered. This is the direct evidence of
+      a double page.
+    - One case can page more than once through its delivery setup alone: every router whose rules match the alert's
+      `routing.*` labels picks it up (`cx notifications routers list`, then `cx notifications routers get <id>`), and
+      the alert's `caseSettings.destinations` connectors are notified in addition to the routers.
+    - `cx cases get` and `cx cases events list` show its lifecycle (retriggering, reopening, priority changes).
+  - **Legacy direct notifications**, in either mode: `notificationGroup.destinations` and `notificationGroup.webhooks`
+    are sent by the alert itself, without a router, so they are a delivery path of their own alongside the above.
   - If no source has a record of the pages, or a query fails, say that the delivery path could not be determined; do
     not guess it.
 - **More than one Alert Definition ID**: compare those definitions, with the steps below.
@@ -246,7 +265,7 @@ account.
   (without `not: true`).
 - **Across the account ("find duplicate alerts")**: do not try to compare everything in one pass. Ask the user to narrow
   it (service, team label, alert type, priority), or start from recently triggered definitions
-  (`jq 'map(select(.last_triggered_time != null and .last_triggered_time >= "2026-12-01T00:00:00Z"))'`) and work
+  (`jq 'map(select(.last_triggered_time != null and .last_triggered_time >= "<start of range, RFC3339>"))'`) and work
   through one alert type at a time. Tell the user which subsets you checked.
 
 Deduplicate the candidates by Alert Definition ID, then fetch each one with `cx alerts get <id> -o json`.

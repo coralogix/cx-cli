@@ -207,7 +207,7 @@ cx alerts get <alert-id> -o json
 
 ### Debug an alert or find duplicates
 
-Read [`references/alert-debugging.md`](references/alert-debugging.md) to diagnose **why** an alert triggered, resolved or did not trigger, whether it is still firing, why alert results differ from Log Explorer or a metric query, how missing data affected it, or whether duplicate alerts paged the user. It covers threshold evaluation (`forOverPct`, `missingValues`), Lucene differences between alerts and Log Explorer, the `cx_alert_evaluation` and `cx_alert_evaluation_status` metrics, and finding duplicate alerts. When you use it, only report and suggest: do not create, delete, enable or disable an alert unless the user asks for that change and confirms the exact command.
+Read [`references/alert-debugging.md`](references/alert-debugging.md) to diagnose **why** an alert triggered, resolved or did not trigger, whether it is still firing, why alert results differ from Log Explorer or a metric query, how missing data affected it, or whether duplicate alerts paged the user. It covers threshold evaluation (`forOverPct`, `missingValues`), Lucene differences between alerts and Log Explorer, the `cx_alert_evaluation` and `cx_alert_evaluation_status` metrics, and finding duplicate alerts. When you use it, only report and suggest: do not run any `cx` command that changes state (alerts, suppression rules, routers, connectors or case actions such as acknowledge, resolve or mute), whether or not it asks for `--yes`, unless the user asks for that change and confirms the exact command.
 
 ### Disable a noisy alert (temporary mute)
 

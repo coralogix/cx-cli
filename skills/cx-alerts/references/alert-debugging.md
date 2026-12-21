@@ -144,8 +144,9 @@ The main discrepancy between the engines is tokenization and `.keyword` modifier
   ```
 
   `$d.alertDef.alertVersionId` is the Version ID and `$d.alert.status` is `Triggered` or `Resolved`.
-- A result with exactly `--limit` rows is cut off: narrow the time range before concluding that a notification is
-  missing.
+- The result is incomplete if it has exactly `--limit` rows, or if a limit warning is printed to stderr (such as
+  `numberOfResultsLimitWarning`, `bytesScannedLimitWarning` or `filesReadLimitWarning`): narrow the time range before
+  concluding that a notification is missing.
 - If it fails, the user may not have permission to access this dataset; use the other sources.
 - It only contains notifications that were sent to Notification Center. An alert configured to notify through Cases
   has no record here.
@@ -216,9 +217,11 @@ two definitions with the same name are separate Alert Definitions, and a copy ca
     that the case history doesn't reach back that far. For a case that covers the pages:
     - `cx cases notifications <case-id>` lists the case's deliveries over its whole life, one row per connector
       attempt. Keep the rows whose timestamp matches the time of the pages. Only a row with status `Success` reached a
-      destination: `No router matched` and `No notification created` sent nothing, and `Failure` did not page. Two
-      successful deliveries at the time of the pages are the direct evidence of a double page.
-    - One case can page more than once through its delivery setup alone: every router whose rules match the alert's
+      destination: `No router matched` and `No notification created` sent nothing, and `Failure` did not page.
+      Count the `Success` rows, not routers: two or more at the time of the pages are the direct evidence of a double
+      page; name the connector of each.
+    - One case can page more than once through its delivery setup alone: one router can send to several
+      connectors, every router whose rules match the alert's
       `routing.*` labels picks it up (`cx notifications routers list`, then `cx notifications routers get <id>`), and
       the alert's `caseSettings.destinations` connectors are notified in addition to the routers.
     - `cx cases get` and `cx cases events list` show its lifecycle (retriggering, reopening, priority changes).

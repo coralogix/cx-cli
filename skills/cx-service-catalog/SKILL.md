@@ -15,7 +15,7 @@ description: >
   "which clusters / tenants / environments do my services run in",
   or wants to explore APM entities, their metrics, and their insights.
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 # Service Catalog Skill
@@ -33,7 +33,7 @@ usage, etc.) via the v2 Service Catalog API.
 | `cx service-catalog schema <entity-type>` | Columns/labels schema for one entity type | - |
 | `cx service-catalog entities <entity-type>` | Known entities of one type (e.g. service names) | - |
 | `cx service-catalog facets <service\|database>...` | How many entities carry each value of a facet (environment, cluster, tenant, owner, ...) | `--facet` (repeatable), `--filter`, filter flags, `--start`/`--end`, `--search`, `--top-values` |
-| `cx service-catalog data <entity-type>` | Aggregated column data across every entity of a type | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, filter flags, `--source`, `--span-kind`, `--aggregation`, `--limit`, `--sort-column`, `--sort-order` |
+| `cx service-catalog data <entity-type>` | Aggregated column data across every entity of a type | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, filter flags, `--source`, `--span-kind`, `--aggregation`, `--sort-column`, `--sort-order`, `--page-size`, `--page-index`, `--name-search` |
 | `cx service-catalog entity-data <entity-type> <entity-id>` | Column data for one named entity (drilldown) | `--start`, `--end`, `--column` (required, repeatable); `--group-by`, `--filter`, filter flags, `--span-kind`, `--aggregation` |
 | `cx service-catalog insights <entity-type>...` | Insights over every entity of the given types, plus company-wide limits | `--filter`, filter flags, `--type`, `--category`, `--exclude-type`, `--exclude-category`, `--archived`, `--breakdown`, `--top-values`, `--breakdown-sort` |
 | `cx service-catalog entity-insights <entity-type> <entity-id>` | Insights of one entity, with the environments each fired in | `--system` (databases), `--environment`, `--type`, `--category`, `--exclude-type`, `--exclude-category`, `--archived`, `--top-values`, `--breakdown-sort` |
@@ -48,9 +48,13 @@ usage, etc.) via the v2 Service Catalog API.
   hyphens or underscores). The full proto name (`ENTITY_TYPE_K8S_POD`) also works.
   Unknown values are rejected client-side before any request is made.
 - `--start`/`--end` accept `now`, `now-1h`-style relative expressions, or
-  RFC3339 timestamps.
+  RFC3339 timestamps. `--start` must be before now: the CLI rejects a window
+  that has not started, for which the API returns no metric values.
 - `--column` is **required** and repeatable — discover valid column ids with
   `cx service-catalog schema <entity-type>` first; the API rejects unknown ones.
+- `data` and `entity-data` need a `--filter` on each label in the entity
+  type's `required_filters`, as `schema` lists them: `service_name` for
+  `operation` and `transaction`, `db_namespace` for `database-operation`.
 - `--filter label=value1,value2` is repeatable **across distinct labels only**
   (filters AND together); combine multiple values for the same label with commas
   rather than repeating the flag — repeating a label is rejected client-side.
@@ -63,23 +67,61 @@ usage, etc.) via the v2 Service Catalog API.
 - `facets --facet <name>` lists the values the filter flag of the same name
   takes (`--facet owner` for `--owner`). Call it first only when the user's
   value is not exact ("the payments team", "the EU clusters"); pass an exact
-  value straight to the flag.
-- `--environment-type`, `--namespace` and `--tenant` (or `--filter` on their
-  labels) fail when the account's metrics do not carry the label, since the
-  API would drop the filter and return every entity: the account does not
-  record that dimension.
-- `facets` notes on stderr each `--facet` a type offers but leaves out:
+  value straight to the flag. Give it the `--start`/`--end` of the query the
+  value is for: environment-type, namespace, cluster, tenant and
+  related-service values are read from that window (`now-1h` when omitted).
+- `--environment-type`, `--namespace` and `--tenant` (or `--filter` or
+  `--group-by` on their labels) fail when the account's metrics do not carry
+  the label, since the API would drop it and return every entity, or the
+  results ungrouped: the account does not record that dimension. The four
+  dimensions, as filters or `--group-by`, apply to services, databases,
+  operations, database operations and transactions only.
+- `facets` notes on stderr each facet a type offers but leaves out, named
+  with `--facet` or asked by default (environment and owner, plus health and
+  language for services, system for databases):
   `not carried by this account's metrics` (no entity has a value, the filter
   flag cannot narrow by it) or `could not be read` (values unknown, not
   none). Owner, environment and the other catalog facets list at most 100
-  values, those with the most entities; a cut facet ends with `more values`.
-- With a dimension filter, `data` lists only the entities that have a value
-  for the requested column; `facets` counts every entity the filter matches.
-- `--aggregation` is `table` (default behavior when combined with `--limit`/
-  `--sort-column`/`--sort-order`) or `timeseries`. **`--limit`, `--sort-column`,
-  and `--sort-order` only apply to `table`** — the backend silently ignores them
-  for `timeseries`, so the CLI rejects that combination up front rather than
-  sending a request whose flags are quietly dropped.
+  values, those with the most entities. A cut facet ends with `more values`
+  (`hasMoreValues` in json/toon); when its last value is at 0, every value
+  left out is at 0 too. Related-service lists at most 50 and the API does not
+  say whether it cut one: a list of 50 may have more (`maybe more values` in
+  text; in json/toon, 50 values and no `hasMoreValues`).
+- `data` with a metric column (`p99`, `errorRate`, ...) lists only the
+  entities with a value for it in the window, so entities without traffic
+  are left out: it can return fewer rows than `facets` or the insights count
+  for the same filter (e.g. `--health critical`). Without a dimension filter,
+  ranking (`--sort-column` with `--page-size`: those without a value come
+  last) or `--column health` alone lists every matching entity.
+- With a dimension filter (`--environment-type`, `--namespace`, `--cluster`,
+  `--tenant`), `data` lists only the entities with a metric value in that
+  slice of the window, ranked or not, and `--column health` alone lists
+  none: count the matching entities with `facets`.
+- Before answering "none" for `--environment-type`, `--namespace`,
+  `--cluster` or `--tenant`, check the value with
+  `facets service --facet <name> --search <value>` (`facets database` after
+  a `database` or `database-operation` query), the `--start`/`--end` of the
+  query that returned none and no other filters: it exists only if listed
+  above 0 exactly as filtered (`--search` matches part of a value and
+  ignores case; a similar value such as `payments-v2` is another value, so
+  retry with it). Not listed while the facet shows
+  `more values`: raise `--top-values`, and if still cut, say only that it
+  was not among the values read.
+- `--aggregation` is `table` (default) or `timeseries`. **`--page-size`,
+  `--page-index`, `--sort-column`, and `--sort-order` are `table` only**; the CLI
+  rejects them with `timeseries`.
+- Narrow first, with `--name-search`, `--filter` and the filter flags, then
+  rank: `--sort-column` (one of the `--column` ids, or `name`) with
+  `--page-size` (1-200) returns the top N. `--sort-order` defaults to `desc`
+  (`--sort-column name` alone lists Z to A); `asc` gives the bottom N. Rows with
+  no value for the sort column come last in either order.
+- `total_row_count` counts every row the ranking covers, including entities
+  with no value for the sort column, so it can exceed the rows of an unranked
+  `data` call.
+- `--page-index` (zero-based) is only for listing every row; the text footer
+  shows the page within the total (`51-100 of 409 rows`).
+- `--name-search <text>` (2-256 characters, case-insensitive) keeps entities
+  whose name contains the text. `operation` and `transaction` only.
 - `entity-data` percent-encodes the entity id for you — pass it as returned by
   `entities` (e.g. `checkout/api`), quoted if it contains `/`.
 
@@ -227,11 +269,12 @@ cx service-catalog entity-insight-drilldown operation-regression service <entity
   (`101-200 of 977 entities`); a page past the end names the last
   `--page-index`.
 - `--filter` on `insights` and `insight-drilldown` accepts a fixed label set,
-  not the `schema` labels: `deployment_environment_name`, `service_name`,
-  `service.name`, and for `database` also `db_system`, `db.system`, `db_name`,
-  `db_namespace` (`facets` also takes the four dimension labels). Any other
-  label is a 400 that lists the accepted ones. Filter environments with
-  `--environment <env>`, never `--filter environment=`.
+  not the `schema` labels: `deployment_environment_name`; `service_name` and
+  `service.name` when only `service` is requested; `db_system`, `db.system`,
+  `db_name` and `db_namespace` when only `database` is requested (`facets`
+  also takes the four dimension labels). Any other label is rejected with the
+  accepted ones. Filter environments with `--environment <env>`, never
+  `--filter environment=`.
 - **Unchecked insights** (`uncheckedInsights`, "Not checked" in text) mean a
   source could not be read, not that the entity is fine.
 - Databases are identified by name and system: pass `--system`.
@@ -249,7 +292,16 @@ assume a column or label from one entity type exists on another.
 cx service-catalog schema service -o json  # discover column ids first
 cx service-catalog data service --start now-1h --end now \
   --column <column-id> --aggregation table \
-  --sort-column <column-id> --sort-order desc --limit 5 -o json
+  --sort-column <column-id> --sort-order desc --page-size 5 -o json
+```
+
+`--sort-order asc` gives the bottom 5. Operations of one service whose name
+contains `checkout`:
+
+```bash
+cx service-catalog data operation --start now-1h --end now \
+  --column <column-id> --filter service_name=<service> \
+  --sort-column <column-id> --page-size 50 --name-search checkout -o json
 ```
 
 ### Filter to one label value
@@ -271,10 +323,13 @@ cx service-catalog data service --start now-1h --end now \
 
 ### Kubernetes pod resource saturation
 
+An account can have tens of thousands of pods: rank them and take the top N.
+
 ```bash
 cx service-catalog schema k8s-pod -o json  # discover column ids first
 cx service-catalog data k8s-pod --start now-1h --end now \
-  --column <column-id> --column <column-id> --column <column-id> -o json
+  --column <column-id> --column <column-id> \
+  --sort-column <column-id> --page-size 20 -o json
 ```
 
 ### Latency over time for one entity

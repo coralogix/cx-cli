@@ -5068,16 +5068,27 @@ Each facet lists the values of the filter flag of the same name: `facets` and `d
     #[command(after_help = "\
 Examples:
   cx service-catalog data service --start now-1h --end now --column p99 --column errorRate
-  cx service-catalog data k8s-pod --start now-1h --end now --column cpuUtilizationProm --column oomKilled
+  cx service-catalog data k8s-pod --start now-1h --end now --column cpuUtilizationProm --column oomKilled \\
+    --sort-column cpuUtilizationProm --page-size 20
   cx service-catalog data service --start now-1h --end now --column p99 \\
-    --environment prod --aggregation table --sort-column p99 --sort-order desc --limit 10
+    --environment prod --sort-column p99 --sort-order desc --page-size 10
+  cx service-catalog data service --start now-1h --end now --column p99 \\
+    --sort-column p99 --page-size 50 --page-index 1
+  cx service-catalog data operation --start now-1h --end now --column p99 \\
+    --filter service_name=<service> --sort-column p99 --page-size 20 --name-search checkout
   cx service-catalog data service --start now-1h --end now --column totalRequests --cluster eu-1,eu-2
-  cx service-catalog data service --start now-1h --end now --column p99 --aggregation timeseries
+  cx service-catalog data service --start now-1h --end now --column p99 --aggregation timeseries \\
+    --filter service_name=checkout,cart
   cx service-catalog data service --start now-1h --end now --column p99 --owner team-a
   cx service-catalog data service --start now-1h --end now --column p99 --language go --health critical
   cx service-catalog data service --start now-1h --end now --column totalRequests --span-kind internal
 
---owner, --language, --health and a --source without spans need --aggregation table.")]
+--owner, --language, --health and a --source without spans need --aggregation table.
+
+A metric column (p99, errorRate, ...) lists only the entities with a value for it in the window, so
+entities without traffic are left out; --sort-column with --page-size lists them too, last. With a
+dimension filter (--environment-type, --namespace, --cluster, --tenant) neither ranking nor
+--column health lists them: count them with `facets`.")]
     Data(ServiceCatalogDataArgs),
     /// Get column data for exactly one named entity (drilldown).
     #[command(after_help = "\
@@ -5176,14 +5187,14 @@ struct InsightTypesArgs {
 /// `--span-kind` of `data` and `entity-data`.
 const SPAN_KIND_HELP: &str = "Span kinds the metrics count: incoming (server, consumer), outgoing \
 (client, producer), internal, all, or web (server, client); also accepts the full \
-SPAN_KIND_CATEGORY_* name. Entity types without span kinds reject it";
+SPAN_KIND_CATEGORY_* name. service, operation and transaction only";
 
 #[derive(Args)]
 struct ServiceCatalogDataArgs {
     /// Entity type (see `schema` for accepted values).
     entity_type: String,
 
-    /// Start of the time range: `now`, `now-1h`, `now - 3d`, or ISO-8601.
+    /// Start of the time range, before now: `now-1h`, `now - 3d`, or ISO-8601.
     #[arg(long)]
     start: String,
 
@@ -5197,6 +5208,11 @@ struct ServiceCatalogDataArgs {
     columns: Vec<String>,
 
     /// Label to group rows by, on top of the entity identity. Repeatable.
+    /// The dimension labels (deployment_environment_type, service_namespace,
+    /// k8s_cluster_name, tenant_name) apply to services, databases,
+    /// operations, database operations and transactions only, and all but
+    /// the cluster fail when the account's metrics do not carry them, as the
+    /// API would drop the grouping.
     #[arg(long = "group-by")]
     group_by: Vec<String>,
 
@@ -5224,17 +5240,33 @@ struct ServiceCatalogDataArgs {
     #[arg(long, default_value = "table")]
     aggregation: String,
 
-    /// Max rows to return. `table` aggregation only.
-    #[arg(long)]
-    limit: Option<i32>,
+    /// Rows per page (1-200), ranked by `--sort-column`. `table` aggregation
+    /// only.
+    #[arg(
+        long,
+        alias = "limit",
+        requires = "sort_column",
+        value_parser = clap::value_parser!(i32).range(1..=200)
+    )]
+    page_size: Option<i32>,
 
-    /// Column id to sort by. `table` aggregation only.
-    #[arg(long)]
+    /// Zero-based page index. Needs `--page-size`.
+    #[arg(long, requires = "page_size", value_parser = clap::value_parser!(i32).range(0..))]
+    page_index: Option<i32>,
+
+    /// Column id to sort by (one of the `--column` ids, or `name`). Needs
+    /// `--page-size`. `table` aggregation only.
+    #[arg(long, requires = "page_size")]
     sort_column: Option<String>,
 
-    /// Sort direction: `asc` or `desc`. `table` aggregation only.
-    #[arg(long)]
+    /// Sort direction: `asc` or `desc` (`desc` when omitted). Needs `--sort-column`.
+    #[arg(long, requires = "sort_column")]
     sort_order: Option<String>,
+
+    /// Case-insensitive substring the entity name must contain (2-256
+    /// characters). `operation` and `transaction` only.
+    #[arg(long)]
+    name_search: Option<String>,
 }
 
 #[derive(Args)]
@@ -5245,7 +5277,7 @@ struct ServiceCatalogEntityDataArgs {
     /// Entity id, exactly as returned by `cx service-catalog entities`.
     entity_id: String,
 
-    /// Start of the time range: `now`, `now-1h`, `now - 3d`, or ISO-8601.
+    /// Start of the time range, before now: `now-1h`, `now - 3d`, or ISO-8601.
     #[arg(long)]
     start: String,
 
@@ -5259,6 +5291,11 @@ struct ServiceCatalogEntityDataArgs {
     columns: Vec<String>,
 
     /// Label to group rows by, on top of the entity identity. Repeatable.
+    /// The dimension labels (deployment_environment_type, service_namespace,
+    /// k8s_cluster_name, tenant_name) apply to services, databases,
+    /// operations, database operations and transactions only, and all but
+    /// the cluster fail when the account's metrics do not carry them, as the
+    /// API would drop the grouping.
     #[arg(long = "group-by")]
     group_by: Vec<String>,
 
@@ -5282,9 +5319,9 @@ struct ServiceCatalogEntityDataArgs {
 /// label set rather than the `schema` labels.
 const INSIGHT_FILTER_HELP: &str = "Filter as label=value1,value2; repeatable across different \
 labels, at most once per label. Multiple labels combine with AND. Accepted labels: \
-deployment_environment_name, service_name, service.name; for databases also db_system, \
-db.system, db_name, db_namespace. Insights do not narrow by cluster, namespace, tenant or \
-environment type";
+deployment_environment_name; service_name and service.name for services alone; db_system, \
+db.system, db_name and db_namespace for databases alone. Insights do not narrow by cluster, \
+namespace, tenant or environment type";
 
 /// `--filter` of `facets`.
 const FACETS_FILTER_HELP: &str = "Filter as label=value1,value2; repeatable across different \
@@ -5339,8 +5376,10 @@ struct FacetsArgs {
     /// Facet to count: environment, environment-type, namespace, cluster,
     /// tenant, owner, language, health (services), system or
     /// related-service (databases); also accepts the full FACET_ID_* name.
-    /// Repeatable; the server's defaults when omitted. A named facet the
-    /// response leaves out gets a note on stderr saying why.
+    /// Repeatable; when omitted, those the types offer but environment-type,
+    /// namespace, cluster, tenant and related-service. A facet the response
+    /// leaves out gets a note on stderr saying why. Each lists at most 100
+    /// values, related-service at most 50.
     #[arg(long = "facet")]
     facets: Vec<String>,
 
@@ -5353,10 +5392,11 @@ struct FacetsArgs {
     #[command(flatten)]
     population: commands::service_catalog::PopulationFilterArgs,
 
-    /// Start of the window read from the metrics: by the environment-type,
-    /// namespace, cluster, tenant and related-service facets, and by filters
-    /// on those labels or on a database's service_name. `now-1h`,
-    /// `now - 3d`, or ISO-8601. The other facets count the whole catalog.
+    /// Start of the window read from the metrics, before now: by the
+    /// environment-type, namespace, cluster, tenant and related-service
+    /// facets, and by filters on those labels or on a database's
+    /// service_name. `now-1h`, `now - 3d`, or ISO-8601. The other facets
+    /// count the whole catalog.
     #[arg(long, default_value = "now-1h")]
     start: String,
 
@@ -8773,9 +8813,11 @@ async fn main() -> Result<()> {
                         sources,
                         span_kind,
                         aggregation,
-                        limit,
+                        page_size,
+                        page_index,
                         sort_column,
                         sort_order,
+                        name_search,
                 }) => {
                     commands::service_catalog::run_data(
                         &targets,
@@ -8789,9 +8831,13 @@ async fn main() -> Result<()> {
                         &sources,
                         span_kind.as_deref(),
                         &aggregation,
-                        limit,
-                        sort_column.as_deref(),
-                        sort_order.as_deref(),
+                        &commands::service_catalog::DataControls {
+                            page_size,
+                            page_index,
+                            sort_column: sort_column.as_deref(),
+                            sort_order: sort_order.as_deref(),
+                            name_search: name_search.as_deref(),
+                        },
                         output,
                     )
                     .await?;
@@ -9653,6 +9699,56 @@ mod tests {
         match datasets_command(&["field-values", "$m.severity"]).unwrap() {
             DatasetsCmd::FieldValues(values) => assert_eq!(values.keypath, "$m.severity"),
             _ => panic!("not field values"),
+        }
+    }
+
+    fn service_catalog_data(args: &[&str]) -> Result<ServiceCatalogDataArgs, clap::Error> {
+        let base = [
+            "cx",
+            "service-catalog",
+            "data",
+            "service",
+            "--start",
+            "now-1h",
+            "--end",
+            "now",
+            "--column",
+            "p99",
+        ];
+        let cli = Cli::try_parse_from(base.iter().chain(args))?;
+        match cli.command {
+            Commands::ServiceCatalog {
+                cmd: ServiceCatalogCmd::Data(data),
+            } => Ok(data),
+            _ => panic!("not service-catalog data"),
+        }
+    }
+
+    #[test]
+    fn service_catalog_data_limit_is_the_page_size() {
+        let Ok(data) = service_catalog_data(&["--limit", "10", "--sort-column", "p99"]) else {
+            panic!("--limit with --sort-column should parse");
+        };
+        assert_eq!(data.page_size, Some(10));
+        assert_eq!(data.sort_column.as_deref(), Some("p99"));
+    }
+
+    #[test]
+    fn service_catalog_data_rejects_paging_flags_without_what_they_need() {
+        for (args, missing) in [
+            (&["--limit", "10"][..], "--sort-column"),
+            (&["--page-index", "1"], "--page-size"),
+            (&["--sort-order", "asc"], "--sort-column"),
+        ] {
+            let Err(err) = service_catalog_data(args) else {
+                panic!("{args:?} parsed");
+            };
+            assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::MissingRequiredArgument,
+                "{args:?}"
+            );
+            assert!(err.to_string().contains(missing), "{args:?}: {err}");
         }
     }
 

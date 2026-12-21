@@ -15,10 +15,10 @@ A prebuilt evaluation is one evaluation type configured on one app:
 - `application`, `subsystem`: the app.
 - `target`: `PROMPT` or `RESPONSE`, upper case. `CONVERSATION` is in the enum but is rejected.
 - `config`: one key, the type in camel case (`PROMPT_INJECTION` is `promptInjection`), holding that type's settings, for example `{"competition": {"competitors": ["Acme"]}}`.
-- `isEnabled`: whether it runs. To stop an evaluation for now, set it to `false` instead of deleting it.
+- `isEnabled`: whether it runs. To stop an evaluation for now, set it to `false` instead of deleting it. A disabled evaluation is still configured: counts of configured checks (all checks, checks per type or per setting) include it; leave it out only when the question asks what is enabled or running.
 - `threshold`: optional, from 0 to 1.
 
-An app has at most one evaluation per type and target: creating a second one fails as already existing, so update the existing one. An update is a partial patch: send only the fields that change. A delete cannot be undone.
+An app has at most one evaluation per type and target: creating a second one fails as already existing, so update the existing one. Create takes `application`, `subsystem`, `config`, `target`, `is_enabled` (default `true`) and `threshold`. Update and delete take the evaluation's `evaluation_id` with its `application` and `subsystem`, and optionally its `evaluation_type` (the `config` key); nothing is written if they don't match. An update's `updates` is a partial patch with the camelCase fields above, for example `{"isEnabled": false}`: send only the fields that change. A delete cannot be undone.
 
 | Type | Settings |
 | --- | --- |
@@ -27,10 +27,9 @@ An app has at most one evaluation per type and target: creating a second one fai
 | `PII` | `categories`: one or more of `PHONE_NUMBER`, `EMAIL_ADDRESS`, `CREDIT_CARD`, `IBAN_CODE`, `US_SSN`, `IN_AADHAAR`, `IN_PAN`, `IN_VOTER`, `IN_PASSPORT` |
 | `PROMPT_INJECTION` | `additionalContext`: text |
 | `SQL_ALLOWED_TABLES`, `SQL_RESTRICTED_TABLES` | `tables`: one or more, no duplicates |
-| `SQL_LOAD` | `joinLimit`, `cteLimit` (numbers), `allowRecursiveCte` (true or false) |
 | `HALLUCINATION_COMPLETENESS`, `HALLUCINATION_CONTEXT_ADHERENCE`, `HALLUCINATION_CONTEXT_RELEVANCE`, `HALLUCINATION_CORRECTNESS`, `HALLUCINATION_TASK_ADHERENCE`, `SQL_HALLUCINATION`, `SQL_READ_ONLY`, `TOXICITY`, `SEXISM`, `LANGUAGE_MISMATCH` | none: `{}` |
 
-`CUSTOM_EVALUATION` is not a prebuilt type: as a filter it selects the custom policies.
+These are the 17 built-in policy types a team can choose from; the policies it can choose from are these plus its custom policies. `CUSTOM_EVALUATION` is not a prebuilt type: as a filter it selects the custom policies.
 
 ## Listing, filtering and coverage
 
@@ -47,24 +46,25 @@ A custom policy is an evaluation the team writes in its own words. It lives in t
 - `name`: unique in the team.
 - `policyType`: `security` or `quality`.
 - `instructions`: what to flag; `violates` and `safe`: what a violating and a safe case look like; `examples`: each a `conversation` and a `score`; `shouldIncludeSystemPrompt`; `description`.
-- Create needs `name`, `instructions` and `policyType`.
-- On create, `applicationIds` links the policy to those apps at once; every ID must be an existing app.
+- `applicationIds`: the apps the policy is linked to; every ID must be an existing app.
 
-Create and update take these fields at the top level; list results nest the policy text under `config`, next to `id`, `name`, `description` and `applicationIds`. An update is a partial patch; `name` cannot be cleared, and a name another policy uses fails.
+List results nest the policy text under `config`, next to `id`, `name`, `description` and `applicationIds`.
 
-Linking takes the policy ID and the app ID; linking twice fails as already linked. Unlinking removes the policy from that app only: it stays in the library and can be linked again. Deleting a policy is not offered here; unlink it from its apps instead.
+Create takes the fields in snake_case at the top level of the request: `name`, `instructions` and `policy_type` are required; `description`, `violates`, `safe`, `examples`, `should_include_system_prompt` and `application_ids` (links the policy to those apps at once) are optional. A camelCase field on create is rejected. Update takes `evaluation_id` and `updates`, a partial patch with the camelCase fields above, for example `{"policyType": "quality"}`; `name` cannot be cleared, and a name another policy uses fails.
+
+Linking (`add_policy`) and unlinking (`remove_policy`) take the policy's `evaluation_id`, the app's `application_id`, and that app's `application` and `subsystem`; linking twice fails as already linked. Unlinking removes the policy from that app only: it stays in the library and can be linked again. Deleting a policy is not offered here; unlink it from its apps instead.
 
 ## Model pricing
 
 Custom prices per model, for the whole team, not per app. How they reach the cost tags on spans is in data-model.md.
 
 - Each model name maps to four prices in USD per million tokens: `inputPricePerMillionTokens`, `outputPricePerMillionTokens`, `cacheReadPricePerMillionTokens`, `cacheWritePricePerMillionTokens`, none negative.
-- An update changes only the models it names: the given prices are merged into each one, and every other model and price stays. A model with no custom price yet takes its missing prices from the default price, and fails if it has none.
-- A remove drops the named models' custom prices and keeps the rest. An unknown model name fails, and nothing is changed.
-- If the current prices cannot be read, nothing is changed.
+- An update (`prices`: each model name to the prices to set) changes only the models it names: the given prices are merged into each one, and every other model and price stays. A model with no custom price yet takes its missing prices from the default price, and fails if it has none.
+- A remove (`models`: the model names) drops those models' custom prices and keeps the rest. An unknown model name fails, and nothing is changed.
+- If the current prices cannot be read, nothing is changed. Spaces around a model name are dropped.
 - With no custom pricing the set is empty, and costs use the default prices.
 - Reading and changing it need the `ai-custom-model-pricing:Manage` permission.
 
 ## Changing configuration
 
-Every change is live. Read the current state first, so the change is based on what is configured, then describe the exact change (what, on which app) and get the user's confirmation for each change before making it.
+Each write tool takes one `request` object: its `action` picks the change, and only that action's fields are accepted, for example `request={"action": "remove", "models": ["gpt-4o"]}`. Every change is live. Read the current state first, so the change is based on what is configured, then describe the exact change (what, on which app) and get the user's confirmation for each change before making it.

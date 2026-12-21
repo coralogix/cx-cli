@@ -45,7 +45,7 @@ Optionally pre-filter on `...evaluations.{eval}.label == 'p1'` for the relevant 
 
 ## Root cause
 
-Start from `otel.status_code == 'ERROR'` (and `error.type`), then read the messages and the errored child spans. Watch for truncation (`finish_reasons ~ 'length'`), tool failures and retrieval misses. **Pull the whole trace** (`filter $d.traceID == '<TRACE_ID>'`) without the GenAI filter: the cause often lives in a sibling **non-GenAI** span (a database call, an HTTP request, a retrieval step). This is the one exception to the mandatory GenAI filter.
+Start from `otel.status_code == 'ERROR'` (and `error.type`), then read the messages and the errored child spans. Watch for truncation (`finish_reasons ~ 'length'`), tool failures and retrieval misses. **Pull the whole trace** (`filter $d.traceID == '<TRACE_ID>'`) without the GenAI filter: the cause often lives in a sibling **non-GenAI** span (a database call, an HTTP request, a retrieval step). It is a whole-trace read (data-model.md).
 
 ## Agent drift from its system prompt
 

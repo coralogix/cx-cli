@@ -86,7 +86,7 @@ For insights or "anything I should look at?", run `cx ai-center insights --area 
 
 ## Destructive Operation Safety
 
-All write operations (`create`, `update`, `delete`, `add`, `remove`, `set`)
+All write operations (`create`, `update`, `delete`, `add`, `remove`)
 require interactive confirmation. `ai-center` is a **risky** command, so writes are also
 gated by `allow_risky_commands` in `~/.cx/config.toml`. To skip the prompt in scripts, pass
 `--yes`.
@@ -110,13 +110,14 @@ immediately with an error telling you to get the user's approval, then re-run wi
 
 ### No delete commands (by design)
 The CLI intentionally exposes **no delete** for custom-evaluation policies, AI applications, or
-all model pricing at once. The AI v3 API has those delete endpoints, but `cx ai-center` does not
-surface them.
+the whole model-pricing map, even though the AI v3 API has those delete endpoints, `cx ai-center`
+does not surface them.
 - **Custom-evaluation policy:** can't be deleted; to take it off an app, detach with
   `custom-evaluations remove` (the policy object survives and can be re-attached).
-- **Model pricing:** no clear-all. It's **team-wide** (not per-app); `model-pricing update`
-  changes only the models it names, and `model-pricing remove --model <name>` drops a model's
-  custom price.
+- **Model pricing:** no whole-map delete. It's **team-wide** (not per-app). `model-pricing update`
+  changes only the models in its file, and `model-pricing remove --model <name>` drops single
+  models; every other model keeps its override.
+
 
 ---
 
@@ -174,16 +175,15 @@ List them with `evaluations list` (above).
 |---------|---------|
 | `cx ai-center coverage` | Map of each evaluation type to the number of apps using it (coverage / gap analysis) |
 | `cx ai-center model-pricing get` | Team's custom per-model pricing overrides |
-| `cx ai-center model-pricing update --from-file prices.json` | Change the named models' prices; the rest stay (team-wide, new data only) *(write)* |
-| `cx ai-center model-pricing remove --model <name> [--model ...]` | Drop the named models' custom prices *(write)* |
+| `cx ai-center model-pricing update --from-file change.json` | Change the listed models' prices; other models stay (team-wide, new data only) *(write)* |
+| `cx ai-center model-pricing remove --model <name> [--model <name> ...]` | Remove those models' overrides; other models stay *(write)* |
 
 The `--from-file` bodies for `evaluations` and `custom-evaluations` match the AI v3 API
 shape verbatim; use `-` to read JSON from stdin. For `evaluations create`, `target` is
 **required** and must be uppercase (`PROMPT` or `RESPONSE`); for `custom-evaluations create`,
-`name`, `instructions`, and `policyType` are required. **Exception:** `model-pricing update` takes just
-the raw `model→price` map; cx wraps it as `{"prices": …}` for you, so do **not** include the
-outer `prices` envelope. Each model maps to a price object; all four fields are optional doubles
-(USD per **one million** tokens), give only the ones to change:
+`name`, `instructions`, and `policyType` are required. **Exception:** `model-pricing update` takes
+just the raw `model→price` map of the models to change, with no outer `prices` envelope. Each
+price object holds any of the four fields (USD per **one million** tokens):
 
 ```json
 {
@@ -196,8 +196,12 @@ outer `prices` envelope. Each model maps to a price object; all four fields are 
 }
 ```
 
-Given fields are merged into the current prices; a model with no custom price takes the rest from the default.
-`model-pricing get` returns the wrapper `{ "pricing": { "id", "companyId", "prices": { … } } }`; the
+`update` reads the current overrides, overwrites only the fields given for each listed model, and
+writes the full map back; other models and fields stay. A model with no override yet takes its
+missing fields from its default price; if it has no default, give all four fields or the command
+fails and writes nothing. `remove` fails and writes nothing if a name is not a current override
+(the error lists the current ones); removing the last model leaves no overrides.
+`model-pricing get` returns the wrapper `{ "pricing": { "id", "companyId", "prices": { … } } }` — the
 per-model overrides live under `prices` (empty when none are set).
 
 ---

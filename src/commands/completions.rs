@@ -76,8 +76,9 @@ fn write_registration_for_shell(shell: Shell, buf: &mut dyn std::io::Write) -> R
 /// Write `contents` to `path` atomically: stage in a sibling temp file and
 /// rename into place. On any failure, the temp file is removed and any
 /// existing file at `path` is left untouched, so we never leave half-written
-/// completion scripts on disk.
-fn write_atomically(path: &Path, contents: &[u8]) -> Result<()> {
+/// files on disk. The temp name carries the process id, so parallel `cx` runs
+/// never write the same temp file.
+pub(crate) fn write_atomically(path: &Path, contents: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("Failed to create directory {}", parent.display()))?;
@@ -85,25 +86,19 @@ fn write_atomically(path: &Path, contents: &[u8]) -> Result<()> {
 
     let mut tmp_name = path
         .file_name()
-        .ok_or_else(|| anyhow!("Invalid completion path: {}", path.display()))?
+        .ok_or_else(|| anyhow!("Invalid file path: {}", path.display()))?
         .to_os_string();
-    tmp_name.push(".cx-tmp");
+    tmp_name.push(format!(".{}.cx-tmp", std::process::id()));
     let tmp_path = path.with_file_name(tmp_name);
 
     if let Err(e) = std::fs::write(&tmp_path, contents) {
         let _ = std::fs::remove_file(&tmp_path);
-        return Err(anyhow::Error::new(e).context(format!(
-            "Failed to write completion script to {}",
-            path.display()
-        )));
+        return Err(anyhow::Error::new(e).context(format!("Failed to write {}", path.display())));
     }
 
     if let Err(e) = std::fs::rename(&tmp_path, path) {
         let _ = std::fs::remove_file(&tmp_path);
-        return Err(anyhow::Error::new(e).context(format!(
-            "Failed to install completion script at {}",
-            path.display()
-        )));
+        return Err(anyhow::Error::new(e).context(format!("Failed to replace {}", path.display())));
     }
 
     Ok(())

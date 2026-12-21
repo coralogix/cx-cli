@@ -1,0 +1,23 @@
+{
+  "page_index": {
+    "pages": [
+      {"title": "Alerts", "description": "Create and manage alerts.", "url": "https://coralogix.com/docs/user-guides/alerts/", "feature": "Alerting"},
+      {"title": "Webhooks", "description": "", "url": "https://coralogix.com/docs/user-guides/webhooks/", "feature": "Alerting"},
+      {"title": "Alerts API", "description": "Manage alerts over HTTP.", "url": "https://coralogix.com/docs/api-reference/alerts-api/", "feature": "API"},
+      {"title": "", "description": "   ", "url": "https://coralogix.com/docs/user-guides/untitled/", "feature": ""}
+    ]
+  },
+  "section_index": {
+    "docs": [
+      {"location": "user-guides/alerts/", "title": "Alerts", "text": "Alerts notify you when something breaks."},
+      {"location": "user-guides/alerts/#create-an-alert", "title": "Create an alert", "text": "Send an alert to a webhook."},
+      {"location": "user-guides/alerts/#create-an-alert-1", "title": "Create an alert", "text": "Send an alert to a webhook."},
+      {"location": "user-guides/webhooks/", "title": "Webhooks", "text": "Webhooks post events."},
+      {"location": "user-guides/webhooks/#setup", "title": "", "text": "Webhook setup for an alert target."},
+      {"location": "user-guides/hidden-page/#alerts", "title": "Alerts", "text": "Alert webhook alert webhook."},
+      {"location": "api-reference/alerts-api/", "title": "Alerts API", "text": "Alert endpoints."},
+      {"location": "user-guides/untitled/", "title": "", "text": "Untitled page about alert routing."}
+    ]
+  },
+  "queries": ["alert webhook", "alerts api", "webhook setup", "alert routing", "the and of"]
+}

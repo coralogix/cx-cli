@@ -20,7 +20,7 @@ clap_complete = { version = "4.5", features = ["unstable-dynamic"] }
 tokio = { version = "1", features = ["full"] }
 
 # HTTP client
-reqwest = { version = "0.13", features = ["json", "query", "form", "multipart", "rustls-no-provider", "rustls-native-certs"], default-features = false }
+reqwest = { version = "0.13", features = ["json", "query", "form", "multipart", "gzip", "rustls-no-provider", "rustls-native-certs"], default-features = false }
 rustls = { version = "0.23", features = ["ring"], default-features = false }
 
 # Serialization
@@ -67,7 +67,6 @@ regex = "1"
 url = "2"
 
 # Fuzzy string matching (docs search)
-strsim = "0.11"
 
 # TOON format - agent-optimised, token-efficient serialisation
 toon-format = { version = "0.4.5", default-features = false }

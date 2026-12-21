@@ -4,11 +4,11 @@ Copy these templates when generating a dashboard. **Always replace every UUID** 
 
 For query-language rules:
 
-- Dashboard-specific gotchas (`${__range}`, `promqlQueryType`, widget filters): [`query-syntax.md`](query-syntax.md).
+- Dashboard-specific gotchas (`${__range}` vs `${__rate_interval}`, `promqlQueryType`, widget filters): [`query-syntax.md`](query-syntax.md).
 - Full DataPrime syntax: `cx-dataprime` skill → `skills/cx-dataprime/references/dataprime-reference.md`.
 - Full PromQL reference: `cx-metrics-query` skill → `skills/cx-metrics-query/references/promql-guidelines.md`.
 
-> For metrics, a "stat" widget in Coralogix docs is emitted as a typed `gauge` in the JSON; there is no typed stat widget. For logs, spans or DataPrime, a stat is a `dynamic` widget with a `stat` visualization (see *Widget: dynamic*).
+> A stat (one number, no arc) is a `dynamic` widget with a `stat` visualization, for metrics, logs, spans and DataPrime alike (see *Widget: dynamic*). A typed `gauge` draws an arc from `min` to `max`, so use it only for a value with a known range: a percentage, or use of a known capacity. On a total such as bytes ingested or a request count the arc means nothing.
 
 > Every query below must pass live verification via `cx metrics query` / `cx logs` / `cx spans` before deploy - see SKILL.md Phase 5.
 
@@ -41,15 +41,19 @@ A row always looks like:
 {
   "id": {"value": "<uuid>"},
   "appearance": {"height": 19},
-  "widgets": [ /* 1–2 widgets per row */ ]
+  "widgets": [ /* 1–2 charts or tables per row; up to 4 stat or gauge widgets */ ]
 }
 ```
 
+A row of stat widgets can be lower: `"appearance": {"height": 12}`.
+
+Every widget type accepts an optional `"description": "<one sentence>"` next to `title`, for what the title leaves open: what is counted, what is excluded.
+
 ---
 
-## Widget: gauge (metrics "stat"/total)
+## Widget: gauge (value with a known range)
 
-Use for headline numbers from a metrics query: counts, percentages, success rates.
+Use for a headline number from a metrics query that has a known range: a percentage, a success rate, use of a known capacity. A total or count with no upper bound is a metrics stat (*Widget: dynamic* → "One row, one number").
 
 Gauge `min` and `max` must be numeric and `min < max`. This API constraint applies even when `thresholdType` is `THRESHOLD_TYPE_ABSOLUTE`; use a real range such as `0..100` for percentages, a known capacity/limit when available, or a max above the highest threshold.
 
@@ -93,16 +97,7 @@ Gauge `min` and `max` must be numeric and `min < max`. This API constraint appli
 }
 ```
 
-**For "count of bad things" (errors, DLQ):** use `unit: "UNIT_NUMBER"`, green at low values, red at high:
-
-```json
-"thresholds": [
-  {"from": 0,  "color": "var(--c-visualization-green-05)"},
-  {"from": 1,  "color": "var(--c-visualization-yellow-05)"},
-  {"from": 10, "color": "var(--c-visualization-red-05)"}
-],
-"thresholdType": "THRESHOLD_TYPE_ABSOLUTE"
-```
+A count of errors or DLQ messages has no upper bound, so it is a stat, not a gauge: see the error-count thresholds under *Widget: dynamic* → "One row, one number".
 
 **For a DataPrime-driven count (e.g. error log count):** don't put DataPrime in a typed `gauge`. Use a `dynamic` widget with a `stat` visualization ("One row, one number" under *Widget: dynamic*).
 
@@ -152,6 +147,8 @@ Use for small-cardinality breakdowns (≤8 slices) from a metrics query.
 
 Use for anything over time from a metrics query (rates, latencies, counts per bucket).
 
+A range vector here uses `${__rate_interval}` (with `rate`) or `${__interval}` (with `increase`): see [`query-syntax.md`](query-syntax.md) §1.
+
 ```json
 {
   "id": {"value": "<uuid>"},
@@ -165,12 +162,13 @@ Use for anything over time from a metrics query (rates, latencies, counts per bu
           "id": "<uuid>",
           "query": {
             "metrics": {
-              "promqlQuery": {"value": "histogram_quantile(0.95, sum by (le, stage) (rate(foo_latency_bucket[${__range}])))"},
+              "promqlQuery": {"value": "histogram_quantile(0.95, sum by (le, stage) (rate(foo_latency_bucket[${__rate_interval}])))"},
               "filters": [],
               "editorMode": "METRICS_QUERY_EDITOR_MODE_TEXT",
               "seriesLimitType": "METRICS_SERIES_LIMIT_TYPE_BY_SERIES_COUNT"
             }
           },
+          "seriesNameTemplate": "{{stage}}",
           "seriesCountLimit": "20",
           "unit": "UNIT_SECONDS",
           "scaleType": "SCALE_TYPE_LINEAR",
@@ -191,8 +189,9 @@ Use for anything over time from a metrics query (rates, latencies, counts per bu
 }
 ```
 
-- For counts (not latency) use `"unit": "UNIT_UNSPECIFIED"`.
-- Multiple lines in the same panel: add more objects to `queryDefinitions` (each with its own `id`).
+- For counts (not latency) use `"unit": "UNIT_UNSPECIFIED"`. For a latency metric in milliseconds use `"UNIT_MILLISECONDS"`; see *Unit enum quick-reference*.
+- `seriesNameTemplate` names each line after a label of the result: `"{{stage}}"`, or `"{{service_name}} {{status}}"` for two grouping labels. Set it whenever the query has a `by (...)` clause; otherwise the legend shows the raw label set.
+- Multiple lines in the same panel: add more objects to `queryDefinitions` (each with its own `id`), and give each a `"name"` (`"p50"`, `"p95"`, `"p99"`) next to `id` and a `seriesNameTemplate` that starts with the same text (`"p95"`, or `"p95 {{stage}}"` when grouped). Otherwise the legend shows `Query 1`, `Query 2`.
 
 ---
 
@@ -207,7 +206,7 @@ The widget for tables and for charts over a logs, spans or DataPrime query. A `d
 
 | Query returns | `visualization` |
 |---|---|
-| One row, one number | `stat`, or `gauge` when there is a known good/bad range |
+| One row, one number | `stat`, or `gauge` when the value has a known range (percent, capacity) |
 | One number per category, not a top-N list | `verticalBars` or `horizontalBars` (long labels); `pieChart` only when the values add up to a whole (counts, never latencies, percentiles or rates) |
 | One number per time bucket | `timeSeriesLinesMulti` (`timeSeriesBars` for counts per bucket) |
 | Series per time bucket per category | `timeSeriesLinesMulti` with `categoryFields` set |
@@ -246,14 +245,24 @@ A top-N result is one number per category, so it also fits the bar and pie rows.
       "queryDefinitions": [
         {
           "id": "<uuid>",
-          "query": {"metrics": {"promqlQuery": {"value": "sum by (account_id) (increase(foo_total[${__range}]))"}, "promqlQueryType": "PROM_QL_QUERY_TYPE_INSTANT", "editorMode": "METRICS_QUERY_EDITOR_MODE_TEXT"}}
+          "query": {"metrics": {"promqlQuery": {"value": "sort_desc(topk(10, sum by (account_id) (increase(foo_total[${__range}]))))"}, "promqlQueryType": "PROM_QL_QUERY_TYPE_INSTANT", "editorMode": "METRICS_QUERY_EDITOR_MODE_TEXT"}}
         }
       ],
-      "visualization": {"table": {"columns": [{"field": {"keypath": ["account_id"], "scope": "DATASET_SCOPE_USER_DATA"}}, {"field": {"keypath": ["value"], "scope": "DATASET_SCOPE_USER_DATA"}}]}}
+      "visualization": {"table": {
+        "columns": [{"field": {"keypath": ["account_id"], "scope": "DATASET_SCOPE_USER_DATA"}}, {"field": {"keypath": ["value"], "scope": "DATASET_SCOPE_USER_DATA"}}],
+        "rules": [
+          {"id": {"value": "<uuid>"}, "name": "Account", "ruleScope": {"field": {"keypath": ["account_id"], "scope": "DATASET_SCOPE_USER_DATA"}}, "properties": [{"id": {"value": "<uuid>"}, "definition": {"columnDisplayName": "Account"}}]},
+          {"id": {"value": "<uuid>"}, "name": "Messages", "ruleScope": {"field": {"keypath": ["value"], "scope": "DATASET_SCOPE_USER_DATA"}}, "properties": [{"id": {"value": "<uuid>"}, "definition": {"columnDisplayName": "Messages"}}]}
+        ]
+      }}
     }
   }
 }
 ```
+
+**Row order.** A table shows rows in the order the query returns them and stores no sort, and `topk` returns its rows in no set order. Wrap a ranked PromQL query in `sort_desc(...)` (`sort(...)` for lowest first), as above. A DataPrime table ends with `| orderby <alias> desc`.
+
+**Column headers.** A table heads each column with its key: a PromQL label name (`cx_alert_def_name`) or `value`. Give each such column a readable header with a `columnDisplayName` rule, as above: one rule per column, scoped to the column's keypath. List in `columns` only what the reader needs: leave out IDs that repeat a name already shown. A DataPrime table can instead alias its columns in the query (`groupby $l.subsystemname as subsystem`).
 
 **One number per time bucket** (error count over time). The field mapping sits in `queryDisplaySettings[]`, keyed by the query definition's `id` (`<query-uuid>`, the same value in both places). The single-query `timeSeriesLines` is deprecated:
 
@@ -295,7 +304,7 @@ A top-N result is one number per category, so it also fits the bar and pie rows.
 }
 ```
 
-**One row, one number** (total errors):
+**One row, one number** (total errors). For a metrics total, the query is a `metrics` query as in the metrics-backed table above, and the value field is `value`: `"valueFields": [{"keypath": ["value"], "scope": "DATASET_SCOPE_USER_DATA"}]`, with a `unit` such as `UNIT_BYTES`.
 
 ```json
 {
@@ -315,11 +324,80 @@ A top-N result is one number per category, so it also fits the bar and pie rows.
 }
 ```
 
+A stat query returns one column, the one the stat shows. Helper columns (`aggregate count() as requests, count_if(...) as errors | create error_rate from ...`) make the tile draw a legend over the number and colour it by the wrong threshold: end such a query with `| choose error_rate`.
+
+A stat takes a unit and thresholds like a gauge does. For a latency in milliseconds that turns yellow at 1 second and red at 2:
+
+```json
+"visualization": {"stat": {
+  "valueFields": [{"keypath": ["p95_ms"], "scope": "DATASET_SCOPE_USER_DATA"}],
+  "unit": "UNIT_MILLISECONDS",
+  "decimalPrecision": 0,
+  "thresholds": [
+    {"from": 0,    "color": "var(--c-visualization-green-05)"},
+    {"from": 1000, "color": "var(--c-visualization-yellow-05)"},
+    {"from": 2000, "color": "var(--c-visualization-red-05)"}
+  ],
+  "thresholdType": "THRESHOLD_TYPE_ABSOLUTE",
+  "thresholdBy": "THRESHOLD_BY_BACKGROUND"
+}}
+```
+
+For a count of bad things (errors, DLQ messages), keep the default unit (`UNIT_UNSPECIFIED`), green at 0, yellow from 1, red from 10:
+
+```json
+"visualization": {"stat": {
+  "valueFields": [{"keypath": ["error_count"], "scope": "DATASET_SCOPE_USER_DATA"}],
+  "thresholds": [
+    {"from": 0,  "color": "var(--c-visualization-green-05)"},
+    {"from": 1,  "color": "var(--c-visualization-yellow-05)"},
+    {"from": 10, "color": "var(--c-visualization-red-05)"}
+  ],
+  "thresholdType": "THRESHOLD_TYPE_ABSOLUTE",
+  "thresholdBy": "THRESHOLD_BY_BACKGROUND"
+}}
+```
+
+Span durations (`$m.duration`) are in microseconds: either divide by 1000 in the query and use `UNIT_MILLISECONDS`, or keep the raw value and use `UNIT_MICROSECONDS`.
+
+The bar and time-series visualizations take `unit` too: at the top level of `horizontalBars` / `verticalBars` / `timeSeriesBars`, and per entry of `queryDisplaySettings[]` in `timeSeriesLinesMulti`.
+
+---
+
+## Opt-in per-series color overrides
+
+Add `colorOverrides` only when the user explicitly requests a custom color for a series. Use this example for a request to color `failure` red dashboard-wide. Add the field to the dashboard object alongside `layout`.
+
+```json
+{
+  "colorOverrides": {
+    "failure": {"preset": "SERIES_COLOR_RED_600"}
+  }
+}
+```
+
+For a chart or query override, add the same map to the object at the corresponding path in the widget's `definition`.
+
+| Chart | Object containing `colorOverrides` |
+|---|---|
+| Bar, horizontal bar, or pie | `barChart`, `horizontalBarChart`, or `pieChart` |
+| Line chart | Each selected `lineChart.queryDefinitions[]` entry |
+| Dynamic multi-query lines | The `dynamic.visualization.timeSeriesLinesMulti.queryDisplaySettings[]` entry whose `queryId` matches the query definition's `id` |
+| Other supported dynamic charts | The selected `dynamic.visualization` object under `timeSeriesLines`, `timeSeriesBars`, `pieChart`, `horizontalBars`, `horizontalBarsMulti`, `verticalBars`, or `verticalBarsMulti` |
+
+- Match keys exactly, including case. Use the original series name before any name template. For an existing Semantic color scheme, use the value of the group-by field used for coloring when available. Use observed query values or the keys from a saved override on the same chart to confirm the match.
+- A matching chart or query preset takes precedence over a dashboard preset. The chart falls back to its automatic coloring when neither scope supplies a matching preset. A missing `preset` or `SERIES_COLOR_UNSPECIFIED` counts as no preset at that scope.
+- Use a published `SeriesColor` enum name for `preset`, such as `SERIES_COLOR_RED_600`, `SERIES_COLOR_GREEN_600`, or `SERIES_COLOR_BLUE_500`. Remove a key to clear its override at that scope. A matching override at another scope can still apply.
+
+[Widget color guide](https://coralogix.com/docs/user-guides/custom-dashboards/widgets/legend-configuration-for-widgets/#per-series-color-override) · [Dashboard API v5](https://coralogix.com/docs/api-reference/v5/dashboard-service/)
+
 ---
 
 ## Top-level filters
 
-Add one entry per slicing dimension the user approved. Users fill in `values` at view time.
+Add one entry per slicing dimension the user named. Users fill in `values` at view time.
+
+A filter narrows only widgets of its own source: the `metrics` filters below narrow PromQL widgets and leave logs, spans and DataPrime widgets unchanged. Add a filter only when it applies to most widgets of the dashboard. A filter the user did not name shows as an empty chip above the dashboard, also when the data has many clusters or tenants, so with no named dimension emit `"filters": []`.
 
 **Exclude non-prod environments** (replace the example values with whatever the target deployment actually uses, e.g. `["dev", "staging", "test"]`):
 
@@ -390,13 +468,20 @@ Logs, spans and DataPrime widgets ship with `DATA_MODE_TYPE_ARCHIVE`. On an acco
 
 ## Unit enum quick-reference
 
+Set the unit that matches the value the query returns; the widget formats it, so the title stays free of units.
+
 | Value | When |
 |---|---|
 | `UNIT_UNSPECIFIED` | raw counts, unitless ratios |
-| `UNIT_NUMBER` | explicit integer count |
-| `UNIT_SECONDS` | durations/latency |
-| `UNIT_PERCENT` | percentages 0–100 |
-| `UNIT_BYTES` | sizes |
+| `UNIT_NUMBER` | explicit integer count, typed `gauge` only. `lineChart`, `pieChart` and `dynamic` visualizations use `UNIT_UNSPECIFIED` for counts |
+| `UNIT_NANOSECONDS`, `UNIT_MICROSECONDS`, `UNIT_MILLISECONDS`, `UNIT_SECONDS` | durations and latency, in the unit the query returns |
+| `UNIT_PERCENT_ZERO_HUNDRED` | a percentage already on a 0–100 scale (`100 * errors / total`) |
+| `UNIT_PERCENT_ZERO_ONE` | a ratio on a 0–1 scale (`errors / total`), shown as a percentage |
+| `UNIT_PERCENT` | a value shown as a percentage of the widget's `min`..`max`. Fits a typed `gauge` with `min: 0, max: 100` |
+| `UNIT_BYTES`, `UNIT_KBYTES`, `UNIT_MBYTES`, `UNIT_GBYTES` | sizes, decimal (1000-based) |
+| `UNIT_BYTES_IEC`, `UNIT_KIBYTES`, `UNIT_MIBYTES`, `UNIT_GIBYTES` | sizes, binary (1024-based) |
+| `UNIT_USD`, `UNIT_USD_CENTS`, `UNIT_EUR`, `UNIT_EUR_CENTS` | money |
+| `UNIT_CUSTOM` | anything else: set `"customUnit": "req/s"` next to it |
 
 ---
 

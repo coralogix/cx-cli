@@ -57,13 +57,27 @@ fn users_search_with_filters() {
     ]);
     harness::assert_array_of_objects_with_keys(&next, USER_KEYS);
 
-    // --query: search by the e-mail of a known member; shape only (the
-    // server-side matching rules are not under test here)
+    // --query: a known member's e-mail finds that member
     if let Some(email) = discover_user().and_then(|u| u["email"].as_str().map(str::to_string)) {
         let hits =
             harness::run_ok_json(&["iam", "users", "search", "--query", &email, "-o", "json"]);
         harness::assert_array_of_objects_with_keys(&hits, USER_KEYS);
+        assert!(
+            hits.as_array()
+                .is_some_and(|a| a.iter().any(|u| u["email"] == email.as_str())),
+            "--query {email} should find that member: {hits}"
+        );
     }
+    let none = harness::run_ok_json(&[
+        "iam",
+        "users",
+        "search",
+        "--query",
+        "zzzz-no-such-user-zzzz",
+        "-o",
+        "json",
+    ]);
+    assert_eq!(none, serde_json::json!([]), "a query that matches no one");
 }
 
 #[test]

@@ -1,6 +1,8 @@
 #[path = "../common/mod.rs"]
 mod common;
+mod scheduled_tasks;
 
+mod ask_files;
 mod chats;
 mod rules;
 
@@ -14,7 +16,7 @@ use serde_json::json;
 use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use coralogix_cli::commands::olly::{run_artifacts_get, run_ask};
+use coralogix_cli::commands::olly::{run_artifacts_get, run_ask, run_interactions_get};
 use coralogix_cli::config::OutputFormat;
 
 // ── CLI-level `--agent-to-agent-mode` flag tests ─────────────────────────────
@@ -89,11 +91,13 @@ async fn artifacts_list_honors_http_timeout() {
 async fn ask_uses_timeout() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/api/v2/olly/v2/chats/existing-chat/interactions/"))
+        .and(path(
+            "/api/v2/olly/v2/chats/11111111-1111-4111-8111-111111111111/interactions/",
+        ))
         .and(body_partial_json(json!({"timeout_seconds": 42})))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "id": "interaction-1",
-            "chat_id": "existing-chat",
+            "id": "22222222-2222-4222-8222-222222222222",
+            "chat_id": "11111111-1111-4111-8111-111111111111",
             "status": "COMPLETED",
             "responses": []
         })))
@@ -109,7 +113,7 @@ async fn ask_uses_timeout() {
             "ask",
             "What alerts fired today?",
             "--chat-id",
-            "existing-chat",
+            "11111111-1111-4111-8111-111111111111",
             "--timeout",
             "42",
         ])
@@ -163,10 +167,12 @@ async fn ask_creates_chat_and_sends_message() {
     run_ask(
         &targets,
         "What alerts fired today?",
+        &[],
         None,
         "gpt-5.2",
-        900,
+        Some(900),
         true,
+        None,
         OutputFormat::Json,
     )
     .await
@@ -179,11 +185,11 @@ async fn ask_continues_existing_chat() {
 
     // No chat creation - we're continuing an existing chat
     Mock::given(method("POST"))
-        .and(path("/api/v2/olly/v2/chats/existing-chat/interactions/"))
+        .and(path("/api/v2/olly/v2/chats/11111111-1111-4111-8111-111111111111/interactions/"))
         .and(header("interaction-source", "cli"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "id": "interaction-002",
-            "chat_id": "existing-chat",
+            "chat_id": "11111111-1111-4111-8111-111111111111",
             "status": "COMPLETED",
             "responses": [
                 {
@@ -203,10 +209,12 @@ async fn ask_continues_existing_chat() {
     run_ask(
         &targets,
         "Tell me more",
-        Some("existing-chat"),
+        &[],
+        Some("11111111-1111-4111-8111-111111111111"),
         "gpt-5.2",
-        900,
+        Some(900),
         true,
+        None,
         OutputFormat::Json,
     )
     .await
@@ -254,10 +262,12 @@ async fn ask_with_different_models() {
     run_ask(
         &targets,
         "Analyze this complex issue",
+        &[],
         None,
         "advanced",
-        900,
+        Some(900),
         true,
+        None,
         OutputFormat::Json,
     )
     .await
@@ -297,10 +307,12 @@ async fn ask_handles_cancelled_response() {
     run_ask(
         &targets,
         "Query that gets cancelled",
+        &[],
         None,
         "gpt-5.2",
-        900,
+        Some(900),
         true,
+        None,
         OutputFormat::Json,
     )
     .await
@@ -316,10 +328,12 @@ async fn ask_rejects_multi_profile() {
     let result = run_ask(
         &targets,
         "Hello",
+        &[],
         None,
         "gpt-5.2",
-        900,
+        Some(900),
         true,
+        None,
         OutputFormat::Json,
     )
     .await;
@@ -369,10 +383,12 @@ async fn ask_sends_skill_interaction_mode() {
     run_ask(
         &targets,
         "Test message",
+        &[],
         None,
         "gpt-5.2",
-        900,
+        Some(900),
         true,
+        None,
         OutputFormat::Json,
     )
     .await
@@ -419,10 +435,12 @@ async fn ask_sends_agent_to_agent_mode_when_enabled() {
     run_ask(
         &targets,
         "Test message",
+        &[],
         None,
         "gpt-5.2",
-        900,
+        Some(900),
         true,
+        None,
         OutputFormat::Json,
     )
     .await
@@ -469,10 +487,12 @@ async fn ask_can_disable_agent_to_agent_mode() {
     run_ask(
         &targets,
         "Test message",
+        &[],
         None,
         "gpt-5.2",
-        900,
+        Some(900),
         false,
+        None,
         OutputFormat::Json,
     )
     .await
@@ -676,6 +696,334 @@ async fn agent_to_agent_mode_does_not_swallow_positional_message() {
         .success();
 }
 
+// ── `ask --no-wait` and `interactions get` ───────────────────────────────────
+
+#[tokio::test]
+async fn ask_no_wait_does_not_block_and_prints_the_next_command() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(
+            "/api/v2/olly/v2/chats/11111111-1111-4111-8111-111111111111/interactions/",
+        ))
+        .and(body_partial_json(json!({"should_block": false})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "22222222-2222-4222-8222-222222222222",
+            "chat_id": "11111111-1111-4111-8111-111111111111",
+            "status": "in_progress",
+            "responses": null
+        })))
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    let home = cli_temp_home();
+    cli_write_profile(&home, &server.uri());
+
+    let output = cx_olly(&home)
+        .env("NO_COLOR", "1")
+        .args([
+            "olly",
+            "ask",
+            "Investigate the checkout latency",
+            "--chat-id",
+            "11111111-1111-4111-8111-111111111111",
+            "--no-wait",
+            "-o",
+            "text",
+        ])
+        .output()
+        .expect("failed to run cx");
+    assert!(output.status.success(), "{output:?}");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Status: in_progress"), "stdout: {stdout}");
+    assert!(
+        stdout
+            .trim_end()
+            .ends_with("cx olly interactions get 11111111-1111-4111-8111-111111111111 22222222-2222-4222-8222-222222222222"),
+        "stdout: {stdout}"
+    );
+
+    // A selected profile is repeated, so the copied command reaches the same team.
+    let output = cx_olly(&home)
+        .env("NO_COLOR", "1")
+        .args(["-p", "default", "olly", "ask", "Again", "--no-wait"])
+        .args([
+            "--chat-id",
+            "11111111-1111-4111-8111-111111111111",
+            "-o",
+            "text",
+        ])
+        .output()
+        .expect("failed to run cx");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout
+            .trim_end()
+            .ends_with("cx olly interactions get 11111111-1111-4111-8111-111111111111 22222222-2222-4222-8222-222222222222 -p default"),
+        "stdout: {stdout}"
+    );
+
+    // The timeout only applies to blocking requests, so it is not sent.
+    let requests = server.received_requests().await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
+    assert!(body.get("timeout_seconds").is_none(), "body: {body}");
+}
+
+#[tokio::test]
+async fn blocking_ask_that_is_still_in_progress_points_at_interactions_get() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(
+            "/api/v2/olly/v2/chats/11111111-1111-4111-8111-111111111111/interactions/",
+        ))
+        .and(body_partial_json(json!({"should_block": true})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "22222222-2222-4222-8222-222222222222",
+            "chat_id": "11111111-1111-4111-8111-111111111111",
+            "status": "in_progress",
+            "responses": null
+        })))
+        .mount(&server)
+        .await;
+
+    let home = cli_temp_home();
+    cli_write_profile(&home, &server.uri());
+
+    let output = cx_olly(&home)
+        .env("NO_COLOR", "1")
+        .args([
+            "olly",
+            "ask",
+            "Investigate",
+            "--chat-id",
+            "11111111-1111-4111-8111-111111111111",
+        ])
+        .args(["-o", "text"])
+        .output()
+        .expect("failed to run cx");
+    assert!(output.status.success(), "{output:?}");
+
+    // Running `ask` again would send the question again.
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout
+            .trim_end()
+            .ends_with("cx olly interactions get 11111111-1111-4111-8111-111111111111 22222222-2222-4222-8222-222222222222"),
+        "stdout: {stdout}"
+    );
+    assert!(
+        !stdout.contains("Run this command again"),
+        "stdout: {stdout}"
+    );
+}
+
+#[tokio::test]
+async fn ask_no_wait_json_has_the_ask_shape() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(
+            "/api/v2/olly/v2/chats/11111111-1111-4111-8111-111111111111/interactions/",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "22222222-2222-4222-8222-222222222222",
+            "chat_id": "11111111-1111-4111-8111-111111111111",
+            "status": "in_progress",
+            "responses": null
+        })))
+        .mount(&server)
+        .await;
+
+    let home = cli_temp_home();
+    cli_write_profile(&home, &server.uri());
+
+    let output = cx_olly(&home)
+        .args([
+            "olly",
+            "ask",
+            "Investigate",
+            "--chat-id",
+            "11111111-1111-4111-8111-111111111111",
+            "--no-wait",
+            "-o",
+            "json",
+        ])
+        .output()
+        .expect("failed to run cx");
+    assert!(output.status.success(), "{output:?}");
+    let v: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        v,
+        json!([{
+            "chat_id": "11111111-1111-4111-8111-111111111111",
+            "interaction_id": "22222222-2222-4222-8222-222222222222",
+            "status": "in_progress"
+        }])
+    );
+}
+
+#[tokio::test]
+async fn ask_without_no_wait_still_blocks() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(
+            "/api/v2/olly/v2/chats/11111111-1111-4111-8111-111111111111/interactions/",
+        ))
+        .and(body_partial_json(
+            json!({"should_block": true, "timeout_seconds": 900}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "22222222-2222-4222-8222-222222222222",
+            "chat_id": "11111111-1111-4111-8111-111111111111",
+            "status": "completed",
+            "responses": []
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let home = cli_temp_home();
+    cli_write_profile(&home, &server.uri());
+
+    cx_olly(&home)
+        .args([
+            "olly",
+            "ask",
+            "Quick one",
+            "--chat-id",
+            "11111111-1111-4111-8111-111111111111",
+        ])
+        .assert()
+        .success();
+}
+
+#[test]
+fn ask_no_wait_rejects_timeout() {
+    let home = cli_temp_home();
+    cli_write_profile(&home, "http://127.0.0.1:1");
+
+    let output = cx_olly(&home)
+        .args(["olly", "ask", "Investigate", "--no-wait", "--timeout", "60"])
+        .output()
+        .expect("failed to run cx");
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("cannot be used with"), "stderr: {stderr}");
+}
+
+/// Runs `cx olly interactions get` against a mock that answers with `status`
+/// and `responses`, and returns stdout.
+async fn interactions_get_stdout(
+    status: &str,
+    responses: serde_json::Value,
+    format: &str,
+) -> String {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/api/v2/olly/v2/chats/11111111-1111-4111-8111-111111111111/interactions/22222222-2222-4222-8222-222222222222",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "22222222-2222-4222-8222-222222222222",
+            "chat_id": "11111111-1111-4111-8111-111111111111",
+            "created_at": "2026-11-23T10:00:00Z",
+            "status": status,
+            "model_choice": "gpt-5.2",
+            "reasoning_effort": null,
+            "responses": responses
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let home = cli_temp_home();
+    cli_write_profile(&home, &server.uri());
+
+    let output = cx_olly(&home)
+        .env("NO_COLOR", "1")
+        .args([
+            "olly",
+            "interactions",
+            "get",
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222",
+            "-o",
+            format,
+        ])
+        .output()
+        .expect("failed to run cx");
+    assert!(output.status.success(), "{status}: {output:?}");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn answer(text: &str) -> serde_json::Value {
+    json!([{
+        "id": "msg-1",
+        "role": "assistant",
+        "content": [{"type": "text", "text": text}]
+    }])
+}
+
+#[tokio::test]
+async fn interactions_get_prints_the_answer_for_statuses_that_have_one() {
+    for status in ["completed", "stopped", "timed_out"] {
+        let stdout =
+            interactions_get_stdout(status, answer("Latency rose at 14:02."), "text").await;
+        assert!(
+            stdout.contains(&format!("Status: {status}")),
+            "stdout: {stdout}"
+        );
+        assert!(
+            stdout.contains("Latency rose at 14:02."),
+            "stdout: {stdout}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn interactions_get_says_plainly_when_there_is_no_answer() {
+    let stdout = interactions_get_stdout("in_progress", json!(null), "text").await;
+    assert!(stdout.contains("Status: in_progress"), "stdout: {stdout}");
+    assert!(stdout.contains("No answer yet"), "stdout: {stdout}");
+
+    let stdout = interactions_get_stdout("error", json!(null), "text").await;
+    assert!(stdout.contains("Status: error"), "stdout: {stdout}");
+    assert!(stdout.contains("There is no answer"), "stdout: {stdout}");
+}
+
+#[tokio::test]
+async fn interactions_get_json_has_the_ask_shape() {
+    let stdout = interactions_get_stdout("completed", answer("Done."), "json").await;
+    let v: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(
+        v,
+        json!([{
+            "chat_id": "11111111-1111-4111-8111-111111111111",
+            "interaction_id": "22222222-2222-4222-8222-222222222222",
+            "status": "completed",
+            "response": "Done.",
+            "model_choice": "gpt-5.2"
+        }])
+    );
+}
+
+#[tokio::test]
+async fn interactions_get_rejects_multi_profile() {
+    let targets = vec![
+        common::test_target("a", "http://127.0.0.1:1"),
+        common::test_target("b", "http://127.0.0.1:1"),
+    ];
+    let err = run_interactions_get(
+        &targets,
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("multi-profile must be rejected");
+    assert!(err.to_string().contains("multi-profile"), "{err}");
+}
+
 // ── `artifacts list` filters and pagination ──────────────────────────────────
 
 fn artifact_list_item() -> serde_json::Value {
@@ -683,9 +1031,9 @@ fn artifact_list_item() -> serde_json::Value {
         "id": "artifact-1",
         "created_at": "2026-01-02T03:04:05.000000Z",
         "is_user_managed": false,
-        "chat_id": "chat-1",
+        "chat_id": "11111111-1111-4111-8111-111111111111",
         "type": "coralogix_metrics",
-        "interaction_id": "interaction-1",
+        "interaction_id": "22222222-2222-4222-8222-222222222222",
         "data_source_id": null,
         "chat_title": "Checkout latency",
         "chat_type": "api"
@@ -748,7 +1096,10 @@ async fn artifacts_list_without_flags_sends_no_query() {
 #[tokio::test]
 async fn artifacts_list_sends_each_filter_as_its_query_param() {
     let cases: [(&[&str], (&str, &str)); 6] = [
-        (&["--chat-id", "chat-1"], ("chat_id", "chat-1")),
+        (
+            &["--chat-id", "11111111-1111-4111-8111-111111111111"],
+            ("chat_id", "11111111-1111-4111-8111-111111111111"),
+        ),
         (
             &["--type", "sandbox_generated_file"],
             ("artifact_type", "sandbox_generated_file"),
@@ -777,7 +1128,7 @@ async fn artifacts_list_sends_each_filter_as_its_query_param() {
 async fn artifacts_list_combines_filters() {
     let (output, queries) = run_artifacts_list_cli(&[
         "--chat-id",
-        "chat-1",
+        "11111111-1111-4111-8111-111111111111",
         "--type",
         "coralogix_dataprime",
         "--start",
@@ -795,7 +1146,7 @@ async fn artifacts_list_combines_filters() {
     assert_eq!(
         queries,
         vec![pairs(&[
-            ("chat_id", "chat-1"),
+            ("chat_id", "11111111-1111-4111-8111-111111111111"),
             ("artifact_type", "coralogix_dataprime"),
             ("start_time", "2026-01-01T00:00:00.000000Z"),
             ("end_time", "2026-01-01T22:00:00.000000Z"),
@@ -865,10 +1216,10 @@ async fn artifacts_list_shows_type_and_chat() {
         json!([{
             "id": "artifact-1",
             "type": "coralogix_metrics",
-            "chat_id": "chat-1",
+            "chat_id": "11111111-1111-4111-8111-111111111111",
             "chat_title": "Checkout latency",
             "chat_type": "api",
-            "interaction_id": "interaction-1",
+            "interaction_id": "22222222-2222-4222-8222-222222222222",
             "created_at": "2026-01-02T03:04:05.000000Z"
         }])
     );
@@ -876,4 +1227,39 @@ async fn artifacts_list_shows_type_and_chat() {
     let (output, _) = run_artifacts_list_cli(&["-o", "toon"]).await;
     assert!(output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stdout).contains("coralogix_metrics"));
+}
+
+/// IDs are part of the URL path, so anything that is not a UUID must be
+/// rejected before a request is sent: `..` would reach another endpoint.
+#[tokio::test]
+async fn path_ids_that_are_not_uuids_send_no_request() {
+    let server = MockServer::start().await;
+    let home = cli_temp_home();
+    cli_write_profile(&home, &server.uri());
+    let well_formed = "11111111-1111-4111-8111-111111111111";
+
+    let cases: [&[&str]; 5] = [
+        &["interactions", "get", "..", ".."],
+        &["interactions", "get", well_formed, ".."],
+        &[
+            "interactions",
+            "get",
+            "11111111-1111-4111-8111-111111111111/../../admin",
+            well_formed,
+        ],
+        &["ask", "hi", "--no-wait", "--chat-id", "../admin"],
+        &["artifacts", "get", ".."],
+    ];
+    for args in cases {
+        let output = cx_olly(&home)
+            .arg("olly")
+            .args(args)
+            .output()
+            .expect("failed to run cx");
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("UUID"), "{args:?}: {stderr}");
+    }
+    let requests = server.received_requests().await.unwrap();
+    assert!(requests.is_empty(), "requests were sent: {requests:?}");
 }

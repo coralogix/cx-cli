@@ -184,9 +184,30 @@ impl CxClient {
     }
 
     /// PATCH JSON body, deserialize response into T.
+    /// Falls back to deserializing `{}` when the response body is empty.
     pub async fn patch<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T> {
         let url = format!("{}{path}", self.endpoint);
         let resp = self.inner.patch(&url).json(body).send().await?;
+        let text = self.checked_text(resp).await?;
+        let json = if text.trim().is_empty() { "{}" } else { &text };
+        Ok(serde_json::from_str(json)?)
+    }
+
+    /// PATCH JSON body with query parameters, deserialize the response into T.
+    pub async fn patch_with_query<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        params: &[(&str, &str)],
+        body: &Value,
+    ) -> Result<T> {
+        let url = format!("{}{path}", self.endpoint);
+        let resp = self
+            .inner
+            .patch(&url)
+            .query(params)
+            .json(body)
+            .send()
+            .await?;
         let text = self.checked_text(resp).await?;
         Ok(serde_json::from_str(&text)?)
     }

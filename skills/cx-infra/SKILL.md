@@ -1,26 +1,21 @@
 ---
 name: cx-infra
 description: >
-  Query Coralogix infrastructure resources with the `cx infra` CLI: resource
-  types, filterable attributes, resource lists, health, raw data and
-  configuration changes. Use when the user asks to "show resource types",
-  "list infrastructure resources", "what resources of this kind are monitored",
-  "is this resource healthy", "why is this resource critical",
-  "which health policy is failing", "when did this resource go critical",
-  "get raw resource data", "find resources by name",
-  "filter resources by service or environment", "critical hosts in a region",
-  "what can I filter resources by", "resources in this cluster or namespace",
-  "which resources changed recently", "what changed in this resource",
-  "configuration drift", "did anything change before the incident",
-  "what was this config last week", or wants to explore infrastructure resources.
+  Query Coralogix infrastructure resources and manage health rules with the
+  `cx infra` CLI — list resources and resource types, check health and failing
+  policies, read raw data and configuration changes, and list, create, update,
+  enable, disable, or delete health rules. Use when the user asks about
+  infrastructure resources, their data, configuration changes or health, or
+  about health rules.
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # Infrastructure Resources
 
-All commands live under `cx infra resources` and are read-only. Run
-`cx infra resources <command> --help` for flags.
+Resource commands live under `cx infra resources` and are read-only. Run
+`cx infra resources <command> --help` for flags. Health rules live under
+`cx infra health-rules` and can change data: see [Health rules](#health-rules).
 
 "Infrastructure monitoring is not enabled for this team" means the team has no
 infrastructure data. Stop and say so. Do not retry or change filters.
@@ -29,9 +24,13 @@ A stderr line starting `warning: ... could not verify that infrastructure
 monitoring is enabled` is informational: the enablement check itself failed and
 the command still ran.
 
+Both apply to `cx infra resources` only. Health rules are stored settings, not
+infrastructure data: they work on a team without data, for example to set
+rules up before data arrives or to clean them up after.
+
 | Command          | Answers                                                        |
 |------------------|----------------------------------------------------------------|
-| `types`          | which `(category, type)` pairs exist                           |
+| `types`          | which `(category, type)` pairs exist, and their `resourceType` |
 | `filters`        | which attributes can be filtered on, and their accepted values |
 | `list`           | which resources match, with their health policies              |
 | `health-history` | daily health per resource, oldest first                        |
@@ -151,6 +150,109 @@ cx infra resources config-diff --resource-id "1001234:host_id=i-abc" --from now-
 - `before` and `after` are raw JSON. `null` means the field was added or
   removed. A new or removed subtree is one entry.
 - To look at a single change, narrow `--from` and `--to` around it.
+
+## Health rules
+
+A health rule runs a set of built-in health policies on the resources in its
+scope, for example "all deployments in clusters that start with `prod-`".
+Commands live under `cx infra health-rules`.
+
+| Command               | Does                                                         |
+|-----------------------|--------------------------------------------------------------|
+| `list`                | one page of the team's rules, sorted by name                 |
+| `get <id>`            | one rule                                                     |
+| `policies`            | the built-in policies a rule can run, with their IDs         |
+| `create`              | creates a rule from a JSON file                              |
+| `update <id>`         | changes the fields `--update-mask` names, from a JSON file   |
+| `enable` / `disable`  | switches a rule on or off                                    |
+| `delete <id>`         | deletes a rule                                               |
+
+`create`, `update`, `enable`, `disable` and `delete` change data. Ask the user
+first, then pass `--yes`.
+
+```bash
+cx infra health-rules list --category Kubernetes --type Deployments -o json
+cx infra health-rules policies --category Kubernetes --type Deployments -o json
+cx infra health-rules get <rule-id> -o json > rule.json
+cx infra health-rules update <rule-id> --update-mask name,labels --from-file rule.json --yes
+```
+
+### Resource types
+
+`list` and `policies` take `--category` and `--type`, as
+`cx infra resources list` does. `--type` can be left out when the category has
+one resource type, as Hosts does.
+
+A rule file names the type by its `resourceType`, such as `host_id` or
+`k8s_cluster_name:k8s_deployment_name:k8s_namespace_name`. Copy it from
+`policies` or from `cx infra resources types -o json`. `--resource-type <value>`
+filters by it directly.
+
+### The rule file
+
+Use the output of `get <id> -o json` as a template.
+
+- `name`, `resourceType` and `policies` are required on create. Without
+  `enabled` the rule is created disabled.
+- A policy is `{"builtinPolicyId": "<id>"}`, with an ID from `policies`. Every
+  policy must have the rule's `resourceType`.
+- To override a threshold, add
+  `"policyCustomization": {"semanticKey": "<key>", "value": 0.9}` to the
+  policy. Only a policy with a `threshold` in `policies` takes one. Take
+  `semanticKey` from `policies`: a wrong key is refused, and the error names
+  the right one.
+- `value` has at most 2 decimal places, in the policy's `thresholdUnit`:
+  - `THRESHOLD_UNIT_RATIO`: a fraction from 0 to 1. `0.9` is 90%; `90` is
+    refused.
+  - `THRESHOLD_UNIT_MILLICORES`: thousandths of a CPU core. `500` is half a
+    core.
+  - `THRESHOLD_UNIT_BYTES`: bytes. `1073741824` is 1 GiB, not `1` or `1024`.
+  - `THRESHOLD_UNIT_UNSPECIFIED`: a plain number; the policy `description`
+    says what it counts. `max_restart_count` and `max_unready_pods` are counts,
+    `max_minutes_on_mixed_versions` is minutes, and `cpu_outlier_ratio` is a
+    multiplier: `2` is twice the CPU of a typical pod. Go by the unit, not the
+    key name.
+- A filter in `ruleScope.filters` is `{"source": "SCOPE_FILTER_SOURCE_ATTRIBUTE",
+  "key": "k8s_cluster_name", "value": "prod-", "operator": "SCOPE_FILTER_OPERATOR_PREFIX"}`.
+  `key` is one of the names in the `resourceType`.
+- Filters on different keys are ANDed, filters on the same key are ORed.
+  Operators: `SCOPE_FILTER_OPERATOR_EQUALS` (default), `_PREFIX`, `_SUFFIX`.
+- For every resource of the type, leave `ruleScope` out. A scope needs at
+  least one filter or one `excluded` entry: `"ruleScope": {"filters": []}`
+  alone is refused with 400. Empty `filters` with `excluded` means every
+  resource except those.
+
+### Create and update
+
+- `update` changes only the fields named in `--update-mask`. The other fields
+  keep their stored values, whatever the file holds. Fields: `name`,
+  `resourceType`, `ruleScope`, `ruleScope.filters`, `ruleScope.excluded`,
+  `enabled`, `policies`, `labels`, `caseGroupByKeys`, `caseAutoResolveDisabled`.
+- A masked field missing from the file is refused before anything is sent:
+  the server would clear it (no `ruleScope` means every resource of the type,
+  no `enabled` disables the rule). Set it to `null` to clear it on purpose.
+- With `policies` in the mask, the list in the file replaces the stored one: a
+  policy that is not listed is removed, and one without `policyCustomization`
+  goes back to its default threshold.
+- The output of `get` can be edited and sent back, or used as a template for
+  `create`. The fields that only the server sets are removed from the file
+  before it is sent: `id`, `createdAt`, `updatedAt`, `createdBy`, `modifiedBy`,
+  and `policyId` inside each policy. A stderr line names what was removed. Tell
+  the user: an edit to one of those fields is ignored.
+- A 409 has two causes; the message says which:
+  - "A rule with this name already exists": pick another name. A retry fails
+    the same way.
+  - "The rule changed since it was read: read it again and retry": another
+    write landed at the same moment. Retry the same command once.
+- Rules scoped by service, environment or team, and inherited default rules,
+  are UI-only: `list` leaves them out and the other commands answer 404.
+
+### Paging
+
+`list -o json` returns `{rules, next_page_tokens}`. A page has at most 1000
+rules (`--page-size`). When `next_page_tokens` is present, pass the token of a
+profile as `--page-token` with that one `--profile`, and keep the same
+filter flags and `--page-size`.
 
 ## Related Skills
 

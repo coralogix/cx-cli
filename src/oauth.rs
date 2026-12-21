@@ -503,6 +503,10 @@ pub struct LoginOptions {
     /// instead of sign-in and comes back here once their team exists. Signup
     /// includes reading a verification email, so the callback waits longer.
     pub signup: bool,
+    /// The profile's team slug, sent as `team_hint` so a signed-out user signs
+    /// in on that team's own page (`<slug>.app.<domain>`) instead of the
+    /// generic one. STS ignores a hint that isn't a slug.
+    pub team_hint: Option<String>,
 }
 
 /// The sign-up hint names no command: `cx init` and `cx profiles add` both
@@ -561,6 +565,9 @@ fn build_authorization_url(
         // One key, comma-separated ids: STS forwards unknown params through a
         // single-valued map, so a repeated key would keep only one value.
         auth_url.push_str(&format!("&cx_team_ids={team_id}"));
+    }
+    if let Some(team_hint) = &options.team_hint {
+        auth_url.push_str(&format!("&team_hint={}", urlencode(team_hint)));
     }
     auth_url
 }
@@ -827,6 +834,33 @@ pub fn is_reauth_required(err: &anyhow::Error) -> bool {
         .any(|cause| cause.downcast_ref::<ReauthRequired>().is_some())
 }
 
+/// The OS-store session needs new tokens, but the OS credential store cannot
+/// be written in this process.
+#[derive(Debug)]
+struct OsStoreRefreshBlocked {
+    profile_name: String,
+}
+
+impl std::fmt::Display for OsStoreRefreshBlocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "OAuth tokens for profile '{}' cannot be refreshed because the OS credential store \
+             is read-only",
+            self.profile_name
+        )
+    }
+}
+
+impl std::error::Error for OsStoreRefreshBlocked {}
+
+/// True when `err` means [`resolve_token`] skipped a refresh because the new
+/// tokens could not have been saved to the OS credential store.
+pub fn is_os_store_refresh_blocked(err: &anyhow::Error) -> bool {
+    err.chain()
+        .any(|cause| cause.downcast_ref::<OsStoreRefreshBlocked>().is_some())
+}
+
 /// Resolve a usable bearer token for an OAuth profile.
 ///
 /// Reads the cached access token from the chosen storage backend and returns it
@@ -841,12 +875,18 @@ pub fn is_reauth_required(err: &anyhow::Error) -> bool {
 /// When the session cannot be refreshed, the error satisfies
 /// [`is_reauth_required`]. Callers on an interactive terminal may run
 /// [`browser_login`] instead of surfacing it.
+///
+/// Without `os_store_writable`, an `OsStore` session that needs new tokens
+/// fails with [`is_os_store_refresh_blocked`] before contacting the IdP: a
+/// macOS sandbox that blocks Keychain writes can answer the write with a
+/// dialog that the user cannot respond to.
 pub async fn resolve_token(
     profile_name: &str,
     base_url: &str,
     client_id: &str,
     storage: CredentialStorage,
     file_tokens: Option<&StoredOAuthTokens>,
+    os_store_writable: bool,
 ) -> Result<TokenResolution> {
     let (cached_access, cached_expiry, cached_refresh) = match storage {
         CredentialStorage::OsStore => (
@@ -874,6 +914,15 @@ pub async fn resolve_token(
                 os_store_fallback_reason: None,
             });
         }
+    }
+
+    // A refresh and the browser sign-in that replaces a dead session both
+    // save new tokens to the store.
+    if storage == CredentialStorage::OsStore && !os_store_writable {
+        return Err(OsStoreRefreshBlocked {
+            profile_name: profile_name.to_string(),
+        }
+        .into());
     }
 
     let refresh_token =
@@ -1050,6 +1099,7 @@ mod tests {
             "client-id",
             CredentialStorage::File,
             None,
+            true,
         )
         .await
         .expect_err("missing file_tokens must error");
@@ -1097,6 +1147,7 @@ mod tests {
             "client-id",
             CredentialStorage::File,
             Some(&tokens),
+            true,
         )
         .await
         .expect("cached path must not hit the network");
@@ -1119,12 +1170,35 @@ mod tests {
             "client-id",
             CredentialStorage::File,
             Some(&tokens),
+            true,
         )
         .await
         .expect_err("expired access + no refresh token must error");
         let msg = format!("{err:#}");
         assert!(msg.contains("OAuth session expired"), "got: {msg}");
         assert!(is_reauth_required(&err));
+    }
+
+    #[tokio::test]
+    async fn resolve_token_file_mode_ignores_a_read_only_os_store() {
+        let tokens = StoredOAuthTokens {
+            access_token: "expired".to_string(),
+            refresh_token: None,
+            id_token: None,
+            expiry: Some(unix_now_secs() - 1),
+        };
+        let err = resolve_token(
+            "myprofile",
+            "https://example.invalid",
+            "client-id",
+            CredentialStorage::File,
+            Some(&tokens),
+            false,
+        )
+        .await
+        .expect_err("expired access + no refresh token must error");
+        assert!(is_reauth_required(&err), "got: {err:#}");
+        assert!(!is_os_store_refresh_blocked(&err), "got: {err:#}");
     }
 
     #[test]
@@ -1188,6 +1262,7 @@ mod tests {
                 force_account_selection: false,
                 team_id: Some(53623),
                 signup: false,
+                team_hint: None,
             },
         );
         assert!(
@@ -1209,12 +1284,42 @@ mod tests {
                 force_account_selection: true,
                 team_id: Some(7),
                 signup: false,
+                team_hint: None,
             },
         );
         assert!(
             url.ends_with("&state=STATE&prompt=select_account&cx_team_ids=7"),
             "got: {url}"
         );
+    }
+
+    #[test]
+    fn authorization_url_carries_the_team_hint() {
+        let url = build_authorization_url(
+            "https://example.com/oauth/authorize",
+            "cli-client",
+            "http://localhost:21783/callback",
+            "CHALLENGE",
+            "STATE",
+            &LoginOptions {
+                team_id: Some(7),
+                team_hint: Some("c4c".to_string()),
+                ..LoginOptions::default()
+            },
+        );
+        assert!(
+            url.ends_with("&state=STATE&cx_team_ids=7&team_hint=c4c"),
+            "got: {url}"
+        );
+        assert!(!build_authorization_url(
+            "https://example.com/oauth/authorize",
+            "cli-client",
+            "http://localhost:21783/callback",
+            "CHALLENGE",
+            "STATE",
+            &LoginOptions::default(),
+        )
+        .contains("team_hint="));
     }
 
     #[test]
@@ -1229,6 +1334,7 @@ mod tests {
                 force_account_selection: true,
                 team_id: None,
                 signup: true,
+                team_hint: None,
             },
         );
         assert!(url.ends_with("&state=STATE&prompt=create"), "got: {url}");

@@ -4,19 +4,12 @@ use anyhow::{bail, Result};
 use colored::Colorize;
 use serde_json::Value;
 
-use super::api::{ChatWithMessages, OllyApi};
+use super::api::ChatWithMessages;
+use super::single_api;
 use crate::config::OutputFormat;
 use crate::execution::ExecutionTarget;
 use crate::render;
 use crate::spill::{maybe_spill, SpillOutcome};
-
-/// Chats and models belong to one user or team, so `cx olly` takes one profile.
-fn single_api(targets: &[Arc<ExecutionTarget>]) -> Result<OllyApi> {
-    if targets.len() > 1 {
-        bail!("cx olly does not support multi-profile. Use a single profile with -p <profile>.");
-    }
-    Ok(OllyApi::from_client(targets[0].client.clone()))
-}
 
 fn str_field<'a>(row: &'a Value, key: &str) -> &'a str {
     row.get(key).and_then(Value::as_str).unwrap_or("-")
@@ -108,6 +101,78 @@ fn format_conversation(chat: &ChatWithMessages) -> String {
         out.push_str(&format!("\n{}\n{text}\n", message.role.bold()));
     }
     out
+}
+
+/// Change a chat's title.
+pub async fn run_chats_rename(
+    targets: &[Arc<ExecutionTarget>],
+    chat_id: &str,
+    title: &str,
+) -> Result<()> {
+    single_api(targets)?.rename_chat(chat_id, title).await?;
+    eprintln!("{}", format!("Renamed chat {chat_id}.").green());
+    Ok(())
+}
+
+/// Delete a chat.
+pub async fn run_chats_delete(targets: &[Arc<ExecutionTarget>], chat_id: &str) -> Result<()> {
+    single_api(targets)?.delete_chat(chat_id).await?;
+    eprintln!("{}", format!("Deleted chat {chat_id}.").green());
+    Ok(())
+}
+
+/// Who a chat is shared with, as shown to the user: `with`, plus the entity
+/// IDs when there are any, so a typo in an ID can be seen before sharing.
+pub fn share_audience(with: &str, entity_ids: &[String]) -> String {
+    if entity_ids.is_empty() {
+        with.to_string()
+    } else {
+        format!("{with} ({})", entity_ids.join(", "))
+    }
+}
+
+/// Change who can see a chat. `with` is the CLI value: `private`, `org` or
+/// `entities`.
+pub async fn run_chats_share(
+    targets: &[Arc<ExecutionTarget>],
+    chat_id: &str,
+    with: &str,
+    entity_ids: &[String],
+) -> Result<()> {
+    let shared_type = match with {
+        "private" => "private",
+        "org" => "entire_organization",
+        "entities" => "specific_entities",
+        other => bail!("unknown --with value '{other}'"),
+    };
+    single_api(targets)?
+        .share_chat(chat_id, shared_type, entity_ids)
+        .await?;
+    eprintln!(
+        "{}",
+        format!(
+            "Chat {chat_id} is now shared with: {}.",
+            share_audience(with, entity_ids)
+        )
+        .green()
+    );
+    Ok(())
+}
+
+/// Stop an answer that is still running.
+pub async fn run_chats_stop(
+    targets: &[Arc<ExecutionTarget>],
+    chat_id: &str,
+    interaction_id: &str,
+) -> Result<()> {
+    single_api(targets)?
+        .stop_interaction(chat_id, interaction_id)
+        .await?;
+    eprintln!(
+        "{}",
+        format!("Stopped interaction {interaction_id}.").green()
+    );
+    Ok(())
 }
 
 /// List the models `cx olly ask --model` accepts in this region.

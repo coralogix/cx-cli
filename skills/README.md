@@ -15,7 +15,7 @@ Supports Claude Code, Cursor, Codex, OpenCode, and [other supported agents](http
 | `coralogix-docs` | Search and fetch official Coralogix product documentation (`cx docs search`, `cx docs fetch`) — not live tenant data                              |
 | `cx-alerts` | Manage Coralogix alert definitions - list, inspect, create, enable/disable via `cx alerts`                                                        |
 | `cx-dashboards` | Build and deploy Coralogix dashboards - telemetry discovery, PromQL/DataPrime verification, JSON generation                                       |
-| `cx-infra` | Explore infrastructure resources - discover resource types and filterable attributes, list and filter resources, check per-resource data                                     |
+| `cx-infra` | Explore infrastructure resources - discover resource types and filterable attributes, list and filter resources, check per-resource data; manage health rules |
 | `cx-service-catalog` | Query Service Catalog APM entities - services, databases, operations, JVMs, K8s pods; schema, entities, aggregated/timeseries data, and insights |
 | `cx-product-analytics` | Analyze user behavior from RUM - top pages, clicks and rage clicks, funnels and drop-off, page paths, heatmaps; manage saved funnels, pathways, heatmaps |
 | `cx-profiling` | Query continuous profiling - top CPU/memory services, profile types, filters, usage over time by pod/label, flame graphs and hot functions |
@@ -33,7 +33,7 @@ Supports Claude Code, Cursor, Codex, OpenCode, and [other supported agents](http
 | `cx-slos` | Manage SLO definitions - list, inspect, check error budgets, create/update/delete |
 | `cx-data-pipeline` | Configure data processing - parsing rules, enrichments, Events2Metrics, recording rules |
 | `cx-platform-admin` | Manage access and security - API keys, roles, users, groups, IP access |
-| `cx-observability-setup` | Set up monitoring - saved views, webhooks, notifications, integrations |
+| `cx-observability-setup` | Set up monitoring - saved views, webhooks, notifications, integrations, and Fleet Manager configuration groups and overlays |
 | `cx-rum-setup` | Add RUM to a browser or mobile app - RUM API key, SDK install and init, verify events arrive |
 | `cx-cli` | Cross-cutting `cx` behavior that applies to every command, such as update notifications |
 
@@ -98,13 +98,15 @@ cx skills install --interactive
 Both failure modes name the fix, and neither leaves a half-installed state:
 
 - **No Node.js** — `Node.js/npx is required to install the cx agent skills.`
-  Install Node.js and rerun, or skip the skills step.
+  Install Node.js, then run `cx skills install --global` (or `--local`); the
+  message names the command with the scope you already chose.
 - **No scope and no terminal** (CI, containers) —
   `no skills install scope - pass --global or --local`. There is nobody to answer
   the prompt, so name the scope explicitly.
 
 A failed skills install never blocks onboarding: inside `cx init` it downgrades to
-a warning, and `cx` itself stays fully usable without skills.
+a warning. Coding agents use `cx` much better with the skills, so install Node.js
+and run `cx skills install --global` (or `--local`) afterwards.
 
 On Windows, `npx` resolves through its `.cmd` shim, so no extra setup is needed.
 
@@ -177,6 +179,7 @@ Once installed, your agent uses the relevant skill automatically. Example querie
 - "Why is the checkout page slow for users?"
 - "Debug the 500 errors on the payment endpoint"
 - "Which of our EC2 instances were unhealthy this week?"
+- "Manage my Fleet configuration groups and overlays"
 - "Show me the top 5 services by p99 latency in the last hour"
 - "What is the checkout service spending its CPU on?"
 - "How can we reduce our Coralogix costs?"

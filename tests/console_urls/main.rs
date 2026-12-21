@@ -2768,10 +2768,12 @@ async fn ai_center_evaluations_create_prints_console_link() {
 async fn olly_ask_prints_console_link() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/api/v2/olly/v2/chats/chat-123/interactions/"))
+        .and(path(
+            "/api/v2/olly/v2/chats/11111111-1111-4111-8111-111111111111/interactions/",
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "id": "interaction-1",
-            "chat_id": "chat-123",
+            "chat_id": "11111111-1111-4111-8111-111111111111",
             "status": "COMPLETED",
             "responses": [
                 {
@@ -2801,7 +2803,7 @@ async fn olly_ask_prints_console_link() {
             "ask",
             "What alerts fired today?",
             "--chat-id",
-            "chat-123",
+            "11111111-1111-4111-8111-111111111111",
         ])
         .output()
         .expect("failed to run cx");

@@ -214,8 +214,10 @@ two definitions with the same name are separate Alert Definitions, and a copy ca
     over the time of the pages; see the `cx-cases` skill's `case-analytics.md` reference. "None found" counts only if
     the query succeeded. The dataset has a TTL: if the pages are older than the oldest record the dataset returns, say
     that the case history doesn't reach back that far. For a case that covers the pages:
-    - `cx cases notifications <case-id>` lists each notification the case delivered. This is the direct evidence of
-      a double page.
+    - `cx cases notifications <case-id>` lists the case's deliveries over its whole life, one row per connector
+      attempt. Keep the rows whose timestamp matches the time of the pages. Only a row with status `Success` reached a
+      destination: `No router matched` and `No notification created` sent nothing, and `Failure` did not page. Two
+      successful deliveries at the time of the pages are the direct evidence of a double page.
     - One case can page more than once through its delivery setup alone: every router whose rules match the alert's
       `routing.*` labels picks it up (`cx notifications routers list`, then `cx notifications routers get <id>`), and
       the alert's `caseSettings.destinations` connectors are notified in addition to the routers.
@@ -283,11 +285,13 @@ Compare in this order:
    decision.
 2. **Query and signal**, from the type-specific object: the Lucene query (`logsFilter.simpleFilter.luceneQuery`) plus
    application, subsystem and severity filters (`logsFilter.simpleFilter.labelFilters`) for log alerts, or the PromQL
-   query (`metricFilter.promql`) for metric alerts. Then compare every other field of the type-specific object except
-   `rules`: these select what is counted or tracked, e.g. `uniqueCountKeypath` and `maxUniqueCountPerGroupByKey`
-   (Logs Unique Count), `keypathToTrack` (Logs New Value), the `numerator` and `denominator` filters (Logs Ratio, which
-   has no `logsFilter`) and `tracingFilter` (tracing alerts). If any of them differs, the definitions watch different
-   signals: Distinct, or Overlapping if one scope contains the other, never a duplicate. Normalize whitespace and label order before comparing. Reorder AND/OR
+   query (`metricFilter.promql`) for metric alerts. Then compare the signal fields, which select what is counted or
+   tracked: every other field of the type-specific object except `rules`, plus `rules[].condition.keypathToTrack`
+   (Logs New Value). For example: `uniqueCountKeypath` and `maxUniqueCountPerGroupByKey` (Logs Unique Count); the
+   `numerator` and `denominator` filters and `groupByFor` (Logs Ratio, which has no `logsFilter`; a missing `groupByFor`
+   means `LOGS_RATIO_GROUP_BY_FOR_BOTH_OR_UNSPECIFIED`); and `tracingFilter` (tracing alerts). Compare `numerator`,
+   `denominator` and `tracingFilter` with the query rules below. If the query is the same but a signal field differs,
+   the pair is Overlapping, never a duplicate. Normalize whitespace and label order before comparing. Reorder AND/OR
    terms only inside a parenthesized group, or a whole query, that uses a single operator. When AND and OR are mixed
    without parentheses, compare the query as written: `checkout AND error OR timeout` and
    `checkout OR timeout AND error` match different logs. If you can't prove two queries equal, treat them as
@@ -319,8 +323,8 @@ Compare in this order:
 |---|---|---|
 | Exact duplicate | Identical apart from name, IDs and timestamps, including priority, labels and notification settings | Keep one, remove the others |
 | Functional duplicate | Same type, normalized query and signal fields, group-by keys and condition; differs in name, formatting, priority, labels or notification settings | Ask the owner first, since a different destination may be intentional; then keep one, merging the other's notification settings into it |
-| Overlapping | One definition's scope contains the other's; or the same query, but the type, group-by keys or any condition field differ (threshold, window, `forOverPct`, `missingValues`, evaluation delay, no-data handling) | Report only; it may be intentional, so ask the owner |
-| Distinct | Different queries: different signals that fired together because of the same incident | No action |
+| Overlapping | One definition's scope contains the other's; or the same query, but the type, signal fields, group-by keys or any condition field differ (threshold, window, `forOverPct`, `missingValues`, evaluation delay, no-data handling) | Report only; it may be intentional, so ask the owner |
+| Distinct | Different queries (for SLO alerts, different SLOs): different signals that fired together because of the same incident | No action |
 
 Evidence is reported separately from the relationship. A field missing from the definition is unset and takes its
 default (e.g. a missing evaluation delay means the default in the `cx_alert_evaluation` section); it is not a

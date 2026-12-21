@@ -8,11 +8,11 @@ const RUNS_BASE: &str = "/api/v1/integration-flows/v1/integrations";
 
 /// The integration-flows service. Responses are returned as raw text: the run's nodes arrive in
 /// flow order as a JSON object, and `serde_json::Value` would sort them.
-pub struct IntegrationRunsApi<'a> {
+pub struct IntegrationFlowsApi<'a> {
     client: &'a CxClient,
 }
 
-impl<'a> IntegrationRunsApi<'a> {
+impl<'a> IntegrationFlowsApi<'a> {
     pub fn new(client: &'a CxClient) -> Self {
         Self { client }
     }

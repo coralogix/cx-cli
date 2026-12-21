@@ -35,7 +35,7 @@ Supports Claude Code, Cursor, Codex, OpenCode, and [other supported agents](http
 | `cx-platform-admin` | Manage access and security - API keys, roles, users, groups, IP access |
 | `cx-observability-setup` | Set up monitoring - saved views, webhooks, notifications, integrations, and Fleet Manager configuration groups and overlays |
 | `cx-rum-setup` | Add RUM to a browser or mobile app - RUM API key, SDK install and init, verify events arrive |
-| `cx-integration-flows` | Run a guided integration end to end - follow the service's graph and instructions, hand off steps to other people, report progress to the setup page |
+| `cx-setup` | Run a guided setup end to end - follow the service's graph and instructions, hand off steps to other people, report progress to the setup page |
 | `cx-cli` | Cross-cutting `cx` behavior that applies to every command, such as update notifications |
 
 ## Requirements

@@ -73,6 +73,7 @@ Cost & Storage:
 
 Integrations:
   integrations       Manage integrations, extensions, and contextual data
+  setup              Guided setup of an integration, with progress the web app shows
 
 Access:
   iam (risky)        Manage API keys, roles, scopes, users, groups, and IP access
@@ -217,7 +218,7 @@ Which CLI commands have user-facing skills in `skills/`:
 | `cx webhooks` | `cx-observability-setup` | Covered |
 | `cx notifications` | `cx-observability-setup` | Covered |
 | `cx integrations` | `cx-observability-setup` | Covered |
-| `cx integrations run` | `cx-integration-flows` | Covered |
+| `cx setup` | `cx-setup` | Covered |
 | `cx configuration-groups` | `cx-observability-setup` | Covered |
 | `cx configuration-overlays` | `cx-observability-setup` | Covered |
 | `cx schema` | `cx-telemetry-querying` | Covered (via gateway) |

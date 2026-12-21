@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 use crate::config::OutputFormat;
 use crate::execution::ExecutionTarget;
 use crate::render;
-use api::IntegrationRunsApi;
+use api::IntegrationFlowsApi;
 
 /// Where each integration's setup page lives in the web app.
 const SETUP_PAGE_BASE: &str = "/ai-center/code-agents-setup";
@@ -21,7 +21,7 @@ pub async fn run_list(
     output: OutputFormat,
 ) -> Result<()> {
     let target = single(targets)?;
-    let raw = IntegrationRunsApi::new(&target.client)
+    let raw = IntegrationFlowsApi::new(&target.client)
         .list(integration)
         .await?;
     match output {
@@ -43,7 +43,7 @@ pub async fn run_get(
     output: OutputFormat,
 ) -> Result<()> {
     let target = single(targets)?;
-    let raw = IntegrationRunsApi::new(&target.client)
+    let raw = IntegrationFlowsApi::new(&target.client)
         .get(integration, run)
         .await?;
     print_run(&raw, output)
@@ -57,7 +57,7 @@ pub async fn run_start(
 ) -> Result<()> {
     let target = single(targets)?;
     eprintln!("{}", format!("Starting the {integration} run...").dimmed());
-    let raw = IntegrationRunsApi::new(&target.client)
+    let raw = IntegrationFlowsApi::new(&target.client)
         .start(integration, flow)
         .await?;
     print_run(&raw, output)
@@ -71,7 +71,7 @@ pub async fn run_set_flow(
     output: OutputFormat,
 ) -> Result<()> {
     let target = single(targets)?;
-    let raw = IntegrationRunsApi::new(&target.client)
+    let raw = IntegrationFlowsApi::new(&target.client)
         .set_flow(integration, run, flow)
         .await?;
     print_run(&raw, output)
@@ -96,7 +96,7 @@ pub async fn run_update(
 ) -> Result<()> {
     let target = single(targets)?;
     let body = update_body(&args)?;
-    let raw = IntegrationRunsApi::new(&target.client)
+    let raw = IntegrationFlowsApi::new(&target.client)
         .update_node(integration, run, node, &body)
         .await?;
     print_run(&raw, output)
@@ -108,7 +108,7 @@ pub async fn run_reset(
     run: &str,
 ) -> Result<()> {
     let target = single(targets)?;
-    IntegrationRunsApi::new(&target.client)
+    IntegrationFlowsApi::new(&target.client)
         .reset(integration, run)
         .await?;
     eprintln!(
@@ -143,7 +143,7 @@ pub async fn run_open(
 fn single(targets: &[Arc<ExecutionTarget>]) -> Result<&Arc<ExecutionTarget>> {
     match targets {
         [target] => Ok(target),
-        _ => bail!("Integration runs work on one profile at a time. Pass a single --profile."),
+        _ => bail!("Setup runs work on one profile at a time. Pass a single --profile."),
     }
 }
 
@@ -265,9 +265,7 @@ fn render_text(response: &Value) {
 fn render_runs(integration: &str, response: &Value) {
     let runs = response["runs"].as_array().map_or(&[][..], Vec::as_slice);
     if runs.is_empty() {
-        println!(
-            "No {integration} runs yet. Start one with `cx integrations run start {integration}`."
-        );
+        println!("No {integration} runs yet. Start one with `cx setup start {integration}`.");
         return;
     }
     let text = |value: &Value| value.as_str().unwrap_or("-").to_string();

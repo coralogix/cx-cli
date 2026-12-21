@@ -1,40 +1,40 @@
 ---
-name: cx-integration-flows
+name: cx-setup
 description: >
-  Use this skill when the user asks to "set up an integration with a guided flow", "run the
-  integration flow", "start the guided integration", "continue the integration setup", "resume the
-  setup", "pick up where we left off", "the admin finished the step", "show the setup progress",
-  "open the setup page", or pastes a setup prompt from the Coralogix web app that runs
-  `cx integrations run`. Runs a guided integration with the `cx integrations run` commands: the
-  integration-flows service returns the integration's graph, the team's run and the instructions to
-  follow, and every step is reported so the setup page in the web app shows the run live.
+  Use this skill when the user asks to "set up an integration with a guided flow", "run the guided
+  setup", "start the guided integration", "continue the setup", "resume the setup", "pick up where
+  we left off", "the admin finished the step", "show the setup progress", "open the setup page", or
+  pastes a setup prompt from the Coralogix web app that runs `cx setup`. Runs a guided setup with
+  the `cx setup` commands: the service returns the setup's graph, the team's run and the
+  instructions to follow, and every step is reported so the setup page in the web app shows the run
+  live.
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
-# Integration Flows Skill
+# Setup Skill
 
-A guided integration is a graph that the integration-flows service keeps for the team. Every
+A guided setup is a graph that the integration-flows service keeps for the team. Every
 answer of the service carries the integration's own `instructions`. **Follow those instructions:**
-they hold everything specific to the integration. This skill only says how to drive the run.
+they hold everything specific to the setup. This skill only says how to drive the run.
 
 The setup page in the web app shows the same run, read-only. Every answer and action happens in the
 chat, and every step you report shows on the page.
 
 ## CLI Commands
 
-A team can run an integration more than once. Every run has its own ID, and every command
+A team can run a setup more than once. Every run has its own ID, and every command
 except `list` and `start` takes it.
 
 | Command | Purpose |
 |---|---|
-| `cx integrations run list <type> -o json` | The graph, the `instructions`, and the team's `runs`, newest first |
-| `cx integrations run get <type> <run-id> -o json` | One run: `graph`, `instructions`, and `state` (status, flow, `next_node`, nodes, milestones, waiting) |
-| `cx integrations run start <type> [--flow <flow>]` | Start a new run. Every call creates one |
-| `cx integrations run flow <type> <run-id> <flow>` | Choose or change the flow |
-| `cx integrations run update <type> <run-id> <node> --status <status> [--details '<line>'] [--waiting-on <role> --reason '<why>']` | Report a node: `started`, `waiting`, `done`, `failed`, `skipped`, or back to `pending` |
-| `cx integrations run open <type> [<run-id>]` | Open the setup page in the browser |
-| `cx integrations run reset <type> <run-id>` | Delete a run (write - needs approval + `--yes`) |
+| `cx setup list <type> -o json` | The graph, the `instructions`, and the team's `runs`, newest first |
+| `cx setup get <type> <run-id> -o json` | One run: `graph`, `instructions`, and `state` (status, flow, `next_node`, nodes, milestones, waiting) |
+| `cx setup start <type> [--flow <flow>]` | Start a new run. Every call creates one |
+| `cx setup flow <type> <run-id> <flow>` | Choose or change the flow |
+| `cx setup update <type> <run-id> <node> --status <status> [--details '<line>'] [--waiting-on <role> --reason '<why>']` | Report a node: `started`, `waiting`, `done`, `failed`, `skipped`, or back to `pending` |
+| `cx setup open <type> [<run-id>]` | Open the setup page in the browser |
+| `cx setup reset <type> <run-id>` | Delete a run (write - needs approval + `--yes`) |
 
 `--details` is one short line: answers later nodes need as `name=value`, and the evidence. The page
 shows the answers of the user's own questions from it. `--waiting-on` and `--reason` go together,

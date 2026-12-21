@@ -1,28 +1,64 @@
 ---
 name: cx-coding-agents
 description: |
-  Use this skill when the user asks about AI Center Coding Agents data, wants to
-  reproduce or extend the Coding Agents dashboards, or asks questions about usage,
-  cost, tokens, sessions, tools, code impact, users, models, spans, or logs for
-  Claude Code, Codex, Cursor, Gemini CLI, or Copilot CLI used as developers' coding tools.
-  Also covers Claude.ai chat usage, Cursor Bugbot (PR review findings, coverage),
-  GitHub Copilot billing (net bill, seats), the team's pull requests (created, merged),
-  spend and merged PRs per Jira ticket, epic or project (ROI), ChatGPT Enterprise
-  workspaces (usage, credits, members), the OpenAI API Platform (usage, cost, projects,
-  API keys), and the compliance (AISPM) posture of the OpenAI API Platform, Codex,
-  ChatGPT and Cursor (audit logs, admin settings).
-  Not for an AI application's own spans, even one whose app or subsystem is named after
-  a coding tool (use cx-ai-center).
+  Analyzes the organization's AI coding agents and AI vendor accounts with the cx CLI
+  (Claude Code and other Claude products like claude.ai chat, OpenAI Codex, Cursor,
+  GitHub Copilot, Kiro, Gemini CLI, ChatGPT Enterprise, OpenAI API Platform). Load it
+  before querying whenever a question names one of these products, even about their
+  logs, metrics, OTel or hook telemetry, since it holds their read rules. Covers
+  adoption, usage, cost, bills, credits, tokens, seats, members, active users, sessions,
+  models, top users, repos, tools, Tab completions, Bugbot, MCP, skill, connector and
+  command use, work types, productivity, code impact, PRs, API projects, keys, ROI and
+  Jira or Linear epics (spend and merged PRs per ticket, epic, project, developer) and
+  compliance (AISPM) posture (audit logs, admin settings, sign-ins, connected apps).
+  Not for the user's own GenAI applications or MCP servers (use cx-ai-center), even one
+  whose app or subsystem is named after a coding tool.
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
   internal: true
 ---
 
 # AI Center - Code Agents
 
+## Start here, every question
+
+A trace, span or interaction whose `service.name` is not a coding agent's (`cursor-agent`, `codex_cli_rs`, `codex_exec`, `codex-app-server`, `github-copilot`, `copilot-chat`, `gemini-cli`, `qwen-code`, `claude-code`, `claude-code-desktop`, `openclaw`, `clawdbot`, `openclaw-gateway`, `opencode`, `goose`, `hermes-agent`, `mistral-vibe`, `augment-cosmos`) belongs to the user's own AI application, even when that application is itself an agent that writes code: load `cx-ai-center` and answer with its rules (cost, user, model), not this skill. Its references are files under `references/` next to this file (table below). No reference covers `qwen-code`, `openclaw`, `clawdbot`, `openclaw-gateway`, `opencode`, `goose`, `hermes-agent`, `mistral-vibe` or `augment-cosmos`: for them, say this skill has no rules for that agent and report only what its spans show.
+
+1. Read the reference of every agent in the question, whole, before any data command (`cx metrics`, `cx logs`, `cx spans`, `cx dataprime query`, `cx search-fields`, `cx datasets` and the like); when no agent is named, do step 2 first and read the reference of every integrated agent. It names the metrics, datasets, labels, read pattern and definitions; answers built without it break its rules. Never guess a metric, label or field name, and never take a metric's type from its description (`cx metrics search --description`): those descriptions call vendor daily gauges cumulative counters. An empty metric search or a raw dataset that does not exist is not "no data": query the metric names and datasets the reference gives directly.
+
+   | Agent or question | Read |
+   |---|---|
+   | Claude Code (`NATIVE_OTLP`, `CORALOGIX_HOOK`) | [claude-code.md](references/claude-code.md) |
+   | Claude products through the Anthropic APIs: Claude Code, claude.ai, seats, skills, connectors (for Claude questions read claude-code.md too: the two overlap; apply the dedup rules in claude-products.md) | [claude-products.md](references/claude-products.md) |
+   | OpenAI Codex | [codex.md](references/codex.md) |
+   | OpenAI API Platform (`API_PLATFORM`, `API_PLATFORM_COMPLIANCE`): the org's api.openai.com usage, cost and keys, not Codex or ChatGPT seats | [openai-api-platform.md](references/openai-api-platform.md) |
+   | Cursor | [cursor.md](references/cursor.md) |
+   | ChatGPT workspace (`CHATGPT`, `CHATGPT_COMPLIANCE`): credits, USD, tokens, models, messages, members | [chatgpt.md](references/chatgpt.md) |
+   | OpenAI Compliance governance (ChatGPT and Codex): raw compliance log, active users, per-person cost, apps and connectors, plugins, skills, library, devices, environments, sign-ins, source IPs | [openai-compliance.md](references/openai-compliance.md) |
+   | GitHub Copilot | [github-copilot.md](references/github-copilot.md) |
+   | Kiro (AWS): `kiro_daily_*` metrics, credits, messages, sessions, tools, MCP servers called from Kiro, users | [kiro.md](references/kiro.md) |
+   | Gemini CLI: `gemini_cli_*` metrics | [gemini-cli.md](references/gemini-cli.md) |
+   | Any figure that combines two or more agents (totals, people, overview, comparisons) | [cross-agent.md](references/cross-agent.md), with each agent's reference |
+   | ROI and Jira/Linear tickets: cost and merged PRs by ticket, epic, project and developer; epic trees, ticket states, story points (Jira/Linear, GitHub, Claude Code hook). Not PRs, commits or lines counted per agent (how many each agent created): those follow cross-agent.md, Combining agents, the Lines, commits, PRs row; not org-wide PRs created and merged with no ticket or cost: github-copilot.md, Pull requests | [roi.md](references/roi.md) |
+
+   **A figure that combines two or more agents** (totals across agents, people across agents, overview figures, comparing agents): read [cross-agent.md](references/cross-agent.md), whole, before any data command, together with each agent's reference. Its rules, definitions and per-agent rows decide how the agents are counted and added.
+
+2. Check the integrations (Tools on this surface, Check the integrations). Integration types decide what data exists. Kiro may be missing from that result: for a Kiro question run the probe in kiro.md before saying it is not connected. Read the query syntax references this skill ships (Tools on this surface, Query syntax) before writing a query: their rules keep queries compiling.
+
+3. Then query, keeping these hard rules:
+   - **Read-only work needs no permission.** Checking integrations, reading references, searching metrics, labels or fields, sampling and querying are read-only: run them and answer with the numbers, without asking whether to proceed. Ask the user only when the question can be read two ways that this skill does not settle. A query that fails to compile is fixed ([dataprime-reference.md](references/dataprime-reference.md) has the syntax) and rerun, never a reason to stop.
+   - **An empty result after a filter the question did not ask for means the filter is wrong**: list the label's values or drop the filter and rerun before reporting 0 or no data.
+   - **Vendor-API metrics never take `increase()` or `rate()`** (`anthropic_*`, `openai_analytics_*`, `openai_compliance_*`, `openai_administration_*`, `cursor_*`, `github_copilot_*`, `kiro_*`, even when the name ends in `_total` or a description calls them counters): they are daily gauges or per-day counters, read with the pattern their reference gives. Claude Code OTel counters (`claude_code_*`) take `increase()`.
+   - **Date-pinned reads** (only where the reference pins `date`) run at now with a lookback from now back past the first pinned day, plus about 26h: a past window needs a lookback longer than the window itself. Where the reference says not to pin (OpenAI API Platform), read at the window end over the window, with no `date` matcher.
+   - **Counting series above 0**: `count(<expr> > 0)`. `> bool 0` turns every series into 0 or 1 and keeps them all, so a count over it counts every series.
+   - **The Claude leg of a figure across agents, and the ROI AI cost, cover every Claude product** (leave out the `all` rollup where the metric has one), even when the question says "coding agents" or names Claude Code as the agent behind the PRs: pin `product` there only in the rows that name products (cross-agent.md, Combining agents table). Elsewhere Claude means every Claude product unless the user names one.
+   - **DataPrime reads need the question's time range** as `--start` and `--end` on `cx dataprime query`, `cx logs` and `cx spans` (where a reference names `time_filters` or `start_date` and `end_date`, these are the CLI's `--start` and `--end`): a filter on a time field inside the query does not widen it, and without them the command reads the last hour, where every field reads as missing.
+   - **Lists**: never cut a list to a number the question did not give. The one exception is a most expensive sessions list (any agent) with no number in the question: show the 20 most expensive (fewer when fewer exist).
+   - **Insight questions** ("according to the AI Center insights", a flagged rule, a threshold): run `cx ai-center insights` (Tools on this surface) and answer with the card's own `output` values as they are; never recount its items or recompute them from metrics. Read both areas, `code-agents` (usage, seats, spend) and `compliance` (governance risks: rate limits, keys, environments, former or inactive members, automations, new or disabled models), before saying a rule did not fire. A vendor's insights in general (how many, what each flags) are its own usage rules only (`cursor.*` for Cursor); a `<vendor>_compliance.*` rule joins only when the question asks about its topic or about compliance. For Claude Code or Cowork report the `claude_products.*` rule, not a `claude_code*` one with the same name. Load `cx-ai-center` for its insights.md (rule ids, dashboards).
+
 ## When to use
 
-How the organization uses AI coding assistants (Claude Code and Claude products, OpenAI Codex, Cursor, GitHub Copilot) and its OpenAI API Platform usage: cost, tokens, sessions, adoption, repositories, models, tools, work types, code impact and ROI. Not for the user's own GenAI applications (AI Center skill). Answer by querying the agents' telemetry.
+How the organization uses AI coding assistants (Claude Code and Claude products, OpenAI Codex, Cursor, GitHub Copilot, Kiro, Gemini CLI) and its OpenAI API Platform usage: cost, tokens, sessions, adoption, repositories, models, tools, work types, code impact and ROI. Not for the user's own GenAI applications or the MCP servers the organization runs (`cx-ai-center`): here MCP is only a per-agent usage figure (Cursor MCP configs and invocations, Claude connectors, the MCP servers Kiro users called), answered from that agent's own metrics. Answer by querying the agents' telemetry.
 
 Typical questions:
 - **Cost**: total spend, breakdown by model, user, team/group, product, repository; spend trend; cost concentration.
@@ -36,14 +72,12 @@ Typical questions:
 
 ## Rules that always apply
 
-1. Check which integrations are connected first. Integration types decide what data exists; a product that is not integrated has no data, not zero. If nothing is integrated, say Code Agents is not set up. If the question needs data the connected integrations don't provide, say so and name the integration that would provide it, instead of reporting zero.
+1. Integrations (Start here, step 2): a product that is not integrated has no data, not zero. If nothing is integrated, say Code Agents is not set up. If the question needs data the connected integrations don't provide, say so and name the integration that would provide it, instead of reporting zero. When a dataset the answer needs cannot be read (the query says the source does not exist or is not allowed), use exactly the fallback the reference gives for that figure and label it (for example a list-price estimate because the per-request logs are not readable); where the reference gives no fallback, say that value is not available for this team and never estimate it another way (no assignee or PR-author fallback in place of a missing attribution).
 2. Cost fidelity: say for every cost whether it is billed or an estimate. Never add different units (billed USD, list-price estimates, Codex credits, Copilot AI units).
-3. Read the reference for every agent in the question before writing a query. Never guess a metric, label or field name.
-4. OTel counters take increase(); vendor-API series (daily gauges and the Codex Compliance per-day counters) use the read pattern the reference gives.
-5. Default to the last 7 days and say so. Vendor-API data lags about a day.
-6. Filter only on labels that exist on that metric: a matcher on a missing label silently returns nothing.
-7. Scope first: the agent(s), time range and filters (user, team/group, model, repository, application/subsystem). If the user names no agent, cover every integrated agent. Build each query from the reference's metrics, read pattern and definitions for an integration that exists, scoped to what was asked. An empty result for an integrated source means no activity in the window; an empty result for a source that isn't integrated means no data, not zero.
-8. Answer: lead with the answer (number, ranking, trend), then break it down. State the data source, its integration, the time range and filters, and whether costs are billed or estimated. Use tables for breakdowns and rankings, and charts for trends when a visualization tool is available. Back every number with the query that produced it; never invent a field, metric or value. When data is missing, say what is available and propose the nearest supported question.
+3. Default to the last 7 days and say so. Vendor-API data lags about a day.
+4. Filter only on labels that exist on that metric: a matcher on a missing label silently returns nothing.
+5. Scope first: the agent(s), time range and the filters the user asked for (user, a vendor team or group the user names, model, repository, application/subsystem). If the user names no agent, cover every integrated agent. Build each query from the reference's metrics, read pattern and definitions for an integration that exists, scoped to what was asked. An empty result for an integrated source means no activity in the window; an empty result for a source that isn't integrated means no data, not zero.
+6. Answer: lead with the answer (number, ranking, trend), then break it down. State the data source, its integration, the time range and filters, and whether costs are billed or estimated. Use tables for breakdowns and rankings, and charts for trends when a visualization tool is available. Back every number with the query that produced it; never invent a field, metric or value. Compute derived values (ratios, shares, allocations, per-unit costs) in code from the full-precision query values, never from an already rounded figure; round only the shown value, half up (USD to cents), never truncate. When data is missing, say what is available and propose the nearest supported question.
 
 ### Integration types
 
@@ -65,7 +99,7 @@ Only some integrations report what the organization is actually billed. Before g
 | Agent | Billed cost | Estimate only | No cost |
 |---|---|---|---|
 | Claude Code / claude.ai | `VENDOR_ANALYTICS_API` (actual post-discount cost; Enterprise plans) | `NATIVE_OTLP`: public list price × tokens, excluding seat and plan pricing | `CORALOGIX_HOOK`; `VENDOR_ADMIN_API` and `VENDOR_COMPLIANCE_API` only prove an integration exists |
-| Codex | OpenAI's cost ledger `openai_compliance_costs_usd{product="codex"}` when it exists (org-wide, per day; codex.md) | `VENDOR_ANALYTICS_API`: credits are the real usage unit; `cost_usd` is OpenAI's own list-price estimate. Per-session/repo $ from `VENDOR_COMPLIANCE_API` tokens is derived | `NATIVE_OTLP`, `CORALOGIX_HOOK` |
+| Codex | OpenAI's cost ledger `openai_compliance_costs_usd{product="codex"}` when it exists (org-wide, per day; codex.md); its USD is OpenAI's `estimated_cost_usd`, which the overview counts as billed | `VENDOR_ANALYTICS_API`: credits are the real usage unit; `cost_usd` is OpenAI's own list-price estimate. Per-session/repo $ from `VENDOR_COMPLIANCE_API` tokens is derived | `NATIVE_OTLP`, `CORALOGIX_HOOK` |
 | Cursor | `VENDOR_TEAM_API` per-event cost (seat-based Bugbot events read $0; also the base of cost by group), and dated daily spend per member and billing group from `cursor_member_daily_spend_usd` (Enterprise); `VENDOR_ORG_API` for pooled org budget | per-repository and directory-group splits (Enterprise only) | `CORALOGIX_HOOK` (no cost and no tokens) |
 | GitHub Copilot | `VENDOR_GITHUB_APP` billing (USD) | none | `NATIVE_OTLP` reports AI units / premium requests, not USD |
 | OpenAI API Platform | `API_PLATFORM` (`VENDOR_ADMIN_API`): charged spend by project and line item | per-API-key and per-user cost (tokens × list price; the Costs API can't group by key) | `API_PLATFORM_COMPLIANCE` (keys and governance only) |
@@ -74,6 +108,8 @@ Only some integrations report what the organization is actually billed. Before g
 For example, if Claude Code has only `NATIVE_OTLP`, report its cost as "estimated at list price" and suggest connecting the Anthropic Analytics API for billed cost.
 
 Each reference has an **Integration types** section with the exact data each type provides, and says which integration each metric, field and definition needs. Don't query data whose integration is missing. Tell the user what that integration would add.
+
+Cost per user (any agent) and the Gemini CLI cost and acceptance rate are defined in [cross-agent.md](references/cross-agent.md), Definitions: read it for those figures even about one agent.
 
 ### Signals
 
@@ -87,87 +123,33 @@ The data is spread over metrics, logs, spans and a custom dataset. Which ones ex
 | **Spans** | GitHub Copilot CLI, the Cursor hook (`cursor-agent`), Codex turn latency | DataPrime |
 | **Claude Code OTel datasets** | Session events from its OTel log export: per-request cost, tokens and effort, prompts, responses (`default/ai.raw.anthropic.claude_code.logs`; events before 2026-11-10 in `ai.sessions.claude`, legacy name `ai_sessions_claude`), and spans for ROI (`default/ai.raw.anthropic.claude_code.spans`); see claude-code.md and roi.md | DataPrime |
 
-**Counters and gauges need different PromQL.** OTel counters take `increase(...[<range>])`. Vendor-API gauges restate a daily value, so `increase` or `rate` over them gives wrong numbers. Cursor's gauges hold per-bucket values (15-minute or hourly), not a daily total. Codex Compliance `openai_compliance_*_total` series are per-day counters written in two forms. Use the read pattern the agent's reference gives (`max_over_time`, `last_over_time` or `sum_over_time`, often with `date` pinning). In a range query the point at T covers the step ending at T: key a daily or hourly row by T minus the step, or by the `date` label where the metric has one, and take a first-activity time as the first non-empty bucket inside the window.
-
-### Cross-agent rules
-
-- **Units differ; never add them together.** Billed USD, list-price estimates, Codex credits and Copilot AI units are different things (see Cost fidelity). Codex may hide cost entirely: a missing cost series means not exposed, not $0. Show one column per agent and unit, label each column billed or estimated, and add a total only of billed USD (see Definitions).
-- **Tokens are not comparable everywhere.** The Cursor hook reports prompt length and the context size at compaction, not usage tokens; never treat either as a token count.
-- **Populations can differ.** Vendor-API integrations cover every licensed seat. `NATIVE_OTLP` and `CORALOGIX_HOOK` cover the machines their configuration was distributed to, typically org-wide via MDM or the vendor's managed settings, so coverage is usually broad but can miss unmanaged machines. Don't assume a gap, but when both kinds exist and their user counts disagree, point out the difference as a possible rollout gap rather than adding or dividing across them.
-- **Work types exist only for Cursor**, and only on its Enterprise plan (`cursor_user_conversation_total` dimensions `workTypes`, `intents`, `categories`, `complexity`, `guidanceLevels`). For other agents, say there is no work-type classification and offer the nearest proxy the reference names (product split, effort, tools, session content).
-- **Repositories come from git hooks, span attributes, or, for Cursor, the team key's AI Code Tracking (Enterprise only)**, not every agent has them, and per-repo cost is usually apportioned (an estimate). Repository names may be raw git remote URLs; shorten them to `org/repo` for display.
-- **Vendor-API data lags.** It is polled daily, and the current day is often missing or partial. Mention this when a trend drops off at the end. Cursor's current day is present but partial for most families; its conversation insights have closed days only (see cursor.md).
-- **Users are keyed differently.** Most signals use email, while some `VENDOR_GITHUB_APP` metrics use the GitHub login. Match users across agents by email only when both sides carry it.
-
-### Definitions
-
-- **People (across agents)**: merge every agent's user rows (table below) on the trimmed, lowercased email; a user with no email (a Copilot login) is a row of its own. The count has no activity filter, so it includes Copilot seats with no activity: it is the answer to how many people used the agents, and the count of people with activity goes in one line. A multi-agent person has activity (sessions, tokens, cost, commits or lines above 0) on 2 or more agents.
-- **Cost per user**: one agent's cost, in one unit, ÷ a user count from the same integration. Name the denominator: seats (licenses assigned), active users (any usage in the window; the default) or measured users (the users the cost source itself reports). Never divide one integration's cost by another integration's user count.
-- **Total in USD**: billed USD is one unit, so billed amounts from different products may be added for the same window: Claude actual cost (Anthropic Analytics API), Cursor member event cost, the Codex cost ledger, GitHub Copilot billing net amount and OpenAI API Platform charged spend. Show the per-product columns next to the total and list what it leaves out. List-price estimates, Codex credits and Copilot AI units never go into it.
-- **Lines**: line counts come at three stages: suggested (offered by the agent), accepted (taken into the working copy) and committed (in git). Compare agents only at the same stage and say which stage each number is. Accepted: Claude Code lines (OTel and the Analytics API), Cursor accepted lines, GitHub Copilot lines added. Suggested: Cursor suggested lines, GitHub Copilot lines suggested to add. Committed: Cursor AI Code Tracking. Codex lines (Analytics API and hook) do not state their stage: report them on their own.
-- **Acceptance rate**: accepted ÷ offered, per agent. Each agent counts a different event, so never average or compare the rates as one measure: Claude Code edit-tool decisions (accept ÷ all decisions; Analytics API tool decisions: accepted ÷ (accepted + rejected)), Cursor agent diffs (accepted ÷ suggested) and tab completions (accepts ÷ suggestions), GitHub Copilot code acceptance activity ÷ code generation activity, Gemini CLI tool calls with decision `accept` or `auto_accept` ÷ all tool-call decisions.
-- **Session**: one agent conversation. The id is Claude Code `session_id`, Codex `conversation.id` (the same value as the Compliance `session_id`), Cursor `conversation_id` and GitHub Copilot `gen_ai.conversation.id`. Codex Analytics threads, Anthropic Analytics sessions and Gemini CLI session counts are counts with no id. A cross-agent session total also counts claude.ai and Cowork chats in the Claude leg (table below); name the Claude Code-only figure. Compare session counts across agents only as conversations started; per-session cost and length depend on how each agent splits conversations.
-- **Cache hit rate**: each agent's formula has a different denominator (some include cache writes, some count cached tokens inside input), so cache hit rates are not comparable across agents. Report each one with its agent's formula.
-- **Gemini CLI cost**: Gemini CLI metrics (`gemini_cli_*`) carry no cost. Any $ is tokens × a public Gemini list rate that you compute: an estimate.
-
-### Combining agents in one figure
-
-Count each agent with its own definition, then add or merge the results. "API" is the vendor API; "OTel fill" is the Claude Code OTel value of users the Anthropic API does not report, never of users it does.
-
-| Figure | Claude | Cursor | Codex | GitHub Copilot |
-|---|---|---|---|---|
-| User rows | API users (all products) + OTel fill users | members with activity | users with activity | every user in a per-user series, even at 0 |
-| Active day | `anthropic_analytics_user_requests{product="claude_code"}` above 0, or an OTel fill session | `cursor_member_active`, events or cost above 0 | a `credits` series for that `date` | code generations or interactions above 0 that day (per `user_login`, range read at step `1d`) |
-| Sessions | API `claude_code` and `cowork` sessions + chats of the other products + OTel fill sessions | `cursor_user_conversation_total{dimension="intents"}` | Analytics `threads` | `github_copilot_org_cli_session_count` |
-| Actual cost | org API `actual`, all products | `cursor_event_cost_usd` without service accounts (`service_account` empty or `none`) | cost ledger per day, else list | billing net amount, one daily sample per day |
-| List cost | API `list` + OTel fill cost | all `cursor_event_cost_usd` (Bugbot and API keys included) | `cost_usd` + no-user rows | billing gross amount |
-| Tokens: input / output / cache | API per user: `token_type="total_tokens"` only (it is one of the types: never sum them all); + OTel fill | `cursor_event_tokens_total` by `token_type` | uncached / output / cached, + no-user rows | CLI prompt / output gauges |
-| Acceptance | API tool decisions + OTel fill edit decisions | agent diffs accepted ÷ suggested | none | acceptances ÷ generations |
-| Lines, commits, PRs | per user `anthropic_analytics_user_lines_added` / `_lines_removed` / `_commits` / `_pull_requests`, the OTel value where it is 0, + OTel-only users (never the ROI dataset) | accepted lines, `cursor_commits_total`, no PRs | Analytics `lines`, no commits or PRs | LoC, no commits, PRs created by Copilot |
-| Language share (within the agent) | `claude_code_code_edit_tool_decision_total{decision="accept"}` by `language` (decisions, not lines) | composer lines by `file_extension`, mapped to one language name (`ts` and `tsx` are TypeScript) | none | `github_copilot_org_loc_added_sum_by_language_feature` by `language` |
-| Sessions by model | distinct `session_id` on `claude_code_cost_usage_USD_total` by `model`, OTel fill users | distinct `conversation_id` per model | none (never Compliance session tokens) | span sessions by model |
-
-- **OTel fill sessions**: every `(user_email, session_id)` series of `claude_code_token_usage_tokens_total` over the window, with no > 0 filter.
-- **Daily active users**: the Copilot line is `github_copilot_org_daily_active_users` (every Copilot surface); Claude = API users with tokens above 0 that day + OTel fill session users. Daily Claude cost is the API `actual` per `date` only.
-- **Models**: merge rows by canonical name (lowercase; strip `anthropic/` or `openai/`, a trailing `[...]` and a trailing `-YYYYMMDD`; keep other suffixes such as `-medium`). A Claude model row takes the model's API cost across all products. Actual cost exists only on Claude API rows; list cost adds every agent's. Rank by actual, else list, then tokens. Token share = the row's tokens ÷ all model tokens.
-- **Per person**: sessions, tokens (input with cache + output) and list cost are summed over the person's agent rows (list cost: Claude API, OTel for OTel-only users; Cursor event cost; Codex estimated USD; Copilot none). Models are ranked by the tokens of the agent rows that list them.
-
-## Which file to read
-
-Each reference lists the exact metric, label and field names, how to read them, and the definitions and joins to build a query from.
-
-| Agent or question | Read |
-|---|---|
-| Claude Code (`NATIVE_OTLP`, `CORALOGIX_HOOK`) | [claude-code.md](references/claude-code.md) |
-| Claude products through the Anthropic APIs: Claude Code, claude.ai, seats, skills, connectors (for Claude questions read claude-code.md too: the two overlap; apply the dedup rules in claude-products.md) | [claude-products.md](references/claude-products.md) |
-| OpenAI Codex | [codex.md](references/codex.md) |
-| OpenAI API Platform (`API_PLATFORM`, `API_PLATFORM_COMPLIANCE`): the org's api.openai.com usage, cost and keys, not Codex or ChatGPT seats | [openai-api-platform.md](references/openai-api-platform.md) |
-| Cursor | [cursor.md](references/cursor.md) |
-| ChatGPT workspace (`CHATGPT`, `CHATGPT_COMPLIANCE`): credits, USD, tokens, models, messages, members | [chatgpt.md](references/chatgpt.md) |
-| OpenAI Compliance governance (ChatGPT and Codex): raw compliance log, active users, per-person cost, apps and connectors, plugins, skills, library, devices, environments, sign-ins, source IPs | [openai-compliance.md](references/openai-compliance.md) |
-| GitHub Copilot | [github-copilot.md](references/github-copilot.md) |
-| ROI: cost and merged PRs by ticket, epic, project and developer (Jira/Linear, GitHub, Claude Code hook) | [roi.md](references/roi.md) |
-| Gemini CLI (CLI only: `gemini_cli_*` metrics, not part of the shared Code Agents list) | [gemini-cli.md](references/gemini-cli.md) |
+**Counters and gauges need different PromQL.** OTel counters take `increase(...[<range>])`. Vendor-API gauges restate a daily value, so `increase` or `rate` over them gives wrong numbers. Cursor's gauges hold per-bucket values (15-minute or hourly), not a daily total. Codex Compliance `openai_compliance_*_total` series are per-day counters written in two forms. Use the read pattern the agent's reference gives (`max_over_time`, `last_over_time` or `sum_over_time`, with `date` pinning only where that reference pins it). In a range query the point at T covers the step ending at T: key a daily or hourly row by T minus the step, or by the `date` label where the metric has one, and take a first-activity time as the first non-empty bucket inside the window.
 
 ## Tools on this surface
 
-### Check the integrations first
+### Check the integrations
 
-To follow rule 1, run `cx ai-center code-agents integrations -o json` first. It returns `integrations` (each product with the integration types marked in AI Center or detected from the last 10 days of metrics) and `unverified` (pairs whose check failed: unknown, not absent). It does not check the two span-only integrations or Gemini CLI: run those probes from [detect-integrations.md](references/detect-integrations.md) with `cx spans` and `cx metrics query`. If the command fails, run all the probes there instead. A probe with data means that integration is connected; a probe that fails is an integration that could not be verified. Where a reference says to check the connected integrations or read a product's entry, use these probe results.
+Run `cx ai-center code-agents integrations -o json` at Start here, step 2 (the command needs cx-cli PR #367; on a cx build without it, run every probe in [detect-integrations.md](references/detect-integrations.md) instead). It returns every integrated product with its integration types, marked in AI Center or detected from the last 10 days of metrics, for example `{"product": "CLAUDE_CODE", "integration_types": ["NATIVE_OTLP", "VENDOR_ANALYTICS_API"]}`.
+
+- It can leave out an integration whose data exists (a hook has been seen missing): when the question needs an integration the result does not list, check that integration's own metrics directly (the reference names them) before saying it is not connected. A product it covers that is missing from `integrations`, and whose own metrics are empty too, is not connected.
+- Pairs under `unverified` could not be checked (the references call them integrations that could not be verified); treat them as unknown, not absent. If the command fails, run all the probes in detect-integrations.md; a probe that fails is an integration that could not be verified.
+- It does not check the span-only integrations or Gemini CLI: run those probes from detect-integrations.md with `cx spans` and `cx metrics query`. For Cursor, run the hook spans probe before saying Cursor is not connected.
+- It never returns Codex's `CORALOGIX_TRANSCRIPT_COLLECTOR` (detection disabled) or Kiro and the ChatGPT products: run their reference's probe.
 
 ### Commands
 
 | Command | Use |
 |---|---|
-| `cx metrics query '<PromQL>'` | Instant PromQL for totals and rankings. It evaluates at now; pass `--time <RFC3339>` to evaluate at the end of a past window |
+| `cx metrics query '<PromQL>'` | Instant PromQL for totals and rankings. It evaluates at now; pass `--time <RFC3339>` to evaluate at the end of a past window (read at now where a reference says so, such as the Codex hook counters and the seat rosters) |
 | `cx metrics query-range '<PromQL>' --start now-7d --end now --step 1h` | PromQL trends |
 | `cx spans '<DataPrime>' --start now-7d --end now` | Spans: the Cursor hook, GitHub Copilot, Codex turn latency. `source spans` is added when the query has no `source` |
 | `cx dataprime query '<DataPrime>' --start now-7d --end now` | Any query with its own `source`: logs, the Claude Code session datasets, the ROI datasets |
 | `cx logs '<DataPrime>' --start now-7d --end now` | Logs, for example the Codex CLI events |
-| `cx metrics search --name '<pattern>'`, `cx metrics get-labels <metric>` | Confirm a metric and its labels before you filter on them (rules 3 and 6) |
+| `cx metrics search --name '<pattern>'`, `cx metrics get-labels <metric>` | Confirm a metric and its labels before you filter on them (rule 4) |
+| `cx ai-center insights --area code-agents -o json` | Insights: `--area code-agents` for usage, seats, spend and clients, `--area compliance` for governance and configuration risks (rate limits, keys, Codex environments, former members, admin settings, ChatGPT apps and automations); `--dashboard <name>` (for example `kiro`) for one dashboard. Load `cx-ai-center`: its references/insights.md says which dashboard to use and how to read the result. Report the insight's own values; never recompute them from telemetry |
 
 - **Long queries.** A ROI join, a per-session read or a query over a busy team can take several minutes. Run it in the foreground with a long command timeout and wait for the result; never move it to the background and answer before it returns. If the shell moves it to the background anyway, keep reading its output until it finishes, or split it (fewer days or users per query) and run the parts; never end with no number.
-- **Time window.** `cx spans`, `cx logs`, `cx dataprime query` and `cx metrics query-range` default to the last hour. Always pass `--start` and `--end` (relative such as `now-7d`, or ISO 8601 such as `2026-11-01T00:00:00Z`) to match rule 5 or the user's period.
+- **Time window.** `cx spans`, `cx logs`, `cx dataprime query` and `cx metrics query-range` default to the last hour. Always pass `--start` and `--end` (relative such as `now-7d`, or ISO 8601 such as `2026-11-01T00:00:00Z`) to match rule 3 or the user's period.
 - **`$p.timeRange`.** `cx dataprime query` and `cx spans` set `$p.timeRange.startTime` and `$p.timeRange.endTime` from `--start` and `--end`. Run the roi.md building blocks unchanged with the question's period as `--start` and `--end`.
 - **Row limits.** `cx spans` returns at most 200 rows and `cx dataprime query` at most 100 unless you pass `--limit <n>`. Raise it for full rankings, or end the query with `limit <n>`.
 - **Storage tier.** Queries read the profile's default tier (archive unless set). If a dataset returns nothing and the profile reads `frequent`, retry with `--tier archive`.
@@ -185,14 +167,16 @@ EOF
 ```
 
 - **Compile warnings.** Many queries read a field from two possible paths with `firstNonNull(...)`. A `keypath does not exist` warning on one of them is expected; an empty result with a warning on every field means the window has no data.
-- **Insights.** For insights ('anything I should look at?'), run `cx ai-center insights --area code-agents -o json` (`--area compliance` for the compliance dashboards). references/insights.md in the `cx-ai-center` skill says which dashboard to use and how to read the result.
-- **Query syntax.** This skill ships `references/promql-guidelines.md`, `references/metrics-querying.md`, `references/dataprime-reference.md`, `references/logs-querying.md` and `references/spans-querying.md` for PromQL and DataPrime syntax.
+
+### Query syntax
+
+This skill ships [promql-guidelines.md](references/promql-guidelines.md), [metrics-querying.md](references/metrics-querying.md), [dataprime-reference.md](references/dataprime-reference.md), [logs-querying.md](references/logs-querying.md) and [spans-querying.md](references/spans-querying.md) for PromQL and DataPrime syntax.
 
 ### Safety
 
-All query commands (`cx metrics`, `cx logs`, `cx spans`, `cx dataprime`) are read-only. They never modify data and can be run freely without `--yes`. This skill needs no write command; pass `--read-only` in agent runs to block writes.
+All query commands (`cx metrics`, `cx logs`, `cx spans`, `cx dataprime`) and `cx ai-center insights` are read-only. They never modify data and can be run freely without `--yes`. This skill needs no write command; pass `--read-only` in agent runs to block writes. Integrations are connected in Coralogix, not from this skill.
 
 ### Related skills
 
-- `cx-ai-center`: the user's own GenAI applications and agents.
+- `cx-ai-center`: the user's own GenAI applications and agents, and the AI Center insights reference.
 - `cx-telemetry-querying`: general log, span and metric investigation.

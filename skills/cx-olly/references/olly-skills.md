@@ -23,11 +23,12 @@ cx olly skills list --team
 # Read fields without the content
 cx olly skills list --team -o json | jq '.[] | {id, name, enabled, manual, extension_id}'
 
-# Read the content of one skill
-cx olly skills list -o json | jq -r '.[] | select(.name == "Checkout runbook") | .content'
+# Read one skill with its full content
+cx olly skills get <skill-id>
+cx olly skills get <skill-id> --team
 ```
 
-There is no `skills get`. `list -o json` returns every skill with `id`, `name`, `description`, `content`, `enabled`, `created_at`, `scope` and `manual`. Team skills also have `updated_at`, `updated_by_display_name` and `extension_id`. The text table leaves the content out and cuts long descriptions.
+`get` prints one skill with its full content. Take the ID from the `list` table. `list -o json` returns every skill with `id`, `name`, `description`, `content`, `enabled`, `created_at`, `scope` and `manual`. Team skills also have `updated_at`, `updated_by_display_name` and `extension_id`. The text table leaves the content out and cuts long descriptions.
 
 `list -o json` and `list -o toon` return the full content of every skill (up to 40,960 characters each). The text table is the short view; `-o json` and `-o toon` carry every field the API returns. A bare `list -o json` works, but it puts all of that content in your context: about 1.2 MB for 30 full-size skills. So find a skill with the text table, and read content by piping `-o json` to `jq` with a `select` or a field list, as above.
 

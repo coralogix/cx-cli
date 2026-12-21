@@ -98,6 +98,45 @@ async fn list_team_uses_the_team_path_and_says_so_when_empty() {
 }
 
 #[tokio::test]
+async fn get_prints_one_skill_from_the_list_and_explains_an_unknown_id() {
+    let (server, home) = server_with_profile().await;
+    let mut row = skill_row(ID, "Checkout runbook", true);
+    row["extension_id"] = json!("okta");
+    let other = skill_row("22222222-2222-4222-8222-222222222222", "Other", true);
+    Mock::given(method("GET"))
+        .and(path(TEAM))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([other, row.clone()])))
+        .expect(3)
+        .mount(&server)
+        .await;
+
+    // A read, so --read-only allows it.
+    let text = stdout_of(cx(&home).args(["--read-only", "olly", "skills", "get", ID, "--team"]));
+    for expected in [
+        &format!("ID: {ID}")[..],
+        "Name: Checkout runbook",
+        "Manual: false",
+        "Extension: okta",
+        "1. Check the gateway.",
+    ] {
+        assert!(text.contains(expected), "missing {expected}: {text}");
+    }
+    assert!(!text.contains("Other"), "{text}");
+
+    let json_out = stdout_of(cx(&home).args(["olly", "skills", "get", ID, "--team", "-o", "json"]));
+    assert_eq!(serde_json::from_str::<Value>(&json_out).unwrap(), row);
+
+    let missing = "33333333-3333-4333-8333-333333333333";
+    let stderr = stderr_of_failure(cx(&home).args(["olly", "skills", "get", missing, "--team"]));
+    assert!(
+        stderr.contains(&format!(
+            "No team Olly skill has ID {missing}. If it is a personal skill, leave out --team"
+        )),
+        "{stderr}"
+    );
+}
+
+#[tokio::test]
 async fn create_uploads_the_file_content_unchanged_to_the_scope() {
     let (server, home) = server_with_profile().await;
     let content = "# Checkout\n\n1. Check the gateway.\n";

@@ -1482,12 +1482,13 @@ a personal API key or a logged-in profile; a team API key gets a 403.
 With --team they act on team skills, which every chat on the team can use.
 Changing team skills needs the olly-team-skills:Manage permission.
 
-There is no `get`. `list -o json` carries the full content of every skill
-(up to 40,960 characters each), so pipe it to jq to pick fields or one skill.
+`list -o json` carries the full content of every skill (up to 40,960
+characters each), so pipe it to jq to pick fields. To read one skill, use `get`.
 
 Examples:
   cx olly skills list
   cx olly skills list --team -o json | jq '.[] | {id, name, enabled, manual}'
+  cx olly skills get <skill-id> --team
   cx olly skills create --name \"Checkout runbook\" --description \"Steps for checkout incidents\" --content-file runbook.md --yes
   cx olly skills disable <skill-id> --team --yes")]
     Skills {
@@ -1745,9 +1746,19 @@ file and the path is printed.
 Examples:
   cx olly skills list
   cx olly skills list --team
-  cx olly skills list -o json | jq '.[] | {id, name, enabled, manual}'
-  cx olly skills list -o json | jq -r '.[] | select(.name == \"Checkout runbook\") | .content'")]
+  cx olly skills list -o json | jq '.[] | {id, name, enabled, manual}'")]
     List,
+
+    /// Show one Olly skill with its full content.
+    #[command(after_help = "\
+Examples:
+  cx olly skills get <skill-id>
+  cx olly skills get <skill-id> --team -o json")]
+    Get {
+        /// Skill ID (from `cx olly skills list`).
+        #[arg(value_parser = parse_skill_id)]
+        skill_id: String,
+    },
 
     /// Create an Olly skill [requires --yes].
     #[command(after_help = "\
@@ -9513,6 +9524,10 @@ async fn main() -> Result<()> {
                                 &targets, scope, output, max_direct, &temp_dir,
                             )
                             .await?;
+                        }
+                        OllySkillsCmd::Get { skill_id } => {
+                            commands::olly::run_skills_get(&targets, scope, &skill_id, output)
+                                .await?;
                         }
                         OllySkillsCmd::Create {
                             name,

@@ -647,8 +647,8 @@ const SKILL_KEYS: &[&str] = &[
 ];
 
 /// list -> create -> list -> update -> disable -> enable -> delete, then the
-/// skill must be gone from the list (there is no `skills get`). `scope` is
-/// `&["--team"]` for team skills and empty for personal ones.
+/// skill must be gone from the list. `scope` is `&["--team"]` for team skills
+/// and empty for personal ones.
 fn skills_lifecycle(scope: &[&str]) {
     let label = if scope.is_empty() { "personal" } else { "team" };
     let with_scope = |args: &[&str]| -> Vec<String> {

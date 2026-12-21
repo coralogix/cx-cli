@@ -24,8 +24,8 @@ pub use rules::{
 };
 
 pub use skills::{
-    check_skill_fields, read_skill_content, run_skills_create, run_skills_delete, run_skills_list,
-    run_skills_update,
+    check_skill_fields, read_skill_content, run_skills_create, run_skills_delete, run_skills_get,
+    run_skills_list, run_skills_update,
 };
 
 use api::{ArtifactListFilters, OllyApi, Scope};

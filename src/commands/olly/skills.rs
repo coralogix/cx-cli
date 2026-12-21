@@ -124,8 +124,8 @@ pub fn check_skill_fields(
 }
 
 /// Turn the API's generic answers into ones that say what to do.
-/// `skill_id` is the ID the command acted on (`update`, `enable`, `disable`
-/// and `delete`).
+/// `skill_id` is the ID the command acted on (`get`, `update`, `enable`,
+/// `disable` and `delete`).
 ///
 /// - 403 for a team API key on personal skills: see
 ///   [`super::explain_personal_key`].
@@ -253,6 +253,47 @@ pub async fn run_skills_list(
         }
     }
     Ok(())
+}
+
+fn find_skill(skills: Vec<Value>, id: &str) -> Option<Value> {
+    skills.into_iter().find(|s| s["id"] == id)
+}
+
+/// Olly has no get-by-ID route yet, so this lists the scope and keeps one skill.
+pub async fn run_skills_get(
+    targets: &[Arc<ExecutionTarget>],
+    scope: Scope,
+    skill_id: &str,
+    output: OutputFormat,
+) -> Result<()> {
+    let skills = single_api(targets)?
+        .list_skills(scope)
+        .await
+        .map_err(|e| explain(scope, None, None, e))?;
+    let Some(skill) = find_skill(skills, skill_id) else {
+        let missing = CxError::Api {
+            status: 404,
+            message: "Resource not found".into(),
+        };
+        return Err(explain(scope, None, Some(skill_id), missing).into());
+    };
+    match output {
+        OutputFormat::Json => render::render_json_auto(&[skill]),
+        OutputFormat::Toon => render::render_toon(&[skill]),
+        OutputFormat::Text => {
+            println!("ID: {}", str_field(&skill, "id"));
+            println!("Name: {}", str_field(&skill, "name"));
+            println!("Enabled: {}", enabled(&skill));
+            println!("Manual: {}", skill["manual"].as_bool().unwrap_or(false));
+            println!("Created: {}", str_field(&skill, "created_at"));
+            println!("Description: {}", str_field(&skill, "description"));
+            if let Some(extension) = skill["extension_id"].as_str() {
+                println!("Extension: {extension}");
+            }
+            println!("\n{}", str_field(&skill, "content"));
+            Ok(())
+        }
+    }
 }
 
 pub async fn run_skills_create(
@@ -441,6 +482,18 @@ mod tests {
         let personal_edit =
             explain(Scope::Personal, Some(Write::Edit), Some("x"), denied()).to_string();
         assert_eq!(personal_edit, "Permission denied: Access denied");
+    }
+
+    #[test]
+    fn get_keeps_the_skill_with_the_id() {
+        let skills = || {
+            vec![
+                serde_json::json!({"id": "a"}),
+                serde_json::json!({"id": "b"}),
+            ]
+        };
+        assert_eq!(find_skill(skills(), "b").unwrap()["id"], "b");
+        assert!(find_skill(skills(), "c").is_none());
     }
 
     #[test]

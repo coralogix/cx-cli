@@ -42,6 +42,7 @@ Use this skill to interact with Coralogix's Observability Agent (Olly) via the `
 | `cx olly rules enable <rule-id>` / `disable <rule-id>` | Turn a rule on or off | `--team`, `--yes` |
 | `cx olly rules delete <rule-id>` | Delete a rule | `--team`, `--yes` |
 | `cx olly skills list` | List Olly's skills (table; read the reference before using `-o json`) | `--team` |
+| `cx olly skills get <skill-id>` | Show one skill with its full content | `--team` |
 | `cx olly skills create --name <name> --description <text> --content-file <path>` | Create a skill from a file | `--team`, `--yes` |
 | `cx olly skills update <skill-id>` | Change the name, description or content | `--name`, `--description`, `--content-file`, `--team`, `--yes` |
 | `cx olly skills enable <skill-id>` / `disable <skill-id>` | Turn a skill on or off | `--team`, `--yes` |

@@ -286,8 +286,9 @@ Compare in this order:
 2. **Query and signal**, from the type-specific object: the Lucene query (`logsFilter.simpleFilter.luceneQuery`) plus
    application, subsystem and severity filters (`logsFilter.simpleFilter.labelFilters`) for log alerts, or the PromQL
    query (`metricFilter.promql`) for metric alerts. Then compare the signal fields, which select what is counted or
-   tracked: every other field of the type-specific object except `rules`, plus `rules[].condition.keypathToTrack`
-   (Logs New Value). For example: `uniqueCountKeypath` and `maxUniqueCountPerGroupByKey` (Logs Unique Count); the
+   tracked: every other field of the type-specific object except `rules` and the notification-only fields
+   (`notificationPayloadFilter`, and the Logs Ratio display names `numeratorAlias` and `denominatorAlias`), plus
+   `rules[].condition.keypathToTrack` (Logs New Value). For example: `uniqueCountKeypath` and `maxUniqueCountPerGroupByKey` (Logs Unique Count); the
    `numerator` and `denominator` filters and `groupByFor` (Logs Ratio, which has no `logsFilter`; a missing `groupByFor`
    means `LOGS_RATIO_GROUP_BY_FOR_BOTH_OR_UNSPECIFIED`); and `tracingFilter` (tracing alerts). Compare `numerator`,
    `denominator` and `tracingFilter` with the query rules below. If the query is the same but a signal field differs,
@@ -314,7 +315,8 @@ Compare in this order:
    - `activeOn`: definitions with non-overlapping schedules cannot page at the same time
    - `phantomMode`: the alert does not create events or cases, so it cannot explain a double page, but its definition
      can still duplicate another one
-   - `priority`, `entityLabels`, `notificationGroup` and `incidentsSettings`: different destinations or retriggering
+   - `priority`, `entityLabels`, `notificationGroup`, `incidentsSettings`, `notificationPayloadFilter` and the Logs
+     Ratio aliases: different destinations or retriggering
      may be intentional
 
 ### Classifying the relationship

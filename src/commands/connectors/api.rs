@@ -1,5 +1,5 @@
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::error::Result;
 
@@ -19,6 +19,25 @@ pub struct Connector {
     pub enabled: Option<bool>,
     pub create_time: Option<String>,
     pub update_time: Option<String>,
+    #[serde(default)]
+    pub connector_config: Option<ConnectorConfig>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ConnectorConfig {
+    #[serde(default)]
+    pub fields: Vec<ConfigField>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigField {
+    #[serde(default)]
+    pub field_name: String,
+    /// Kept as a raw value: only string fields are read, and a non-string
+    /// one (in a connector type we don't read) must not break `list`.
+    #[serde(default)]
+    pub value: Value,
 }
 
 impl Connector {
@@ -31,6 +50,62 @@ impl Connector {
             .as_deref()
             .map(|s| s.strip_prefix("CONNECTOR_TYPE_").unwrap_or(s).to_string())
             .unwrap_or_else(|| "-".to_string())
+    }
+
+    /// A config field's value when it is a fixed string: `None` when it is
+    /// missing, empty or a Liquid template (`{{` / `{%`).
+    fn fixed_field(&self, name: &str) -> Option<&str> {
+        let value = self
+            .connector_config
+            .as_ref()?
+            .fields
+            .iter()
+            .find(|f| f.field_name == name)?
+            .value
+            .as_str()?;
+        (!value.is_empty() && !value.contains("{{") && !value.contains("{%")).then_some(value)
+    }
+
+    /// Who the connector notifies, read like Olly's `list_connectors`:
+    /// `emails` for EMAIL, `channel` (with `#`) for SLACK, `team_id` and
+    /// `channel_id` for MICROSOFT_TEAMS. `None` for other types and when the
+    /// target is missing or a template, since there is nothing to match on.
+    pub fn recipients(&self) -> Option<Map<String, Value>> {
+        let mut out = Map::new();
+        match self.display_type().as_str() {
+            "EMAIL" => {
+                let raw = self.fixed_field("emailAddresses")?;
+                // Stored as a JSON array inside a string; an older plain
+                // value is taken as the only address.
+                let emails = match serde_json::from_str::<Value>(raw) {
+                    Ok(Value::Array(items)) => items
+                        .into_iter()
+                        .map(|v| v.as_str().map(str::to_string))
+                        .collect::<Option<Vec<_>>>()?,
+                    Ok(_) => return None,
+                    Err(_) => vec![raw.to_string()],
+                };
+                if emails.is_empty() {
+                    return None;
+                }
+                out.insert("emails".into(), emails.into());
+            }
+            "SLACK" => {
+                let channel = self.fixed_field("channel")?;
+                let channel = if channel.starts_with('#') {
+                    channel.to_string()
+                } else {
+                    format!("#{channel}")
+                };
+                out.insert("channel".into(), channel.into());
+            }
+            "MICROSOFT_TEAMS" => {
+                out.insert("team_id".into(), self.fixed_field("teamId")?.into());
+                out.insert("channel_id".into(), self.fixed_field("channelId")?.into());
+            }
+            _ => return None,
+        }
+        Some(out)
     }
 }
 
@@ -209,8 +284,114 @@ mod tests {
             enabled: None,
             create_time: None,
             update_time: None,
+            connector_config: None,
         };
         assert_eq!(conn.display_name(), "-");
         assert_eq!(conn.display_type(), "-");
+    }
+
+    fn connector(kind: &str, fields: Value) -> Connector {
+        serde_json::from_value(json!({
+            "id": "c1",
+            "name": "n",
+            "type": kind,
+            "connectorConfig": { "fields": fields }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn email_recipients_from_json_array_string() {
+        let c = connector(
+            "EMAIL",
+            json!([{ "fieldName": "emailAddresses", "value": "[\"a@x.io\",\"b@x.io\"]" }]),
+        );
+        assert_eq!(
+            c.recipients().unwrap()["emails"],
+            json!(["a@x.io", "b@x.io"])
+        );
+    }
+
+    #[test]
+    fn email_plain_value_is_the_only_address() {
+        let c = connector(
+            "EMAIL",
+            json!([{ "fieldName": "emailAddresses", "value": "a@x.io" }]),
+        );
+        assert_eq!(c.recipients().unwrap()["emails"], json!(["a@x.io"]));
+    }
+
+    #[test]
+    fn email_empty_or_non_string_array_has_no_recipients() {
+        for value in ["[]", "[1]", "{}", ""] {
+            let c = connector(
+                "EMAIL",
+                json!([{ "fieldName": "emailAddresses", "value": value }]),
+            );
+            assert!(c.recipients().is_none(), "value {value:?}");
+        }
+    }
+
+    #[test]
+    fn slack_channel_gets_one_hash() {
+        for value in ["alerts", "#alerts"] {
+            let c = connector(
+                "SLACK",
+                json!([
+                    { "fieldName": "integrationId", "value": "i1" },
+                    { "fieldName": "channel", "value": value }
+                ]),
+            );
+            assert_eq!(c.recipients().unwrap()["channel"], "#alerts");
+        }
+    }
+
+    #[test]
+    fn teams_needs_team_and_channel() {
+        let c = connector(
+            "MICROSOFT_TEAMS",
+            json!([
+                { "fieldName": "teamId", "value": "t1" },
+                { "fieldName": "channelId", "value": "19:c1@thread.tacv2" }
+            ]),
+        );
+        let r = c.recipients().unwrap();
+        assert_eq!(r["team_id"], "t1");
+        assert_eq!(r["channel_id"], "19:c1@thread.tacv2");
+        let c = connector(
+            "MICROSOFT_TEAMS",
+            json!([{ "fieldName": "teamId", "value": "t1" }]),
+        );
+        assert!(c.recipients().is_none());
+    }
+
+    #[test]
+    fn templates_and_other_types_have_no_recipients() {
+        for value in ["{{ alert.channel }}", "{% if x %}a{% endif %}"] {
+            let c = connector("SLACK", json!([{ "fieldName": "channel", "value": value }]));
+            assert!(c.recipients().is_none(), "value {value:?}");
+        }
+        let c = connector(
+            "GENERIC_HTTPS",
+            json!([{ "fieldName": "url", "value": "https://example.com" }]),
+        );
+        assert!(c.recipients().is_none());
+        let c = connector(
+            "CONNECTOR_TYPE_SLACK",
+            json!([{ "fieldName": "channel", "value": "ops" }]),
+        );
+        assert_eq!(c.recipients().unwrap()["channel"], "#ops");
+    }
+
+    #[test]
+    fn non_string_field_value_still_deserializes() {
+        let c = connector(
+            "SLACK",
+            json!([
+                { "fieldName": "replyInThread", "value": true },
+                { "fieldName": "channel", "value": "ops" }
+            ]),
+        );
+        assert_eq!(c.recipients().unwrap()["channel"], "#ops");
     }
 }

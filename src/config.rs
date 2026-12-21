@@ -80,6 +80,35 @@ pub enum OutputFormat {
     Toon,
 }
 
+/// Value of the `-o` flag: an `OutputFormat`, or `visualize`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum OutputArg {
+    /// Human-readable text output (default).
+    Text,
+    /// Raw JSON output.
+    Json,
+    /// Token-aware, AI-agent-optimised TOON output.
+    ///
+    /// `agents` is accepted as a deprecated alias for backward compatibility
+    /// (both on the `-o/--output` flag and in config/profile files).
+    #[value(alias = "agents")]
+    Toon,
+    /// Draw the result as charts in the terminal (logs, spans, metrics, views get, dashboards get, cases get, alerts get).
+    Visualize,
+}
+
+impl OutputArg {
+    /// The output format of the normal handlers; None for `visualize`.
+    pub fn format(self) -> Option<OutputFormat> {
+        match self {
+            OutputArg::Text => Some(OutputFormat::Text),
+            OutputArg::Json => Some(OutputFormat::Json),
+            OutputArg::Toon => Some(OutputFormat::Toon),
+            OutputArg::Visualize => None,
+        }
+    }
+}
+
 impl OutputFormat {
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -1156,6 +1185,35 @@ fn oauth_login_target(profile_name: &str, profile: &Profile) -> Result<(String, 
     Ok((base_url, client_id))
 }
 
+/// The profile team's slug: the first label of the team URL host whoami last
+/// returned (`https://<slug>.app.<domain>`, or `https://<slug>.<domain>` on
+/// EU1). Read whatever its age: the console-link TTL is about the link staying
+/// current, and a stale hint only costs the default sign-in page. None when the
+/// profile overrides `console_url`, as the cached team URL is ignored then.
+pub(crate) fn team_hint(profile: &Profile) -> Option<String> {
+    if profile.console_url.is_some() {
+        return None;
+    }
+    let url = url::Url::parse(profile.cached_console_url.as_deref()?).ok()?;
+    let host = url.host_str()?;
+    let (slug, rest) = host.split_once('.')?;
+    rest.contains('.').then(|| slug.to_string())
+}
+
+/// Narrowed to this profile's team and its sign-in page, unless
+/// `region_overridden`: then the sign-in is for another endpoint, where the
+/// profile's team means nothing.
+fn profile_login_options(profile: &Profile, region_overridden: bool) -> oauth::LoginOptions {
+    if region_overridden {
+        return oauth::LoginOptions::default();
+    }
+    oauth::LoginOptions {
+        team_id: profile.cached_team_id,
+        team_hint: team_hint(profile),
+        ..oauth::LoginOptions::default()
+    }
+}
+
 /// Browser sign-in for an existing OAuth profile. The consent page shows only
 /// the team this profile last used, preselected. A sign-in to a different team
 /// is refused, and the user is offered another browser round. With
@@ -1168,15 +1226,7 @@ async fn sign_in_to_profile_team(
     client_id: &str,
     region_overridden: bool,
 ) -> Result<(oauth::TokenResponse, crate::identity::Whoami)> {
-    let mut login = oauth::LoginOptions {
-        force_account_selection: false,
-        team_id: if region_overridden {
-            None
-        } else {
-            profile.cached_team_id
-        },
-        signup: false,
-    };
+    let mut login = profile_login_options(profile, region_overridden);
     loop {
         let tokens = oauth::browser_login(base_url, client_id, login.clone()).await?;
         let client =
@@ -1732,6 +1782,12 @@ mod tests {
         let profile: Profile =
             toml::from_str("region = \"eu2\"\ndefault_output_format = \"agents\"\n").unwrap();
         assert_eq!(profile.default_output_format, Some(OutputFormat::Toon));
+    }
+
+    #[test]
+    fn visualize_output_arg_has_no_format() {
+        assert_eq!(OutputArg::Visualize.format(), None);
+        assert_eq!(OutputArg::Toon.format(), Some(OutputFormat::Toon));
     }
 
     #[test]
@@ -2685,6 +2741,53 @@ labels = [" eu ", "prod", "eu", "", "staging"]
             load_cached_console_url("cx_unittest_definitely_missing_profile_xyz"),
             None
         );
+    }
+
+    #[test]
+    fn team_hint_is_the_cached_team_url_subdomain() {
+        let mut profile = profile_with_cache(None);
+        for (cached, hint) in [
+            (Some("https://c4c.app.eu2.coralogix.com"), Some("c4c")),
+            (Some("https://c4c.app.eu2.coralogix.com/"), Some("c4c")),
+            (
+                Some("https://onlineboutique.coralogix.com/"),
+                Some("onlineboutique"),
+            ),
+            (Some("https://coralogix.com"), None),
+            (Some("not a url"), None),
+            (None, None),
+        ] {
+            profile.cached_console_url = cached.map(str::to_string);
+            assert_eq!(team_hint(&profile).as_deref(), hint, "{cached:?}");
+        }
+    }
+
+    #[test]
+    fn team_hint_ignores_a_console_url_override() {
+        let mut profile = profile_with_cache(None);
+        profile.console_url = Some("https://dashboard.eu2.coralogix.com".to_string());
+        assert!(profile.cached_console_url.is_some());
+        assert_eq!(team_hint(&profile), None);
+    }
+
+    #[test]
+    fn profile_login_options_narrow_to_the_profile_team() {
+        let mut profile = profile_with_cache(None);
+        profile.cached_team_id = Some(42);
+        let login = profile_login_options(&profile, false);
+        assert_eq!(login.team_id, Some(42));
+        assert_eq!(login.team_hint.as_deref(), Some("cached"));
+        assert!(!login.force_account_selection);
+        assert!(!login.signup);
+    }
+
+    #[test]
+    fn profile_login_options_drop_team_and_hint_under_a_region_override() {
+        let mut profile = profile_with_cache(None);
+        profile.cached_team_id = Some(42);
+        let login = profile_login_options(&profile, true);
+        assert_eq!(login.team_id, None);
+        assert_eq!(login.team_hint, None);
     }
 
     fn profile_with_cache(cached_at: Option<DateTime<Utc>>) -> Profile {

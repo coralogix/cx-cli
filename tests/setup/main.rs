@@ -38,7 +38,9 @@ fn top_level_help_lists_setup() {
 #[test]
 fn setup_help_lists_every_subcommand() {
     let help = stdout_of(&["setup", "--help"]);
-    for sub in ["list", "get", "start", "flow", "update", "reset", "open"] {
+    for sub in [
+        "list", "get", "start", "name", "flow", "update", "reset", "open",
+    ] {
         assert!(
             help.contains(&format!("\n  {sub} ")),
             "missing {sub}: {help}"
@@ -55,23 +57,38 @@ fn old_name_is_hidden_but_still_works() {
 }
 
 #[test]
-fn reset_is_blocked_in_read_only_mode_under_both_names() {
+fn writes_are_blocked_in_read_only_mode_under_both_names() {
     for prefix in [&["setup"][..], &["integrations", "run"][..]] {
-        let mut args: Vec<&str> = vec!["--read-only"];
-        args.extend_from_slice(prefix);
-        args.extend_from_slice(&[
-            "reset",
-            "claude-code",
-            "a07e",
-            "--yes",
-            "--api-key",
-            "fake",
-            "--region",
-            "us1",
-        ]);
+        for write in [
+            &["reset", "claude-code", "a07e"][..],
+            &["name", "claude-code", "a07e", "payments"][..],
+        ] {
+            let mut args: Vec<&str> = vec!["--read-only"];
+            args.extend_from_slice(prefix);
+            args.extend_from_slice(write);
+            args.extend_from_slice(&["--yes", "--api-key", "fake", "--region", "us1"]);
+            let output = cx().args(&args).output().expect("failed to run cx");
+            assert!(!output.status.success(), "cx {}", args.join(" "));
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains("read-only mode"), "stderr: {stderr}");
+        }
+    }
+}
+
+#[test]
+fn name_needs_a_name_or_clear_under_both_names() {
+    for prefix in [&["setup"][..], &["integrations", "run"][..]] {
+        let mut args: Vec<&str> = prefix.to_vec();
+        args.extend_from_slice(&["name", "claude-code", "a07e"]);
         let output = cx().args(&args).output().expect("failed to run cx");
         assert!(!output.status.success(), "cx {}", args.join(" "));
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("read-only mode"), "stderr: {stderr}");
+        assert!(stderr.contains("<NAME>"), "stderr: {stderr}");
+
+        args.extend_from_slice(&["payments", "--clear"]);
+        let output = cx().args(&args).output().expect("failed to run cx");
+        assert!(!output.status.success(), "cx {}", args.join(" "));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("cannot be used with"), "stderr: {stderr}");
     }
 }

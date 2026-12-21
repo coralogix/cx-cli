@@ -129,6 +129,10 @@ This confirms the semantic meaning and helps you choose the right pillar.
 
 Based on discovery results, pick the pillar with the clearest signal, load its reference files (see [Loading References](#loading-references)), then query.
 
+### Step 5: Show the Evidence
+
+Before you write the answer, draw the 2 or 3 main findings: run the query that proves each one again with `cx … -o visualize`, so the user sees the chart (see [Show it to the user](#show-it-to-the-user)). Draw a chart for a finding, not for each query. To read numbers yourself, use `-o toon`, not `-o json` and a script.
+
 ---
 
 ## Fallback and Pivoting
@@ -207,8 +211,30 @@ Do not stop after one failed attempt. Try at least two pillars before concluding
 2. Search for error logs → load logs references
 3. Get traces for failed requests → load spans references
 4. Cross-reference: find trace IDs in logs, then fetch full traces for root cause
+5. Show the evidence: the error trend with `cx logs '… | groupby …' -o visualize`, and the slowest failed trace with `cx spans --trace <id> -o visualize`
 
 ---
+
+## Show it to the user
+
+When the user asks to see or show data, draw it in the terminal. In an investigation, draw the 2 or 3 main findings with `-o visualize` before you write the answer, also when the user does not ask for it.
+
+- `cx logs '<dataprime query>' -o visualize`
+- `cx spans '<dataprime query>' -o visualize`
+- `cx spans --trace <trace-id> -o visualize` (use 8 or more characters of the ID)
+- `cx metrics query-range '<promql>' -o visualize` (lines over time)
+- `cx metrics query '<promql>' -o visualize` (the value now: a stat tile or bars)
+- `cx views get <view-id> -o visualize`
+
+With the Coralogix plugin (`coralogix`) in Claude Code, the chart shows under the tool call. Set `CLICOLOR_FORCE=1` when you run it, for example `CLICOLOR_FORCE=1 cx logs 'limit 10' -o visualize`, so that the chart keeps its colours.
+
+If you do not know that the plugin is installed, act as without the plugin. Without the plugin, Claude Code folds the tool output. Copy the chart into your answer as a code block. Do not tell the user to expand the tool output. Do not set `CLICOLOR_FORCE=1`, because the colour codes only add tokens.
+
+Without the plugin, do not copy a trend with more than 1 line into your answer. Without colours, the lines are hard to tell apart. Draw the totals as bars, or draw the main series alone, and give the Coralogix link for the full trend.
+
+If the query returns no data, do not draw a chart. Tell the user that there is no data.
+
+To read the numbers yourself, run the same command with `-o json`. Give the user the Coralogix link that the command prints. Use `--start` and `--end` to set the time range. Use `--open` to open the view in the browser. `-o visualize` only reads data.
 
 ## Beyond Investigation
 
@@ -235,4 +261,5 @@ Not every question is answered by querying data. If the user's intent is operati
 - **Parallel discovery**: for ambiguous questions, search metrics, logs, and spans concurrently
 - **Validate with code**: when unsure what a metric or field represents, check the codebase
 - **Pivot on failure**: if one pillar is empty, try another before giving up
+- **Show the key evidence as a chart**: before the answer, draw the 2 or 3 main findings with `-o visualize`
 - **Check stderr warnings on logs, spans, RUM, and other DataPrime queries**: they are JSON lines and can mean the results are incomplete (see the Warnings section in `dataprime-reference.md`)

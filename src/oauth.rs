@@ -503,6 +503,10 @@ pub struct LoginOptions {
     /// instead of sign-in and comes back here once their team exists. Signup
     /// includes reading a verification email, so the callback waits longer.
     pub signup: bool,
+    /// The profile's team slug, sent as `team_hint` so a signed-out user signs
+    /// in on that team's own page (`<slug>.app.<domain>`) instead of the
+    /// generic one. STS ignores a hint that isn't a slug.
+    pub team_hint: Option<String>,
 }
 
 /// The sign-up hint names no command: `cx init` and `cx profiles add` both
@@ -561,6 +565,9 @@ fn build_authorization_url(
         // One key, comma-separated ids: STS forwards unknown params through a
         // single-valued map, so a repeated key would keep only one value.
         auth_url.push_str(&format!("&cx_team_ids={team_id}"));
+    }
+    if let Some(team_hint) = &options.team_hint {
+        auth_url.push_str(&format!("&team_hint={}", urlencode(team_hint)));
     }
     auth_url
 }
@@ -1255,6 +1262,7 @@ mod tests {
                 force_account_selection: false,
                 team_id: Some(53623),
                 signup: false,
+                team_hint: None,
             },
         );
         assert!(
@@ -1276,12 +1284,42 @@ mod tests {
                 force_account_selection: true,
                 team_id: Some(7),
                 signup: false,
+                team_hint: None,
             },
         );
         assert!(
             url.ends_with("&state=STATE&prompt=select_account&cx_team_ids=7"),
             "got: {url}"
         );
+    }
+
+    #[test]
+    fn authorization_url_carries_the_team_hint() {
+        let url = build_authorization_url(
+            "https://example.com/oauth/authorize",
+            "cli-client",
+            "http://localhost:21783/callback",
+            "CHALLENGE",
+            "STATE",
+            &LoginOptions {
+                team_id: Some(7),
+                team_hint: Some("c4c".to_string()),
+                ..LoginOptions::default()
+            },
+        );
+        assert!(
+            url.ends_with("&state=STATE&cx_team_ids=7&team_hint=c4c"),
+            "got: {url}"
+        );
+        assert!(!build_authorization_url(
+            "https://example.com/oauth/authorize",
+            "cli-client",
+            "http://localhost:21783/callback",
+            "CHALLENGE",
+            "STATE",
+            &LoginOptions::default(),
+        )
+        .contains("team_hint="));
     }
 
     #[test]
@@ -1296,6 +1334,7 @@ mod tests {
                 force_account_selection: true,
                 team_id: None,
                 signup: true,
+                team_hint: None,
             },
         );
         assert!(url.ends_with("&state=STATE&prompt=create"), "got: {url}");

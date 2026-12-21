@@ -65,7 +65,7 @@ cx olly skills delete <skill-id> --yes
 
   If the frontmatter `name` does not pass the name limit below (for example it has an underscore or a slash), do not change it silently: propose a valid name to the user (underscores to hyphens) and use the one they approve. If the frontmatter `description` is over 1,200 characters, ask the user for a shorter one.
 
-  An Olly skill is one text. Before the upload, check the body for links to local files (`references/*.md`, scripts). Olly cannot open them. If there are any, tell the user that only the body goes up, and ask whether to inline the referenced text (the result must stay within 40,960 characters) or to upload it as it is.
+  An Olly skill is one text. Before the upload, check the body for links to local files (`references/*.md`, scripts). Olly cannot open them. If there are any, tell the user that only the body is uploaded, not the files it links to, and ask whether to inline the referenced text (the result must stay within 40,960 characters) or to upload it as it is.
 - `update` needs at least one of `--name`, `--description` and `--content-file`. Fields that are left out keep their value.
 - `create`, `update`, `enable`, `disable` and `delete` fail in agent mode without `--yes`. `--read-only` blocks all five.
 - With `-o json` every write except `delete` prints the skill, so the new skill's `id` can be read from the output.

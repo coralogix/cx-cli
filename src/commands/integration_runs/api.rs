@@ -6,8 +6,8 @@ use crate::error::Result;
 
 const RUNS_BASE: &str = "/api/v1/integration-flows/v1/integrations";
 
-/// The integration-flows service. Responses are returned as raw text: the run's nodes arrive in
-/// flow order as a JSON object, and `serde_json::Value` would sort them.
+/// The integration-flows service. Responses are returned as raw text, so `-o json` prints them
+/// exactly as the service wrote them, graph fields in the order written.
 pub struct IntegrationRunsApi<'a> {
     client: &'a CxClient,
 }
@@ -68,17 +68,18 @@ impl<'a> IntegrationRunsApi<'a> {
             .await
     }
 
-    pub async fn update_node(
+    /// Reports one milestone: its status, step, waiting, note, and the facts to set or remove.
+    pub async fn update_milestone(
         &self,
         integration: &str,
         run: &str,
-        node: &str,
+        milestone: &str,
         body: &Value,
     ) -> Result<String> {
         self.client
             .send_raw(
                 Method::PATCH,
-                &run_path(integration, run, &format!("/nodes/{node}")),
+                &run_path(integration, run, &format!("/milestones/{milestone}")),
                 Some(body),
             )
             .await
@@ -120,8 +121,8 @@ mod tests {
     #[test]
     fn paths_follow_the_gateway_routes() {
         assert_eq!(
-            run_path("claude-code", "a07e", "/nodes/key.create"),
-            "/api/v1/integration-flows/v1/integrations/claude-code/runs/a07e/nodes/key.create"
+            run_path("claude-code", "a07e", "/milestones/key"),
+            "/api/v1/integration-flows/v1/integrations/claude-code/runs/a07e/milestones/key"
         );
         assert_eq!(
             path("claude-code", ""),

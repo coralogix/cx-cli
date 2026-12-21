@@ -3239,7 +3239,7 @@ enum IntegrationRunCmd {
         /// Integration type, such as claude-code.
         integration: String,
     },
-    /// Show one run: its status, flow, next node and each node's state.
+    /// Show one run: its status, flow, each milestone's state, and the facts recorded.
     Get {
         /// Integration type, such as claude-code.
         integration: String,
@@ -3283,26 +3283,40 @@ enum IntegrationRunCmd {
         /// Flow ID from the graph, such as A.
         flow: String,
     },
-    /// Report a node's status. Nodes move past pending in flow order.
+    /// Report a milestone: its status, the step it is on, a note, and facts.
+    ///
+    /// Each update replaces the milestone's previous one. Facts belong to the run: an update sets
+    /// or removes the facts it names and keeps the rest. The service checks no order.
     Update {
         /// Integration type.
         integration: String,
         /// The run's ID.
         run: String,
-        /// Node ID from the graph, such as key.create.
-        node: String,
-        #[arg(long, value_parser = ["pending", "started", "waiting", "done", "failed", "skipped"])]
+        /// Milestone ID from the graph, such as key.
+        milestone: String,
+        #[arg(long, value_parser = ["working", "your_turn", "waiting", "failed", "done", "skipped"])]
         status: String,
-        /// The role the run waits on. Required with --status waiting, refused otherwise.
+        /// The step of the instructions the milestone is on, such as key.create. A later session,
+        /// or the person a waiting milestone is handed to, resumes there.
+        #[arg(long)]
+        step: Option<String>,
+        /// The role the milestone waits on, one of the graph's roles. Required with --status
+        /// waiting, refused otherwise.
         #[arg(long, requires = "reason")]
         waiting_on: Option<String>,
-        /// Why the run waits on that role. Goes with --waiting-on.
+        /// Why the milestone waits on that role. Goes with --waiting-on.
         #[arg(long, requires = "waiting_on")]
         reason: Option<String>,
-        /// One short line about this update: answers later nodes need as name=value, and the
-        /// evidence. Never a secret.
+        /// One line the setup page shows: what Claude Code is doing, or what the user does now.
         #[arg(long)]
-        details: Option<String>,
+        note: Option<String>,
+        /// Record a fact for later steps, sessions and teammates, as name=value. Repeatable.
+        /// Never a secret.
+        #[arg(long = "fact", value_name = "NAME=VALUE")]
+        facts: Vec<String>,
+        /// Remove a fact by name. Repeatable.
+        #[arg(long = "unset-fact", value_name = "NAME")]
+        unset_facts: Vec<String>,
     },
     /// Delete a run [requires --yes].
     Reset {
@@ -3378,18 +3392,18 @@ enum IntegrationsCmd {
     },
     /// Follow and report a guided integration run (integration flows).
     ///
-    /// The integration-flows service keeps the team's runs of an integration's
-    /// graph: which node is done, which waits on someone, which is next. The
-    /// agent reports each step with `update`; the setup page in the web app
-    /// (`open`) shows the same run live.
+    /// The integration-flows service keeps the team's runs of an integration:
+    /// each milestone's status, who a milestone waits on, and the facts the
+    /// agent recorded. The agent reports each milestone with `update`; the setup
+    /// page in the web app (`open`) shows the same run live.
     #[command(after_help = "\
 Examples:
   cx integrations run list claude-code
   cx integrations run get claude-code <run-id>
   cx integrations run start claude-code
   cx integrations run flow claude-code <run-id> A
-  cx integrations run update claude-code <run-id> key.create --status done --details 'evidence=query'
-  cx integrations run update claude-code <run-id> key.create --status waiting --waiting-on coralogix_admin --reason 'cx answered 403'
+  cx integrations run update claude-code <run-id> key --status done --step key.create --fact key_id=<id> --note 'Key created'
+  cx integrations run update claude-code <run-id> key --status waiting --step key.create --waiting-on coralogix_admin --reason 'cx answered 403'
   cx integrations run open claude-code")]
     Run {
         #[command(subcommand)]
@@ -7572,22 +7586,28 @@ async fn main() -> Result<()> {
                     IntegrationRunCmd::Update {
                         integration,
                         run,
-                        node,
+                        milestone,
                         status,
+                        step,
                         waiting_on,
                         reason,
-                        details,
+                        note,
+                        facts,
+                        unset_facts,
                     } => {
                         commands::integration_runs::run_update(
                             &targets,
                             &integration,
                             &run,
-                            &node,
-                            commands::integration_runs::NodeUpdateArgs {
+                            &milestone,
+                            commands::integration_runs::MilestoneUpdateArgs {
                                 status: &status,
+                                step: step.as_deref(),
                                 waiting_on: waiting_on.as_deref(),
                                 reason: reason.as_deref(),
-                                details: details.as_deref(),
+                                note: note.as_deref(),
+                                facts: &facts,
+                                unset_facts: &unset_facts,
                             },
                             output,
                         )

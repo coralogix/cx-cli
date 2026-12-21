@@ -2,6 +2,8 @@ pub mod api;
 
 use std::sync::Arc;
 
+use std::collections::BTreeSet;
+
 use anyhow::{bail, Result};
 use colored::Colorize;
 use serde_json::{json, Map, Value};
@@ -101,27 +103,34 @@ pub async fn run_set_flow(
     print_run(&raw, output)
 }
 
-/// The fields of one node update, as the service takes them.
-pub struct NodeUpdateArgs<'a> {
+/// The fields of one milestone update, as the service takes them.
+pub struct MilestoneUpdateArgs<'a> {
     pub status: &'a str,
-    /// The role the run waits on; goes with `reason`.
+    /// The step of the instructions the milestone is on, where a later session resumes.
+    pub step: Option<&'a str>,
+    /// The role the milestone waits on; goes with `reason`.
     pub waiting_on: Option<&'a str>,
     pub reason: Option<&'a str>,
-    pub details: Option<&'a str>,
+    /// One line for the setup page.
+    pub note: Option<&'a str>,
+    /// Facts to set, each `name=value`.
+    pub facts: &'a [String],
+    /// Facts to remove, by name.
+    pub unset_facts: &'a [String],
 }
 
 pub async fn run_update(
     targets: &[Arc<ExecutionTarget>],
     integration: &str,
     run: &str,
-    node: &str,
-    args: NodeUpdateArgs<'_>,
+    milestone: &str,
+    args: MilestoneUpdateArgs<'_>,
     output: OutputFormat,
 ) -> Result<()> {
-    let target = single(targets)?;
     let body = update_body(&args)?;
+    let target = single(targets)?;
     let raw = IntegrationRunsApi::new(&target.client)
-        .update_node(integration, run, node, &body)
+        .update_milestone(integration, run, milestone, &body)
         .await?;
     print_run(&raw, output)
 }
@@ -198,9 +207,12 @@ fn valid_name(name: &str) -> Result<&str> {
     Ok(trimmed)
 }
 
-fn update_body(args: &NodeUpdateArgs<'_>) -> Result<Value> {
+fn update_body(args: &MilestoneUpdateArgs<'_>) -> Result<Value> {
     let mut body = Map::new();
     body.insert("status".into(), json!(args.status));
+    if let Some(step) = args.step {
+        body.insert("step".into(), json!(step));
+    }
     match (args.waiting_on, args.reason) {
         (Some(on), Some(reason)) => {
             body.insert("waiting".into(), json!({ "on": on, "reason": reason }));
@@ -208,15 +220,50 @@ fn update_body(args: &NodeUpdateArgs<'_>) -> Result<Value> {
         (None, None) => {}
         _ => bail!("--waiting-on and --reason go together."),
     }
-    if let Some(details) = args.details {
-        body.insert("details".into(), json!(details));
+    if let Some(note) = args.note {
+        body.insert("note".into(), json!(note));
+    }
+    let facts = facts_body(args.facts, args.unset_facts)?;
+    if !facts.is_empty() {
+        body.insert("facts".into(), Value::Object(facts));
     }
     Ok(Value::Object(body))
 }
 
+/// `--fact name=value` sets a fact and `--unset-fact name` removes one (`null`). The run keeps
+/// every fact the update doesn't name.
+fn facts_body(set: &[String], unset: &[String]) -> Result<Map<String, Value>> {
+    let mut facts = Map::new();
+    let mut named = BTreeSet::new();
+    for fact in set {
+        let Some((name, value)) = fact.split_once('=') else {
+            bail!("--fact takes name=value, such as --fact subsystem=platform; got '{fact}'.");
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            bail!("--fact '{fact}' has no name before the '='.");
+        }
+        if !named.insert(name.to_string()) {
+            bail!("The fact '{name}' is given more than once.");
+        }
+        facts.insert(name.into(), json!(value));
+    }
+    for name in unset {
+        let name = name.trim();
+        if name.is_empty() {
+            bail!("--unset-fact takes a fact name.");
+        }
+        if !named.insert(name.to_string()) {
+            bail!("The fact '{name}' is both set and unset, or unset twice.");
+        }
+        facts.insert(name.into(), Value::Null);
+    }
+    Ok(facts)
+}
+
 fn print_run(raw: &str, output: OutputFormat) -> Result<()> {
     match output {
-        // The service's own text, so the nodes keep their flow order.
+        // The service's own text, as the service ordered it.
         OutputFormat::Json => println!("{}", raw.trim()),
         OutputFormat::Toon => render::render_toon(&[run_summary(&parse(raw)?)])?,
         OutputFormat::Text => render_text(&parse(raw)?),
@@ -228,29 +275,19 @@ fn parse(raw: &str) -> Result<Value> {
     serde_json::from_str(raw).map_err(|e| anyhow::anyhow!("Unexpected response: {e}"))
 }
 
-/// What an agent needs from a run, with the nodes as an ordered list.
+/// What an agent needs from a run: its milestones in order, what waits, and the facts.
 fn run_summary(response: &Value) -> Value {
     let state = &response["state"];
-    let nodes: Vec<Value> = node_order(response)
-        .into_iter()
-        .map(|id| {
-            let mut node = state["nodes"][&id].clone();
-            if let Value::Object(map) = &mut node {
-                map.insert("node".into(), json!(id));
-            }
-            node
-        })
-        .collect();
     json!({
         "integration_type": response["integration_type"],
         "integration_id": response["integration_id"],
         "name": response["name"],
         "status": state["status"],
         "flow": state["flow"],
-        "needs_flow": state["needs_flow"],
-        "next_node": state["next_node"],
+        "current_milestone": state["current_milestone"],
         "waiting": state["waiting"],
-        "nodes": nodes,
+        "milestones": state["milestones"],
+        "facts": state["facts"],
     })
 }
 
@@ -258,50 +295,57 @@ fn render_text(response: &Value) {
     let state = &response["state"];
     let text = |value: &Value| value.as_str().unwrap_or("-").to_string();
     println!(
-        "{} {} {} · {} · flow {} · next {}",
+        "{} {} {} · {} · flow {} · current {}",
         text(&response["integration_type"]).bold(),
         run_name(response),
         text(&response["integration_id"]).dimmed(),
         text(&state["status"]),
         text(&state["flow"]),
-        text(&state["next_node"]),
+        text(&state["current_milestone"]),
     );
-    if state["needs_flow"] == json!(true) && state["next_node"].is_null() {
-        let flows: Vec<&String> = response["graph"]["flows"]
-            .as_object()
-            .map(|flows| flows.keys().collect())
-            .unwrap_or_default();
+    let flows = flow_ids(response);
+    if state["flow"].is_null() && flows.len() > 1 {
         println!(
             "{}",
-            format!(
-                "Choose a flow to continue: {}",
-                flows
-                    .iter()
-                    .map(|f| f.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-            .yellow()
+            format!("Choose a flow when it is known: {}", flows.join(", ")).yellow()
         );
     }
-    let rows = node_order(response)
-        .into_iter()
-        .map(|id| {
-            let node = &state["nodes"][&id];
+    let milestones = state["milestones"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let rows = milestones
+        .iter()
+        .map(|milestone| {
             vec![
                 String::new(),
-                id,
-                text(&node["status"]),
-                node["waiting"]["on"].as_str().unwrap_or("").to_string(),
-                node["details"]
+                text(&milestone["id"]),
+                text(&milestone["status"]),
+                milestone["step"].as_str().unwrap_or("").to_string(),
+                milestone["waiting"]["on"]
                     .as_str()
-                    .or(node["waiting"]["reason"].as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                milestone["note"]
+                    .as_str()
+                    .or(milestone["waiting"]["reason"].as_str())
                     .unwrap_or("")
                     .to_string(),
             ]
         })
         .collect();
-    render::render_table(&["Node", "Status", "Waiting on", "Details"], rows, false);
+    render::render_table(
+        &["Milestone", "Status", "Step", "Waiting on", "Note"],
+        rows,
+        false,
+    );
+    if let Some(facts) = state["facts"].as_object().filter(|f| !f.is_empty()) {
+        let line = facts
+            .iter()
+            .map(|(name, value)| format!("{name}={}", value.as_str().unwrap_or("")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!("{} {line}", "Facts:".dimmed());
+    }
 }
 
 fn render_runs(integration: &str, response: &Value) {
@@ -322,7 +366,7 @@ fn render_runs(integration: &str, response: &Value) {
                 run_name(run),
                 text(&run["status"]),
                 text(&run["flow"]),
-                text(&run["next_node"]),
+                text(&run["current_milestone"]),
                 text(&run["started_by"]),
                 text(&run["started_at"]),
             ]
@@ -334,7 +378,7 @@ fn render_runs(integration: &str, response: &Value) {
             "Name",
             "Status",
             "Flow",
-            "Next node",
+            "Current milestone",
             "Started by",
             "Started at",
         ],
@@ -347,45 +391,12 @@ fn run_name(run: &Value) -> String {
     run["name"].as_str().unwrap_or(UNNAMED).to_string()
 }
 
-/// The run's nodes in order: the chosen flow's, or the nodes every flow starts with. The order
-/// comes from the graph, since the parsed `state.nodes` object no longer has it.
-fn node_order(response: &Value) -> Vec<String> {
-    let flows = &response["graph"]["flows"];
-    let as_ids = |flow: &Value| -> Vec<String> {
-        flow.as_array()
-            .map(|ids| {
-                ids.iter()
-                    .filter_map(|id| id.as_str().map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let order = match response["state"]["flow"].as_str() {
-        Some(flow) => as_ids(&flows[flow]),
-        None => shared_prefix(
-            &flows
-                .as_object()
-                .map(|all| all.values().map(as_ids).collect::<Vec<_>>())
-                .unwrap_or_default(),
-        ),
-    };
-    let present = response["state"]["nodes"].as_object();
-    order
-        .into_iter()
-        .filter(|id| present.is_some_and(|nodes| nodes.contains_key(id)))
-        .collect()
-}
-
-fn shared_prefix(flows: &[Vec<String>]) -> Vec<String> {
-    let Some((first, rest)) = flows.split_first() else {
-        return Vec::new();
-    };
-    first
-        .iter()
-        .enumerate()
-        .take_while(|(i, id)| rest.iter().all(|flow| flow.get(*i) == Some(*id)))
-        .map(|(_, id)| id.clone())
-        .collect()
+/// The graph's flow ids, in the order the service returned them.
+fn flow_ids(response: &Value) -> Vec<String> {
+    response["graph"]["flows"]
+        .as_object()
+        .map(|flows| flows.keys().cloned().collect())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -395,67 +406,121 @@ mod tests {
     fn response(flow: Value) -> Value {
         json!({
             "integration_type": "claude-code",
-            "graph": { "flows": {
-                "A": ["discover.profile", "ask", "telemetry.paste", "done"],
-                "C": ["discover.profile", "ask", "telemetry.deploy.mdm", "done"]
-            } },
+            "integration_id": "a07e",
+            "graph": { "flows": { "A": { "title": "Team plan" }, "C": { "title": "MDM" } } },
             "state": {
+                "status": "waiting",
                 "flow": flow,
-                "nodes": {
-                    "ask": { "status": "pending" },
-                    "discover.profile": { "status": "done" },
-                    "telemetry.paste": { "status": "pending" },
-                    "done": { "status": "pending" }
-                }
+                "milestones": [
+                    { "id": "choose", "title": "Choose what to send", "status": "done" },
+                    { "id": "key", "title": "Create the key", "status": "waiting",
+                      "step": "key.create",
+                      "waiting": { "on": "coralogix_admin", "reason": "cx answered 403" } }
+                ],
+                "current_milestone": "key",
+                "waiting": [{ "milestone": "key", "on": "coralogix_admin", "reason": "cx answered 403",
+                              "step": "key.create", "since": "2026-12-16T22:45:32Z" }],
+                "facts": { "subsystem": "platform" }
             }
         })
     }
 
-    #[test]
-    fn node_order_follows_the_chosen_flow() {
-        assert_eq!(
-            node_order(&response(json!("A"))),
-            ["discover.profile", "ask", "telemetry.paste", "done"]
-        );
+    fn args<'a>(
+        status: &'a str,
+        facts: &'a [String],
+        unset: &'a [String],
+    ) -> MilestoneUpdateArgs<'a> {
+        MilestoneUpdateArgs {
+            status,
+            step: None,
+            waiting_on: None,
+            reason: None,
+            note: None,
+            facts,
+            unset_facts: unset,
+        }
+    }
+
+    fn strings(values: &[&str]) -> Vec<String> {
+        values.iter().map(|v| (*v).to_string()).collect()
     }
 
     #[test]
-    fn node_order_before_a_flow_is_the_shared_prefix() {
-        assert_eq!(
-            node_order(&response(Value::Null)),
-            ["discover.profile", "ask"]
-        );
-    }
-
-    #[test]
-    fn update_body_sends_waiting_as_an_object() {
-        let body = update_body(&NodeUpdateArgs {
-            status: "waiting",
+    fn update_body_sends_every_field_given() {
+        let facts = strings(&["subsystem=platform", "key_id=k-1"]);
+        let unset = strings(&["admin_key"]);
+        let body = update_body(&MilestoneUpdateArgs {
+            step: Some("key.create"),
             waiting_on: Some("coralogix_admin"),
             reason: Some("cx answered 403"),
-            details: Some("Sent handoff-coralogix-admin.md"),
+            note: Some("Message sent on Slack"),
+            ..args("waiting", &facts, &unset)
         })
         .unwrap();
         assert_eq!(
             body,
             json!({
                 "status": "waiting",
+                "step": "key.create",
                 "waiting": { "on": "coralogix_admin", "reason": "cx answered 403" },
-                "details": "Sent handoff-coralogix-admin.md"
+                "note": "Message sent on Slack",
+                "facts": { "subsystem": "platform", "key_id": "k-1", "admin_key": null }
             })
         );
     }
 
     #[test]
     fn update_body_sends_only_the_status_when_nothing_else_is_given() {
-        let body = update_body(&NodeUpdateArgs {
-            status: "done",
-            waiting_on: None,
-            reason: None,
-            details: None,
-        })
-        .unwrap();
+        let body = update_body(&args("done", &[], &[])).unwrap();
         assert_eq!(body, json!({ "status": "done" }));
+    }
+
+    #[test]
+    fn a_fact_value_may_hold_an_equals_sign_or_be_empty() {
+        let facts = strings(&["org_settings=a=b", "chrome="]);
+        let body = update_body(&args("working", &facts, &[])).unwrap();
+        assert_eq!(
+            body["facts"],
+            json!({ "org_settings": "a=b", "chrome": "" })
+        );
+    }
+
+    #[test]
+    fn bad_facts_are_refused_before_the_request() {
+        let refused = |facts: &[&str], unset: &[&str]| {
+            update_body(&args("working", &strings(facts), &strings(unset)))
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(refused(&["subsystem"], &[]).contains("name=value"));
+        assert!(refused(&["=platform"], &[]).contains("no name"));
+        assert!(refused(&["a=1", "a=2"], &[]).contains("more than once"));
+        assert!(refused(&["a=1"], &["a"]).contains("both set and unset"));
+        assert!(refused(&[], &[" "]).contains("fact name"));
+    }
+
+    #[test]
+    fn waiting_on_goes_with_a_reason() {
+        let body = update_body(&MilestoneUpdateArgs {
+            waiting_on: Some("it_admin"),
+            ..args("waiting", &[], &[])
+        });
+        assert!(body.unwrap_err().to_string().contains("go together"));
+    }
+
+    #[test]
+    fn run_summary_lists_the_milestones_and_facts() {
+        let summary = run_summary(&response(json!("C")));
+        assert_eq!(summary["current_milestone"], json!("key"));
+        assert_eq!(summary["milestones"][1]["step"], json!("key.create"));
+        assert_eq!(summary["facts"], json!({ "subsystem": "platform" }));
+        assert_eq!(summary["waiting"][0]["milestone"], json!("key"));
+    }
+
+    #[test]
+    fn flow_ids_are_the_graph_flows() {
+        assert_eq!(flow_ids(&response(Value::Null)), ["A", "C"]);
+        assert!(flow_ids(&json!({})).is_empty());
     }
 
     #[test]

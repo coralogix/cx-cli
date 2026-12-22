@@ -1,17 +1,14 @@
 ---
 name: cx-context
 description: >
-  What this Coralogix team already knows: saved facts about its services, data,
-  alerts and past incidents, and the team's instructions. Load it together with
-  any other cx skill, and for any question or task about Coralogix or the
-  team's services, logs, metrics, traces, alerts, cases, incidents or
-  dashboards, before you query or change anything: saved context can hold the
-  answer, say where to look, or say how the team wants it done. Also use it to
-  save what was learned, correct or undo an entry, or add a team instruction.
-  Not for unrelated code or local-machine troubleshooting, or for the agent's
-  personal memory.
+  Read, save and correct a Coralogix team's shared memories and instructions
+  (`cx context`). Load with any other cx skill, and before any question or task
+  about Coralogix or observability: services, logs, metrics, traces, alerts,
+  cases, incidents, dashboards. The team may have already saved the answer, or
+  how it wants things done. Not for unrelated code, local-machine work or the
+  agent's personal memory.
 metadata:
-  version: "0.3.8"
+  version: "0.3.9"
   internal: "true"
 ---
 

@@ -58,24 +58,26 @@ and only with `--status waiting`.
 
 ## Outdated runs
 
-When a run's `state.outdated` is `true`, or an update answers `409 outdated_run`, the setup changed
-after the run started. The run is read-only for good: it keeps its progress for the setup page and
-takes no more updates. Continue in a new run on the current version, keeping what the old one found:
+When a run's `state.outdated` is `true`, the setup changed after the run started. The run can still
+go on to the end on its own version: its updates are accepted, and its `instructions` are its
+version's. Suggest moving to the new version, and let the user choose:
 
-1. `list` the runs. If a newer run that is not `outdated` has the old run's `name`, it already took
-   the old run's place: continue that one. For a run with no `name`, the `instructions` say how to
-   recognize the run that replaced it, if any.
-2. Otherwise `start` a new run, with `--name` set to the old run's name when it has one (without a
-   name, the `instructions` name the run when they say). Tell the user in one sentence that the
-   setup changed and that you carry over what the old run found. Use the new run's ID from then on.
-3. Read the old run's nodes: `cx setup get <type> <old-run-id> -o json | jq '.state.nodes'`. Their
-   `details` hold the answers and the evidence of the nodes the old run finished.
-4. Follow the new run's `instructions` from its `next_node`, as usual. For a node whose answer or
-   finding the old run already has, don't ask the user again: confirm it still holds when one
-   command of this session can, and report the node with those details. Do the rest as new.
-5. Never `reset` the old run: the setup page keeps it as a record.
-
-The old run's `instructions` are its version's. Once the new run starts, follow the new run's.
+- Ask once per session, with the multiple-choice question tool: move to the new version
+  (recommended), or continue this run as it is. Say in the question that moving keeps what this run
+  already found.
+- **Continue**: carry on with this run as usual. Don't ask again in this session.
+- **Move**: continue in a new run on the current version, keeping what the old one found:
+  1. `list` the runs. If a newer run that is not `outdated` has the old run's `name`, it already took
+     the old run's place: continue that one. For a run with no `name`, the `instructions` say how to
+     recognize the run that replaced it, if any.
+  2. Otherwise `start` a new run, with `--name` set to the old run's name when it has one (without a
+     name, the `instructions` name the run when they say). Use the new run's ID from then on.
+  3. Read the old run's nodes: `cx setup get <type> <old-run-id> -o json | jq '.state.nodes'`. Their
+     `details` hold the answers and the evidence of the nodes the old run finished.
+  4. Follow the new run's `instructions` from its `next_node`, as usual. For a node whose answer or
+     finding the old run already has, don't ask the user again: confirm it still holds when one
+     command of this session can, and report the node with those details. Do the rest as new.
+  5. Never `reset` the old run: the setup page keeps it as a record.
 
 ## Rules
 
@@ -86,10 +88,9 @@ The old run's `instructions` are its version's. Once the new run starts, follow 
 - Keep every message to the user to one short sentence. Don't write a report between steps: the
   page shows the progress.
 - Never put a secret in `--details` or `--reason`, and never print one into the chat.
-- On `409 outdated_run`, don't retry and don't `get` the run to continue it: continue as "Outdated
-  runs" says. On another `409` or a `400`, `get` the run again and continue from its `next_node`.
-  Never `reset` unless the user asks. Never `start` a new run while the prompt names one, unless
-  that run is outdated.
+- On a `400` or `409`, `get` the run again and continue from its `next_node`. Never `reset` unless the
+  user asks. Never `start` a new run while the prompt names one, unless the user chose to move an
+  outdated run to the new version.
 - When a command fails in a way the instructions don't cover, don't write a report. Say the cause in
   one sentence, then ask what to do with the multiple-choice question tool, the recommended option
   first. These rules apply even when other instructions ask for long or structured answers.

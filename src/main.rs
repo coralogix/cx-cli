@@ -6523,9 +6523,10 @@ async fn main() -> Result<()> {
                 | Some("init")
         );
         if !is_local {
-            if let Some(leaf) = safety::get_leaf_subcommand_name(&matches) {
-                safety::enforce_read_only_with_reason(&leaf, &read_only_sources.join("; "))?;
-            }
+            safety::enforce_read_only_with_reason(
+                &safety::get_subcommand_path(&matches),
+                &read_only_sources.join("; "),
+            )?;
         }
     }
 
@@ -6811,8 +6812,8 @@ async fn main() -> Result<()> {
     // failure behavior. A profile that cannot be loaded is left to
     // `resolve_all` below, which reports its configuration error with the
     // usual guidance.
-    let leaf = safety::get_leaf_subcommand_name(&matches);
-    let is_write = leaf.as_deref().is_some_and(safety::is_write_verb);
+    let command_path = safety::get_subcommand_path(&matches);
+    let is_write = safety::is_write_command(&command_path);
     let mut execution_profiles = selected_profiles.clone();
     let mut read_only_profiles = Vec::new();
     if is_write {
@@ -6842,7 +6843,7 @@ async fn main() -> Result<()> {
                 .join(", ");
             bail!(
                 "Write operation '{}' is blocked in read-only mode: read_only = true in profile TOML for profile{}: {}.",
-                leaf.as_deref().expect("write command has a leaf"),
+                command_path.last().expect("write command has a leaf"),
                 if read_only_profiles.len() == 1 {
                     ""
                 } else {
@@ -6857,7 +6858,7 @@ async fn main() -> Result<()> {
                 .unwrap_or_else(|_| format!("~/.cx/profiles/{profile}.toml"));
             eprintln!(
                 "error from profile '{profile}': Write operation '{}' is blocked in read-only mode: read_only = true in {path}.",
-                leaf.as_deref().expect("write command has a leaf"),
+                command_path.last().expect("write command has a leaf"),
             );
         }
     }
@@ -6865,15 +6866,12 @@ async fn main() -> Result<()> {
     // A write that reaches several profiles says so up front, on stderr, so
     // stdout stays clean for scripts. The per-command confirmation still
     // follows; this only makes the blast radius visible.
-    if let Some(notice) = safety::multi_profile_write_notice(
-        &safety::get_subcommand_path(&matches),
-        &execution_profiles,
-    ) {
+    if let Some(notice) = safety::multi_profile_write_notice(&command_path, &execution_profiles) {
         eprintln!("{notice}");
     } else if is_write && selected_profiles.len() > 1 && execution_profiles.len() == 1 {
         eprintln!(
             "Running '{}' against 1 profile: {}",
-            safety::get_subcommand_path(&matches).join(" "),
+            command_path.join(" "),
             execution_profiles[0],
         );
     }

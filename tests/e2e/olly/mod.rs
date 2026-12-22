@@ -13,7 +13,7 @@ fn skip_olly_ask(test_name: &str) -> bool {
     false
 }
 
-/// One short ask that drives every flag: a new chat with --model/--timeout/
+/// One short ask that drives every flag: a new chat with --model/--reasoning-effort/--timeout/
 /// --agent-to-agent-mode in JSON mode, then a follow-up on the same chat
 /// via --chat-id in text mode. Both prompts ask for a one-word reply to keep
 /// the cost and the wall time down.
@@ -30,7 +30,9 @@ fn olly_ask_round_trip_with_all_flags() {
         "ask",
         "Reply with the single word OK and nothing else.",
         "--model",
-        "gpt-5.2",
+        "gpt-medium",
+        "--reasoning-effort",
+        "low",
         "--timeout",
         "600",
         "--agent-to-agent-mode",
@@ -341,11 +343,15 @@ fn olly_models() {
         return;
     }
     let v = harness::run_ok_json(&["olly", "models", "-o", "json"]);
-    harness::assert_array_of_strings(&v);
-    assert!(!v.as_array().unwrap().is_empty(), "no models listed");
+    harness::assert_nonempty_array_of_objects_with_keys(
+        &v,
+        &["name", "display_name", "served_model", "reasoning_efforts"],
+    );
     let text = harness::run_ok_nonempty(&["olly", "models"]);
     let text = String::from_utf8_lossy(&text);
-    assert_eq!(text.lines().count(), v.as_array().unwrap().len(), "{text}");
+    for alias in v.as_array().unwrap() {
+        assert!(text.contains(alias["name"].as_str().unwrap()), "{text}");
+    }
     harness::run_ok(&["olly", "models", "-o", "toon"]);
 }
 

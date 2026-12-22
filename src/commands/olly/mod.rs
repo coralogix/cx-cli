@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use colored::Colorize;
 use serde_json::{json, Value};
 use toon_format::encode_default as toon_encode;
@@ -62,7 +62,8 @@ pub async fn run_ask(
     message: &str,
     files: &[PathBuf],
     chat_id: Option<&str>,
-    model: &str,
+    model: Option<&str>,
+    reasoning_effort: Option<&str>,
     timeout: Option<u32>,
     agent_to_agent_mode: bool,
     profile: Option<&str>,
@@ -80,6 +81,7 @@ pub async fn run_ask(
     let user_file_ids = upload_files(&api, target.cfg.auth_kind, files).await?;
 
     // Create a new chat if no chat_id provided
+    let is_new_chat = chat_id.is_none();
     let chat_id = match chat_id {
         Some(id) => id.to_string(),
         None => {
@@ -95,11 +97,20 @@ pub async fn run_ask(
             &chat_id,
             message,
             model,
+            reasoning_effort,
             timeout,
             agent_to_agent_mode,
             &user_file_ids,
         )
-        .await?;
+        .await
+        .map_err(|e| {
+            if is_new_chat {
+                // Otherwise each retry leaves another empty chat behind.
+                anyhow!("{e}\nIf you retry, reuse the new chat: --chat-id {chat_id}")
+            } else {
+                e.into()
+            }
+        })?;
 
     // Olly is single-profile only, so unlike other command groups this uses
     // the resolved target directly rather than looking one up by profile name.

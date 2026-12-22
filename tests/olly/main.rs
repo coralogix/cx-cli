@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use assert_cmd::Command as AssertCommand;
-use serde_json::json;
+use serde_json::{json, Value};
 use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -169,7 +169,8 @@ async fn ask_creates_chat_and_sends_message() {
         "What alerts fired today?",
         &[],
         None,
-        "gpt-5.2",
+        Some("gpt-5.2"),
+        None,
         Some(900),
         true,
         None,
@@ -211,7 +212,8 @@ async fn ask_continues_existing_chat() {
         "Tell me more",
         &[],
         Some("11111111-1111-4111-8111-111111111111"),
-        "gpt-5.2",
+        Some("gpt-5.2"),
+        None,
         Some(900),
         true,
         None,
@@ -264,7 +266,8 @@ async fn ask_with_different_models() {
         "Analyze this complex issue",
         &[],
         None,
-        "advanced",
+        Some("advanced"),
+        None,
         Some(900),
         true,
         None,
@@ -309,7 +312,8 @@ async fn ask_handles_cancelled_response() {
         "Query that gets cancelled",
         &[],
         None,
-        "gpt-5.2",
+        Some("gpt-5.2"),
+        None,
         Some(900),
         true,
         None,
@@ -330,7 +334,8 @@ async fn ask_rejects_multi_profile() {
         "Hello",
         &[],
         None,
-        "gpt-5.2",
+        Some("gpt-5.2"),
+        None,
         Some(900),
         true,
         None,
@@ -385,7 +390,8 @@ async fn ask_sends_skill_interaction_mode() {
         "Test message",
         &[],
         None,
-        "gpt-5.2",
+        Some("gpt-5.2"),
+        None,
         Some(900),
         true,
         None,
@@ -437,7 +443,8 @@ async fn ask_sends_agent_to_agent_mode_when_enabled() {
         "Test message",
         &[],
         None,
-        "gpt-5.2",
+        Some("gpt-5.2"),
+        None,
         Some(900),
         true,
         None,
@@ -489,7 +496,8 @@ async fn ask_can_disable_agent_to_agent_mode() {
         "Test message",
         &[],
         None,
-        "gpt-5.2",
+        Some("gpt-5.2"),
+        None,
         Some(900),
         false,
         None,
@@ -694,6 +702,101 @@ async fn agent_to_agent_mode_does_not_swallow_positional_message() {
         .args(["olly", "ask", "--agent-to-agent-mode", "hello world"])
         .assert()
         .success();
+}
+
+// ── `ask --model` and `--reasoning-effort` ───────────────────────────────────
+
+const ASK_CHAT_ID: &str = "11111111-1111-4111-8111-111111111111";
+
+/// Run `ask` with `extra` flags and return the body it sent.
+async fn ask_body(extra: &[&str]) -> Value {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/api/v2/olly/v2/chats/{ASK_CHAT_ID}/interactions/"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "i1", "chat_id": ASK_CHAT_ID, "status": "COMPLETED", "responses": []
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let home = cli_temp_home();
+    cli_write_profile(&home, &server.uri());
+
+    cx_olly(&home)
+        .args(["olly", "ask", "Hi", "--chat-id", ASK_CHAT_ID])
+        .args(extra)
+        .assert()
+        .success();
+    let requests = server.received_requests().await.unwrap();
+    serde_json::from_slice(&requests[0].body).unwrap()
+}
+
+#[tokio::test]
+async fn ask_leaves_the_model_and_effort_to_the_api_by_default() {
+    let body = ask_body(&[]).await;
+    assert!(body.get("model_choice").is_none(), "{body}");
+    assert!(body.get("reasoning_effort").is_none(), "{body}");
+}
+
+#[tokio::test]
+async fn ask_sends_the_model_alias_and_effort() {
+    let body = ask_body(&["--model", "gpt-medium", "--reasoning-effort", "high"]).await;
+    assert_eq!(body["model_choice"], "gpt-medium");
+    assert_eq!(body["reasoning_effort"], "high");
+}
+
+/// Run `ask` with an unserved model and return its stderr.
+async fn unserved_model_stderr(extra: &[&str]) -> String {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v2/olly/v2/chats/"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"id": ASK_CHAT_ID, "title": ""})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/api/v2/olly/v2/chats/{ASK_CHAT_ID}/interactions/"
+        )))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "detail": "Model 'gpt-5.5' is not available in this environment. Use 'gpt-medium' instead.",
+            "code": "model_not_available",
+            "model": "gpt-5.5",
+            "suggested_model": "gpt-medium"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let home = cli_temp_home();
+    cli_write_profile(&home, &server.uri());
+
+    let output = cx_olly(&home)
+        .args(["olly", "ask", "Hi", "--model", "gpt-5.5"])
+        .args(extra)
+        .output()
+        .expect("cx must run");
+    assert!(!output.status.success());
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[tokio::test]
+async fn ask_failing_on_a_new_chat_shows_the_suggested_alias_and_the_chat_to_reuse() {
+    let stderr = unserved_model_stderr(&[]).await;
+    assert!(stderr.contains("Use 'gpt-medium' instead."), "{stderr}");
+    assert!(
+        stderr.contains(&format!("--chat-id {ASK_CHAT_ID}")),
+        "{stderr}"
+    );
+}
+
+#[tokio::test]
+async fn ask_failing_on_an_existing_chat_shows_only_the_api_error() {
+    let stderr = unserved_model_stderr(&["--chat-id", ASK_CHAT_ID]).await;
+    assert!(stderr.contains("Use 'gpt-medium' instead."), "{stderr}");
+    assert!(!stderr.contains("If you retry"), "{stderr}");
 }
 
 // ── `ask --no-wait` and `interactions get` ───────────────────────────────────

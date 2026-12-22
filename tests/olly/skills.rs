@@ -477,7 +477,7 @@ async fn not_found_points_at_the_other_scope() {
     assert!(
         personal.contains(&format!(
             "API request failed (404): No personal Olly skill has ID {ID}. \
-             If it is a team skill, pass --team (see `cx olly skills list --team`)."
+             If it is a team skill, pass --team (check with `cx olly skills get {ID} --team`)."
         )),
         "{personal}"
     );
@@ -486,7 +486,7 @@ async fn not_found_points_at_the_other_scope() {
     assert!(
         team.contains(&format!(
             "API request failed (404): No team Olly skill has ID {ID}. \
-             If it is a personal skill, leave out --team (see `cx olly skills list`)."
+             If it is a personal skill, leave out --team (check with `cx olly skills get {ID}`)."
         )),
         "{team}"
     );

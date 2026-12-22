@@ -159,12 +159,12 @@ fn explain(scope: Scope, write: Option<Write>, skill_id: Option<&str>, err: CxEr
             },
         ) if message == "Resource not found" => {
             let hint = match scope {
-                Scope::Personal => {
-                    "If it is a team skill, pass --team (see `cx olly skills list --team`)."
-                }
-                Scope::Team => {
-                    "If it is a personal skill, leave out --team (see `cx olly skills list`)."
-                }
+                Scope::Personal => format!(
+                    "If it is a team skill, pass --team (check with `cx olly skills get {id} --team`)."
+                ),
+                Scope::Team => format!(
+                    "If it is a personal skill, leave out --team (check with `cx olly skills get {id}`)."
+                ),
             };
             CxError::Api {
                 status: 404,
@@ -434,7 +434,7 @@ mod tests {
         assert_eq!(
             personal,
             "API request failed (404): No personal Olly skill has ID abc. \
-             If it is a team skill, pass --team (see `cx olly skills list --team`)."
+             If it is a team skill, pass --team (check with `cx olly skills get abc --team`)."
         );
         let team = explain(Scope::Team, Some(Write::Toggle), Some("abc"), missing()).to_string();
         assert!(

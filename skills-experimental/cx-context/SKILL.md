@@ -11,7 +11,7 @@ description: >
   "undo a context change". Not for unrelated code or local-machine
   troubleshooting, or for the agent's personal memory.
 metadata:
-  version: "0.3.6"
+  version: "0.3.7"
   internal: "true"
 ---
 
@@ -19,7 +19,7 @@ metadata:
 
 ## Notice
 
-Unreleased experiment with no stable contract. `cx context` is not listed in `cx --help` or `cx schema` yet, but it runs as shown here; nothing has to be set. If `cx context get` fails as an unknown command, or answers that agent context is not available in this environment, carry on with the task without it and say so.
+Unreleased experiment with no stable contract. `cx context` runs as shown here with nothing set, but `cx --help` and `cx schema` list it only when `CX_EXPERIMENTAL=agent-context` is set or `experimental` in `~/.cx/config.toml` includes `agent-context`. To look up its commands, run `CX_EXPERIMENTAL=agent-context cx schema`, or `cx context --help`, which always works. If `cx context get` fails as an unknown command, or answers that agent context is not available in this environment, carry on with the task without it and say so.
 
 Agent context is off for a team until someone turns it on. If a command answers that it is disabled for this team, or not available for it, carry on without it and tell the user what the message says. `cx context settings get` shows whether it is on. Turning it on (`cx context settings update --enabled true`) switches it for the whole team: run it, with `--yes`, only when the user asks for exactly that.
 

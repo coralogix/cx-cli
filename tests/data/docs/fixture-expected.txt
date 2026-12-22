@@ -33,3 +33,11 @@
 ### severity service environment routing
 1. Alert routing › Rules (#rules) · Severity (#severity) — user-guides/routing — Route alerts to teams.
 2. user-guides/untitled — user-guides/untitled
+### alerts api key
+1. Alerts — user-guides/alerts — Create and manage alerts.
+2. Alert routing — user-guides/routing — Route alerts to teams.
+3. Alerts API — api-reference/alerts-api — Manage alerts over HTTP.
+### alerts API-KEYS
+1. Alerts — user-guides/alerts — Create and manage alerts.
+2. Alert routing — user-guides/routing — Route alerts to teams.
+3. Alerts API — api-reference/alerts-api — Manage alerts over HTTP.

@@ -85,9 +85,9 @@ User: "How do I view spans in Explore?"
 ### `cx docs search`
 
 - Plain-words questions work, and so do keywords.
-- Words match exactly: no stemming, no typo tolerance, no synonyms. Common words (`how`, `the`, `my`) are ignored. Use the words the docs use: `OpenTelemetry`, not `OTel`.
+- Whole words match, ignoring case and punctuation: no stemming, no typo tolerance, no synonyms. Common words (`how`, `the`, `my`) are ignored. Use the words the docs use: `OpenTelemetry`, not `OTel`.
 - A section such as "What you need" or "Related resources" only says where the words matched; the page itself is still the answer.
-- API reference pages (`api-reference/`) rank last unless the query names the API (`api`, `endpoint`, `curl`, `grpc`, an HTTP status code). Leave those words out to find the UI guide: `"team keys"` finds the API keys guide, `"API keys"` finds the API Keys service. Other API pages, such as `developer-portal/apis/`, are not moved.
+- API reference pages (`api-reference/`) rank last unless the query has an API word: `api`, `apis`, `endpoint(s)`, `curl`, `http(s)`, `bearer`, `payload`, `request body`, `grpc`, `openapi`, or a 4xx/5xx status code. The phrase "API key" does not count as one. Other API pages, such as `developer-portal/apis/`, are not moved.
 - Increase `--limit` when the first hits are ambiguous.
 - Results use **path suffixes** under `/docs/` (not full URLs) — pass them directly to **`cx docs fetch`**.
 
@@ -101,7 +101,7 @@ User: "How do I view spans in Explore?"
 
 | Problem | Action |
 |---------|--------|
-| **No search matches** | Matching uses whole words and ignores common words; try other words, such as the feature's name in the docs (`"OpenTelemetry Collector"`, not `"OTel"`). |
+| **No search matches** | Matching uses whole words and ignores common words, with no typo tolerance: `"kubernets"` finds nothing, `"kubernetes"` does. Try other words, such as the feature's name in the docs. |
 | **Fetched page is too narrow** | Search for the parent topic or run a second search with related terms. |
 | **User wants their actual data** | Switch to `cx logs`, `cx spans`, `cx metrics`, or alerts — docs describe the product, not tenant contents. |
 

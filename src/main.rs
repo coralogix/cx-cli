@@ -1283,11 +1283,12 @@ enum DocsCmd {
 One line per hit:
   N. Page title › Section (#anchor) · Section (#anchor) — suffix — page description
 A hit's sections (up to two) are where to start reading: `cx docs fetch` the
-suffix, which returns the whole page, and read under that heading
+suffix, which returns the whole page, and read under those headings
 (`suffix#anchor` is also accepted). A section with no title shows as (#anchor).
 
-Plain-words questions work, and so do keywords. Words match exactly: no
-stemming, no typo tolerance, no synonyms. Common words are ignored.
+Plain-words questions work, and so do keywords. Whole words match, ignoring
+case and punctuation: no stemming, no typo tolerance, no synonyms. Common
+words are ignored.
 
 Examples:
   cx docs search \"explore spans\"

@@ -35,6 +35,12 @@ static API_QUESTION_RE: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid regex")
 });
 
+/// The phrase "API key(s)" names a product feature, not an API question: it is
+/// blanked out before `api_last` looks for an API word (ranking still uses it).
+/// `\x1C-\x1F` makes the whitespace class match Python's `\s`.
+static API_KEY_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bapi[\s\x1C-\x1F-]+keys?\b").expect("valid regex"));
+
 /// One search result. JSON and TOON rows carry these fields, with null for none.
 #[derive(Debug, Serialize)]
 pub struct Hit {
@@ -548,7 +554,7 @@ fn fuse<'a>(rankings: &[Vec<&'a str>]) -> Vec<&'a str> {
 
 /// Moves `api-reference/` pages after the rest, unless the query names the API.
 fn api_last<'a>(pages: Vec<&'a str>, query: &str) -> Vec<&'a str> {
-    if API_QUESTION_RE.is_match(query) {
+    if API_QUESTION_RE.is_match(&API_KEY_RE.replace_all(query, " ")) {
         return pages;
     }
     let (api, rest): (Vec<_>, Vec<_>) = pages
@@ -571,8 +577,9 @@ mod tests {
     ));
 
     /// The shared fixture: BM25 ties and reordering, dropped introductions, empty
-    /// titles, a repeated query word, an unlisted page, `api_last`, and no match.
-    /// MCP `search_docs` runs the same file.
+    /// titles, a repeated query word, an unlisted page, `api_last` (and "API key",
+    /// which does not count as an API word), and no match. MCP `search_docs` runs
+    /// the same file.
     #[test]
     fn fixture_matches_shared_expected_output() {
         let data: Value = serde_json::from_str(FIXTURE).unwrap();
@@ -590,7 +597,8 @@ mod tests {
             };
             out.push_str(&format!("### {query}\n{body}\n"));
         }
-        assert_eq!(out, FIXTURE_EXPECTED);
+        // Git may check the expected file out with CRLF (Windows).
+        assert_eq!(out, FIXTURE_EXPECTED.replace("\r\n", "\n"));
     }
 
     #[test]

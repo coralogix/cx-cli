@@ -25,5 +25,5 @@
       {"location": "user-guides/routing/#severity", "title": "Severity", "text": "Severity."}
     ]
   },
-  "queries": ["alert webhook", "alerts api", "webhook setup", "alert routing", "the and of", "routing rules order", "team fallback fallback", "alert routing team", "severity service environment routing"]
+  "queries": ["alert webhook", "alerts api", "webhook setup", "alert routing", "the and of", "routing rules order", "team fallback fallback", "alert routing team", "severity service environment routing", "alerts api key", "alerts API-KEYS"]
 }

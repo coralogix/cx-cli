@@ -124,6 +124,16 @@ fn ai_center_insights() {
         "json",
     ]);
     harness::assert_object_with_keys(&v, &[]);
+    // Without --area, the area comes from the dashboard.
+    let v = harness::run_ok_json(&[
+        "ai-center",
+        "insights",
+        "--dashboard",
+        "code-agents-overview",
+        "-o",
+        "json",
+    ]);
+    harness::assert_object_with_keys(&v, &[]);
     harness::run_ok_nonempty(&["ai-center", "insights", "--area", "code-agents"]);
     let stderr = harness::run_fail(&[
         "ai-center",
@@ -133,7 +143,10 @@ fn ai_center_insights() {
         "--dashboard",
         "cursor",
     ]);
-    assert!(stderr.contains("not served"), "{stderr}");
+    assert!(
+        stderr.contains("dashboard cursor is in area code-agents, not ai-apps"),
+        "{stderr}"
+    );
 }
 
 // ── Write lifecycles (writable e2e team) ─────────────────────────────────────

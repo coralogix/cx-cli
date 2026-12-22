@@ -364,11 +364,11 @@ async fn any_other_403_is_a_permission_error() {
 }
 
 #[tokio::test]
-async fn an_unrouted_gateway_path_is_not_available() {
+async fn no_healthy_upstream_may_be_an_outage() {
     let output = failing(503, "no healthy upstream").await;
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(
-        stderr(&output).contains("Agent context is not available in this environment."),
+        stderr(&output).contains("Agent context cannot be reached: it is either not deployed in this environment or temporarily down. Try again shortly."),
         "{output:?}"
     );
 }

@@ -69,8 +69,10 @@ fn known(subject_type: &str) -> Option<&'static KnownType> {
     KNOWN_TYPES.iter().find(|k| k.name == subject_type)
 }
 
-fn is_uuid(value: &str) -> bool {
-    value.len() == 36 && uuid::Uuid::try_parse(value).is_ok()
+/// The canonical spelling of a hyphenated UUID, in any case.
+fn canonical_uuid(value: &str) -> Option<String> {
+    let id = uuid::Uuid::try_parse(value).ok()?.to_string();
+    id.eq_ignore_ascii_case(value).then_some(id)
 }
 
 fn is_dataspace_dataset(value: &str) -> bool {
@@ -82,7 +84,16 @@ fn problem(subject: &Subject) -> Option<String> {
     let value = subject.value.as_deref()?;
     let known = known(&subject.subject_type)?;
     let fits = match known.form {
-        IdForm::Uuid => is_uuid(value),
+        IdForm::Uuid => match canonical_uuid(value) {
+            // The store compares subjects byte for byte.
+            Some(id) if id != value => {
+                return Some(format!(
+                    "Subject '{t}:{value}' has its UUID in upper case, and subjects match exactly. Use '{t}:{id}'",
+                    t = subject.subject_type
+                ));
+            }
+            id => id.is_some(),
+        },
         IdForm::DataspaceDataset => is_dataspace_dataset(value),
         IdForm::Unchecked => true,
     };
@@ -268,6 +279,16 @@ mod tests {
             "Subject 'case:CASE-123' does not look like a case: a case is identified by its UUID \
              (not the readable CASE-123). Find it with: cx cases get CASE-123"
         );
+    }
+
+    #[test]
+    fn write_refuses_an_upper_case_uuid() {
+        for t in ["alert", "case", "slo"] {
+            let upper = format!("{t}:{}", UUID.to_uppercase());
+            let err = for_write(&tokens(&[&upper])).unwrap_err().to_string();
+            assert!(err.contains(&format!("Use '{t}:{UUID}'")), "{err}");
+            assert_eq!(for_read(&tokens(&[&upper])).unwrap().len(), 1);
+        }
     }
 
     #[test]

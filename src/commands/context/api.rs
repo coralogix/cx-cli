@@ -277,8 +277,9 @@ pub const NOT_AVAILABLE: &str = "Agent context is not available in this environm
 /// A service from before the settings routes answers them with its own `not_found`.
 pub const NO_SETTINGS: &str =
     "Agent context settings are not available in this environment: the service there does not have them yet.";
-/// What the gateway answers for a path no service is routed to.
-const NO_ROUTE: &str = "no healthy upstream";
+/// The gateway answers [`NO_UPSTREAM`] both where the service is not deployed and while it is down.
+pub const UNREACHABLE: &str = "Agent context cannot be reached: it is either not deployed in this environment or temporarily down. Try again shortly.";
+const NO_UPSTREAM: &str = "no healthy upstream";
 pub const DISABLED: &str = "Agent context is disabled for this team. Ask a team admin to enable it (cx context settings update --enabled true).";
 pub const NOT_AVAILABLE_FOR_TEAM: &str = "Agent context is not available for this team. Contact Coralogix support if you expected it to be.";
 
@@ -311,8 +312,11 @@ pub fn decode_failure(status: u16, body: &str, scope: ErrorScope<'_>) -> anyhow:
         };
     }
     let Ok(err) = decoded else {
-        if status == 404 || (status == 503 && body.trim() == NO_ROUTE) {
+        if status == 404 {
             return anyhow!(NOT_AVAILABLE);
+        }
+        if status == 503 && body.trim() == NO_UPSTREAM {
+            return anyhow!(UNREACHABLE);
         }
         return CxError::Api {
             status,
@@ -877,10 +881,10 @@ mod tests {
     }
 
     #[test]
-    fn an_unrouted_gateway_path_is_not_available() {
+    fn no_healthy_upstream_may_be_an_outage() {
         assert_eq!(
             msg(503, "no healthy upstream", ErrorScope::default()),
-            NOT_AVAILABLE
+            UNREACHABLE
         );
         assert_eq!(
             msg(

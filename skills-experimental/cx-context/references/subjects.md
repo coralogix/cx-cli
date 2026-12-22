@@ -6,7 +6,7 @@ A subject is `type` or `type:value`. Lookups match it exactly as a string, so an
 
 ## Coralogix entities
 
-These types name one Coralogix entity. Use the ID below as the value, never a name or a label. `cx` refuses a write whose value cannot be that ID.
+These types name one Coralogix entity. Use the ID below as the value, never a name or a label. `cx` refuses a write whose value cannot be that ID. Write UUIDs in lower case.
 
 | Type | What it is | Value | How to get it |
 |---|---|---|---|

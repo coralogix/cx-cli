@@ -312,7 +312,7 @@ Rules are instructions Olly follows when it answers. Olly skills are named instr
 
 Guidelines for both:
 
-- **Before any write, get the user's yes.** Show them the scope (personal or team) and what will be written, then run the command with `--yes`. The examples carry `--yes` because the command needs it in agent mode; it is not a reason to skip the confirmation. `--read-only` blocks every write.
+- **Ask before a write only when you decided something the user did not say.** A request that names the action, the scope and the rule or skill is the yes: run the command with `--yes`. If you chose the scope, or wrote or changed the text, show the user what will be written and ask first. `--read-only` blocks every write.
 - **403 on a personal command** usually means the profile uses a team API key. Personal rules and skills need a personal API key or a logged-in profile.
 - **Olly skills are not cx skills.** `cx olly skills` manages the skills Olly uses in chats. `cx skills install` installs the agent skills for coding agents (like this file).
 

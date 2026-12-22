@@ -38,12 +38,13 @@ cx olly skills get <skill-id> --team
 
 ### Create and change skills
 
-**Before any write, get the user's yes.** Show them what will be written, then run the command with `--yes`:
+**Ask before a write only when you decided something the user did not say.** A request that already names the action, the scope and the skill (or the file to upload) is the user's yes: run the command with `--yes`. Ask first, and show what will be written, when you chose:
 
-- `create` and `update`: the scope (personal or team), the name, the description and the content.
-- `enable`, `disable` and `delete`: the scope, and the skill's name and ID.
+- the scope (personal or team);
+- the name, the description or the content, because you wrote or changed it;
+- a different target than the one the user named, for example after a 404 or a 409 (see **Errors**).
 
-A team skill is an instruction set that every team member's Olly chats can load, so do not skip this step. The examples carry `--yes` because the command needs it to run in agent mode; it is not a reason to skip the confirmation.
+A team skill is an instruction set that every team member's Olly chats can load. The examples carry `--yes` because the command needs it in agent mode; it does not replace this check.
 
 ```bash
 cx olly skills create --name "Checkout runbook" --description "Steps for checkout incidents" --content-file runbook.md --yes
@@ -83,7 +84,7 @@ cx olly skills delete <skill-id> --yes
 
 **Errors:**
 
-- **409:** read the error text first. If it says the limit of skills is reached, the user has to delete a skill before creating one. If it says the name already exists, a skill with that name is already in the scope you just used. Ask the user: update the existing skill, or use a new name? To update it, find its ID with `list` in that same scope, and get the usual yes for the write. Names are compared without case, and a space counts as a hyphen, so `My Runbook` and `my-runbook` are the same name.
+- **409:** read the error text first. If it says the limit of skills is reached, the user has to delete a skill before creating one. If it says the name already exists, a skill with that name is already in the scope you just used. Ask the user: update the existing skill, or use a new name? Their answer is the yes for the write. To update it, find its ID with `list` in that same scope. Names are compared without case, and a space counts as a hyphen, so `My Runbook` and `my-runbook` are the same name.
 - **404** on `update`, `enable`, `disable` or `delete`: no skill has that ID in that scope. Check the `list` the error names. If the skill is there, show the user the skill and its real scope, and get a new yes before you run the write again in that scope. If it is in neither list, the skill was deleted or the ID is wrong.
 - **422** means Olly rejected the skill: the name is the name of a built-in skill, or the content looks like a prompt injection or contains foul language. The error shows Olly's reason.
 - **403 on personal skills** usually means the profile uses a team API key. Personal skills need a personal API key or a logged-in profile. Team skills work with any API key that has the permissions below.
@@ -95,7 +96,7 @@ cx olly skills delete <skill-id> --yes
 
 ### Move a skill between personal and team
 
-Personal and team skills are two separate lists. `update` cannot change a skill's scope, and Olly has no move. To move a skill, create a copy in the other scope, then delete the original. Both are writes: show the user both steps and get their yes first.
+Personal and team skills are two separate lists. `update` cannot change a skill's scope, and Olly has no move. To move a skill, create a copy in the other scope, then delete the original. A request to move the skill is the yes for both writes.
 
 ```bash
 # Personal to team. For team to personal, put --team on the two get lines and on delete, and leave it off create.
@@ -107,5 +108,5 @@ cx olly skills delete <skill-id> --yes
 
 - Run `delete` only after `create` succeeded.
 - The copy has a new ID and is enabled. If the original was disabled, `disable` the copy.
-- `manual` is not copied, because the CLI cannot set it. If the original has `manual: true`, tell the user before the move that the copy will also load by its description.
+- `manual` is not copied, because the CLI cannot set it. If the original has `manual: true`, the copy will also load by its description: ask the user before the move.
 - An extension skill's name has a slash, which `--name` rejects, so its copy needs a new name.

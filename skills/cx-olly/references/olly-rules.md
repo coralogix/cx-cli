@@ -17,7 +17,7 @@ A rule has `id`, `rule` (the text), `enabled` and `created_at`. The `list` table
 
 ### Create and change rules
 
-**Before any write, get the user's yes.** Show them the scope (personal or team) and the rule text (for `enable`, `disable` and `delete`, the rule's text and ID), then run the command with `--yes`. A team rule applies to every team member's Olly chats. The examples carry `--yes` because the command needs it to run in agent mode; it is not a reason to skip the confirmation.
+**Ask before a write only when you decided something the user did not say.** A request that already names the action, the scope and the rule is the user's yes: run the command with `--yes`. If you chose the scope, or wrote or changed the rule text, show the user the scope and the text and ask first. A team rule applies to every team member's Olly chats. The examples carry `--yes` because the command needs it in agent mode; it does not replace this check.
 
 ```bash
 cx olly rules create --rule "Answer in English" --yes

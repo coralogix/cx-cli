@@ -917,6 +917,50 @@ async fn ask_no_wait_does_not_block_and_prints_the_next_command() {
 }
 
 #[tokio::test]
+async fn ask_no_wait_hint_names_the_writable_profile_that_ran_it() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(
+            "/api/v2/olly/v2/chats/11111111-1111-4111-8111-111111111111/interactions/",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "22222222-2222-4222-8222-222222222222",
+            "chat_id": "11111111-1111-4111-8111-111111111111",
+            "status": "in_progress",
+            "responses": null
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let home = cli_temp_home();
+    cli_write_profile(&home, &server.uri());
+    std::fs::write(
+        home.join(".cx").join("profiles").join("ro.toml"),
+        "region = \"us1\"\nread_only = true\n",
+    )
+    .unwrap();
+
+    let output = cx_olly(&home)
+        .env("NO_COLOR", "1")
+        .args(["-p", "ro", "-p", "default", "olly", "ask", "Investigate"])
+        .args([
+            "--chat-id",
+            "11111111-1111-4111-8111-111111111111",
+            "--no-wait",
+            "-o",
+            "text",
+        ])
+        .output()
+        .expect("failed to run cx");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.trim_end().ends_with(" -p default"),
+        "output: {output:?}"
+    );
+}
+
+#[tokio::test]
 async fn blocking_ask_that_is_still_in_progress_points_at_interactions_get() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

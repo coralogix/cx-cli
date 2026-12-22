@@ -9224,7 +9224,11 @@ async fn main() -> Result<()> {
                         reasoning_effort.as_deref(),
                         (!no_wait).then_some(timeout),
                         agent_to_agent_mode,
-                        selected_profiles.first().map(String::as_str),
+                        // Read-only profiles were dropped: name the one that ran.
+                        selected_profiles
+                            .first()
+                            .and(execution_profiles.first())
+                            .map(String::as_str),
                         output,
                     )
                     .await?;

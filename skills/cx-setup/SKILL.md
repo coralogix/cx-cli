@@ -9,7 +9,7 @@ description: >
   instructions to follow, and every step is reported so the setup page in the web app shows the run
   live.
 metadata:
-  version: "0.6.0"
+  version: "0.7.0"
 ---
 
 # Setup Skill
@@ -83,8 +83,9 @@ version's. Suggest moving to the new version, and let the user choose:
 
 - Report each step as it happens, and each answer right after the user gives it. The page shows
   only what you report.
-- Ask one question at a time with your multiple-choice question tool (AskUserQuestion in Claude
-  Code), the recommended answer first. Ask for approvals the same way.
+- Ask all the questions of a step together, in one call of your multiple-choice question tool
+  (AskUserQuestion in Claude Code), the recommended answer first. Ask for approvals and
+  confirmations the same way, with buttons: never ask the user to type a word to confirm.
 - Keep every message to the user to one short sentence. Don't write a report between steps: the
   page shows the progress.
 - Never put a secret in `--details` or `--reason`, and never print one into the chat.

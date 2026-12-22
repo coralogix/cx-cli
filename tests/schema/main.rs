@@ -307,3 +307,88 @@ fn root_help_lists_fleet_management_commands() {
     assert!(help.contains("configuration-groups"), "help: {help}");
     assert!(help.contains("configuration-overlays"), "help: {help}");
 }
+
+fn schema() -> Value {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_cx"))
+        .arg("schema")
+        .output()
+        .expect("failed to run cx schema");
+    serde_json::from_slice(&output.stdout).expect("schema output is not valid JSON")
+}
+
+/// Every runnable command with its `read_only` value.
+fn runnable_commands(node: &Value, path: &str, found: &mut Vec<(String, Value)>) {
+    let children = node.get("commands").or_else(|| node.get("subcommands"));
+    for command in children.and_then(Value::as_array).into_iter().flatten() {
+        let name = command["name"].as_str().unwrap();
+        let path = format!("{path} {name}").trim_start().to_string();
+        if command.get("subcommands").is_none() {
+            found.push((path.clone(), command["read_only"].clone()));
+        }
+        runnable_commands(command, &path, found);
+    }
+}
+
+/// Callers let a `read_only` command run without asking the user, and a write
+/// with an unknown verb looks like a read. So every read-only command is listed
+/// in `read_only_commands.txt`, and a new one fails here until someone decides.
+#[test]
+fn schema_read_only_commands_are_reviewed() {
+    let mut commands = Vec::new();
+    runnable_commands(&schema(), "", &mut commands);
+    let read_only: Vec<&str> = commands
+        .iter()
+        .filter(|(path, read_only)| {
+            read_only
+                .as_bool()
+                .unwrap_or_else(|| panic!("{path} has no read_only value"))
+        })
+        .map(|(path, _)| path.as_str())
+        .collect();
+    let reviewed: Vec<&str> = include_str!("read_only_commands.txt").lines().collect();
+
+    let unreviewed: Vec<_> = read_only.iter().filter(|c| !reviewed.contains(c)).collect();
+    assert!(
+        unreviewed.is_empty(),
+        "cx treats these commands as read-only: {unreviewed:?}. If one changes \
+         anything, add it to WRITE_VERBS or WRITE_COMMANDS in src/safety.rs. If it \
+         only reads, add it to tests/schema/read_only_commands.txt."
+    );
+    let stale: Vec<_> = reviewed.iter().filter(|c| !read_only.contains(c)).collect();
+    assert!(
+        stale.is_empty(),
+        "remove from tests/schema/read_only_commands.txt: {stale:?}"
+    );
+}
+
+#[test]
+fn schema_marks_writes_and_lists_global_arguments() {
+    let schema = schema();
+    let mut commands = Vec::new();
+    runnable_commands(&schema, "", &mut commands);
+    let read_only = |path: &str| {
+        commands
+            .iter()
+            .find(|(command, _)| command == path)
+            .unwrap_or_else(|| panic!("{path} is not in the schema"))
+            .1
+            .clone()
+    };
+    for write in ["alerts delete", "cases close", "cases comment", "olly ask"] {
+        assert_eq!(read_only(write), false, "{write}");
+    }
+    for read in ["alerts list", "tco test", "whoami", "profiles delete"] {
+        assert_eq!(read_only(read), true, "{read}");
+    }
+
+    let global = schema["global_arguments"].as_array().unwrap();
+    let find = |flag: &str| {
+        global
+            .iter()
+            .find(|argument| argument["flag"] == flag)
+            .unwrap_or_else(|| panic!("{flag} is not a global argument"))
+    };
+    assert_eq!(find("--profile")["short"], "-p");
+    assert_ne!(find("--profile")["type"], "boolean");
+    assert_eq!(find("--yes")["type"], "boolean");
+}

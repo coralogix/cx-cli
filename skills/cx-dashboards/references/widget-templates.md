@@ -260,9 +260,79 @@ A top-N result is one number per category, so it also fits the bar and pie rows.
 }
 ```
 
-**Row order.** A table shows rows in the order the query returns them and stores no sort, and `topk` returns its rows in no set order. Wrap a ranked PromQL query in `sort_desc(...)` (`sort(...)` for lowest first), as above. A DataPrime table ends with `| orderby <alias> desc`.
+**Row order.** A table shows rows in the order the query returns them, and `topk` returns its rows in no set order. Wrap a ranked PromQL query in `sort_desc(...)` (`sort(...)` for lowest first), as above. A DataPrime table ends with `| orderby <alias> desc`. A joined table sets `settings.columnSort` instead (see *Joined table* below), because the join does not keep the order of any one query.
 
-**Column headers.** A table heads each column with its key: a PromQL label name (`cx_alert_def_name`) or `value`. Give each such column a readable header with a `columnDisplayName` rule, as above: one rule per column, scoped to the column's keypath. List in `columns` only what the reader needs: leave out IDs that repeat a name already shown. A DataPrime table can instead alias its columns in the query (`groupby $l.subsystemname as subsystem`).
+**Column headers.** A table heads each column with its key: a PromQL label name (`cx_alert_def_name`) `value`, or `<query name>_value` in a joined table. Give each such column a readable header with a `columnDisplayName` rule, as above: one rule per column, scoped to the column's keypath. List in `columns` only what the reader needs: leave out IDs that repeat a name already shown. A DataPrime table can instead alias its columns in the query (`groupby $l.subsystemname as subsystem`).
+
+**Joined table** (several metrics per container, service or host, one row each). Use one `metrics` query per value column, all grouped by the same label. The table joins the rows on that label:
+
+```json
+{
+  "id": {"value": "<uuid>"},
+  "title": "Container resources",
+  "definition": {
+    "dynamic": {
+      "queryDefinitions": [
+        {
+          "id": "<memory-query-uuid>",
+          "name": "Memory limit",
+          "query": {"metrics": {"promqlQuery": {"value": "sum by (container_id) (k8s_container_memory_limit_By{container_id!=\"\"})"}, "promqlQueryType": "PROM_QL_QUERY_TYPE_INSTANT", "editorMode": "METRICS_QUERY_EDITOR_MODE_TEXT"}}
+        },
+        {
+          "id": "<cpu-query-uuid>",
+          "name": "CPU request",
+          "query": {"metrics": {"promqlQuery": {"value": "sum by (container_id) (k8s_container_cpu_request__cpu_{container_id!=\"\"})"}, "promqlQueryType": "PROM_QL_QUERY_TYPE_INSTANT", "editorMode": "METRICS_QUERY_EDITOR_MODE_TEXT"}}
+        }
+      ],
+      "visualization": {"table": {
+        "columns": [
+          {"field": {"keypath": ["container_id"], "scope": "DATASET_SCOPE_USER_DATA"}},
+          {"field": {"keypath": ["<memory-query-uuid>_value"], "scope": "DATASET_SCOPE_USER_DATA"}},
+          {"field": {"keypath": ["<cpu-query-uuid>_value"], "scope": "DATASET_SCOPE_USER_DATA"}}
+        ],
+        "rules": [
+          {"id": {"value": "<uuid>"}, "name": "Container", "ruleScope": {"field": {"keypath": ["container_id"], "scope": "DATASET_SCOPE_USER_DATA"}}, "properties": [
+            {"id": {"value": "<uuid>"}, "definition": {"columnDisplayName": "Container"}}
+          ]},
+          {"id": {"value": "<uuid>"}, "name": "Memory limit", "ruleScope": {"field": {"keypath": ["<memory-query-uuid>_value"], "scope": "DATASET_SCOPE_USER_DATA"}}, "properties": [
+            {"id": {"value": "<uuid>"}, "definition": {"columnDisplayName": "Memory limit"}},
+            {"id": {"value": "<uuid>"}, "definition": {"units": {"unit": "UNIT_BYTES_IEC", "decimalPrecision": 2, "allowAbbreviation": true}}}
+          ]},
+          {"id": {"value": "<uuid>"}, "name": "CPU request", "ruleScope": {"field": {"keypath": ["<cpu-query-uuid>_value"], "scope": "DATASET_SCOPE_USER_DATA"}}, "properties": [
+            {"id": {"value": "<uuid>"}, "definition": {"columnDisplayName": "CPU request"}},
+            {"id": {"value": "<uuid>"}, "definition": {"thresholds": {
+              "type": "THRESHOLD_TYPE_ABSOLUTE",
+              "values": [
+                {"from": 0,   "color": "var(--c-visualization-green-600)"},
+                {"from": 0.1, "color": "var(--c-visualization-yellow-600)"},
+                {"from": 0.2, "color": "var(--c-visualization-red-600)"}
+              ]
+            }}}
+          ]}
+        ],
+        "settings": {
+          "rowStyle": "ROW_STYLE_ONE_LINE",
+          "columnSort": {"field": {"keypath": ["<memory-query-uuid>_value"], "scope": "DATASET_SCOPE_USER_DATA"}, "orderDirection": "ORDER_DIRECTION_DESC"},
+          "columnWidths": [{"columnName": "UserData/container_id", "width": 320}]
+        }
+      }}
+    }
+  }
+}
+```
+
+- **Value column key.** With two or more metrics queries, each value column is `<query-id>_value`: the `id` of its `queryDefinitions[]` entry plus `_value`. Use that key in `columns`, in `ruleScope` and in `columnSort`. Plain `value` matches nothing here, and `cx dashboards check` does not report it. With one metrics query in the widget, the column stays `value`.
+- **Join key.** Rows join on the text columns that every query returns under the same name. Group every query by the same labels, and rename a label that differs with `label_replace`. When the queries share no such column, the table is empty.
+- **Rows.** A row that one query lacks still shows, with that cell empty. Exclude series without the label (`{container_id!=""}`): they cannot join, so each adds a row of its own. For a top-N, limit every query, not only the ranked one: `<other query> and on (container_id) topk(10, <ranked query>)`.
+- **DataPrime.** One query with several aggregates (`aggregate count() as requests, count_if(...) as errors`) needs no join. If you do join DataPrime queries, give each value its own alias and use the alias as the key.
+
+**Units, thresholds, sort and widths.** These work in every `table`, with one query or several:
+
+- A rule styles the columns its `ruleScope` matches. Each entry in `properties` sets exactly one thing (`columnDisplayName`, `units`, `thresholds`, `alignment`, ...), so a column with a header and a unit has two entries.
+- `units` takes `unit`, `decimalPrecision` (an integer) and `allowAbbreviation`: `true` shows `134217728` in `UNIT_BYTES_IEC` as `128MiB`.
+- `thresholds` colours the cell. With `THRESHOLD_TYPE_ABSOLUTE`, `from` is the value itself. With `THRESHOLD_TYPE_RELATIVE`, `from` is a percentage of the range `min`..`max`, so set both: `"min": 0, "max": 1` and `"from": 10` start the colour at `0.1`.
+- `settings.columnSort` sorts by one column. `orderDirection` is `ORDER_DIRECTION_ASC` or `ORDER_DIRECTION_DESC`. Omit `columnSort` for a table with no sort.
+- `settings.columnWidths` is in pixels. Its `columnName` is the column key with the prefix `UserData/`, unlike the keypaths elsewhere.
 
 **One number per time bucket** (error count over time). The field mapping sits in `queryDisplaySettings[]`, keyed by the query definition's `id` (`<query-uuid>`, the same value in both places). The single-query `timeSeriesLines` is deprecated:
 

@@ -1039,8 +1039,10 @@ fn service_catalog_data_timeseries() {
             &column,
             "--aggregation",
             "timeseries",
-            "--limit",
+            "--page-size",
             "2",
+            "--sort-column",
+            &column,
         ])
         .output()
         .expect("cx must run");
@@ -1048,20 +1050,20 @@ fn service_catalog_data_timeseries() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("only apply to --aggregation table"));
 }
 
-/// `--limit` / `--sort-column` / `--sort-order` rank and cap table rows; two
-/// columns come back on every row and in the `columns` metadata.
+/// `--page-size` / `--sort-column` / `--sort-order` rank and cap table rows;
+/// two columns come back on every row and in the `columns` metadata.
 #[test]
 #[ignore]
-fn service_catalog_data_table_sorted_and_limited() {
-    if harness::require_creds("service_catalog_data_table_sorted_and_limited").is_none() {
+fn service_catalog_data_table_sorted_and_paged() {
+    if harness::require_creds("service_catalog_data_table_sorted_and_paged").is_none() {
         return;
     }
     let Some((entity_type, column)) = discover_entity_type_and_column() else {
-        eprintln!("[e2e] skipping service_catalog_data_table_sorted_and_limited: no entity types");
+        eprintln!("[e2e] skipping service_catalog_data_table_sorted_and_paged: no entity types");
         return;
     };
     let Some(second) = discover_second_column(&entity_type, &column) else {
-        eprintln!("[e2e] skipping service_catalog_data_table_sorted_and_limited: only one column");
+        eprintln!("[e2e] skipping service_catalog_data_table_sorted_and_paged: only one column");
         return;
     };
     let v = harness::run_ok_json(&[
@@ -1078,7 +1080,7 @@ fn service_catalog_data_table_sorted_and_limited() {
         &second,
         "--aggregation",
         "table",
-        "--limit",
+        "--page-size",
         "2",
         "--sort-column",
         &column,
@@ -1089,7 +1091,7 @@ fn service_catalog_data_table_sorted_and_limited() {
     ]);
     harness::assert_object_with_keys(&v, &["rows", "columns"]);
     let rows = v["rows"].as_array().unwrap();
-    assert!(rows.len() <= 2, "--limit 2: {v}");
+    assert!(rows.len() <= 2, "--page-size 2: {v}");
     for row in rows {
         assert!(
             row.get(&column).is_some() && row.get(&second).is_some(),
@@ -1119,7 +1121,7 @@ fn service_catalog_data_table_sorted_and_limited() {
         "now",
         "--column",
         &column,
-        "--limit",
+        "--page-size",
         "2",
         "--sort-column",
         &column,
@@ -1127,6 +1129,192 @@ fn service_catalog_data_table_sorted_and_limited() {
         "text",
     ]);
     assert!(!String::from_utf8_lossy(&text).trim().is_empty());
+}
+
+/// Two pages of 2 are the first 4 rows of the same ranking, without overlap,
+/// and every page reports the same `total_row_count`; `--sort-order asc`
+/// and `desc` order the sort column's values.
+#[test]
+#[ignore]
+fn service_catalog_data_pages() {
+    if harness::require_creds("service_catalog_data_pages").is_none() {
+        return;
+    }
+    let Some((entity_type, column)) = discover_entity_type_and_column() else {
+        eprintln!("[e2e] skipping service_catalog_data_pages: no entity types");
+        return;
+    };
+    let (start, end) = pinned_window();
+    let page = |order: &str, page_size: &str, page_index: &str| {
+        harness::run_ok_json(&[
+            "service-catalog",
+            "data",
+            &entity_type,
+            "--start",
+            &start,
+            "--end",
+            &end,
+            "--column",
+            &column,
+            "--sort-column",
+            &column,
+            "--sort-order",
+            order,
+            "--page-size",
+            page_size,
+            "--page-index",
+            page_index,
+            "-o",
+            "json",
+        ])
+    };
+    let first_four = page("desc", "4", "0");
+    let first = page("desc", "2", "0");
+    let second = page("desc", "2", "1");
+    for paged in [&first, &second] {
+        assert_eq!(
+            paged["total_row_count"], first_four["total_row_count"],
+            "{paged}"
+        );
+    }
+    let identities = |v: &serde_json::Value| -> Vec<serde_json::Value> {
+        v["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                let mut identity = row.clone();
+                identity.as_object_mut().unwrap().remove(&column);
+                identity
+            })
+            .collect()
+    };
+    let mut both_pages = identities(&first);
+    both_pages.extend(identities(&second));
+    assert_eq!(
+        both_pages,
+        identities(&first_four),
+        "pages 0 and 1 of 2 must be the first 4 rows"
+    );
+
+    for (order, ordered) in [("desc", &first_four), ("asc", &page("asc", "4", "0"))] {
+        let values: Vec<f64> = ordered["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r[&column].as_f64())
+            .collect();
+        let in_order = values.windows(2).all(|w| match order {
+            "asc" => w[0] <= w[1],
+            _ => w[0] >= w[1],
+        });
+        assert!(in_order, "--sort-order {order}: {values:?}");
+    }
+}
+
+/// `--name-search` keeps the operations whose name contains the text,
+/// case-insensitively, in the order the unfiltered ranking has them.
+#[test]
+#[ignore]
+fn service_catalog_data_name_search() {
+    if harness::require_creds("service_catalog_data_name_search").is_none() {
+        return;
+    }
+    let (Some(service_column), Some(column)) = (first_column("service"), first_column("operation"))
+    else {
+        eprintln!("[e2e] skipping service_catalog_data_name_search: no service/operation columns");
+        return;
+    };
+    let (start, end) = pinned_window();
+    let operations = |service: &str, extra_args: &[&str]| {
+        let filter = format!("service_name={service}");
+        let mut args = vec![
+            "service-catalog",
+            "data",
+            "operation",
+            "--start",
+            &start,
+            "--end",
+            &end,
+            "--column",
+            &column,
+            "--filter",
+            &filter,
+            "--sort-column",
+            &column,
+            "--page-size",
+            "200",
+            "-o",
+            "json",
+        ];
+        args.extend_from_slice(extra_args);
+        harness::run_ok_json(&args)["rows"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let services = harness::run_ok_json(&[
+        "service-catalog",
+        "data",
+        "service",
+        "--start",
+        &start,
+        "--end",
+        &end,
+        "--column",
+        &service_column,
+        "--sort-column",
+        &service_column,
+        "--page-size",
+        "5",
+        "-o",
+        "json",
+    ]);
+    let found = services["rows"].as_array().unwrap().iter().find_map(|row| {
+        let service = row["service_name"].as_str()?;
+        let rows = operations(service, &[]);
+        (rows.len() >= 2 && rows.len() < 200).then(|| (service.to_string(), rows))
+    });
+    let Some((service, all_rows)) = found else {
+        eprintln!(
+            "[e2e] skipping service_catalog_data_name_search: no service with 2-199 operations"
+        );
+        return;
+    };
+    let span_name = |row: &serde_json::Value| row["span_name"].as_str().unwrap_or("").to_string();
+    let search: String = span_name(&all_rows[0]).chars().take(64).collect();
+    if search.chars().count() < 2 {
+        eprintln!("[e2e] skipping service_catalog_data_name_search: operation name too short");
+        return;
+    }
+    let expected: Vec<String> = all_rows
+        .iter()
+        .map(span_name)
+        .filter(|name| name.to_lowercase().contains(&search.to_lowercase()))
+        .collect();
+    let matched: Vec<String> = operations(&service, &["--name-search", &search.to_uppercase()])
+        .iter()
+        .map(span_name)
+        .collect();
+    assert_eq!(matched, expected, "--name-search {search} on {service}");
+}
+
+/// A fixed window ending 5 minutes ago, so consecutive requests rank the same data.
+fn pinned_window() -> (String, String) {
+    let end = chrono::Utc::now() - chrono::Duration::minutes(5);
+    let start = end - chrono::Duration::minutes(30);
+    let format = |t: chrono::DateTime<chrono::Utc>| t.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    (format(start), format(end))
+}
+
+/// The first column id of an entity type's schema.
+fn first_column(entity_type: &str) -> Option<String> {
+    let stdout = harness::run_ok(&["service-catalog", "schema", entity_type, "-o", "json"]);
+    let schema = harness::parse_json(&stdout)?;
+    schema["columns"]
+        .as_array()?
+        .iter()
+        .find_map(|c| c["id"].as_str().map(String::from))
 }
 
 /// `--group-by` adds the label to every row's identity; `--filter` on the
@@ -1289,6 +1477,36 @@ fn service_catalog_rejects_bad_flags_locally() {
             ],
             "invalid --filter",
         ),
+        (
+            vec![
+                "data",
+                "service",
+                "--start",
+                "now-1h",
+                "--end",
+                "now",
+                "--column",
+                "p99",
+                "--page-index",
+                "1",
+            ],
+            "required arguments were not provided",
+        ),
+        (
+            vec![
+                "data",
+                "service",
+                "--start",
+                "now-1h",
+                "--end",
+                "now",
+                "--column",
+                "p99",
+                "--name-search",
+                "checkout",
+            ],
+            "--name-search applies to operation and transaction only",
+        ),
         (vec!["schema", "cx-no-such-entity-type"], "entity type"),
         (
             vec!["insight-drilldown", "no-such-insight", "service"],
@@ -1349,3 +1567,511 @@ fn discover_group_and_filter_label(entity_type: &str) -> Option<String> {
 // by `service_catalog_insight_types_archive_unarchive`. Deployment insights are
 // excluded from every insights test: they need a recent deployment on the
 // test team and query metrics around each service's last change.
+
+/// `--owner` and `--language` narrow `insights` and `insight-drilldown` to the
+/// services an unfiltered `--breakdown` counts under that value, and the
+/// drilldown's own `--breakdown` lists only that value.
+#[test]
+#[ignore]
+fn service_catalog_insights_by_owner_and_language() {
+    if harness::require_creds("service_catalog_insights_by_owner_and_language").is_none() {
+        return;
+    }
+    for (dimension, flag) in [("owner", "--owner"), ("language", "--language")] {
+        let Some((insight_type, value, count)) = discover_breakdown_value(dimension) else {
+            eprintln!(
+                "[e2e] not covered: service-catalog insights {flag} - no unscoped setup insight \
+                 with a {dimension} breakdown on the test team"
+            );
+            continue;
+        };
+        let filtered = harness::run_ok_json(&[
+            "service-catalog",
+            "insights",
+            "service",
+            "--type",
+            &insight_type,
+            flag,
+            &value,
+            "-o",
+            "json",
+        ]);
+        let insight = filtered["perEntityType"][0]["insights"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|insight| insight["type"] == insight_type.as_str())
+            .unwrap_or_else(|| panic!("{flag} {value} keeps {insight_type}: {filtered}"));
+        assert_eq!(
+            affected_entity_count(insight),
+            count,
+            "{flag} {value}: {insight}"
+        );
+
+        let drilldown = drilldown_json(
+            &insight_type,
+            &[flag, &value, "--breakdown", dimension, "--page-size", "1"],
+        );
+        assert_eq!(drilldown["totalEntities"], count, "{flag} {value}");
+        let top_values = drilldown["insight"]["breakdowns"][0]["topValues"]
+            .as_array()
+            .unwrap_or_else(|| panic!("--breakdown {dimension}: {drilldown}"));
+        for top_value in top_values {
+            assert!(
+                top_value["value"]
+                    .as_str()
+                    .is_some_and(|v| v.eq_ignore_ascii_case(&value)),
+                "{flag} {value}: {top_value}"
+            );
+        }
+
+        let text = harness::run_ok_nonempty(&[
+            "service-catalog",
+            "insight-drilldown",
+            &insight_type,
+            "service",
+            flag,
+            &value,
+            "--breakdown",
+            dimension,
+            "--page-size",
+            "1",
+            "-o",
+            "text",
+        ]);
+        let text = String::from_utf8_lossy(&text);
+        assert!(text.contains("Breakdowns:"), "{text}");
+        assert!(
+            text.contains(&format!("{dimension} (1 value): {value} {count}/")),
+            "{text}"
+        );
+    }
+}
+
+/// `--owner`, `--language` and `--health` each keep a subset of the
+/// unfiltered `data` rows; adding `--source messaging-client-metrics` to the
+/// default spans source keeps every row.
+#[test]
+#[ignore]
+fn service_catalog_data_structured_filters() {
+    if harness::require_creds("service_catalog_data_structured_filters").is_none() {
+        return;
+    }
+    let schema = harness::run_ok_json(&["service-catalog", "schema", "service", "-o", "json"]);
+    let column = schema["columns"][0]["id"]
+        .as_str()
+        .expect("service has columns")
+        .to_string();
+    let service_names = |extra_args: &[&str]| -> Vec<String> {
+        let mut args = vec![
+            "service-catalog",
+            "data",
+            "service",
+            "--start",
+            "now-24h",
+            "--end",
+            "now",
+            "--column",
+            &column,
+        ];
+        args.extend_from_slice(extra_args);
+        args.extend_from_slice(&["-o", "json"]);
+        harness::run_ok_json(&args)["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["service_name"].as_str().map(String::from))
+            .collect()
+    };
+    let all = service_names(&[]);
+    if all.is_empty() {
+        eprintln!(
+            "[e2e] not covered: service-catalog data --owner/--language/--health - no services"
+        );
+        return;
+    }
+    let assert_subset = |flag: &str, names: &[String]| {
+        for name in names {
+            assert!(all.contains(name), "{flag} kept {name}, absent unfiltered");
+        }
+    };
+
+    for (dimension, flag) in [("owner", "--owner"), ("language", "--language")] {
+        let Some((_, value, _)) = discover_breakdown_value(dimension) else {
+            eprintln!(
+                "[e2e] not covered: service-catalog data {flag} - no {dimension} breakdown on \
+                 the test team"
+            );
+            continue;
+        };
+        assert_subset(flag, &service_names(&[flag, &value]));
+    }
+
+    let mut any_health = Vec::new();
+    for health in ["ok", "warning", "critical", "not-available", "unmonitored"] {
+        let filtered = service_names(&["--health", health]);
+        assert_subset(health, &filtered);
+        any_health.extend(filtered);
+    }
+    assert!(!any_health.is_empty(), "every service has a health status");
+
+    let with_client_metrics =
+        service_names(&["--source", "spans", "--source", "messaging-client-metrics"]);
+    for name in &all {
+        assert!(
+            with_client_metrics.contains(name),
+            "adding a source dropped {name}"
+        );
+    }
+}
+
+/// `--span-kind internal` counts a subset of the requests `--span-kind all`
+/// counts for the same service. Both read one fixed window that ended an hour
+/// ago: a moving `now` window, or rounding in the rate sums, could put `all`
+/// a hair below `internal` for a service whose spans are all internal.
+#[test]
+#[ignore]
+fn service_catalog_entity_data_span_kind() {
+    if harness::require_creds("service_catalog_entity_data_span_kind").is_none() {
+        return;
+    }
+    let Some(service) = discover_entity_id("service") else {
+        eprintln!("[e2e] not covered: service-catalog entity-data --span-kind - no services");
+        return;
+    };
+    let end = chrono::Utc::now() - chrono::Duration::hours(1);
+    let start = (end - chrono::Duration::hours(24)).to_rfc3339();
+    let end = end.to_rfc3339();
+    let total_requests = |span_kind: &str| -> f64 {
+        let v = harness::run_ok_json(&[
+            "service-catalog",
+            "entity-data",
+            "service",
+            &service,
+            "--start",
+            &start,
+            "--end",
+            &end,
+            "--column",
+            "totalRequests",
+            "--span-kind",
+            span_kind,
+            "-o",
+            "json",
+        ]);
+        v["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["totalRequests"].as_f64())
+            .sum()
+    };
+    let internal = total_requests("internal");
+    let all = total_requests("all");
+    if all == 0.0 {
+        eprintln!(
+            "[e2e] not covered: service-catalog entity-data --span-kind - {service} had no \
+             requests in the window"
+        );
+        return;
+    }
+    assert!(
+        internal <= all * (1.0 + 1e-9),
+        "internal {internal} > all {all} for {service}"
+    );
+}
+
+/// `(insight type, value, affected services)` for the value an unscoped setup
+/// insight of services counts most services under in its `dimension` breakdown.
+fn discover_breakdown_value(dimension: &str) -> Option<(String, String, i64)> {
+    let insights = harness::run_ok_json(&[
+        "service-catalog",
+        "insights",
+        "service",
+        "--exclude-category",
+        "deployment",
+        "--breakdown",
+        dimension,
+        "--breakdown-sort",
+        "count",
+        "-o",
+        "json",
+    ]);
+    insights["perEntityType"][0]["insights"]
+        .as_array()?
+        .iter()
+        .filter(|insight| first_unscoped_insight_type(&serde_json::json!([insight])).is_some())
+        .find_map(|insight| {
+            let top_value = &insight["breakdowns"][0]["topValues"][0];
+            Some((
+                insight["type"].as_str()?.to_string(),
+                top_value["value"].as_str()?.to_string(),
+                top_value["insightCount"].as_i64()?,
+            ))
+        })
+}
+
+/// Language and owner are one value per service, so each facet's values plus
+/// its unattributed count add up to every service. `--language <value>` keeps
+/// that value's services: the owner facet then adds up to the value's count,
+/// and the language facet, which ignores its own filter, keeps the count.
+#[test]
+#[ignore]
+fn service_catalog_facets_add_up() {
+    if harness::require_creds("service_catalog_facets_add_up").is_none() {
+        return;
+    }
+    let facets = |extra_args: &[&str]| -> serde_json::Value {
+        let mut args = vec![
+            "service-catalog",
+            "facets",
+            "service",
+            "--facet",
+            "language",
+            "--facet",
+            "owner",
+        ];
+        args.extend_from_slice(extra_args);
+        args.extend_from_slice(&["-o", "json"]);
+        harness::run_ok_json(&args)
+    };
+    let all = facets(&[]);
+    let (Some(languages), Some(owners)) = (
+        facet_of(&all, "FACET_ID_LANGUAGE"),
+        facet_of(&all, "FACET_ID_METADATA_OWNER"),
+    ) else {
+        eprintln!(
+            "[e2e] not covered: service-catalog facets - language or owner facet unavailable: {all}"
+        );
+        return;
+    };
+    assert_eq!(facet_total(languages), facet_total(owners), "{all}");
+
+    let Some((language, count)) = top_facet_value(languages) else {
+        eprintln!("[e2e] not covered: service-catalog facets --language - no service has one");
+        return;
+    };
+    let filtered = facets(&["--language", &language]);
+    let filtered_owners = facet_of(&filtered, "FACET_ID_METADATA_OWNER")
+        .unwrap_or_else(|| panic!("owner facet answered unfiltered: {filtered}"));
+    assert_eq!(facet_total(filtered_owners), count, "--language {language}");
+    let filtered_languages = facet_of(&filtered, "FACET_ID_LANGUAGE").expect("language facet");
+    assert_eq!(
+        top_facet_value(filtered_languages),
+        top_facet_value(languages),
+        "--language {language} leaves the language facet as it was"
+    );
+}
+
+/// A dimension facet answers at most `--top-values` values, and filtering by
+/// its top value keeps at least one service, and fewer than all of them when
+/// the facet has a second value.
+#[test]
+#[ignore]
+fn service_catalog_dimension_facets_filter_services() {
+    if harness::require_creds("service_catalog_dimension_facets_filter_services").is_none() {
+        return;
+    }
+    let language_total = |extra_args: &[&str]| -> i64 {
+        let mut args = vec![
+            "service-catalog",
+            "facets",
+            "service",
+            "--facet",
+            "language",
+        ];
+        args.extend_from_slice(extra_args);
+        args.extend_from_slice(&["-o", "json"]);
+        let response = harness::run_ok_json(&args);
+        facet_of(&response, "FACET_ID_LANGUAGE")
+            .map(facet_total)
+            .unwrap_or_else(|| panic!("language facet: {response}"))
+    };
+    let all_services = language_total(&[]);
+    for (facet, facet_id) in [
+        ("cluster", "FACET_ID_CLUSTER"),
+        ("namespace", "FACET_ID_NAMESPACE"),
+        ("tenant", "FACET_ID_TENANT"),
+        ("environment-type", "FACET_ID_ENVIRONMENT_TYPE"),
+    ] {
+        let response = harness::run_ok_json(&[
+            "service-catalog",
+            "facets",
+            "service",
+            "--facet",
+            facet,
+            "--top-values",
+            "1",
+            "-o",
+            "json",
+        ]);
+        let Some(dimension) = facet_of(&response, facet_id) else {
+            eprintln!(
+                "[e2e] not covered: service-catalog facets --facet {facet} - not carried or \
+                 unavailable: {response}"
+            );
+            continue;
+        };
+        let values = dimension["values"].as_array().map_or(0, Vec::len);
+        assert!(values <= 1, "--top-values 1 answered {values}: {dimension}");
+        let Some((value, carriers)) = top_facet_value(dimension) else {
+            eprintln!("[e2e] not covered: service-catalog facets --facet {facet} - no values");
+            continue;
+        };
+        let filter = format!("--{facet} {value}");
+        let filtered = language_total(&[&format!("--{facet}"), &value]);
+        assert!(filtered >= 1, "{filter} kept no service");
+        // A service can carry several values (one per cluster it runs in), so only a value
+        // that some services lack proves the filter narrows.
+        if carriers < all_services {
+            assert!(
+                filtered < all_services,
+                "{filter} kept all {all_services} services though only {carriers} carry it"
+            );
+        }
+    }
+}
+
+fn facet_of<'v>(response: &'v serde_json::Value, facet_id: &str) -> Option<&'v serde_json::Value> {
+    response["perType"][0]["facets"]
+        .as_array()?
+        .iter()
+        .find(|facet| facet["facetId"] == facet_id)
+}
+
+/// Every entity the facet counted: its values plus the unattributed ones.
+fn facet_total(facet: &serde_json::Value) -> i64 {
+    let values: i64 = facet["values"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|value| value["entityCount"].as_i64())
+        .sum();
+    values + facet["unattributedCount"].as_i64().unwrap_or(0)
+}
+
+/// The value with the most entities, and their count.
+fn top_facet_value(facet: &serde_json::Value) -> Option<(String, i64)> {
+    facet["values"]
+        .as_array()?
+        .iter()
+        .filter_map(|value| {
+            Some((
+                value["text"].as_str()?.to_string(),
+                value["entityCount"].as_i64()?,
+            ))
+        })
+        .max_by_key(|(_, count)| *count)
+}
+
+/// A value `facets` lists goes straight into the flag of the same name:
+/// `data --cluster <top cluster>` (and `--namespace`, `--environment`) keeps
+/// at least one row, only unfiltered rows, and fewer than all of them when not
+/// every service carries the value. `insights --environment` counts fewer
+/// entities than the unfiltered insights when fewer services carry the
+/// environment.
+#[test]
+#[ignore]
+fn service_catalog_data_dimension_flags_narrow() {
+    if harness::require_creds("service_catalog_data_dimension_flags_narrow").is_none() {
+        return;
+    }
+    let service_rows = |extra_args: &[&str]| -> Vec<String> {
+        let mut args = vec![
+            "service-catalog",
+            "data",
+            "service",
+            "--start",
+            "now-1h",
+            "--end",
+            "now",
+            "--column",
+            "totalRequests",
+        ];
+        args.extend_from_slice(extra_args);
+        args.extend_from_slice(&["-o", "json"]);
+        harness::run_ok_json(&args)["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["service_name"].as_str().map(String::from))
+            .collect()
+    };
+    let all = service_rows(&[]);
+    if all.is_empty() {
+        eprintln!(
+            "[e2e] not covered: service-catalog data --cluster - no services in the last hour"
+        );
+        return;
+    }
+    let mut covered = Vec::new();
+    for (facet, facet_id) in [
+        ("cluster", "FACET_ID_CLUSTER"),
+        ("namespace", "FACET_ID_NAMESPACE"),
+        ("environment", "FACET_ID_ENVIRONMENT"),
+    ] {
+        let response = harness::run_ok_json(&[
+            "service-catalog",
+            "facets",
+            "service",
+            "--facet",
+            facet,
+            "-o",
+            "json",
+        ]);
+        let Some((value, carriers)) = facet_of(&response, facet_id).and_then(top_facet_value)
+        else {
+            eprintln!("[e2e] not covered: service-catalog data --{facet} - no {facet} values");
+            continue;
+        };
+        let flag = format!("--{facet}");
+        let filtered = service_rows(&[&flag, &value]);
+        assert!(!filtered.is_empty(), "{flag} {value} kept no row");
+        for name in &filtered {
+            assert!(
+                all.contains(name),
+                "{flag} {value} kept {name}, absent unfiltered"
+            );
+        }
+        if carriers < all.len() as i64 {
+            assert!(
+                filtered.len() < all.len(),
+                "{flag} {value} kept all {} rows though {carriers} services carry it",
+                all.len()
+            );
+        }
+        if facet == "environment" {
+            let no_slo_total = |extra_args: &[&str]| -> i64 {
+                let mut args = vec!["service-catalog", "insights", "service", "--type", "no-slo"];
+                args.extend_from_slice(extra_args);
+                args.extend_from_slice(&["-o", "json"]);
+                let response = harness::run_ok_json(&args);
+                response["perEntityType"][0]["insights"][0]["entities"]["totalEntities"]
+                    .as_i64()
+                    .unwrap_or_else(|| panic!("no-slo totalEntities: {response}"))
+            };
+            let unfiltered = no_slo_total(&[]);
+            let in_environment = no_slo_total(&[&flag, &value]);
+            if unfiltered == 0 {
+                eprintln!(
+                    "[e2e] not covered: service-catalog insights {flag} - no service lacks an SLO"
+                );
+            } else if carriers < unfiltered {
+                assert!(
+                    in_environment < unfiltered,
+                    "insights {flag} {value} counted all {unfiltered} entities though \
+                     {carriers} services carry it"
+                );
+            } else {
+                assert!(
+                    (1..=unfiltered).contains(&in_environment),
+                    "insights {flag} {value} counted {in_environment} of {unfiltered} entities"
+                );
+            }
+        }
+        covered.push(facet);
+    }
+    if covered.is_empty() {
+        eprintln!("[e2e] not covered: service-catalog data dimension flags - no facet values");
+    }
+}

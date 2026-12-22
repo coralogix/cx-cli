@@ -747,8 +747,8 @@ async fn ask_sends_the_model_alias_and_effort() {
     assert_eq!(body["reasoning_effort"], "high");
 }
 
-/// Run `ask` with an unserved model and return its stderr.
-async fn unserved_model_stderr(extra: &[&str]) -> String {
+/// Run a failing `ask`, answered with `response`, and return its stderr.
+async fn failed_ask_stderr(response: ResponseTemplate, args: &[&str]) -> String {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/v2/olly/v2/chats/"))
@@ -761,12 +761,7 @@ async fn unserved_model_stderr(extra: &[&str]) -> String {
         .and(path(format!(
             "/api/v2/olly/v2/chats/{ASK_CHAT_ID}/interactions/"
         )))
-        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
-            "detail": "Model 'gpt-5.5' is not available in this environment. Use 'gpt-medium' instead.",
-            "code": "model_not_available",
-            "model": "gpt-5.5",
-            "suggested_model": "gpt-medium"
-        })))
+        .respond_with(response)
         .expect(1)
         .mount(&server)
         .await;
@@ -774,12 +769,23 @@ async fn unserved_model_stderr(extra: &[&str]) -> String {
     cli_write_profile(&home, &server.uri());
 
     let output = cx_olly(&home)
-        .args(["olly", "ask", "Hi", "--model", "gpt-5.5"])
-        .args(extra)
+        .args(["olly", "ask", "Hi"])
+        .args(args)
         .output()
         .expect("cx must run");
     assert!(!output.status.success());
     String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// Run `ask` with an unserved model and return its stderr.
+async fn unserved_model_stderr(extra: &[&str]) -> String {
+    let response = ResponseTemplate::new(400).set_body_json(json!({
+        "detail": "Model 'gpt-5.5' is not available in this environment. Use 'gpt-medium' instead.",
+        "code": "model_not_available",
+        "model": "gpt-5.5",
+        "suggested_model": "gpt-medium"
+    }));
+    failed_ask_stderr(response, &[&["--model", "gpt-5.5"], extra].concat()).await
 }
 
 #[tokio::test]
@@ -797,6 +803,43 @@ async fn ask_failing_on_an_existing_chat_shows_only_the_api_error() {
     let stderr = unserved_model_stderr(&["--chat-id", ASK_CHAT_ID]).await;
     assert!(stderr.contains("Use 'gpt-medium' instead."), "{stderr}");
     assert!(!stderr.contains("If you retry"), "{stderr}");
+}
+
+fn assert_check_hint(stderr: &str, suffix: &str) {
+    let hint = format!("Check before you retry: cx olly chats get {ASK_CHAT_ID}{suffix}");
+    assert!(stderr.lines().any(|l| l.ends_with(&hint)), "{stderr}");
+    assert!(!stderr.contains("If you retry"), "{stderr}");
+}
+
+#[tokio::test]
+async fn ask_timing_out_on_a_new_chat_says_to_check_before_retrying() {
+    let response = ResponseTemplate::new(200)
+        .set_delay(Duration::from_secs(4))
+        .set_body_json(json!({}));
+    let stderr = failed_ask_stderr(response, &["--http-timeout", "2"]).await;
+    assert!(stderr.contains("HTTP request timed out"), "{stderr}");
+    assert_check_hint(&stderr, "");
+}
+
+#[tokio::test]
+async fn ask_with_an_unclear_failure_on_a_new_chat_says_to_check_before_retrying() {
+    for status in [408, 500, 504] {
+        let stderr = failed_ask_stderr(ResponseTemplate::new(status), &["-p", "default"]).await;
+        assert!(stderr.contains(&status.to_string()), "{stderr}");
+        assert_check_hint(&stderr, " -p default");
+    }
+}
+
+#[tokio::test]
+async fn ask_forbidden_on_a_new_chat_shows_the_chat_to_reuse() {
+    let stderr = failed_ask_stderr(ResponseTemplate::new(403), &[]).await;
+    assert!(
+        stderr.contains(&format!(
+            "If you retry, reuse the new chat: --chat-id {ASK_CHAT_ID}"
+        )),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("may still be working"), "{stderr}");
 }
 
 // ── `ask --no-wait` and `interactions get` ───────────────────────────────────

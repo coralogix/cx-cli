@@ -91,6 +91,9 @@ pub async fn run_ask(
         }
     };
 
+    // The chat belongs to one team, so hints repeat the profile the user chose.
+    let profile = profile.map(|p| format!(" -p {p}")).unwrap_or_default();
+
     eprintln!("{}", "Sending message...".dimmed());
     let interaction = api
         .send_message(
@@ -104,11 +107,16 @@ pub async fn run_ask(
         )
         .await
         .map_err(|e| {
-            if is_new_chat {
+            if !is_new_chat {
+                e.into()
+            } else if is_rejected(&e) {
                 // Otherwise each retry leaves another empty chat behind.
                 anyhow!("{e}\nIf you retry, reuse the new chat: --chat-id {chat_id}")
             } else {
-                e.into()
+                anyhow!(
+                    "{e}\nOlly may still be working on it. Check before you retry: \
+                     cx olly chats get {chat_id}{profile}"
+                )
             }
         })?;
 
@@ -137,8 +145,6 @@ pub async fn run_ask(
             render_interaction_header(&chat_id, &interaction);
             println!();
             println!("{}", "Check on it with:".dimmed());
-            // The chat belongs to one team, so repeat the profile the user chose.
-            let profile = profile.map(|p| format!(" -p {p}")).unwrap_or_default();
             println!(
                 "  cx olly interactions get {chat_id} {}{profile}",
                 interaction.id
@@ -150,6 +156,15 @@ pub async fn run_ask(
     }
 
     Ok(())
+}
+
+/// Whether the API definitely refused the message, so Olly is not working on it.
+fn is_rejected(error: &CxError) -> bool {
+    match error {
+        CxError::Auth(_) | CxError::Permission(_) => true,
+        CxError::Api { status, .. } => (400..500).contains(status) && *status != 408,
+        _ => false,
+    }
 }
 
 /// Check the files and upload them. Returns the IDs to attach to the message.

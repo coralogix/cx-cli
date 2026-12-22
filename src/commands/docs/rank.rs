@@ -1,8 +1,8 @@
 //! Docs search ranking: the HEA-79 shared contract.
 //!
 //! A port of the docs team's scorer (`scripts/eval_docs_search.py` in
-//! `coralogix/documentation`, method `combined`) plus the best section and the
-//! hit line. MCP `search_docs` (cx-olly `apps/ws-ai-mcp`) implements the same
+//! `coralogix/documentation`, method `combined`) plus the sections shown per hit
+//! (BM25, top two) and the hit line. MCP `search_docs` (cx-olly `apps/ws-ai-mcp`) implements the same
 //! contract and must print byte-identical lines, so change both together.
 //!
 //! Ranking: TF-IDF over the page index (`docs-index.json`) and over the section
@@ -20,6 +20,11 @@ use serde_json::Value;
 const RRF_DEPTH: usize = 50;
 /// The usual reciprocal-rank-fusion constant.
 const RRF_K: f64 = 60.0;
+/// BM25 parameters for ordering a hit's sections.
+const BM25_K1: f64 = 1.2;
+const BM25_B: f64 = 0.75;
+/// Sections taken per hit, before a page introduction among them is dropped.
+const SHOWN_SECTIONS: usize = 2;
 
 /// Words that make a query an API question: then `api-reference/` pages keep
 /// their rank. Without one they go last.
@@ -36,23 +41,31 @@ pub struct Hit {
     pub rank: usize,
     pub title: String,
     pub suffix: String,
-    pub anchor: Option<String>,
-    pub section: Option<String>,
+    /// Where to start reading the page: 0 to 2 sections.
+    pub sections: Vec<HitSection>,
     pub description: Option<String>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct HitSection {
+    pub title: Option<String>,
+    pub anchor: String,
+}
+
 impl Hit {
-    /// `{rank}. {title} › {section} — {suffix}#{anchor} — {description}`, leaving
-    /// out each part that is none.
+    /// `{rank}. {title} › {S1} (#{a1}) · {S2} (#{a2}) — {suffix} — {description}`,
+    /// leaving out the sections and the description when there are none.
     pub fn line(&self) -> String {
         let mut out = format!("{}. {}", self.rank, self.title);
-        if let Some(section) = &self.section {
-            out.push_str(&format!(" › {section}"));
+        for (i, section) in self.sections.iter().enumerate() {
+            out.push_str(if i == 0 { " › " } else { " · " });
+            if let Some(title) = &section.title {
+                out.push_str(title);
+                out.push(' ');
+            }
+            out.push_str(&format!("(#{})", section.anchor));
         }
         out.push_str(&format!(" — {}", self.suffix));
-        if let Some(anchor) = &self.anchor {
-            out.push_str(&format!("#{anchor}"));
-        }
         if let Some(description) = &self.description {
             out.push_str(&format!(" — {description}"));
         }
@@ -66,26 +79,31 @@ struct Page {
     description: Option<String>,
 }
 
-struct Section {
+/// A section entry, borrowed from the section index: BM25 tokenizes the text
+/// again at query time, for the few sections a printed hit needs.
+struct Section<'a> {
     page: String,
-    location: String,
-    title: Option<String>,
+    location: &'a str,
+    title: &'a str,
+    text: &'a str,
 }
 
 /// Both indexes, ready to search.
-pub struct Index {
+pub struct Index<'a> {
     /// One per distinct page suffix, at its first position; a later duplicate replaces it.
     pages: Vec<Page>,
     page_pos: HashMap<String, usize>,
     page_engine: TfIdf,
-    sections: Vec<Section>,
+    sections: Vec<Section<'a>>,
     section_engine: TfIdf,
+    /// Tokens per section entry, over every entry (BM25's average length).
+    average: f64,
 }
 
-impl Index {
+impl<'a> Index<'a> {
     /// `pages` is the page index's `pages` list (each with a string `url`), and
     /// `sections` the section index's `docs` list (each with a string `location`).
-    pub fn build(pages: &[Value], sections: &[Value]) -> Self {
+    pub fn build(pages: &[Value], sections: &'a [Value]) -> Self {
         let mut page_list: Vec<Page> = Vec::new();
         let mut page_docs: Vec<Vec<&str>> = Vec::new();
         let mut page_pos: HashMap<String, usize> = HashMap::new();
@@ -115,29 +133,35 @@ impl Index {
             }
         }
 
-        let mut section_list = Vec::with_capacity(sections.len());
-        let mut section_docs = Vec::with_capacity(sections.len());
-        for entry in sections {
-            let location = field(entry, "location");
-            let title = field(entry, "title");
-            section_list.push(Section {
-                page: path_of(location.split('#').next().unwrap_or_default()),
-                location: location.to_string(),
-                title: string(entry, "title"),
-            });
-            section_docs.push(vec![title, title, field(entry, "text")]);
-        }
+        let section_list: Vec<Section> = sections
+            .iter()
+            .map(|entry| {
+                let location = field(entry, "location");
+                Section {
+                    page: path_of(location.split('#').next().unwrap_or_default()),
+                    location,
+                    title: field(entry, "title"),
+                    text: field(entry, "text"),
+                }
+            })
+            .collect();
+        let section_docs: Vec<Vec<&str>> = section_list
+            .iter()
+            .map(|section| vec![section.title, section.title, section.text])
+            .collect();
+        let section_engine = TfIdf::new(&section_docs);
 
         Self {
             page_engine: TfIdf::new(&page_docs),
             pages: page_list,
             page_pos,
-            section_engine: TfIdf::new(&section_docs),
+            average: section_engine.tokens as f64 / section_list.len().max(1) as f64,
+            section_engine,
             sections: section_list,
         }
     }
 
-    /// The best `limit` pages for `query`, each with its best section. Empty when
+    /// The best `limit` pages for `query`, each with up to two sections. Empty when
     /// no listed page shares a word with the query.
     pub fn search(&self, query: &str, limit: usize) -> Vec<Hit> {
         let section_ranking = self.section_engine.rank(query);
@@ -160,33 +184,80 @@ impl Index {
             .filter(|page| self.page_pos.contains_key(*page))
             .collect();
 
+        // The query's distinct words in first-seen order, with their section idf.
+        // A word the section index lacks counts 0 in every section, so it is left out.
+        let mut terms: Vec<(String, f64)> = Vec::new();
+        tokens(query, |token| {
+            if terms.iter().any(|(t, _)| t == token) {
+                return;
+            }
+            if let Some(&id) = self.section_engine.vocab.get(token) {
+                terms.push((token.to_string(), self.section_engine.idf[id as usize]));
+            }
+        });
+
         api_last(merged, query)
             .into_iter()
             .take(limit)
             .enumerate()
             .map(|(i, suffix)| {
                 let page = &self.pages[self.page_pos[suffix]];
-                // The page's first entry in the full section ranking, not the depth-50 cut.
-                let best = section_ranking
+                // The page's entries in the full section ranking (not the depth-50 cut),
+                // reordered by BM25 with ties in ranking order; an introduction in the
+                // top two is dropped, not replaced.
+                let mut candidates: Vec<(&Section, f64)> = section_ranking
                     .iter()
                     .map(|&(j, _)| &self.sections[j])
-                    .find(|section| section.page == suffix);
-                let anchor = best
-                    .and_then(|section| section.location.split_once('#'))
-                    .and_then(|(_, anchor)| text(Some(anchor)));
-                let section = anchor
-                    .and(best)
-                    .and_then(|section| text(section.title.as_deref()));
+                    .filter(|section| section.page == suffix)
+                    .map(|section| (section, self.bm25(section, &terms)))
+                    .collect();
+                candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
+                let sections = candidates
+                    .iter()
+                    .take(SHOWN_SECTIONS)
+                    .filter_map(|(section, _)| {
+                        let anchor = text(section.location.split_once('#').map(|(_, a)| a))?;
+                        Some(HitSection {
+                            title: text(Some(section.title)).map(str::to_string),
+                            anchor: anchor.to_string(),
+                        })
+                    })
+                    .collect();
                 Hit {
                     rank: i + 1,
                     title: text(page.title.as_deref()).unwrap_or(suffix).to_string(),
                     suffix: suffix.to_string(),
-                    anchor: anchor.map(str::to_string),
-                    section: section.map(str::to_string),
+                    sections,
                     description: text(page.description.as_deref()).map(str::to_string),
                 }
             })
             .collect()
+    }
+
+    /// BM25 of one section over the query terms, summed in term order.
+    fn bm25(&self, section: &Section, terms: &[(String, f64)]) -> f64 {
+        let mut counts = vec![0u32; terms.len()];
+        let mut length = 0u32;
+        for field in [section.title, section.title, section.text] {
+            tokens(field, |token| {
+                length += 1;
+                if let Some(k) = terms.iter().position(|(t, _)| t == token) {
+                    counts[k] += 1;
+                }
+            });
+        }
+        let length = f64::from(length);
+        let mut sum = PySum::default();
+        for (&(_, idf), &count) in terms.iter().zip(&counts) {
+            if count > 0 {
+                let count = f64::from(count);
+                sum.add(
+                    idf * count * (BM25_K1 + 1.0)
+                        / (count + BM25_K1 * (1.0 - BM25_B + BM25_B * length / self.average)),
+                );
+            }
+        }
+        sum.value()
     }
 }
 
@@ -324,6 +395,8 @@ struct TfIdf {
     idf: Vec<f64>,
     /// Per document, `(token id, weight)` sorted by token id.
     vectors: Vec<Vec<(u32, f64)>>,
+    /// Tokens over every document.
+    tokens: usize,
 }
 
 impl TfIdf {
@@ -333,6 +406,7 @@ impl TfIdf {
         let mut df: Vec<u32> = Vec::new();
         // Token id -> its position in the current document's counts.
         let mut slot: Vec<u32> = Vec::new();
+        let mut total = 0;
         let counted: Vec<Vec<(u32, u32)>> = docs
             .iter()
             .map(|fields| {
@@ -340,6 +414,7 @@ impl TfIdf {
                 let mut counts: Vec<(u32, u32)> = Vec::new();
                 for field in fields {
                     tokens(field, |token| {
+                        total += 1;
                         let id = match vocab.get(token) {
                             Some(&id) => id,
                             None => {
@@ -398,6 +473,7 @@ impl TfIdf {
             vocab,
             idf,
             vectors,
+            tokens: total,
         }
     }
 
@@ -494,8 +570,9 @@ mod tests {
         "/tests/data/docs/fixture-expected.txt"
     ));
 
-    /// The shared fixture: ties for best section, empty titles, an unlisted page,
-    /// `api_last`, and no match. MCP `search_docs` runs the same file.
+    /// The shared fixture: BM25 ties and reordering, dropped introductions, empty
+    /// titles, a repeated query word, an unlisted page, `api_last`, and no match.
+    /// MCP `search_docs` runs the same file.
     #[test]
     fn fixture_matches_shared_expected_output() {
         let data: Value = serde_json::from_str(FIXTURE).unwrap();

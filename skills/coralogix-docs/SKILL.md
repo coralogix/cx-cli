@@ -20,7 +20,7 @@ No Coralogix API key is required.
 | Command | Purpose |
 |---------|---------|
 | `cx docs search <query>` | Find doc pages for a question or keywords. Searches page titles, descriptions and section text. |
-| `cx docs fetch <suffix>` | Download one whole page as markdown. Pass the suffix from search, with or without its `#anchor`. |
+| `cx docs fetch <suffix>` | Download one whole page as markdown. Pass the suffix from search; `suffix#anchor` is also accepted. |
 
 ### Flags
 
@@ -38,7 +38,7 @@ cx docs search "team keys" -o json
 cx docs fetch user-guides/data_exploration/spans
 ```
 
-`cx docs search --help` shows the format of a hit line. Each hit names the page, and often the section of it that matched best (`suffix#anchor`). In `-o json`, each hit has `rank`, `title`, `suffix`, `anchor`, `section` and `description` (null when absent).
+`cx docs search --help` shows the format of a hit line. Each hit names the page and up to two of its sections, each with its `#anchor`. In `-o json`, each hit has `rank`, `title`, `suffix`, `sections` (a list of `{title, anchor}`, empty when none) and `description` (null when absent).
 
 ## When to use these commands
 
@@ -68,8 +68,8 @@ Use **`cx docs search`** + **`cx docs fetch`** when the user wants:
 ## Standard workflow
 
 1. **`cx docs search`** with the user's question in plain words, or with keywords.
-2. Pick the most relevant hit. Its section (after `›`) is where to start reading.
-3. **`cx docs fetch`** on that hit's suffix. It returns the whole page; read from the section's heading. A section can match on a single word, so when it does not answer, check the page's other headings.
+2. Pick the most relevant hit. Its sections (after `›`, up to two) are where to start reading.
+3. **`cx docs fetch`** on that hit's suffix. It returns the whole page; read under the sections' headings. A section can match on a single word, so when neither answers, check the page's other headings.
 4. Answer from the fetched content. Fetch additional pages only when needed.
 
 ```

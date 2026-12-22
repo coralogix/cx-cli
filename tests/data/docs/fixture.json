@@ -4,7 +4,8 @@
       {"title": "Alerts", "description": "Create and manage alerts.", "url": "https://coralogix.com/docs/user-guides/alerts/", "feature": "Alerting"},
       {"title": "Webhooks", "description": "", "url": "https://coralogix.com/docs/user-guides/webhooks/", "feature": "Alerting"},
       {"title": "Alerts API", "description": "Manage alerts over HTTP.", "url": "https://coralogix.com/docs/api-reference/alerts-api/", "feature": "API"},
-      {"title": "", "description": "   ", "url": "https://coralogix.com/docs/user-guides/untitled/", "feature": ""}
+      {"title": "", "description": "   ", "url": "https://coralogix.com/docs/user-guides/untitled/", "feature": ""},
+      {"title": "Alert routing", "description": "Route alerts to teams.", "url": "https://coralogix.com/docs/user-guides/routing/", "feature": "Alerting"}
     ]
   },
   "section_index": {
@@ -16,8 +17,13 @@
       {"location": "user-guides/webhooks/#setup", "title": "", "text": "Webhook setup for an alert target."},
       {"location": "user-guides/hidden-page/#alerts", "title": "Alerts", "text": "Alert webhook alert webhook."},
       {"location": "api-reference/alerts-api/", "title": "Alerts API", "text": "Alert endpoints."},
-      {"location": "user-guides/untitled/", "title": "", "text": "Untitled page about alert routing."}
+      {"location": "user-guides/untitled/", "title": "", "text": "Untitled page about alert routing."},
+      {"location": "user-guides/routing/", "title": "Alert routing", "text": "Routing sends each alert to a team."},
+      {"location": "user-guides/routing/#rules", "title": "Rules", "text": "A rule matches labels on an alert and picks a team. Rules run in order, and the first rule that matches wins, so put narrow rules first and broad rules last. Routing by severity, service or environment works the same way."},
+      {"location": "user-guides/routing/#fallback", "title": "Fallback", "text": "Unmatched alert routing goes to the default team."},
+      {"location": "user-guides/routing/#", "title": "Empty anchor", "text": "Fallback routing for a team."},
+      {"location": "user-guides/routing/#severity", "title": "Severity", "text": "Severity."}
     ]
   },
-  "queries": ["alert webhook", "alerts api", "webhook setup", "alert routing", "the and of"]
+  "queries": ["alert webhook", "alerts api", "webhook setup", "alert routing", "the and of", "routing rules order", "team fallback fallback", "alert routing team", "severity service environment routing"]
 }

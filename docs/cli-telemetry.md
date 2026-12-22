@@ -42,6 +42,9 @@ export for up to ten seconds; cx does not wait for the collector. The handoff is
 if it cannot complete immediately, the data is dropped. A sender can also be stopped by the
 operating system or a short-lived container. No disk queue or retry is used.
 
+Coralogix requests include the SDK's integration agent and version headers and the
+`cx-cli` source integration type, alongside application and subsystem routing headers.
+
 Failure logs use the same consent and export timeout as spans. When the trace endpoint's
 path is exactly `/v1/traces`, a failed command also sends a generic `CLI command failed`
 log to `/v1/logs` on the same origin. Other trace endpoint paths do not produce failure

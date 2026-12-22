@@ -129,6 +129,8 @@ This confirms the semantic meaning and helps you choose the right pillar.
 
 Based on discovery results, pick the pillar with the clearest signal, load its reference files (see [Loading References](#loading-references)), then query.
 
+Keep the time range of one log or span query to 7 days or less. For a longer range, run the same query once per consecutive window of 7 days or less, one at a time, and combine the results yourself: add counts and sums, and do not average percentiles or averages across windows. Narrow the range first when the question allows it.
+
 ### Step 5: Show the Evidence
 
 Before you write the answer, draw the 2 or 3 main findings: run the query that proves each one again with `cx … -o visualize`, so the user sees the chart (see [Show it to the user](#show-it-to-the-user)). Draw a chart for a finding, not for each query. To read numbers yourself, use `-o toon`, not `-o json` and a script.

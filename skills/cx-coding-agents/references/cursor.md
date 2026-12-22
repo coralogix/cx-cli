@@ -266,6 +266,6 @@ Every query starts with `source spans | filter $l.serviceName == 'cursor-agent'`
 - Gross versus overage: `cursor_member_spend_gross_usd` is all cycle-to-date spend; `_overage_usd` is the part past the member's included amount. Both come from `/teams/spend`, are always cycle-to-date and ignore the time range.
 - Per-repo cost is an allocation, not metered data. Conversation-insight splits per user and group are also estimated, and commit types from branch prefixes are approximate. Say so when you report them.
 - Hook spans have **no cost and no usage tokens**. `cursor.prompt_length` is prompt text length; never report it as tokens or add it to cross-agent token totals.
-- Service-account usage (Bugbot, API keys; events with a `service_account` label) is not a person's usage: report it separately, as service accounts.
+- Service-account usage (Bugbot and service accounts; events with a `service_account` label) is not a person's usage: report it separately, as service accounts. Usage made with a personal API key (`kind="User API Key"`) carries the key owner's `email` and counts as that person's usage.
 - Requests (`cursor_requests_total`) and messages (`cursor_user_model_messages_total`) are different quantities. Don't mix them.
 - Privacy mode can block `cursor_events_total` and other event metrics while other team-key families still have data.

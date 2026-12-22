@@ -262,7 +262,7 @@ A top-N result is one number per category, so it also fits the bar and pie rows.
 
 **Row order.** A table shows rows in the order the query returns them, and `topk` returns its rows in no set order. Wrap a ranked PromQL query in `sort_desc(...)` (`sort(...)` for lowest first), as above. A DataPrime table ends with `| orderby <alias> desc`. A joined table sets `settings.columnSort` instead (see *Joined table* below), because the join does not keep the order of any one query.
 
-**Column headers.** A table heads each column with its key: a PromQL label name (`cx_alert_def_name`) `value`, or `<query name>_value` in a joined table. Give each such column a readable header with a `columnDisplayName` rule, as above: one rule per column, scoped to the column's keypath. List in `columns` only what the reader needs: leave out IDs that repeat a name already shown. A DataPrime table can instead alias its columns in the query (`groupby $l.subsystemname as subsystem`).
+**Column headers.** A table heads each column with its key: a PromQL label name (`cx_alert_def_name`), `value`, or `<query-id>_value` in a joined table. Give each such column a readable header with a `columnDisplayName` rule, as above: one rule per column, scoped to the column's keypath. List in `columns` only what the reader needs: leave out IDs that repeat a name already shown. A DataPrime table can instead alias its columns in the query (`groupby $l.subsystemname as subsystem`).
 
 **Joined table** (several metrics per container, service or host, one row each). Use one `metrics` query per value column, all grouped by the same label. The table joins the rows on that label:
 

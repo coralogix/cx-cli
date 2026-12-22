@@ -216,11 +216,14 @@ two definitions with the same name are separate Alert Definitions, and a copy ca
     over the time of the pages; see the `cx-cases` skill's `case-analytics.md` reference. "None found" counts only if
     the query succeeded. The dataset has a TTL: if the pages are older than the oldest record the dataset returns, say
     that the case history doesn't reach back that far. For a case that covers the pages:
-    - `cx cases notifications <case-id>` lists the case's deliveries over its whole life, one row per connector
-      attempt. Keep the rows whose timestamp matches the time of the pages. Only a row with status `Success` reached a
-      destination: `No router matched` and `No notification created` sent nothing, and `Failure` did not page.
-      Count the `Success` rows, not routers: two or more at the time of the pages are the direct evidence of a double
-      page; name the connector of each.
+    - `cx cases notifications <case-id> -o json` lists the case's deliveries over its whole life. Each entry is one
+      router's delivery (`attempted.router.routerName`) with its connector attempts in `attempted.attempts[]`. Keep
+      the entries whose `timestamp` matches the time of the pages. Only an entry in `attempted.attempts[]` whose
+      `outcome` holds `success` reached a destination: `failure`, `noRouterMatched` and `noNotificationCreated` sent
+      nothing. Count those successful attempts, not entries or routers: two or more at the time of the pages are the
+      direct evidence of a double page; name the router and the connector (`attempts[].connector.connectorName`) of
+      each. With `-o text` the attempts are already flattened into one row per connector, and a successful attempt is
+      a row with status `Success`.
     - One case can page more than once through its delivery setup alone: one router can send to several
       connectors, every router whose rules match the alert's
       `routing.*` labels picks it up (`cx notifications routers list`, then `cx notifications routers get <id>`), and

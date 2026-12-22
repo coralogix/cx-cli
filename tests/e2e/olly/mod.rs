@@ -30,7 +30,7 @@ fn olly_ask_round_trip_with_all_flags() {
         "ask",
         "Reply with the single word OK and nothing else.",
         "--model",
-        "gpt-medium",
+        "gpt-balanced",
         "--reasoning-effort",
         "low",
         "--timeout",

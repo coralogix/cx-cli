@@ -75,15 +75,15 @@ Use `--chat-id` to continue a conversation and maintain context from previous me
 
 Leave `--model` out to use Olly's default, unless the user asks for a specific model, provider or tier.
 
-Prefer a model alias over a real model name. An alias, such as `gpt-medium`, `claude-high` or `gemini-light`, keeps working when the model behind it is upgraded. The aliases differ by region, so list them and pass the `name` exactly as returned:
+Prefer a model alias over a real model name. An alias, such as `gpt-balanced`, `claude-deep` or `gemini-rapid`, keeps working when the model behind it is upgraded. The aliases differ by region, so list them and pass the `name` exactly as returned:
 
 ```bash
 cx olly models
-cx olly ask "Explain this error" --model claude-high --agent-to-agent-mode
+cx olly ask "Explain this error" --model claude-deep --agent-to-agent-mode
 ```
 
 - If the user names a real model that is the `served_model` of an alias, pass the alias. Otherwise pass the real model name.
-- If `ask`, `scheduled-tasks create` or `scheduled-tasks update` fails because the model is not available, retry once with the alias the error suggests (for example, "Use 'gpt-medium' instead"). For `ask`, reuse the `--chat-id` from the error if it has one. Tell the user which model you used.
+- If `ask`, `scheduled-tasks create` or `scheduled-tasks update` fails because the model is not available, retry once with the alias the error suggests (for example, "Use 'gpt-balanced' instead"). For `ask`, reuse the `--chat-id` from the error if it has one. Tell the user which model you used.
 - Leave `--reasoning-effort` out to use the model's default. Set it only if the user asks for a specific effort, to one of the model's `reasoning_efforts` in `cx olly models`; an effort the model does not support falls back to the default.
 
 ### Timeout
@@ -251,7 +251,7 @@ cx olly scheduled-tasks get <task-id> -o json
 
 Before you create a task, ask the user where and when to notify them unless they already said: users rarely mention it, and a task with no `notification` notifies no one. If they want Olly to open a case instead, ask in the same question how to pick the case priority (P1 to P5) unless they already said; do not make up the rules. Before you confirm a task that opens cases, tell the user that the whole organization will be able to read the task, its run history and its run chats, and that every run that finds an issue opens a new case.
 
-A plain task needs only flags. `--model` is required and takes an alias from `cx olly models`; use `gpt-medium` unless the user asks for another.
+A plain task needs only flags. `--model` is required and takes an alias from `cx olly models`; use `gpt-balanced` unless the user asks for another.
 
 ```bash
 # Every day, first run in one hour
@@ -364,7 +364,7 @@ cx olly artifacts list -o json | jq '.[] | {id, type, chat_title, created_at}'
 
 ```bash
 cx olly ask "Perform root cause analysis for the outage on 2024-01-15" \
-  --model claude-high \
+  --model claude-deep \
   --timeout 1800 \
   --agent-to-agent-mode
 ```

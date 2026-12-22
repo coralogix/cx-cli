@@ -742,8 +742,8 @@ async fn ask_leaves_the_model_and_effort_to_the_api_by_default() {
 
 #[tokio::test]
 async fn ask_sends_the_model_alias_and_effort() {
-    let body = ask_body(&["--model", "gpt-medium", "--reasoning-effort", "high"]).await;
-    assert_eq!(body["model_choice"], "gpt-medium");
+    let body = ask_body(&["--model", "gpt-balanced", "--reasoning-effort", "high"]).await;
+    assert_eq!(body["model_choice"], "gpt-balanced");
     assert_eq!(body["reasoning_effort"], "high");
 }
 
@@ -780,10 +780,10 @@ async fn failed_ask_stderr(response: ResponseTemplate, args: &[&str]) -> String 
 /// Run `ask` with an unserved model and return its stderr.
 async fn unserved_model_stderr(extra: &[&str]) -> String {
     let response = ResponseTemplate::new(400).set_body_json(json!({
-        "detail": "Model 'gpt-5.5' is not available in this environment. Use 'gpt-medium' instead.",
+        "detail": "Model 'gpt-5.5' is not available in this environment. Use 'gpt-balanced' instead.",
         "code": "model_not_available",
         "model": "gpt-5.5",
-        "suggested_model": "gpt-medium"
+        "suggested_model": "gpt-balanced"
     }));
     failed_ask_stderr(response, &[&["--model", "gpt-5.5"], extra].concat()).await
 }
@@ -791,7 +791,7 @@ async fn unserved_model_stderr(extra: &[&str]) -> String {
 #[tokio::test]
 async fn ask_failing_on_a_new_chat_shows_the_suggested_alias_and_the_chat_to_reuse() {
     let stderr = unserved_model_stderr(&[]).await;
-    assert!(stderr.contains("Use 'gpt-medium' instead."), "{stderr}");
+    assert!(stderr.contains("Use 'gpt-balanced' instead."), "{stderr}");
     assert!(
         stderr.contains(&format!("--chat-id {ASK_CHAT_ID}")),
         "{stderr}"
@@ -801,7 +801,7 @@ async fn ask_failing_on_a_new_chat_shows_the_suggested_alias_and_the_chat_to_reu
 #[tokio::test]
 async fn ask_failing_on_an_existing_chat_shows_only_the_api_error() {
     let stderr = unserved_model_stderr(&["--chat-id", ASK_CHAT_ID]).await;
-    assert!(stderr.contains("Use 'gpt-medium' instead."), "{stderr}");
+    assert!(stderr.contains("Use 'gpt-balanced' instead."), "{stderr}");
     assert!(!stderr.contains("If you retry"), "{stderr}");
 }
 

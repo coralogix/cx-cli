@@ -274,12 +274,12 @@ async fn chats_get_shows_the_api_error() {
 async fn models_lists_the_aliases_in_every_format() {
     let server = MockServer::start().await;
     let aliases = json!([{
-        "name": "gpt-medium",
+        "name": "gpt-balanced",
         "display_name": "GPT-5.6 Terra",
         "served_model": "gpt-5.6-terra",
         "replaces": ["gpt-5.2", "gpt-5.4"],
         "family": "openai",
-        "tier": "medium",
+        "tier": "balanced",
         "reasoning_efforts": ["low", "medium", "high"],
         "default_reasoning_effort": "medium"
     }, {
@@ -303,7 +303,7 @@ async fn models_lists_the_aliases_in_every_format() {
 
     let text = stdout_of(cx_olly(&home).args(["olly", "models", "-o", "text"]));
     for expected in [
-        "gpt-medium",
+        "gpt-balanced",
         "GPT-5.6 Terra",
         "gpt-5.6-terra",
         "low, medium (default), high",

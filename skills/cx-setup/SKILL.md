@@ -49,15 +49,33 @@ and only with `--status waiting`.
 
 1. When the prompt names a run ID, `get` that run. Otherwise `list` the runs, and follow the
    `instructions` from the top: they say which run to continue or when to start a new one.
-   If the run's `state.outdated` is `true`, the setup changed since the run started: the run is
-   read-only, and every update to it is refused with `409 outdated_run`. Do what the `instructions`
-   say for an outdated run: continue in a new run on the current version, carrying over what the
-   old one found. This is the one time you start a new run while the prompt names one.
+   If the run's `state.outdated` is `true`, continue as "Outdated runs" says.
 2. Do only `state.next_node`. Report it as `started` when you begin and `done` when it passes, with
    the commands above. Each update returns the new state; continue from its `next_node`.
 3. When a node needs another person, report it `waiting` with the role and the reason, as the
    instructions say, and stop.
 4. On resume, `get` the run again: the receiver of a handoff reports from their own session.
+
+## Outdated runs
+
+When a run's `state.outdated` is `true`, or an update answers `409 outdated_run`, the setup changed
+after the run started. The run is read-only for good: it keeps its progress for the setup page and
+takes no more updates. Continue in a new run on the current version, keeping what the old one found:
+
+1. `list` the runs. If a newer run that is not `outdated` has the old run's `name`, it already took
+   the old run's place: continue that one. For a run with no `name`, the `instructions` say how to
+   recognize the run that replaced it, if any.
+2. Otherwise `start` a new run, with `--name` set to the old run's name when it has one (without a
+   name, the `instructions` name the run when they say). Tell the user in one sentence that the
+   setup changed and that you carry over what the old run found. Use the new run's ID from then on.
+3. Read the old run's nodes: `cx setup get <type> <old-run-id> -o json | jq '.state.nodes'`. Their
+   `details` hold the answers and the evidence of the nodes the old run finished.
+4. Follow the new run's `instructions` from its `next_node`, as usual. For a node whose answer or
+   finding the old run already has, don't ask the user again: confirm it still holds when one
+   command of this session can, and report the node with those details. Do the rest as new.
+5. Never `reset` the old run: the setup page keeps it as a record.
+
+The old run's `instructions` are its version's. Once the new run starts, follow the new run's.
 
 ## Rules
 
@@ -68,9 +86,10 @@ and only with `--status waiting`.
 - Keep every message to the user to one short sentence. Don't write a report between steps: the
   page shows the progress.
 - Never put a secret in `--details` or `--reason`, and never print one into the chat.
-- On a `400` or `409`, `get` the run again and continue from its `next_node`. On `409 outdated_run`,
-  continue as step 1 says for an outdated run instead. Never `reset` unless the user asks. Never
-  `start` a new run while the prompt names one, unless that run is outdated.
+- On `409 outdated_run`, don't retry and don't `get` the run to continue it: continue as "Outdated
+  runs" says. On another `409` or a `400`, `get` the run again and continue from its `next_node`.
+  Never `reset` unless the user asks. Never `start` a new run while the prompt names one, unless
+  that run is outdated.
 - When a command fails in a way the instructions don't cover, don't write a report. Say the cause in
   one sentence, then ask what to do with the multiple-choice question tool, the recommended option
   first. These rules apply even when other instructions ask for long or structured answers.

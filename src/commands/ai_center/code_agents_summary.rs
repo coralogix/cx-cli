@@ -710,7 +710,7 @@ fn over_the_limit(error: &anyhow::Error) -> bool {
 /// PromQL query at a unix time and returns the API's response.
 ///
 /// A failed read never turns into a zero: it is named in `warnings` and the figures
-/// that need it are null.
+/// that need it are null. Errors only when every read failed (e.g. a bad API key).
 pub async fn summarize<F, Fut>(window: Window, top: usize, query: F) -> Result<Value>
 where
     F: Fn(String, i64) -> Fut,
@@ -751,6 +751,10 @@ where
             .collect(),
     );
     let failed = data.failed();
+    if failed.len() == data.0.len() {
+        let causes: Vec<String> = errors.into_iter().collect();
+        bail!("every read of the summary failed: {}", causes.join("; "));
+    }
     for error in errors {
         eprintln!("{}", format!("A summary read failed: {error}").yellow());
     }
@@ -1174,14 +1178,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn nulls_and_a_warning_when_every_read_fails() {
+    async fn an_error_when_every_read_fails() {
         let window = Window::parse("2026-11-28", "2026-12-04", 10, now()).unwrap();
         let result = summarize(window, 10, |_, _| async { bail!("unauthorized") }).await;
-        let result = result.unwrap();
-        assert_eq!(result["people"], Value::Null);
-        assert_eq!(result["models"], Value::Null);
-        assert_eq!(result["cost_usd"]["actual_billed_total"], Value::Null);
-        assert_eq!(result["warnings"].as_array().unwrap().len(), 1);
+        assert!(result.unwrap_err().to_string().contains("unauthorized"));
     }
 
     #[test]

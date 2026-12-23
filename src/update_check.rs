@@ -394,8 +394,12 @@ fn skills_status_with_refresh(state: &VersionCheckCache, current: &str) -> Skill
             SkillsStatus::Refreshing
         }
         RefreshDecision::InProgress => SkillsStatus::Current,
-        // Only experimental skills are missing, and their install reported it.
-        _ if published_skills_are_current(state, current) => SkillsStatus::Current,
+        // Only experimental skills failed to install, and that was reported.
+        _ if state.experimental_skills_pending.is_some()
+            && published_skills_are_current(state, current) =>
+        {
+            SkillsStatus::Current
+        }
         _ => without_repeat_unknown_notice(
             status,
             state.skills_unknown_noticed_for.as_deref(),
@@ -460,7 +464,8 @@ fn spawn_skills_refresh() -> bool {
 }
 
 fn skills_status(state: &VersionCheckCache, current: &str) -> SkillsStatus {
-    let status = recorded_skills_status(state, current);
+    let lock = crate::commands::skills::global_lock_cx_skills;
+    let status = recorded_skills_status(state, current, lock);
     let pending = state.experimental_skills_pending.is_some()
         && !crate::experimental::skills(&crate::experimental::enabled()).is_empty();
     with_pending_skills(
@@ -471,18 +476,22 @@ fn skills_status(state: &VersionCheckCache, current: &str) -> SkillsStatus {
     )
 }
 
-/// Whether the installed skills match `current`, apart from experimental ones
-/// that failed to install.
+/// Whether the installed skills match `current`, apart from experimental ones.
 pub fn published_skills_are_current(state: &VersionCheckCache, current: &str) -> bool {
-    recorded_skills_status(state, current) == SkillsStatus::Current
+    let lock = crate::commands::skills::global_lock_published_skills;
+    recorded_skills_status(state, current, lock) == SkillsStatus::Current
 }
 
-fn recorded_skills_status(state: &VersionCheckCache, current: &str) -> SkillsStatus {
+fn recorded_skills_status(
+    state: &VersionCheckCache,
+    current: &str,
+    read_lock: fn() -> Option<LockedCxSkills>,
+) -> SkillsStatus {
     skills_status_with(
         state.skills_installed_for.as_deref(),
         current,
         binary_built_at(),
-        crate::commands::skills::global_lock_cx_skills,
+        read_lock,
     )
 }
 

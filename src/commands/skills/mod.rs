@@ -294,13 +294,20 @@ fn install_experimental(scope: SkillsScope, agents: &[String], skills: &[&str]) 
     }
     let names = skills.join(", ");
     println!("Installing experimental skills: {names}…");
-    let output = run_npx_install(Bundle::Experimental(skills), scope, agents, Run::Foreground)?;
-    let succeeded = install_succeeded(&output, agents);
-    // Not before the install: a cx command that runs meanwhile would start a
-    // refresh.
-    if scope == SkillsScope::Global {
-        record_experimental_skills_pending((!succeeded).then_some(agents));
+    let global = scope == SkillsScope::Global;
+    // Pending only after a failure: a cx command that runs during the install
+    // would start a refresh.
+    if global {
+        record_experimental_skills_pending(None);
     }
+    let result = run_npx_install(Bundle::Experimental(skills), scope, agents, Run::Foreground);
+    let succeeded = result
+        .as_ref()
+        .is_ok_and(|output| install_succeeded(output, agents));
+    if global && !succeeded {
+        record_experimental_skills_pending(Some(agents));
+    }
+    let output = result?;
     if !succeeded {
         print_installer_output(&output, agents);
         bail!(
@@ -785,10 +792,19 @@ pub struct LockedCxSkill {
 /// unlike `npx skills ls`. It also sees skills refreshed with `npx skills add`
 /// directly, which cx does not record.
 pub fn global_lock_cx_skills() -> Option<LockedCxSkills> {
+    global_lock_skills(|_| true)
+}
+
+/// [`global_lock_cx_skills`] without the experimental ones.
+pub fn global_lock_published_skills() -> Option<LockedCxSkills> {
+    global_lock_skills(|name| !is_experimental(name))
+}
+
+fn global_lock_skills(include: fn(&str) -> bool) -> Option<LockedCxSkills> {
     let xdg_state_home = std::env::var_os("XDG_STATE_HOME").map(std::path::PathBuf::from);
     let path = global_lock_path(xdg_state_home, dirs::home_dir())?;
     let contents = std::fs::read_to_string(path).ok()?;
-    lock_cx_skills(&contents)
+    lock_cx_skills(&contents, include)
 }
 
 /// Same lookup as the installer's `getSkillLockPath`: `$XDG_STATE_HOME` when
@@ -807,7 +823,7 @@ fn global_lock_path(
 
 /// The lock file maps skill names to entries that carry a `source`, an
 /// optional `ref`, and ISO-8601 `installedAt` / `updatedAt` times.
-fn lock_cx_skills(contents: &str) -> Option<LockedCxSkills> {
+fn lock_cx_skills(contents: &str, include: fn(&str) -> bool) -> Option<LockedCxSkills> {
     #[derive(Deserialize)]
     struct Lock {
         #[serde(default)]
@@ -825,9 +841,9 @@ fn lock_cx_skills(contents: &str) -> Option<LockedCxSkills> {
     let lock = serde_json::from_str::<Lock>(contents).ok()?;
     let skills: Vec<LockedCxSkill> = lock
         .skills
-        .into_values()
-        .filter(|entry| entry.source.as_deref() == Some(INSTALLED_SOURCE))
-        .map(|entry| LockedCxSkill {
+        .into_iter()
+        .filter(|(name, entry)| entry.source.as_deref() == Some(INSTALLED_SOURCE) && include(name))
+        .map(|(_, entry)| LockedCxSkill {
             updated: entry
                 .updated_at
                 .as_deref()
@@ -1147,7 +1163,7 @@ mod tests {
             "cx-slos":{"source":"coralogix/cx-cli","updatedAt":"not a time"}
         }}"#;
         assert_eq!(
-            lock_cx_skills(lock),
+            lock_cx_skills(lock, |_| true),
             Some(LockedCxSkills {
                 skills: vec![
                     LockedCxSkill {
@@ -1168,13 +1184,29 @@ mod tests {
     }
 
     #[test]
+    fn lock_can_leave_skills_out() {
+        let lock = r#"{"version":3,"skills":{
+            "cx-alerts":{"source":"coralogix/cx-cli","ref":"v0.1.31"},
+            "cx-one":{"source":"coralogix/cx-cli","ref":"v0.1.30"}
+        }}"#;
+        let skills = lock_cx_skills(lock, |name| name != "cx-one")
+            .unwrap()
+            .skills;
+        assert_eq!(skills.len(), 1);
+        assert_eq!(skills[0].git_ref.as_deref(), Some("v0.1.31"));
+    }
+
+    #[test]
     fn lock_without_cx_skills_is_not_detected() {
         assert_eq!(
-            lock_cx_skills(r#"{"version":3,"skills":{"other":{"source":"someone/else"}}}"#),
+            lock_cx_skills(
+                r#"{"version":3,"skills":{"other":{"source":"someone/else"}}}"#,
+                |_| true
+            ),
             None
         );
-        assert_eq!(lock_cx_skills(r#"{"version":3}"#), None);
-        assert_eq!(lock_cx_skills("not json"), None);
+        assert_eq!(lock_cx_skills(r#"{"version":3}"#, |_| true), None);
+        assert_eq!(lock_cx_skills("not json", |_| true), None);
     }
 
     #[test]

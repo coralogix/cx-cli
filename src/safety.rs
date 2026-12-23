@@ -67,8 +67,26 @@ pub fn is_write_verb(name: &str) -> bool {
     WRITE_VERBS.binary_search(&name).is_ok()
 }
 
+/// Top-level commands that only manage this machine. Read-only mode allows
+/// them, whatever their last word is (`profiles delete`).
+const LOCAL_COMMANDS: &[&str] = &[
+    "cleanup",
+    "completions",
+    "docs",
+    "init",
+    "profiles",
+    "skills",
+];
+
+/// Whether read-only mode lets the command at `path` run.
+pub fn is_read_only_command<S: AsRef<str>>(path: &[S]) -> bool {
+    path.first()
+        .is_some_and(|top| LOCAL_COMMANDS.contains(&top.as_ref()))
+        || !is_write_command(path)
+}
+
 /// Whether the command at `path` (for example `["alerts", "delete"]`) changes
-/// something. Read-only mode blocks exactly these.
+/// something.
 pub fn is_write_command<S: AsRef<str>>(path: &[S]) -> bool {
     let Some(leaf) = path.last() else {
         return false;
@@ -141,7 +159,7 @@ pub fn enforce_read_only_with_reason<S: AsRef<str>>(
 ) -> Result<()> {
     if let Some(verb) = command_path
         .last()
-        .filter(|_| is_write_command(command_path))
+        .filter(|_| !is_read_only_command(command_path))
     {
         let verb = verb.as_ref();
         bail!("Write operation '{verb}' is blocked in read-only mode: {reason}.");

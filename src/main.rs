@@ -6512,22 +6512,10 @@ async fn main() -> Result<()> {
         || safety::env_is_truthy("CX_NO_CONSOLE_LINK")
         || global_cfg_early.no_console_link;
     if read_only {
-        let top = safety::get_top_level_subcommand_name(&matches);
-        let is_local = matches!(
-            top.as_deref(),
-            Some("profiles")
-                | Some("cleanup")
-                | Some("completions")
-                | Some("docs")
-                | Some("skills")
-                | Some("init")
-        );
-        if !is_local {
-            safety::enforce_read_only_with_reason(
-                &safety::get_subcommand_path(&matches),
-                &read_only_sources.join("; "),
-            )?;
-        }
+        safety::enforce_read_only_with_reason(
+            &safety::get_subcommand_path(&matches),
+            &read_only_sources.join("; "),
+        )?;
     }
 
     // Risky command gating (iam, archive write operations).

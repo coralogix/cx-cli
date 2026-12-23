@@ -79,6 +79,9 @@ The output is a JSON object describing the entire CLI hierarchy. This is useful 
 - Discovering which commands and subcommands exist
 - Learning the required and optional arguments for each command
 - Building dynamic tool interfaces around `cx`
+- Asking a user before a change: every runnable command has `read_only`. It is `true` for the commands [read-only mode](configuration.md#read-only-mode) allows, including local ones such as `profiles delete`. Treat a missing value as `false`.
+
+`global_arguments` lists the options every command accepts, such as `--profile` and `--output`.
 
 ## AI agent integration
 

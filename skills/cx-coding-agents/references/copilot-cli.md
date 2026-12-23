@@ -43,11 +43,11 @@ source spans
 #### Total Cost
 
 ```bash
-cx spans 'filter $l.serviceName == "github-copilot" || tags["otel.scope.name"] == "github.copilot"
-| filter tags["gen_ai.operation.name"] == "invoke_agent"
-| create cost from tags["github.copilot.cost"]:number
+cx spans "filter \$l.serviceName == 'github-copilot' || tags['otel.scope.name'] == 'github.copilot'
+| filter tags['gen_ai.operation.name'] == 'invoke_agent'
+| create cost from tags['github.copilot.cost']:number
 | aggregate sum(cost) as totalCost
-| choose totalCost' --start now-7d -o toon
+| choose totalCost" --start now-7d -o toon
 ```
 
 ```text
@@ -88,15 +88,15 @@ source spans
 #### Top Users by Cost
 
 ```bash
-cx spans 'filter $l.serviceName == "github-copilot" || tags["otel.scope.name"] == "github.copilot"
-| filter tags["gen_ai.operation.name"] == "invoke_agent"
-| create user from tags["enduser.pseudo.id"]
+cx spans "filter \$l.serviceName == 'github-copilot' || tags['otel.scope.name'] == 'github.copilot'
+| filter tags['gen_ai.operation.name'] == 'invoke_agent'
+| create user from tags['enduser.pseudo.id']
 | filter user != null
-| create cost from tags["github.copilot.cost"]:number
+| create cost from tags['github.copilot.cost']:number
 | groupby user aggregate sum(cost) as totalCost
 | sort by totalCost desc
 | limit 10
-| choose user as userEmail, totalCost' --start now-7d -o toon
+| choose user as userEmail, totalCost" --start now-7d -o toon
 ```
 
 ```text

@@ -332,6 +332,7 @@ fn postpone_experimental(agents: &[String]) {
     if crate::update_check::experimental_skills_are_stale(CX_VERSION) {
         record_experimental_skills_pending(agents, true);
     }
+    // The refresh that may be running now does not try them.
     let state = crate::version_cache::VersionCheckCache::load();
     if !state.experimental_skills_pending.is_empty() {
         allow_skills_refresh_now();
@@ -587,19 +588,25 @@ pub fn run_auto_refresh() -> Result<()> {
     let stale = crate::update_check::experimental_skills_are_stale(CX_VERSION);
     let only_experimental =
         (pending || stale) && crate::update_check::published_skills_are_current(&state, CX_VERSION);
+    let skills = crate::experimental::skills(&crate::experimental::enabled());
     if !only_experimental {
+        // Saved first: a published install that fails for one agent can still
+        // mark all the installed skills as current.
+        if !skills.is_empty() {
+            record_experimental_skills_pending(&state.skills_agents, true);
+        }
         if !install(Bundle::Published, &state.skills_agents) {
             return Ok(());
         }
         crate::version_cache::record_global_skills_install(&state.skills_agents);
         postpone_experimental(&state.skills_agents);
     }
-    let skills = crate::experimental::skills(&crate::experimental::enabled());
     if skills.is_empty() {
         return Ok(());
     }
     let mut installs = state.experimental_skills_pending;
-    if (!only_experimental || stale) && !installs.contains(&state.skills_agents) {
+    let usual_agents_too = !only_experimental || stale;
+    if usual_agents_too && !installs.contains(&state.skills_agents) {
         installs.insert(0, state.skills_agents);
     }
     while !installs.is_empty() {

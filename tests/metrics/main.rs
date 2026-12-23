@@ -405,6 +405,11 @@ async fn count_label_values_overload_also_stops_the_next_profiles() {
             requests_for_b,
             "status {status}"
         );
+
+        // The healthy profile first: its counts are complete, the run is not.
+        let targets = [targets[1].clone(), targets[0].clone()];
+        let result = run_count_label_values(&targets, "up", None, 300, OutputFormat::Json).await;
+        assert_eq!(result.is_ok(), requests_for_b > 0, "status {status}");
     }
 }
 

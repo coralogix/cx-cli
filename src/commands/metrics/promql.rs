@@ -71,6 +71,10 @@ fn tokens(expr: &str) -> impl Iterator<Item = Token<'_>> {
     })
 }
 
+fn is_any(word: &str, keywords: &[&str]) -> bool {
+    keywords.iter().any(|k| word.eq_ignore_ascii_case(k))
+}
+
 /// How many extra branches `expr` joins into one query. The backend runs all
 /// of them at the same time. Counts the `or` operators, and the commas between
 /// the arguments of `union(a, b)` and of its short form `(a, b)`. An `or`
@@ -78,9 +82,12 @@ fn tokens(expr: &str) -> impl Iterator<Item = Token<'_>> {
 fn count_joins(expr: &str) -> usize {
     let mut joins = 0;
     let mut in_braces = false;
-    // For every open parenthesis, whether it lists union arguments.
-    let mut parens: Vec<bool> = Vec::new();
+    // For every open parenthesis, the token before it and whether it lists
+    // union arguments.
+    let mut parens = Vec::new();
     let mut prev = None;
+    // Whether the last closed parenthesis ended `on (...)` or a similar modifier.
+    let mut after_matching = false;
     for token in tokens(expr) {
         match token {
             Token::Punct('#') => continue,
@@ -88,18 +95,29 @@ fn count_joins(expr: &str) -> usize {
             Token::Punct('}') => in_braces = false,
             _ if in_braces => {}
             Token::Word(w) if w.eq_ignore_ascii_case("or") => joins += 1,
-            Token::Punct('(') => parens.push(match prev {
-                None => true,
-                Some(Token::Word(w)) => ["union", "or", "and", "unless", "default", "if", "ifnot"]
-                    .iter()
-                    .any(|k| w.eq_ignore_ascii_case(k)),
-                // `sum by (job) (x)`: the arguments of an aggregation.
-                Some(Token::Punct(c)) => c != ')',
-            }),
-            Token::Punct(')') => {
-                parens.pop();
+            Token::Punct('(') => {
+                let is_union = match prev {
+                    Some(Token::Word(w)) => is_any(
+                        w,
+                        &[
+                            "union", "or", "and", "unless", "default", "if", "ifnot", "bool",
+                        ],
+                    ),
+                    // `a * on (job) (b, c)` lists union arguments, but
+                    // `sum by (job) (x)` the arguments of an aggregation.
+                    Some(Token::Punct(')')) => after_matching,
+                    _ => true,
+                };
+                parens.push((prev, is_union));
             }
-            Token::Punct(',') if parens.last() == Some(&true) => joins += 1,
+            Token::Punct(')') => {
+                after_matching = matches!(
+                    parens.pop(),
+                    Some((Some(Token::Word(w)), _))
+                        if is_any(w, &["on", "ignoring", "group_left", "group_right"])
+                );
+            }
+            Token::Punct(',') if matches!(parens.last(), Some((_, true))) => joins += 1,
             _ => {}
         }
         prev = Some(token);
@@ -287,6 +305,9 @@ mod tests {
             ("(a, b, c)", 2),
             ("sort_desc((a, b))", 1),
             ("x or (a, b)", 2),
+            ("x or on (job) (a, b, c)", 3),
+            ("x * on (job, pod) group_left (team, env) (a, b)", 1),
+            ("x > bool (a, b)", 1),
             ("union(label_set(a, \"l\", \"x\"), b)", 1),
         ] {
             assert_eq!(count_joins(expr), joins, "{expr}");
@@ -308,6 +329,7 @@ mod tests {
             "x{a=\"b\" or c=\"d\" or e=\"f\"}",
             "sum by (a, b, c, d, e, f, g, h, i, j, k, l) (x)",
             "a * on (b, c) group_left (d, e) f",
+            "quantile by (job) (0.9, x)",
             "foo\\-or",
             "",
         ] {

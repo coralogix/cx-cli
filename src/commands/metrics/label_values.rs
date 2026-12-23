@@ -151,6 +151,9 @@ pub async fn run_count_label_values(
     if !partial.is_empty() {
         bail!(partial.join("\n"));
     }
+    if stopped {
+        bail!("Partial result: a profile failed, so not every profile was counted.");
+    }
     Ok(())
 }
 

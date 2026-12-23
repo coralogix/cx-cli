@@ -395,7 +395,7 @@ fn skills_status_with_refresh(state: &VersionCheckCache, current: &str) -> Skill
         }
         RefreshDecision::InProgress => SkillsStatus::Current,
         // Only experimental skills failed to install, and that was reported.
-        _ if state.experimental_skills_pending.is_some()
+        _ if !state.experimental_skills_pending.is_empty()
             && published_skills_are_current(state, current) =>
         {
             SkillsStatus::Current
@@ -466,7 +466,7 @@ fn spawn_skills_refresh() -> bool {
 fn skills_status(state: &VersionCheckCache, current: &str) -> SkillsStatus {
     let lock = crate::commands::skills::global_lock_cx_skills;
     let status = recorded_skills_status(state, current, lock);
-    let pending = state.experimental_skills_pending.is_some()
+    let pending = !state.experimental_skills_pending.is_empty()
         && !crate::experimental::skills(&crate::experimental::enabled()).is_empty();
     with_pending_skills(
         status,

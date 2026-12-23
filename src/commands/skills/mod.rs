@@ -18,7 +18,7 @@ use chrono::{DateTime, Utc};
 use inquire::{Confirm, Select};
 use serde::Deserialize;
 
-use crate::version_cache::record_experimental_skills_pending;
+use crate::version_cache::{not_covered_by, record_experimental_skills_pending};
 
 /// The source passed to `skills add`. Points at the repo's user-facing
 /// `skills/` subdirectory, not the repo root: `--skill '*'` installs every
@@ -298,14 +298,14 @@ fn install_experimental(scope: SkillsScope, agents: &[String], skills: &[&str]) 
     // Pending only after a failure: a cx command that runs during the install
     // would start a refresh.
     if global {
-        record_experimental_skills_pending(None);
+        record_experimental_skills_pending(agents, false);
     }
     let result = run_npx_install(Bundle::Experimental(skills), scope, agents, Run::Foreground);
     let succeeded = result
         .as_ref()
         .is_ok_and(|output| install_succeeded(output, agents));
     if global && !succeeded {
-        record_experimental_skills_pending(Some(agents));
+        record_experimental_skills_pending(agents, true);
     }
     let output = result?;
     if !succeeded {
@@ -542,7 +542,7 @@ pub fn run_auto_refresh() -> Result<()> {
         return Ok(());
     };
     let state = crate::version_cache::VersionCheckCache::load();
-    let pending = state.experimental_skills_pending.is_some();
+    let pending = !state.experimental_skills_pending.is_empty();
     // Another command finished the work since this refresh was started.
     if !pending && state.skills_installed_for.as_deref() == Some(CX_VERSION) {
         return Ok(());
@@ -560,11 +560,15 @@ pub fn run_auto_refresh() -> Result<()> {
     }
     let skills = crate::experimental::skills(&crate::experimental::enabled());
     if !skills.is_empty() {
-        let agents = state
-            .experimental_skills_pending
-            .unwrap_or(state.skills_agents);
-        let installed = published && install(Bundle::Experimental(&skills), &agents);
-        record_experimental_skills_pending((!installed).then_some(&agents));
+        let mut installs = state.experimental_skills_pending;
+        if !only_pending {
+            installs = not_covered_by(&state.skills_agents, installs);
+            installs.insert(0, state.skills_agents);
+        }
+        for agents in installs {
+            let installed = published && install(Bundle::Experimental(&skills), &agents);
+            record_experimental_skills_pending(&agents, !installed);
+        }
     }
     Ok(())
 }

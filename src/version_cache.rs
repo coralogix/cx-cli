@@ -44,11 +44,11 @@ pub struct VersionCheckCache {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills_agents: Vec<String>,
 
-    /// The agents (`--agent`, empty for auto-detected) of a global install of
-    /// experimental skills that did not finish. The background refresh retries
-    /// it while a feature is on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub experimental_skills_pending: Option<Vec<String>>,
+    /// Global installs of experimental skills that did not finish, each as its
+    /// agents (`--agent`, empty for auto-detected). The background refresh
+    /// retries them while a feature is on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub experimental_skills_pending: Vec<Vec<String>>,
 
     /// The `cx` version for which the background skills refresh last started,
     /// and when. Limits it to one attempt per version per day, so a failing
@@ -114,12 +114,31 @@ pub fn record_global_skills_install(agents: &[String]) {
     let _ = state.save();
 }
 
-/// Record the agents of an unfinished global install of experimental skills,
-/// or `None` when it is done.
-pub fn record_experimental_skills_pending(agents: Option<&[String]>) {
+/// Record whether the global install of experimental skills for `agents` is
+/// still to be done.
+pub fn record_experimental_skills_pending(agents: &[String], pending: bool) {
     let mut state = VersionCheckCache::load();
-    state.experimental_skills_pending = agents.map(<[String]>::to_vec);
+    let mut installs = not_covered_by(agents, state.experimental_skills_pending);
+    if pending {
+        installs.push(agents.to_vec());
+    }
+    state.experimental_skills_pending = installs;
     let _ = state.save();
+}
+
+/// What is left of `installs` after an install for `agents`. An auto-detected
+/// install covers only another one: cx does not know which agents it reached.
+pub fn not_covered_by(agents: &[String], installs: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    installs
+        .into_iter()
+        .filter_map(|mut install| {
+            if install.is_empty() {
+                return (!agents.is_empty()).then_some(install);
+            }
+            install.retain(|agent| !agents.contains(agent));
+            (!install.is_empty()).then_some(install)
+        })
+        .collect()
 }
 
 /// Record that the background skills refresh started for `version` now.
@@ -201,12 +220,32 @@ mod tests {
     }
 
     #[test]
+    fn an_install_covers_only_its_own_agents() {
+        let agents = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let left = |by: &[&str]| {
+            let installs = vec![
+                agents(&[]),
+                agents(&["cursor", "codex"]),
+                agents(&["codex"]),
+            ];
+            not_covered_by(&agents(by), installs)
+        };
+        assert_eq!(left(&["codex"]), [agents(&[]), agents(&["cursor"])]);
+        assert_eq!(left(&["codex", "cursor"]), [agents(&[])]);
+        assert_eq!(left(&["windsurf"]).len(), 3);
+        assert_eq!(
+            left(&[]),
+            [agents(&["cursor", "codex"]), agents(&["codex"])]
+        );
+    }
+
+    #[test]
     fn skills_fields_round_trip() {
         let state = VersionCheckCache {
             skills_installed_for: Some("0.1.30".into()),
             skills_unknown_noticed_for: Some("0.1.29".into()),
             skills_agents: vec!["cursor".into()],
-            experimental_skills_pending: Some(vec![]),
+            experimental_skills_pending: vec![vec![], vec!["cursor".into()]],
             skills_refresh_attempted_for: Some("0.1.30".into()),
             skills_refresh_attempted_at: Some(Utc::now()),
             ..Default::default()
@@ -219,7 +258,10 @@ mod tests {
             Some("0.1.29")
         );
         assert_eq!(reloaded.skills_agents, vec!["cursor".to_string()]);
-        assert_eq!(reloaded.experimental_skills_pending, Some(vec![]));
+        assert_eq!(
+            reloaded.experimental_skills_pending,
+            state.experimental_skills_pending
+        );
         assert_eq!(
             reloaded.skills_refresh_attempted_for.as_deref(),
             Some("0.1.30")

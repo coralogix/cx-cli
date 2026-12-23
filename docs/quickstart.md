@@ -300,7 +300,7 @@ Commands are grouped by domain. Run `cx --help` for the full organized listing, 
 | Command | Purpose |
 |---|---|
 | `cx schema` | Output the full command tree as JSON for agent consumption |
-| `cx olly` | Interact with the Olly AI assistant: `ask`, `interactions`, `chats`, `models`, `scheduled-tasks`, `artifacts`, `rules` |
+| `cx olly` | Interact with the Olly AI assistant: `ask`, `interactions`, `chats`, `models`, `routines`, `artifacts`, `rules` |
 
 **Local**
 

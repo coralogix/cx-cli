@@ -10,7 +10,7 @@ use crate::error::Result;
 
 const CHATS_BASE: &str = "/api/v2/olly/v2/chats";
 const ARTIFACTS_BASE: &str = "/api/v2/olly/artifacts";
-const SCHEDULED_TASKS_BASE: &str = "/api/v2/olly/scheduled-tasks";
+const ROUTINES_BASE: &str = "/api/v2/olly/routines";
 const USER_FILES_BASE: &str = "/api/v2/olly/user-files";
 const INTERACTION_SOURCE_HEADER: (&str, &str) = ("interaction-source", "cli");
 
@@ -32,7 +32,7 @@ impl InputContentBlock {
     }
 }
 
-/// When a scheduled task runs. Neither interval makes it a one-off.
+/// When a routine runs. Neither interval makes it a one-off.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TaskSchedule {
     /// Null only on a paused one-off with no run left.
@@ -47,7 +47,7 @@ pub struct TaskSchedule {
     pub future_runs: Vec<String>,
 }
 
-/// The body of the scheduled-task `shared` endpoint. The API
+/// The body of the routine `shared` endpoint. The API
 /// requires `entity_ids` for `specific_entities` and rejects them otherwise.
 fn shared_options_body(shared_type: &str, entity_ids: &[String]) -> Value {
     let mut body = json!({ "shared_type": shared_type });
@@ -236,10 +236,10 @@ pub struct ArtifactListFilters {
     pub offset: Option<u32>,
 }
 
-/// A scheduled task, as far as the CLI reads it. Commands print the API's
+/// A routine, as far as the CLI reads it. Commands print the API's
 /// full JSON; this is for the text view and for writing a schedule back.
 #[derive(Debug, Clone, Deserialize)]
-pub struct ScheduledTask {
+pub struct Routine {
     pub id: String,
     #[serde(default)]
     pub title: String,
@@ -262,7 +262,7 @@ pub struct ScheduledTask {
     pub is_owner: Option<bool>,
 }
 
-impl ScheduledTask {
+impl Routine {
     /// The schedule the task has now, to write back with one field changed.
     pub fn schedule(&self) -> TaskSchedule {
         TaskSchedule {
@@ -303,9 +303,9 @@ pub struct TaskOwner {
     pub email: Option<String>,
 }
 
-/// One run of a scheduled task.
+/// One run of a routine.
 #[derive(Debug, Clone, Deserialize)]
-pub struct ScheduledTaskRun {
+pub struct RoutineRun {
     pub id: String,
     pub status: String,
     pub chat_id: Option<String>,
@@ -554,7 +554,7 @@ impl OllyApi {
     /// List the caller's tasks, or with `shared` the tasks other users shared
     /// with them. `dashboard_id` narrows to the tasks that watch one
     /// dashboard; that endpoint takes no `kind`.
-    pub async fn list_scheduled_tasks(
+    pub async fn list_routines(
         &self,
         kind: Option<&str>,
         shared: bool,
@@ -562,48 +562,46 @@ impl OllyApi {
     ) -> Result<Vec<Value>> {
         let mut params = vec![("scope", if shared { "shared" } else { "owner" })];
         let path = match dashboard_id {
-            Some(id) => format!("{SCHEDULED_TASKS_BASE}/for-dashboard/{id}"),
+            Some(id) => format!("{ROUTINES_BASE}/for-dashboard/{id}"),
             None => {
                 if let Some(kind) = kind {
                     params.push(("kind", kind));
                 }
-                format!("{SCHEDULED_TASKS_BASE}/")
+                format!("{ROUTINES_BASE}/")
             }
         };
         self.client.get(&path, &params).await
     }
 
-    /// The task as the API returns it. Parse it into [`ScheduledTask`] to read
+    /// The task as the API returns it. Parse it into [`Routine`] to read
     /// its fields.
-    pub async fn get_scheduled_task(&self, task_id: &str) -> Result<Value> {
+    pub async fn get_routine(&self, task_id: &str) -> Result<Value> {
         self.client
-            .get(&format!("{SCHEDULED_TASKS_BASE}/{task_id}"), &[])
+            .get(&format!("{ROUTINES_BASE}/{task_id}"), &[])
             .await
     }
 
     /// Create a task from the API's create body. 409 means the per-user task
     /// quota is reached; 403 can also mean AI consent is off.
-    pub async fn create_scheduled_task(&self, body: &Value) -> Result<Value> {
-        self.client
-            .post(&format!("{SCHEDULED_TASKS_BASE}/"), body)
-            .await
+    pub async fn create_routine(&self, body: &Value) -> Result<Value> {
+        self.client.post(&format!("{ROUTINES_BASE}/"), body).await
     }
 
     /// Change any of `title`, `prompt`, `model_choice`, `reasoning_effort` and
     /// `notification`. The API requires at least one.
-    pub async fn update_scheduled_task(&self, task_id: &str, body: &Value) -> Result<Value> {
+    pub async fn update_routine(&self, task_id: &str, body: &Value) -> Result<Value> {
         self.client
-            .patch(&format!("{SCHEDULED_TASKS_BASE}/{task_id}"), body)
+            .patch(&format!("{ROUTINES_BASE}/{task_id}"), body)
             .await
     }
 
     /// Replace the whole schedule. There is no endpoint for `enabled` alone.
-    pub async fn set_scheduled_task_schedule(
+    pub async fn set_routine_schedule(
         &self,
         task_id: &str,
         schedule: &TaskSchedule,
     ) -> Result<Value> {
-        let path = format!("{SCHEDULED_TASKS_BASE}/{task_id}/schedule");
+        let path = format!("{ROUTINES_BASE}/{task_id}/schedule");
         self.client
             .put(&path, &serde_json::to_value(schedule)?)
             .await
@@ -613,37 +611,37 @@ impl OllyApi {
     /// `shared_type` is `private`, `specific_entities` or `entire_organization`;
     /// the API requires `entity_ids` for `specific_entities` and rejects them
     /// otherwise.
-    pub async fn share_scheduled_task(
+    pub async fn share_routine(
         &self,
         task_id: &str,
         shared_type: &str,
         entity_ids: &[String],
     ) -> Result<Value> {
-        let path = format!("{SCHEDULED_TASKS_BASE}/{task_id}/shared");
+        let path = format!("{ROUTINES_BASE}/{task_id}/shared");
         self.client
             .patch(&path, &shared_options_body(shared_type, entity_ids))
             .await
     }
 
-    pub async fn delete_scheduled_task(&self, task_id: &str) -> Result<()> {
+    pub async fn delete_routine(&self, task_id: &str) -> Result<()> {
         let _: Value = self
             .client
-            .delete(&format!("{SCHEDULED_TASKS_BASE}/{task_id}"))
+            .delete(&format!("{ROUTINES_BASE}/{task_id}"))
             .await?;
         Ok(())
     }
 
     /// Start a run now. The API answers 204 with no body, so the run's chat
-    /// is only visible through [`Self::list_scheduled_task_runs`].
-    pub async fn run_scheduled_task(&self, task_id: &str) -> Result<()> {
-        let path = format!("{SCHEDULED_TASKS_BASE}/{task_id}/manual-run");
+    /// is only visible through [`Self::list_routine_runs`].
+    pub async fn run_routine(&self, task_id: &str) -> Result<()> {
+        let path = format!("{ROUTINES_BASE}/{task_id}/manual-run");
         let _: Value = self.client.post_empty(&path, &[]).await?;
         Ok(())
     }
 
     /// A task's runs, newest first. The API does not page them.
-    pub async fn list_scheduled_task_runs(&self, task_id: &str) -> Result<Vec<Value>> {
-        let path = format!("{SCHEDULED_TASKS_BASE}/{task_id}/scheduled-task-runs");
+    pub async fn list_routine_runs(&self, task_id: &str) -> Result<Vec<Value>> {
+        let path = format!("{ROUTINES_BASE}/{task_id}/routine-runs");
         self.client.get(&path, &[]).await
     }
 }
@@ -778,7 +776,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn scheduled_task_json() -> Value {
+    fn routine_json() -> Value {
         json!({
             "id": "task-1",
             "team_id": "42",
@@ -809,13 +807,13 @@ mod tests {
             "is_owner": true,
             "created_at": "2026-11-19T08:00:00Z",
             "updated_at": "2026-11-19T08:00:00Z",
-            "scheduled_task_type": "recurring"
+            "routine_type": "recurring"
         })
     }
 
     #[test]
-    fn deserialize_scheduled_task() {
-        let task: ScheduledTask = serde_json::from_value(scheduled_task_json()).unwrap();
+    fn deserialize_routine() {
+        let task: Routine = serde_json::from_value(routine_json()).unwrap();
         assert_eq!(task.id, "task-1");
         assert_eq!(task.interval_seconds, Some(86400));
         assert_eq!(task.interval_months, None);
@@ -856,8 +854,8 @@ mod tests {
     }
 
     #[test]
-    fn deserialize_one_off_scheduled_task_with_nulls() {
-        let task: ScheduledTask = serde_json::from_value(json!({
+    fn deserialize_one_off_routine_with_nulls() {
+        let task: Routine = serde_json::from_value(json!({
             "id": "task-2",
             "title": "Once",
             "prompt": "Check the deploy",
@@ -877,7 +875,7 @@ mod tests {
 
     #[test]
     fn schedule_keeps_the_task_cadence_and_omits_the_unset_interval() {
-        let task: ScheduledTask = serde_json::from_value(scheduled_task_json()).unwrap();
+        let task: Routine = serde_json::from_value(routine_json()).unwrap();
         let mut schedule = task.schedule();
         schedule.enabled = false;
         assert_eq!(
@@ -892,7 +890,7 @@ mod tests {
 
     #[test]
     fn schedule_keeps_the_future_runs_of_a_one_off_task() {
-        let task: ScheduledTask = serde_json::from_value(json!({
+        let task: Routine = serde_json::from_value(json!({
             "id": "task-3",
             "next_run_at": "2026-12-03T09:00:00Z",
             "future_runs": ["2026-12-04T09:00:00Z"],
@@ -910,10 +908,10 @@ mod tests {
     }
 
     #[test]
-    fn deserialize_scheduled_task_run() {
-        let failed: ScheduledTaskRun = serde_json::from_value(json!({
+    fn deserialize_routine_run() {
+        let failed: RoutineRun = serde_json::from_value(json!({
             "id": "run-1",
-            "scheduled_task_id": "task-1",
+            "routine_id": "task-1",
             "team_id": "42",
             "status": "failed",
             "chat_id": null,
@@ -930,7 +928,7 @@ mod tests {
         assert_eq!(failed.error_reason.as_deref(), Some("quota_exceeded"));
         assert!(failed.chat_id.is_none());
 
-        let succeeded: ScheduledTaskRun = serde_json::from_value(json!({
+        let succeeded: RoutineRun = serde_json::from_value(json!({
             "id": "run-2",
             "status": "succeeded",
             "chat_id": "chat-9",

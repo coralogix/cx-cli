@@ -53,13 +53,7 @@ Notes:
 
 ## Span probes
 
-These two integrations send spans only, so they have no metric probe.
-
-Cursor `CORALOGIX_HOOK`:
-
-```bash
-cx spans "source spans | filter \$l.serviceName == 'cursor-agent' | aggregate count() as spans" --start now-10d --end now -o json
-```
+This integration sends spans only, so it has no metric probe.
 
 GitHub Copilot `NATIVE_OTLP`:
 
@@ -67,7 +61,7 @@ GitHub Copilot `NATIVE_OTLP`:
 cx spans "source spans | filter \$l.serviceName == 'github-copilot' || tags['otel.scope.name'] == 'github.copilot' | aggregate count() as spans" --start now-10d --end now -o json
 ```
 
-The queries hold `'...'` literals, so they go in double quotes with `$l` escaped. Spans exported under a renamed service are missed; see github-copilot.md.
+The query holds `'...'` literals, so it goes in double quotes with `$l` escaped. Spans exported under a renamed service are missed; see github-copilot.md.
 
 ## Gemini CLI (CLI only)
 

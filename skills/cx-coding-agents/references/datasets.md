@@ -24,8 +24,7 @@ Records pulled from vendor APIs have the record type in `$d.stream` and its fiel
 | `default/ai.raw.anysphere.cursor.team_admin_logs` | Cursor team records: usage events, spend, members, groups, model access, audit (cursor.md) | `cursor_member_info` |
 | `default/ai.raw.anysphere.cursor.team_analytics_logs` | Cursor analytics, AI code, conversation insights, Bugbot, client versions (Enterprise) | `cursor_ai_code_lines_total` |
 | `default/ai.raw.anysphere.cursor.org_admin_logs` | Cursor organization records: pool, members, spend, usage events, groups | `cursor_org_members` |
-| `default/ai.raw.anysphere.cursor.otel_logs` | Cursor's own OpenTelemetry export, not the Coralogix hook | none |
-| `default/ai.raw.anysphere.cursor.spans` | Cursor hook spans that carry the source marker; the others are in `spans` | none |
+| `default/ai.raw.anysphere.cursor.otel_logs` | Cursor's own OpenTelemetry export | none |
 | `default/ai.raw.github.copilot.cli.spans`, `default/ai.raw.github.copilot.cli.logs` | Copilot CLI telemetry that carries the source marker; the other spans are in `spans` | none |
 | `default/ai.raw.aws.kiro.sessions_logs`, `default/ai.raw.aws.kiro.events_logs` | Kiro session and event records a team sends | none |
 | `default/ai.raw.opensource.opencode_logs`, `default/ai.raw.opensource.opencode_spans` | OpenCode telemetry | none |
@@ -40,7 +39,7 @@ Three kinds of records can be in two places, and no record is in both, so read b
 | Records | Read |
 |---|---|
 | Codex, ChatGPT, GPT and project streams of the OpenAI Compliance export (they moved around 2026-12-17; older records were not copied) | `source <their dataset above> \| union (source default/ai.raw.openai.compliance_logs)` |
-| Cursor hook spans | `source spans \| union (source default/ai.raw.anysphere.cursor.spans)` |
+| Claude Code spans, its hook's included | `source default/ai.raw.anthropic.claude_code.spans \| union (source spans)` |
 | Copilot CLI spans | `source spans \| union (source default/ai.raw.github.copilot.cli.spans)` |
 
 Put the filters after the union. One unreadable source fails the whole query: with `source does not exist`, run it again without the source the error names; with `mixing dataset_version_id selectors`, run each source alone. Then answer from what could be read and say what may be missing: for the OpenAI streams, records after (or before) the move; for spans, those that carry the marker. Never present that part as the whole.
@@ -54,7 +53,7 @@ Every `default/ai.raw.*` dataset is restricted by default: nobody reads it until
 | Works, no rows | any | First check the time range and filters. Then: 0 in this window. A grant can also be limited to some records, so if the metrics show activity in the same window, say the user's access may be limited, not 0 |
 | `source does not exist` | Have data | The data is collected, and most likely the user has no access to this dataset. Not 0 |
 | `source does not exist` | Empty | This integration does not look connected. Not 0 |
-| `source does not exist` | none in the table | Cannot tell: either no access or nothing was sent. If the integrations check lists the agent's `NATIVE_OTLP` or `CORALOGIX_HOOK`, no access is likely |
+| `source does not exist` | none in the table | Cannot tell: either no access or nothing was sent. If the integrations check lists the agent's `NATIVE_OTLP`, no access is likely |
 
 When access is the likely cause, name the dataset and tell the user what to ask for: an admin who can manage dataset access policies (permission `TEAM-DATASETS:UPDATEACCESSPOLICY`, in the Data Admin and Platform Admin roles) gives the user's group **Read** on that dataset. Give what the metrics can still answer. Never change access yourself.
 

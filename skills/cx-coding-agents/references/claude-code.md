@@ -9,9 +9,9 @@ Check which integrations are connected first and read the `CLAUDE_CODE` entry. T
 | Integration type | Set up by | Data it provides | Cost fidelity | Notable gaps |
 |---|---|---|---|---|
 | `NATIVE_OTLP` | Claude Code's own OTel exporter (`CLAUDE_CODE_ENABLE_TELEMETRY=1` + OTLP env, usually distributed via Claude Code managed settings or MDM). Detected by `claude_code_cost_usage_USD_total` | All `claude_code_*` metrics below (cost, tokens, sessions, active time, lines/commits/PRs, edit-tool decisions, per `user_email`/`session_id`/`model`), plus OTel log events in the logs dataset (`cost_usd`, tokens, `effort`, events). Prompt and response text only if prompt capture was enabled (`OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_RAW_API_BODIES`) | **List-price estimate.** Claude Code computes it client-side as tokens × the model's public price; report it as a list-price estimate: actual cost is not provided via OTel, and the estimate excludes seat and plan-specific pricing. For subscription seats (Pro/Max/Team/Enterprise) it is not what the org pays | Covers the machines the configuration reached. No seats, adoption, claude.ai chats or billed cost. No repos (needs the hook) |
-| `CORALOGIX_HOOK` | Coralogix repository-tracking `PostToolUse` hook (`claude.py`) on the developer machine. Detected by `claude_code_session_repo_info` | One metric, `claude_code_session_repo_info`: `session_id` → `repository_name` | None (no tokens or cost of its own) | `user_email` is not always set. Useful only joined to `NATIVE_OTLP` metrics on `session_id`. Managed vs. unmanaged repo classification also needs the customer's GitHub App connection |
+| `CORALOGIX_HOOK` | Coralogix repository-tracking `PostToolUse` hook (`claude.py`) on the developer machine. Detected by `claude_code_session_repo_info` | `session_id` → repository, in the metric `claude_code_session_repo_info` (`repository_name`) and, in newer versions, in spans (`$l.serviceName == 'claude-code-hook'`; Repositories below) | None (no tokens or cost of its own) | `user_email` is not always set. Useful only joined to `NATIVE_OTLP` metrics on `session_id`. Managed vs. unmanaged repo classification also needs the customer's GitHub App connection |
 
-Whether the hook is installed and reporting: any `claude_code_session_repo_info` series in the window means yes; run the check and answer, never ask first.
+Whether the hook is installed and reporting: any `claude_code_session_repo_info` series or `claude-code-hook` span in the window means yes; run the checks and answer, never ask first.
 
 **Managed repositories** (repos "our company manages") are the organization prefixes and repository list in the team's repository settings. That setting cannot be read: say so, give the per-repo figures without a managed split, and never guess it from repo or organization names.
 
@@ -117,7 +117,7 @@ Dimensions (exact label names):
 
 ## Repositories (needs `NATIVE_OTLP`; `CORALOGIX_HOOK` fills older clients)
 
-A session's repo comes, in this order, from Claude Code's own `vcs_repository_url_full` label on its metrics, then the hook's `claude_code_session_repo_info`; join the map to the other metrics on `session_id`. Read it with `max_over_time` (info values, not counters) under `group by`, so every map row is 1 (never multiply a map value into per-session values):
+A session's repo can be in four places. Per session, use the first that names one: `claude_code.interaction` spans, Claude Code's own `vcs_repository_url_full` label on its metrics, the hook's `claude_code_session_repo_info`, the hook's spans. Always read the spans too: they can be the only place for most sessions. This query reads the two metric places; join its map to the other metrics on `session_id`. Read them with `max_over_time` (info values, not counters) under `group by`, so every map row is 1 (never multiply a map value into per-session values):
 
 ```promql
 group by (session_id, repository_name) (label_replace(max_over_time(claude_code_cost_usage_USD_total{vcs_repository_url_full!=""}[<range>]), "repository_name", "$1", "vcs_repository_url_full", "(?:.*[:/])?([^/:]+/[^/]+?)(?:\\.git)?/?"))
@@ -125,11 +125,23 @@ or on(session_id)
 group by (session_id, repository_name) (max_over_time(claude_code_session_repo_info{<app/subsystem/session_id filters only>}[<range>]))
 ```
 
-The `vcs.repository.url.full` tag on `claude_code.interaction` spans (`default/ai.raw.anthropic.claude_code.spans`) names the same repo and wins where present. A repo's sessions are its mapped sessions with cost or token telemetry in the window; a mapped session without telemetry is not counted.
+This query reads the two span places (`native` rows win over the metric map, `hook` rows only fill sessions it does not name):
+
+```dataprime
+source default/ai.raw.anthropic.claude_code.spans | union (source spans)
+| filter $l.operationName == 'claude_code.interaction' || $l.serviceName == 'claude-code-hook'
+| create session_id from firstNonNull($d.tags['session.id'], $d.tags['session_id']):string
+| create repo_url from firstNonNull($d.tags['vcs.repository.url.full'], $d.tags['vcs_repository_url_full']):string
+| filter session_id != null && repo_url != null
+| create origin from if($l.operationName == 'claude_code.interaction', 'native', 'hook')
+| groupby session_id, repo_url, origin aggregate count() as spans
+```
+
+Cut `repo_url` to `org/repo` as above and merge in code. When a source cannot be read, follow datasets.md, and say that sessions may be missing from the repo figures. A repo's sessions are its mapped sessions with cost or token telemetry in the window; a mapped session without telemetry is not counted.
 
 - Per-repo values: join the map with per-session values (`sum by (session_id) (sum_over_time(<metric>[<range>]))`; never take a user's models from these per-session rows, see the next bullet) yourself, with one `<range>`, the question's window, for both the map and the values (never a longer range for the map: it adds repos and splits sessions further). A session's cost, tokens, lines, commits or PRs are **split evenly across its repos**. Per-repo cost is therefore an approximation. Sessions with no repo row are outside the split. The hook's `repository_name="unknown"` row is usage without a repo: keep it in rankings as a row of its own (it takes a place in a top N; never move it to a note). A repo's share = its value ÷ the sum over all repo rows (the `unknown` row included), not ÷ the org total.
 - A user's row for one repo: cost, tokens and sessions from that repo's split; the user's models are every model they used in the window, not only on that repo: `sum by (user_email, model) (sum_over_time(claude_code_cost_usage_USD_total[<window>]))`, with no repo or `session_id` filter.
-- Users per repo, joined server-side:
+- Users per repo, joined server-side (only for sessions the metric map names; with span rows, join `session_id` to `user_email` in code instead):
   ```promql
   group by (user_email, repository_name) (
     (<the repo map above>)

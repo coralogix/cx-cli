@@ -71,9 +71,8 @@ pub const CODE_AGENT_DETECTION_PROBES: &[DetectionProbe] = &[
         r#"count(max_over_time(anthropic_analytics_tokens{product="chat"}[10d]))"#,
         &[("CLAUDE_AI", "VENDOR_ANALYTICS_API")],
     ),
-    // GITHUB_COPILOT:NATIVE_OTLP and CURSOR:CORALOGIX_HOOK have no probe: they are
-    // marked as their spans arrive (`github-copilot` / `cursor-agent` service
-    // names), so they are always among the marks.
+    // GITHUB_COPILOT:NATIVE_OTLP has no probe: it is marked as its spans arrive
+    // (`github-copilot` service name), so it is always among the marks.
     probe(
         "count(max_over_time(github_copilot_org_daily_active_users[10d]))",
         &[("GITHUB_COPILOT", "VENDOR_GITHUB_APP")],
@@ -120,6 +119,9 @@ fn owned(pair: &(&str, &str)) -> Pair {
     (pair.0.to_string(), pair.1.to_string())
 }
 
+/// The Cursor hook is being removed, so its mark is never reported.
+const DEPRECATED_PAIR: (&str, &str) = ("CURSOR", "CORALOGIX_HOOK");
+
 /// Flatten the marked entries into covered pairs.
 pub fn marked_pairs(entries: &[CodeAgentEntry]) -> BTreeSet<Pair> {
     entries
@@ -130,6 +132,7 @@ pub fn marked_pairs(entries: &[CodeAgentEntry]) -> BTreeSet<Pair> {
                 .iter()
                 .map(|t| (e.product.clone(), t.clone()))
         })
+        .filter(|(product, t)| (product.as_str(), t.as_str()) != DEPRECATED_PAIR)
         .collect()
 }
 
@@ -268,18 +271,12 @@ mod tests {
     }
 
     #[test]
-    fn marked_pairs_drop_uncovered_products() {
+    fn marked_pairs_drop_uncovered_products_and_the_cursor_hook() {
         let marked = marked_pairs(&[
             entry("CURSOR", &["CORALOGIX_HOOK", "VENDOR_TEAM_API"]),
             entry("OPENCLAW", &["NATIVE_OTLP"]),
         ]);
-        assert_eq!(
-            marked,
-            BTreeSet::from([
-                pair("CURSOR", "CORALOGIX_HOOK"),
-                pair("CURSOR", "VENDOR_TEAM_API")
-            ])
-        );
+        assert_eq!(marked, BTreeSet::from([pair("CURSOR", "VENDOR_TEAM_API")]));
     }
 
     #[test]
@@ -303,7 +300,7 @@ mod tests {
     fn build_result_merges_marks_hits_and_failures() {
         let p = &CODE_AGENT_DETECTION_PROBES;
         let marked = BTreeSet::from([
-            pair("CURSOR", "CORALOGIX_HOOK"),
+            pair("CURSOR", "VENDOR_ORG_API"),
             pair("CLAUDE_CODE", "VENDOR_COMPLIANCE_API"),
         ]);
         let outcomes = vec![
@@ -319,7 +316,7 @@ mod tests {
                 "integrations": [
                     { "product": "CLAUDE_CODE",
                       "integration_types": ["NATIVE_OTLP", "VENDOR_COMPLIANCE_API"] },
-                    { "product": "CURSOR", "integration_types": ["CORALOGIX_HOOK"] }
+                    { "product": "CURSOR", "integration_types": ["VENDOR_ORG_API"] }
                 ],
                 "unverified": [
                     { "product": "CLAUDE_AI", "integration_type": "VENDOR_COMPLIANCE_API" },

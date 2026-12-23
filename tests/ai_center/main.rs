@@ -971,7 +971,7 @@ async fn code_agents_integrations_merge_marks_and_probe_evidence() {
         json!({
             "integrations": [
                 { "product": "CLAUDE_CODE", "integration_types": ["CORALOGIX_HOOK"] },
-                { "product": "CURSOR", "integration_types": ["CORALOGIX_HOOK", "VENDOR_TEAM_API"] }
+                { "product": "CURSOR", "integration_types": ["VENDOR_TEAM_API"] }
             ],
             "unverified": [
                 { "product": "CODEX", "integration_type": "VENDOR_ANALYTICS_API" }

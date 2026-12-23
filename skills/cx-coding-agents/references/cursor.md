@@ -1,6 +1,6 @@
 # Cursor
 
-What data exists depends on **how the customer integrated Cursor** and on **their Cursor plan**. Check which integrations are connected first and read the `CURSOR` entry. The API-key integrations feed **PromQL metrics** (`cursor_*`), which the Coralogix collector writes from Cursor's Admin, Analytics, AI Code Tracking and organization APIs. The Coralogix hook feeds **spans**.
+What data exists depends on **how the customer integrated Cursor** and on **their Cursor plan**. Check which integrations are connected first and read the `CURSOR` entry. The API-key integrations feed **PromQL metrics** (`cursor_*`), which the Coralogix collector writes from Cursor's Admin, Analytics, AI Code Tracking and organization APIs.
 
 ## Plans and keys
 
@@ -18,18 +18,16 @@ Most families below are **Enterprise only**; each one says so. With several team
 | `VENDOR_TEAM_API`, Team plan | One Cursor team admin key | Usage events (cost, tokens, models, conversations), member spend and limits for the cycle, roster, daily usage (activity flag, requests, accepted lines, tab), audit counters, team directory groups | **Billed**: `cursor_event_cost_usd` per event, cycle-to-date gross spend and overage | No analytics, work types, DAU, commits, repositories, Bugbot, billing groups, daily spend, model access or org budget; per-repo cost is impossible |
 | `VENDOR_TEAM_API`, Enterprise plan | One Cursor team admin key per team | Everything on the Team plan, plus analytics (messages per model, agent and tab lines, MCP, skills, commands, Plan and Ask mode, conversation insights and work types, DAU, client versions), AI Code Tracking (commits, committed lines by AI surface, per repository and branch), Bugbot, billing groups and daily spend, model access, repo blocklist | **Billed**: the same, `cursor_event_cost_usd` per event (`cursor_member_daily_spend_usd` is only a cross-check). **Estimated**: per-repository and directory-group splits | No pooled org budget without the org key; no conversation-to-repository link |
 | `VENDOR_ORG_API` (Enterprise only) | Cursor organization admin key, covering all teams | Pooled usage (and limit and remaining when a pool exists), per-team budget limits (when set), contract dates, contract spend per member, organization members and roles, team membership, organization directory groups. It also adds `organization` and `team_name` to every team series | **Billed**: `cursor_org_pooled_usage_usd` (contract-period running total), `cursor_org_member_contract_spend_usd` | Contract-level only, ignores the time window; no per-event, per-model or activity data of its own |
-| `CORALOGIX_HOOK` (any plan) | Coralogix Cursor hook on developer machines | Spans (`$l.serviceName == 'cursor-agent'`): prompts and responses, tool, shell and MCP calls, file reads and edits, subagents, sessions, compaction, errors (fields under Hook spans) | **None**: no cost and no usage tokens | No spend, usage tokens, Bugbot, seats or commits; covers only machines with the hook; marked automatically when `cursor-agent` spans arrive |
 
 A type that could not be verified because its probe failed: treat it as unknown and still try its queries.
 
 ### Answering by integration
 
-- **Hook only**: say plainly that Cursor cost and token data are not available; offer sessions, users, models, tools and lines from spans. Never report `cursor.prompt_length` as tokens.
 - **Team plan**: answer cost, users, models, tokens, sessions, daily activity and limits (see "Team plan"). Say that analytics, work types, commits, repositories, Bugbot and billing groups need Cursor Enterprise.
 - **Enterprise, team keys only (legacy)**: spend is for the keyed team(s) only, split by `team_id`. There is no pooled or contract budget; suggest integrating a Cursor organization admin key.
 - **Enterprise with the org key**: full picture. Use `cursor_event_cost_usd` for a window and `cursor_org_*` for the contract budget.
 - **Cloud agents** (Enterprise): DAU is `cursor_active_users_cloud_agent`. For cloud agent cost, filter the team key's events on `is_cloud_agent="true"` (every plan).
-- **Nothing listed**: Cursor is not connected (the hook is marked automatically as soon as its spans arrive, so it is listed too). Say so instead of reporting zero. If the integrations check comes with warnings, the marks could not be read and the hook has no probe, so run the `cursor-agent` spans probe (under Probes) before saying Cursor is not connected.
+- **Nothing listed**: Cursor is not connected. Say so instead of reporting zero. If the integrations check comes with warnings, run the probes below before saying it.
 
 ## Data sources
 
@@ -45,9 +43,8 @@ A type that could not be verified because its probe failed: treat it as unknown 
 | Team key, Enterprise | `cursor_bugbot_*` (`/analytics/team/bugbot`, `/analytics/team/bugbot-reviews`, `/bugbot/repos`) | Bugbot reviews, issues and cost |
 | Team key, Enterprise | `cursor_model_access_*`, `cursor_repo_blocklist_rules` | Model access policy, repo blocklist |
 | Org key | `cursor_org_*` (`/organizations/pooled-usage`, `/spend`, `/members`), `cursor_directory_group_*{group_scope="organization"}` (`/organizations/groups`) | Pooled budget, contract dates and spend, organization and team membership, organization directory groups |
-| Hook | `source spans \| union (source default/ai.raw.anysphere.cursor.spans) \| filter $l.serviceName == 'cursor-agent'` | Prompts and responses, tool, shell and MCP calls, file reads and edits, subagents, sessions, compaction, errors (DataPrime) |
 
-Read metrics with PromQL instant or range queries. The APIs have no per-conversation `cwd` or `git_branch`; the hook can carry `cursor.cwd` on shell spans and `cursor.git_branch` on subagent spans, but only when Cursor sends them (often missing).
+Read metrics with PromQL instant or range queries. The APIs have no per-conversation `cwd` or `git_branch`.
 
 ### Probes (for a type that could not be verified)
 
@@ -55,11 +52,7 @@ Read metrics with PromQL instant or range queries. The APIs have no per-conversa
 count(last_over_time(cursor_events_total[30d]) or last_over_time(cursor_member_spend_gross_usd[30d]) or last_over_time(cursor_requests_total[30d]) or last_over_time(cursor_ai_code_lines_total[30d]))
 ```
 
-Team-key data exists if this is greater than 0. Integration probes: `count(max_over_time(cursor_member_info[10d]))` (team key, every plan), `count(max_over_time(cursor_org_members[10d]))` (org key, with or without a pool). Hook:
-
-```dataprime
-source spans | union (source default/ai.raw.anysphere.cursor.spans) | filter $l.serviceName == 'cursor-agent' | aggregate count() as spans
-```
+Team-key data exists if this is greater than 0. Integration probes: `count(max_over_time(cursor_member_info[10d]))` (team key, every plan), `count(max_over_time(cursor_org_members[10d]))` (org key, with or without a pool).
 
 ## Metric rules (read before querying)
 
@@ -195,7 +188,7 @@ On a Team plan only usage events, spend, members, daily usage, audit and team di
 - **Session count** (Enterprise): the sum over `dimension="intents"` of `cursor_user_conversation_total` (Total conversations above); on a Team plan, distinct `conversation_id` on the event metrics. Per-session values (cost, models, start) key on `conversation_id`.
 - **Cost by provider** (Enterprise): usage by `model` (`cursor_event_cost_usd`, `cursor_event_tokens_total`, no member filter) mapped to the providers of the model-access snapshot: exact name (lowercased, letters and digits only), then the longest model prefix (also with `cursor-` removed), then family (`claude-` Anthropic, `gpt-` / `o1` / `o3` / `o4` OpenAI, `gemini-` Google, `grok-` except `grok-bot-` and `composer-` Cursor, `glm-` Z.ai, `kimi-` Moonshot, `deepseek-` DeepSeek, `muse-` Meta), a family counting only when that provider is in the snapshot. Unmapped: `default` = Auto, `grok-bot-*` = Grok Bot, `github_bugbot` = Bugbot, the rest Other (a display name such as `Claude ... (Auto Balanced)` with spaces matches no step and is Other, while `claude-...-high (Auto Balanced)` maps by prefix or family). Share = cost ÷ all rows' cost. Never guess a provider from the name alone.
 - **Conversation (session)**: one `conversation_id` on the event metrics (every plan), for per-session values only; a session count (and cost per session) on Enterprise uses Session count above, never a distinct `conversation_id` count. Ignore `conversation_id="null"` (and an empty id): it is one bucket of events not tied to a chat, such as Bugbot reviews, not a conversation. Its models = every model with events, zero-cost ones included: `count by (conversation_id, model)` on `cursor_events_total`. Its start in a window = the first hour inside the window with events: a range read of `sum_over_time(...[1h])` at step `1h` from the window start, each point labelled T - 1h.
-- **MCP, skills, commands** (Enterprise): `cursor_user_mcp_usage_total` by `mcp_server_name` or `tool_name`, `cursor_user_skill_usage_total` by `skill_name`, `cursor_user_command_usage_total` by `command_name`. Hook usage has no metric; only audit config events exist.
+- **MCP, skills, commands** (Enterprise): `cursor_user_mcp_usage_total` by `mcp_server_name` or `tool_name`, `cursor_user_skill_usage_total` by `skill_name`, `cursor_user_command_usage_total` by `command_name`. Use of Cursor's own hooks feature has no metric; only audit config events exist.
 - **Usage-pattern tags** (per member): members = the roster (`cursor_member_info` at now, `is_removed!="true"`). Per member over the window: requests (`cursor_requests_total`), days (days with `cursor_member_active` > 0), spend (member window cost), max-mode share (`cursor_events_total{max_mode="true"}` ÷ all `cursor_events_total`), context (`cursor_event_tokens_total{token_type="cache_read"}` ÷ requests), accept rate (`cursor_accepts_total` ÷ `cursor_applies_total`). Quantile q = sorted ascending, element at floor(n × q). Team values: P90 = q 0.9 of requests ÷ days over members with requests ≥ 10 and days > 0. Over members with requests ≥ 30 (judgeable): R80 = q 0.8 of requests, and the median context (context > 0). Over judgeable members with spend > 0: the median spend and the median cost per request (spend ÷ requests). At most one tag per dimension:
   - Usage shape: requests < 10 Low Usage; else max-mode share > 0.5 Deep Thinker; else requests ÷ days ≥ P90 (P90 > 0) Power User; else Balanced.
   - Cost shape (judgeable, spend > 0): spend > 5 × median spend and > $10 Cost Outlier; else max-mode share > 0.5 and cost per request > 3 × median Premium Model; else requests ≥ R80 and cost per request ≤ 0.5 × median Cost Efficient; else none.
@@ -234,38 +227,12 @@ On a Team plan only usage events, spend, members, daily usage, audit and team di
 
 Repository coverage: `cursor_bugbot_repos{enabled, manual_only}` holds a count of repositories (no `repo_name`, snapshot); sum its values by `enabled`, never count its series. Reviews: `cursor_bugbot_reviews_total` (where `dry_run="true"` means unpublished). Issues: `cursor_bugbot_issues_total{state="found"|"resolved"}` by `severity` or `repo_name`. All are date-labeled. PR-level Bugbot totals: `cursor_bugbot_prs_reviewed`, `cursor_bugbot_pr_reviews_total` and `cursor_bugbot_issues_snapshot{state}`. For cost see "Bugbot cost" above.
 
-## Hook spans (DataPrime; `CORALOGIX_HOOK`)
-
-Every query starts with `source spans | union (source default/ai.raw.anysphere.cursor.spans) | filter $l.serviceName == 'cursor-agent'`: spans that carry the source marker are in the dataset, the others in `spans`. The dataset is restricted by default and is often missing: when the union fails with `source does not exist`, run the query on `source spans` alone and follow datasets.md. Each hook event is one span, named `cursor.<event>` in `$l.operationName`. Fields on every span: `tags['cursor.conversation_id']` (session), `tags['cursor.generation_id']`, `tags['cursor.user_email']`, `tags['cursor.cursor_version']`, `tags['gen_ai.request.model']` (skip `'unknown'`), `$l.applicationName`, `$l.subsystemName`. Per event:
-
-| Span (`$l.operationName`) | Fields |
-|---|---|
-| `cursor.beforeSubmitPrompt` | `cursor.prompt`, `cursor.prompt_length` (characters, always the real length) |
-| `cursor.afterAgentResponse`, `cursor.afterAgentThought` | `cursor.text`, `cursor.response_lines`, `cursor.duration_ms`; `afterAgentResponse` only adds `cursor.thinking_ms` (prompt to response) |
-| `cursor.preToolUse` | `gen_ai.tool.name`, `cursor.tool_use_id`, `cursor.tool_input`, `cursor.agent_message` |
-| `cursor.postToolUse`, `cursor.postToolUseFailure` | `gen_ai.tool.name`, `cursor.tool_use_id`, `cursor.tool_input`, `cursor.duration_ms`; success adds `cursor.tool_output`; failure adds `cursor.error`, `cursor.failure_type`, `cursor.is_interrupt`, `error.type="tool_failure"` |
-| `cursor.beforeShellExecution`, `cursor.afterShellExecution` | `cursor.shell_command`, `cursor.cwd`, `cursor.exit_code`, `cursor.shell_output`, `cursor.sandbox`, `cursor.duration_ms`; non-zero exits add `error.type="shell_failure"` |
-| `cursor.beforeMCPExecution`, `cursor.afterMCPExecution` | `gen_ai.tool.name`, `peer.service` (MCP server or URL), `cursor.tool_input`, `cursor.result_json`, `cursor.duration_ms` |
-| `cursor.beforeReadFile`, `cursor.afterFileEdit` | `cursor.file_path`; edits add `cursor.edit_count`, `cursor.lines_added`, `cursor.lines_deleted`, `cursor.lines_net` |
-| `cursor.subagentStart`, `cursor.subagentStop` | Both: `cursor.subagent_type`, `cursor.task`. Start adds `cursor.subagent_id`, `cursor.subagent_model`, `cursor.parent_conversation_id`, `cursor.git_branch`, `cursor.is_parallel_worker`. Stop has no subagent id, so start and stop spans can't be paired; stop adds `cursor.status`, `cursor.description`, `cursor.summary`, `cursor.message_count`, `cursor.tool_call_count`, `cursor.loop_count`, `cursor.modified_file_count`, `cursor.duration_ms`, `error.type="subagent_error"` on failure |
-| `cursor.sessionStart`, `cursor.sessionEnd` | Both: `cursor.session_id`, `cursor.is_background_agent`. Start adds `cursor.composer_mode`; end adds `cursor.reason`, `cursor.final_status`, `cursor.duration_ms`, `cursor.error` and `error.type="session_error"` on failure |
-| `cursor.preCompact` | `cursor.context_tokens`, `cursor.context_window_size`, `cursor.context_usage_pct`, `cursor.compact_trigger`, `cursor.message_count`, `cursor.messages_to_compact`, `cursor.is_first_compaction` |
-| `cursor.stop` | `cursor.status`, `cursor.loop_count`, `cursor.agent_runaway` (set when `loop_count` > 20), `cursor.session_duration_ms` (time since the hook first saw the conversation) |
-
-`cursor.prompt` and `cursor.text` are `[MASKED]` by default; the hook sends the text (up to 4,000 characters) only when `CURSOR_MASK_PROMPTS=false`. A field is present only when Cursor sends it: `cursor.cwd`, `cursor.git_branch` and `cursor.thinking_ms` are often missing, so check with `count(tags['<field>'])` before relying on one. There are no cost fields. The only token field is `gen_ai.usage.input_tokens` on `cursor.preCompact`, which is the context size at compaction, not usage.
-
-- **Session** = a distinct `cursor.conversation_id`; **user** = `cursor.user_email`; **model** = `gen_ai.request.model` without `'unknown'`.
-- **Lines** = `cursor.lines_added` and `cursor.lines_deleted` (cast `:number`) on `cursor.afterFileEdit` spans.
-- **Tool calls**: pre-tool, post-tool and the MCP before/after spans all carry `gen_ai.tool.name`, so counting every span with a tool name overcounts: about 2x, more with MCP, and `CURSOR_OMIT_PRE_TOOL_USE_SPANS=true` drops only the pre-tool spans. Count only `$l.operationName` in `cursor.postToolUse` and `cursor.postToolUseFailure`. One MCP call gives 4 named spans: `preToolUse` and `postToolUse` as `MCP:<tool>`, and `beforeMCPExecution` and `afterMCPExecution` as `<tool>`.
-- **Runtime** = per conversation, the last minus the first span timestamp inside the window (`$m.timestamp` in ns), summed. It is wall-clock time and includes idle gaps (one conversation can span days), so say so when you report it. Scope a user with a filter on `tags['cursor.user_email']` before any `groupby` or `aggregate`.
-
 ## Caveats
 
 - **Billed spend** comes from the team key (`cursor_event_cost_usd` for a window on every plan, `cursor_member_daily_spend_usd` on Enterprise, `cursor_member_spend_gross_usd` for the cycle) or the org key (`cursor_org_pooled_usage_usd`, `cursor_org_member_contract_spend_usd`). Answer "how much did we spend" from these.
 - `cursor_event_cost_usd` is what Cursor charged per event (actually billed cost, not a list-price estimate). `billing_mode` says whether the call was token-based; events that are not token-based still carry their charge, and only seat-based Bugbot reads $0. `cursor_event_list_price_usd` is list price, not a charge.
 - Gross versus overage: `cursor_member_spend_gross_usd` is all cycle-to-date spend; `_overage_usd` is the part past the member's included amount. Both come from `/teams/spend`, are always cycle-to-date and ignore the time range.
 - Per-repo cost is an allocation, not metered data. Conversation-insight splits per user and group are also estimated, and commit types from branch prefixes are approximate. Say so when you report them.
-- Hook spans have **no cost and no usage tokens**. `cursor.prompt_length` is prompt text length; never report it as tokens or add it to cross-agent token totals.
 - Service-account usage (Bugbot and service accounts; events with a `service_account` label) is not a person's usage, even when the row also carries an `email` (Cursor sends the service account's own address): report it separately, as service accounts. Usage made with a personal API key (`kind="User API Key"`, no `service_account` label) carries the key owner's `email` and counts as that person's usage.
 - Requests (`cursor_requests_total`) and messages (`cursor_user_model_messages_total`) are different quantities. Don't mix them.
 - Privacy mode can block `cursor_events_total` and other event metrics while other team-key families still have data.

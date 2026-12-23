@@ -88,7 +88,7 @@ Each agent can be connected in one or more ways, and each way delivers different
 | Integration type | What it is | Typical data |
 |---|---|---|
 | `NATIVE_OTLP` | The agent's own OpenTelemetry export, usually rolled out org-wide via MDM or the vendor's managed settings | Per-session metrics, logs or spans: tokens, sessions, tools, models, lines. Covers the machines the configuration reached |
-| `CORALOGIX_HOOK` | A Coralogix hook the agent invokes as it works | Session to repository mapping, commits, PRs (Claude Code, Codex), or activity spans (Cursor) |
+| `CORALOGIX_HOOK` | A Coralogix hook the agent invokes as it works | Session to repository mapping, commits, PRs (Claude Code, Codex) |
 | `VENDOR_ANALYTICS_API`, `VENDOR_ADMIN_API`, `VENDOR_TEAM_API`, `VENDOR_ORG_API`, `VENDOR_GITHUB_APP` | The vendor's admin/analytics API, polled daily with an admin key | Org-wide, per-user, per-day usage and spend, seats and adoption. No per-session or per-repository detail |
 | `VENDOR_COMPLIANCE_API` | The vendor's compliance/audit API | Identity, audit records, and for Codex per-session tokens |
 
@@ -102,7 +102,7 @@ Only some integrations report what the organization is actually billed. Before g
 |---|---|---|---|
 | Claude Code / claude.ai | `VENDOR_ANALYTICS_API` (actual post-discount cost; Enterprise plans) | `NATIVE_OTLP`: public list price × tokens, excluding seat and plan pricing | `CORALOGIX_HOOK`; `VENDOR_ADMIN_API` and `VENDOR_COMPLIANCE_API` only prove an integration exists |
 | Codex | OpenAI's cost ledger `openai_compliance_costs_usd{product="codex"}` when it exists (org-wide, per day; codex.md); its USD is OpenAI's `estimated_cost_usd`, which counts as billed across agents | `VENDOR_ANALYTICS_API`: credits are the real usage unit; `cost_usd` is OpenAI's own list-price estimate. Per-session/repo $ from `VENDOR_COMPLIANCE_API` tokens is derived | `NATIVE_OTLP`, `CORALOGIX_HOOK` |
-| Cursor | `VENDOR_TEAM_API` per-event cost (seat-based Bugbot events read $0; also the base of cost by group), and dated daily spend per member and billing group from `cursor_member_daily_spend_usd` (Enterprise); `VENDOR_ORG_API` for pooled org budget | per-repository and directory-group splits (Enterprise only) | `CORALOGIX_HOOK` (no cost and no tokens) |
+| Cursor | `VENDOR_TEAM_API` per-event cost (seat-based Bugbot events read $0; also the base of cost by group), and dated daily spend per member and billing group from `cursor_member_daily_spend_usd` (Enterprise); `VENDOR_ORG_API` for pooled org budget | per-repository and directory-group splits (Enterprise only) | none |
 | GitHub Copilot | `VENDOR_GITHUB_APP` billing (USD) | none | `NATIVE_OTLP` reports AI units / premium requests, not USD |
 | OpenAI API Platform | `API_PLATFORM` (`VENDOR_ADMIN_API`): charged spend by project, line item, API key and user | none | `API_PLATFORM_COMPLIANCE` (keys and governance only) |
 | Gemini CLI | none | tokens × a public list rate, computed by you | `NATIVE_OTLP` (`gemini_cli_*` metrics have no cost field) |
@@ -122,7 +122,7 @@ The data is spread over metrics, logs, spans and a custom dataset. Which ones ex
 | **OTel and hook metrics** (cumulative counters) | Claude Code (`claude_code_*`), repo-tracker hooks (`*_session_repo_info`, `codex_session_*`) | PromQL (instant for totals and rankings, range for trends) |
 | **Vendor-API metrics** (daily gauges) | `anthropic_*`, `openai_analytics_codex_*`, `openai_compliance_*`, `openai_administration_*`, `cursor_*`, `github_copilot_*` | PromQL |
 | **Logs** | Codex CLI OTel events (`service.name` `codex_cli_rs` / `codex-app-server`) | DataPrime |
-| **Spans** | GitHub Copilot CLI and the Cursor hook (`cursor-agent`), each in `spans` or its own dataset (datasets.md); Codex turn latency | DataPrime |
+| **Spans** | GitHub Copilot CLI, in `spans` or its own dataset (datasets.md); Codex turn latency | DataPrime |
 | **Claude Code OTel datasets** | Session events from its OTel log export: per-request cost, tokens and effort, prompts, responses (`default/ai.raw.anthropic.claude_code.logs`; events before 2026-11-10 in `ai.sessions.claude`, legacy name `ai_sessions_claude`), and spans for ROI (`default/ai.raw.anthropic.claude_code.spans`); see claude-code.md and roi.md | DataPrime |
 | **Raw vendor datasets** (`default/ai.raw.*`) | The records behind the vendor-API metrics: OpenAI, Anthropic, Cursor and others. Restricted by default; see datasets.md | DataPrime |
 
@@ -138,7 +138,7 @@ Run `cx ai-center code-agents integrations -o json` at Start here, step 2. It re
 
 - It can leave out an integration whose data exists (a hook has been seen missing): when the question needs an integration the result does not list, check that integration's own metrics directly (the reference names them) before saying it is not connected. A product it covers that is missing from `integrations`, and whose own metrics are empty too, is not connected.
 - Pairs under `unverified` could not be checked (the references call them integrations that could not be verified); treat them as unknown, not absent. If the command fails, run all the probes in detect-integrations.md; a probe that fails is an integration that could not be verified.
-- It does not check the span-only integrations or Gemini CLI: run those probes from detect-integrations.md with `cx spans` and `cx metrics query`. For Cursor, run the hook spans probe before saying Cursor is not connected.
+- It does not check the span-only integrations or Gemini CLI: run those probes from detect-integrations.md with `cx spans` and `cx metrics query`.
 - It never returns Kiro or the ChatGPT products: run their reference's probe. If it lists Codex's `CORALOGIX_TRANSCRIPT_COLLECTOR`, do not rely on it (codex.md).
 
 ### Cross-agent summary
@@ -155,7 +155,7 @@ Run `cx ai-center code-agents integrations -o json` at Start here, step 2. It re
 |---|---|
 | `cx metrics query '<PromQL>'` | Instant PromQL for totals and rankings. It evaluates at now; pass `--time <RFC3339>` to evaluate at the end of a past window (read at now where a reference says so, such as the Codex hook counters and the seat rosters) |
 | `cx metrics query-range '<PromQL>' --start now-7d --end now --step 1h` | PromQL trends |
-| `cx spans '<DataPrime>' --start now-7d --end now` | Spans: the Cursor hook, GitHub Copilot, Codex turn latency. `source spans` is added when the query has no `source` |
+| `cx spans '<DataPrime>' --start now-7d --end now` | Spans: GitHub Copilot, Codex turn latency. `source spans` is added when the query has no `source` |
 | `cx dataprime query '<DataPrime>' --start now-7d --end now` | Any query with its own `source`: logs, the Claude Code session datasets, the ROI datasets |
 | `cx logs '<DataPrime>' --start now-7d --end now` | Logs, for example the Codex CLI events |
 | `cx metrics search --name '<pattern>'`, `cx metrics get-labels <metric>` | Confirm a metric and its labels before you filter on them (rule 4) |
@@ -168,12 +168,12 @@ Run `cx ai-center code-agents integrations -o json` at Start here, step 2. It re
 - **Storage tier.** Queries read the profile's default tier (archive unless set). If a dataset returns nothing and the profile reads `frequent`, retry with `--tier archive`.
 - **Output.** `-o json` for exact values, `-o toon` for compact output to reason over.
 - **Team.** `-p <profile>` picks the Coralogix team; repeat it to fan out across teams.
-- **Shell quoting.** A PromQL query or a DataPrime query with no string literal goes in single quotes, so the shell leaves `$l`, `$d`, `$m` and `$p` alone. A DataPrime query with `'...'` literals goes in double quotes with each sigil escaped (`\$l`, `\$d`, `\$m`, `\$p`), for example `cx spans "source spans | filter \$l.serviceName == 'cursor-agent' | aggregate count() as spans" --start now-7d --end now`. For a multi-line query, pass it through a quoted heredoc:
+- **Shell quoting.** A PromQL query or a DataPrime query with no string literal goes in single quotes, so the shell leaves `$l`, `$d`, `$m` and `$p` alone. A DataPrime query with `'...'` literals goes in double quotes with each sigil escaped (`\$l`, `\$d`, `\$m`, `\$p`), for example `cx spans "source spans | filter \$l.serviceName == 'github-copilot' | aggregate count() as spans" --start now-7d --end now`. For a multi-line query, pass it through a quoted heredoc:
 
 ```bash
 cx dataprime query "$(cat <<'EOF'
 source spans
-| filter $l.serviceName == 'cursor-agent'
+| filter $l.serviceName == 'github-copilot'
 | aggregate count() as spans
 EOF
 )" --start 2026-11-01T00:00:00Z --end 2026-11-08T00:00:00Z -o json

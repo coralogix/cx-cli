@@ -724,11 +724,12 @@ impl ExperimentalRig {
             r#"#!/bin/sh
 if [ "$3" = "ls" ]; then echo '[{{"name":"cx-alerts","source":"coralogix/cx-cli"}}]'; exit 0; fi
 case "$*" in
-*cx-context*) args="$*"; echo "experimental ${{args#* -g }}" >> "{log}"; [ ! -e "{fail}" ];;
-*add*) echo published >> "{log}";;
+*cx-context*) args="$*"; echo "experimental ${{args#* -g }}" >> "{log}"; while read -r line; do echo "$line"; done < "{state}" > "{log}.state"; [ ! -e "{fail}" ];;
+*add*) echo published >> "{log}"; [ ! -e "{fail}_published" ];;
 esac
 "#,
             log = log.display(),
+            state = state_path(&home).display(),
             fail = fail.display()
         );
         fs::write(&npx, script).unwrap();
@@ -835,6 +836,39 @@ fn an_experimental_install_that_fails_in_init_is_retried_for_its_agents() {
         "experimental -a cursor --json",
         "experimental -a cursor --json",
     ]);
+}
+
+/// A command that runs during the install must not start a refresh, and one
+/// started too early must not reinstall the published skills.
+#[cfg(unix)]
+#[test]
+fn a_running_experimental_install_is_not_pending() {
+    let rig = ExperimentalRig::new("experimental_running");
+    let install = ["skills", "install", "--global", "--agent", "cursor"];
+    let output = rig.run("agent-context", &install);
+    assert!(output.status.success(), "{output:?}");
+    let during = fs::read_to_string(rig.log.with_extension("state")).unwrap();
+    assert!(during.contains("skills_installed_for"), "{during}");
+    assert!(!during.contains("pending"), "{during}");
+
+    rig.run("agent-context", &["skills", "auto-refresh"]);
+    rig.assert_installs(&["published", "experimental -a cursor --json"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_published_refresh_leaves_the_experimental_skills_pending() {
+    let rig = ExperimentalRig::new("experimental_after_published");
+    fs::write(state_path(&rig.home), r#"{"skills_installed_for":"0.0.1"}"#).unwrap();
+    let fail_published = rig.bin.join("fail_published");
+    fs::write(&fail_published, "").unwrap();
+    rig.run("agent-context", &["skills", "auto-refresh"]);
+    rig.assert_installs(&["published"]);
+
+    fs::remove_file(&fail_published).unwrap();
+    rig.run("agent-context", &["cleanup"]);
+    rig.wait_until_done();
+    rig.assert_installs(&["published", "experimental --json"]);
 }
 
 /// The user may have declined the skill in an interactive install.

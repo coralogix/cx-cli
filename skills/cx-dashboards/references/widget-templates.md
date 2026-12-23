@@ -191,7 +191,7 @@ A range vector here uses `${__rate_interval}` (with `rate`) or `${__interval}` (
 
 - For counts (not latency) use `"unit": "UNIT_UNSPECIFIED"`. For a latency metric in milliseconds use `"UNIT_MILLISECONDS"`; see *Unit enum quick-reference*.
 - `seriesNameTemplate` names each line after a label of the result: `"{{stage}}"`, or `"{{service_name}} {{status}}"` for two grouping labels. Set it whenever the query has a `by (...)` clause; otherwise the legend shows the raw label set.
-- Multiple lines in the same panel: add more objects to `queryDefinitions` (each with its own `id`), and give each a `"name"` (`"p50"`, `"p95"`, `"p99"`) next to `id` and a `seriesNameTemplate` that starts with the same text (`"p95"`, or `"p95 {{stage}}"` when grouped). Otherwise the legend shows `Query 1`, `Query 2`.
+- Multiple lines in the same panel: add more objects to `queryDefinitions` (each with its own `id`), and give each a `"name"` (`"p50"`, `"p95"`, `"p99"`) next to `id` and a `seriesNameTemplate` that starts with the same text (`"p95"`, or `"p95 {{stage}}"` when grouped). Otherwise the legend shows `Query 1`, `Query 2`. Keep `"groupByQuery": true` in the `legend`: the `name` is then the heading over that query's lines.
 
 ---
 
@@ -282,6 +282,15 @@ A top-N result is one number per category, so it also fits the bar and pie rows.
     }
   }
 }
+```
+
+**Several queries in one dynamic chart.** Add one `queryDefinitions[]` entry per query, each with its own `id` and `name`, and one `queryDisplaySettings[]` entry per `id`. The `legend` sits inside the visualization object and groups the series under the query names:
+
+```json
+"visualization": {"timeSeriesLinesMulti": {
+  "legend": {"isVisible": true, "columns": [], "groupByQuery": true, "placement": "LEGEND_PLACEMENT_AUTO"},
+  "queryDisplaySettings": [...]
+}}
 ```
 
 **One number per category** (errors by service):

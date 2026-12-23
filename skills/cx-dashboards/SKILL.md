@@ -10,7 +10,7 @@ description: >
   or observability dashboard for a service, app, or pipeline, including requests
   to set, change, or remove per-series colors.
 metadata:
-  version: "0.2.4"
+  version: "0.2.5"
 ---
 
 # Create Coralogix Dashboard
@@ -210,7 +210,7 @@ Produce a single JSON document following [`references/widget-templates.md`](refe
 5. **Filters** - one entry per slicing dimension the user named, in the request or in a Phase 2 answer, and only when it applies to most widgets: a `metrics` filter narrows PromQL widgets only. A dimension you found in the data (many clusters, many tenants) is an assumption for the plan, where the user can ask for it; it is not a filter. Default operator `equals` with empty `values` so users can fill in. Use `notEquals` for environment exclusions (see [`references/widget-templates.md`](references/widget-templates.md)). With no requested dimension, emit `"filters": []`.
 6. **relativeTimeFrame** - default `"172800s"` (48h) unless the user specified otherwise.
 7. **Units** - set `unit` on every widget whose value has one (latency, bytes, percent, currency), and keep the unit out of the title: `"Checkout p95"` with `UNIT_MILLISECONDS`. Enum: `references/widget-templates.md` → *Unit enum quick-reference*.
-8. **Series names** - a grouped PromQL chart sets `seriesNameTemplate` to the grouping label (`"{{service_name}}"`); each query of a multi-query chart gets a `name` and a `seriesNameTemplate` that say which query it is (`"p95"`). Otherwise the legend shows the raw label set or `Query 1`, `Query 2`.
+8. **Series names** - a grouped PromQL chart sets `seriesNameTemplate` to the grouping label (`"{{service_name}}"`); each query of a multi-query chart gets a `name` and a `seriesNameTemplate` that say which query it is (`"p95"`). Otherwise the legend shows the raw label set or `Query 1`, `Query 2`. The `legend` of a multi-query chart sets `"groupByQuery": true` (*Group by Query* in the widget settings), also when you change its `columns`: without it, one flat list mixes the series of all the queries.
 9. **Descriptions** - a widget gets a one-sentence `description` when its title leaves open what is counted, what is excluded, or which statuses count as errors.
 10. **Thresholds on headline numbers** - a stat or gauge for an error count, error rate, success rate or latency carries `thresholds`, so its colour says good or bad.
 11. **Per-series colors** - omit `colorOverrides` by default. When the user explicitly requests custom series colors, use the [opt-in example and supported locations](references/widget-templates.md#opt-in-per-series-color-overrides).
@@ -279,7 +279,8 @@ Run this checklist against the final JSON. Fix and re-check if any item fails be
 - [ ] Every table column that shows a raw label or field name (`cx_alert_def_name`, `value`) carries a `columnDisplayName` rule, and the table lists only the columns the reader needs.
 - [ ] Top-level `filters` holds the slicing dimensions the user asked for, and nothing else.
 - [ ] Every latency, size, percent or currency widget sets `unit`, and its title carries no unit.
-- [ ] Every grouped PromQL chart sets `seriesNameTemplate`; every query in a multi-query chart has a `name`.
+- [ ] Every grouped PromQL chart sets `seriesNameTemplate`; every query in a multi-query chart has a `name`, different from the others in that chart.
+- [ ] Every `legend` you wrote for a widget with two or more queries has `"groupByQuery": true`.
 - [ ] Every `stat` query returns one column, the one in `valueFields`.
 - [ ] All IDs are freshly generated UUIDs, unique within the document.
 - [ ] Every `queryDisplaySettings[].queryId` equals the `id` of a `queryDefinitions[]` entry in the same widget. `cx dashboards check` accepts a mismatch, and the widget then renders empty.

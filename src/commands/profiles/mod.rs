@@ -869,10 +869,11 @@ pub async fn run_add(args: AddArgs) -> Result<()> {
 
     // Reconfiguring a profile replaces its authentication details but must not
     // silently weaken its local write-safety setting.
+    let profile_existed = profile_file(&name)?.exists();
     let existing_read_only = load_profile(&name).ok().map(|profile| profile.read_only);
     refuse_os_store_profile_in_keychain_sandbox(&name, "reconfigured")?;
 
-    if profile_file(&name)?.exists() && !force {
+    if profile_existed && !force {
         if interactive {
             let confirmed = Confirm::new(&format!("Reconfigure profile '{name}'?"))
                 .with_default(false)
@@ -965,6 +966,12 @@ pub async fn run_add(args: AddArgs) -> Result<()> {
     }
 
     save_profile(&name, &profile)?;
+    if !profile_existed {
+        cli_otel::record_command_event("profile_created");
+    }
+    if let Some(id) = profile.cached_team_id.filter(|id| *id > 0) {
+        cli_otel::record_account_ids(&[id]);
+    }
 
     // On first profile creation, configure the global Olly setting and auto-set
     // this profile as default. Risky commands (iam/archive writes) stay allowed
@@ -1610,6 +1617,7 @@ async fn configure_oauth(
         ..oauth::LoginOptions::default()
     };
     let tokens = oauth::browser_login(&base_url, &client_id, login).await?;
+    crate::telemetry::record_oauth_identity(&tokens.access_token, region.api_endpoint());
     println!("Login successful!");
 
     // Interactive runs (including `cx init`) ask unless Keychain writes are
@@ -1680,6 +1688,13 @@ async fn configure_oauth(
             .await
     {
         crate::config::remember_signed_in_team(&mut profile, &whoami);
+        if let Some(account) = whoami.team_id {
+            crate::telemetry::record_oauth_account_user(
+                &tokens.access_token,
+                profile.region.api_endpoint(),
+                account,
+            );
+        }
     }
 
     Ok((profile, storage_desc))

@@ -21,7 +21,7 @@ fn schema_outputs_valid_json_with_expected_commands() {
     let commands = schema["commands"]
         .as_array()
         .expect("commands should be an array");
-    assert_eq!(commands.len(), 40, "expected 40 top-level commands");
+    assert_eq!(commands.len(), 41, "expected 41 top-level commands");
 
     let names: Vec<&str> = commands
         .iter()
@@ -29,6 +29,7 @@ fn schema_outputs_valid_json_with_expected_commands() {
         .collect();
 
     // Verify key merged/renamed commands exist
+    assert!(names.contains(&"telemetry"), "missing telemetry");
     assert!(names.contains(&"alerts"), "missing alerts");
     assert!(names.contains(&"datasets"), "missing datasets");
     assert!(names.contains(&"cases"), "missing cases");

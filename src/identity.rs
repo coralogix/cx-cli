@@ -49,16 +49,24 @@ pub async fn verify_identity(client: &CxClient) -> anyhow::Result<Whoami> {
 /// TLS, timeout). Everything else (rate limits, transient 5xx) is surfaced
 /// verbatim — its own `Display` is already specific enough.
 fn classify_health_error(client: &CxClient, err: CxError) -> anyhow::Error {
-    match err {
-        // `CxError::Auth`'s message already names the fix (`cx profiles add`).
-        CxError::Auth(msg) => anyhow!("authentication failed — {msg}"),
-        CxError::Timeout => anyhow!("could not reach {} — request timed out", client.endpoint()),
-        // Connection-level failures point at the region/URL, not the key.
-        CxError::Http(e) if e.is_connect() || e.is_timeout() || e.is_request() => anyhow!(
-            "could not reach {} — the region or URL may be incorrect ({e})",
+    let guidance = match &err {
+        CxError::Auth(msg) => Some(format!("authentication failed — {msg}")),
+        CxError::Timeout => Some(format!(
+            "could not reach {} — request timed out",
             client.endpoint()
-        ),
-        other => anyhow!("{other}"),
+        )),
+        CxError::Http(error) if error.is_connect() || error.is_timeout() || error.is_request() => {
+            Some(format!(
+                "could not reach {} — the region or URL may be incorrect ({error})",
+                client.endpoint()
+            ))
+        }
+        _ => None,
+    };
+    let error = anyhow::Error::new(err);
+    match guidance {
+        Some(guidance) => error.context(guidance),
+        None => error,
     }
 }
 
@@ -200,11 +208,33 @@ mod tests {
         let err = verify_identity(&client)
             .await
             .expect_err("401 should be an error");
+        assert!(matches!(
+            err.downcast_ref::<CxError>(),
+            Some(CxError::Auth(_))
+        ));
         let msg = format!("{err:#}");
         assert!(
             msg.contains("authentication failed"),
             "expected auth classification, got: {msg}"
         );
+    }
+
+    #[tokio::test]
+    async fn verify_identity_preserves_permission_error() {
+        install_rustls_provider();
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/identity/whoami"))
+            .respond_with(ResponseTemplate::new(403))
+            .mount(&server)
+            .await;
+        let client = CxClient::new(server.uri(), "bad-key").unwrap();
+        let err = verify_identity(&client).await.unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<CxError>(),
+            Some(CxError::Permission(_))
+        ));
+        assert!(err.to_string().contains("Permission denied"));
     }
 
     /// An unreachable endpoint (connection refused) is classified as a

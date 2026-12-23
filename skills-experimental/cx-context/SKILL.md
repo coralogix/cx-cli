@@ -8,7 +8,7 @@ description: >
   how it wants things done. Not for unrelated code, local-machine work or the
   agent's personal memory.
 metadata:
-  version: "0.3.10"
+  version: "0.3.11"
   internal: "true"
 ---
 
@@ -82,10 +82,11 @@ cx context memories create --yes \
   --title 'Checkout pool waits during the November 8 deployment' \
   --summary 'Production checkout timeouts coincided with pool saturation; trigger unknown.' \
   --subject service:checkout \
+  --subject alert:8f3a2c1e-5b7d-4e2a-9c1f-0d6b3a4e5f60 \
   --body-file note.md                # or --body-file - to read stdin
 ```
 
-If a create fails without a clear answer, retry it with the ID the error names (`--id <UUID>`) and exactly the same title, summary, body and subjects: that does not save twice. Changed content with the same ID is refused; do not drop `--id` unless you are sure the first attempt saved nothing. Say a memory was saved only after `cx` confirms it.
+`cx` generates the memory's ID before it sends the request. If a create fails, for example on a timeout, the memory may already be saved. Retry with the same content and the ID from the error (`--id <UUID>`), so it is not saved twice. To change the text, use `update` after that. Say a memory was saved only after `cx` confirms it.
 
 What to write:
 

@@ -185,7 +185,7 @@ Run as range query with `--step 1d --start now-6d --end now`. (Starting from 6 d
 - **Never combine many queries into one.** Do not join many sub-queries into one expression, for example with `or`, and do not build such a query with a shell loop. This holds for a query you run and for one you save in a dashboard widget or an alert. Run one query per label (or per metric, or per service), one after another.
   - Why: all the sub-queries run at the same time on storage that many teams share, so one such query can make other queries fail. A small probe that passes does not prove that the full query is safe.
   - If one of them ends with `HTTP request timed out`, or with `API request failed` and status 429 or 5xx, stop: do not retry it and do not send the rest. Report what you have and name what is missing.
-  - This holds even when the user asks for a single query. Say why. To count label values, `cx metrics count-label-values <metric>` is one call. For anything else, run the queries one by one.
+  - The rule holds even when the user asks for a single query. Say why. To count label values, `cx metrics count-label-values <metric>` is one call. For anything else, run the queries one by one.
   - Two or three sub-queries that make one answer are fine: `sum(rate(http_errors_total[5m])) or vector(0)`.
   - If `cx` answers `unrecognized subcommand` for `count-label-values`, run `count(count by (<label>) (<metric>{<label>!=""}))` for one label at a time. An empty result means 0 for that label: do not retry it.
 - Prefer **short windows** for `rate()` (e.g., 1–5m) unless data is bursty or sparse.

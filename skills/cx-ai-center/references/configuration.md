@@ -36,8 +36,8 @@ These are the 17 built-in policy types a team can choose from; the policies it c
 - **One app:** pass the application and subsystem together. The result has that app's prebuilt evaluations and the custom policies linked to it.
 - **By type:** a prebuilt type returns that type's prebuilt evaluations and no custom policies; `CUSTOM_EVALUATION` returns no prebuilt evaluations and the custom policies. A type outside the enum is an error.
 - **By ID:** a prebuilt evaluation can be fetched by its `id`. A custom policy has no fetch by ID: list the policies and match by `id` or name.
-- **Paging:** the prebuilt list returns 200 evaluations by default, 1000 at most per page.
-- **Coverage:** the number of apps that use each type, keyed by type. A type no app uses is absent, and custom policies are not counted. The application list can be filtered to the apps that use any of one or more types.
+- **Paging:** the prebuilt evaluation list and the application list return every match; the tools page through the API.
+- **Coverage:** the number of apps that have each type configured, enabled or disabled, keyed by type. A type no app has is absent, and custom policies are not counted. Coverage has no enabled-only count: list the type's evaluations and count the unique application and subsystem pairs with `isEnabled` true. The application list can be filtered to the apps that have any of one or more types configured, enabled or disabled.
 
 ## Custom evaluation policies
 

@@ -702,8 +702,9 @@ fn outdated_global_skills_refresh_in_the_background() {
 }
 
 /// A fake `npx` that lists cx-alerts as installed and appends each install to
-/// `log`, with its last arguments for the experimental skills. Installing cx-context fails while `fail` exists. The
-/// lock file has cx-alerts for this version.
+/// `log`, with `$AI_AGENT` and its last arguments for the experimental skills.
+/// Installing cx-context fails while `fail` exists. The lock file has cx-alerts
+/// for this version.
 #[cfg(unix)]
 struct ExperimentalRig {
     home: PathBuf,
@@ -724,12 +725,12 @@ impl ExperimentalRig {
             r#"#!/bin/sh
 if [ "$3" = "ls" ]; then echo '[{{"name":"cx-alerts","source":"coralogix/cx-cli"}}]'; exit 0; fi
 case "$*" in
-*cx-context*) args="$*"; echo "experimental ${{args#* -g }}" >> "{log}"; while read -r line; do echo "$line"; done < "{state}" > "{log}.state"; [ ! -e "{fail}" ];;
+*cx-context*) args="$*"; echo "experimental${{AI_AGENT:+ AI_AGENT=$AI_AGENT}} ${{args#* -g }}" >> "{log}"; [ ! -e "{lock}" ] || echo locked > "{log}.lock"; [ ! -e "{fail}_kill" ] || kill -9 $PPID; [ ! -e "{fail}" ];;
 *add*) echo published >> "{log}"; [ ! -e "{fail}_spawn" ] || /bin/rm "$0"; [ ! -e "{fail}_published" ];;
 esac
 "#,
             log = log.display(),
-            state = state_path(&home).display(),
+            lock = home.join(".cx/skills-refresh.lock").display(),
             fail = fail.display()
         );
         fs::write(&npx, script).unwrap();
@@ -757,6 +758,7 @@ esac
         cx(&self.home, &self.bin)
             .env("XDG_STATE_HOME", self.home.join("state"))
             .env("CX_EXPERIMENTAL", experimental)
+            .env_remove("AI_AGENT")
             .env_remove("CX_NO_UPDATE_NOTIFIER")
             .env_remove("CX_NO_SKILLS_AUTO_UPDATE")
             .args(args)
@@ -798,7 +800,9 @@ fn a_failed_experimental_install_is_retried_without_the_published_skills() {
     let state = read_state(&rig.home);
     assert!(state["skills_refresh_attempted_for"].is_null(), "{state}");
 
-    rig.run("agent-context", &["cleanup"]);
+    let output = rig.run("agent-context", &["cleanup"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("[cx update]"), "{stderr}");
     rig.wait_until_done();
     rig.assert_installs(&[
         "published",
@@ -912,21 +916,68 @@ fn an_experimental_install_that_fails_in_init_is_retried_for_its_agents() {
     ]);
 }
 
-/// A command that runs during the install must not start a refresh, and one
-/// started too early must not reinstall the published skills.
 #[cfg(unix)]
 #[test]
-fn a_running_experimental_install_is_not_pending() {
+fn no_refresh_starts_during_an_install() {
     let rig = ExperimentalRig::new("experimental_running");
-    let install = ["skills", "install", "--global", "--agent", "cursor"];
-    let output = rig.run("agent-context", &install);
+    let output = rig.run("agent-context", &["skills", "install", "--global"]);
     assert!(output.status.success(), "{output:?}");
-    let during = fs::read_to_string(rig.log.with_extension("state")).unwrap();
-    assert!(during.contains("skills_installed_for"), "{during}");
-    assert!(!during.contains("pending"), "{during}");
+    assert!(rig.log.with_extension("lock").exists());
+    let lock = rig.home.join(".cx/skills-refresh.lock");
+    assert!(!lock.exists());
 
-    rig.run("agent-context", &["skills", "auto-refresh"]);
-    rig.assert_installs(&["published", "experimental -a cursor --json"]);
+    fs::write(
+        state_path(&rig.home),
+        r#"{"experimental_skills_pending":[[]]}"#,
+    )
+    .unwrap();
+    fs::write(&lock, "").unwrap();
+    rig.run("agent-context", &["cleanup"]);
+    let state = read_state(&rig.home);
+    assert!(state["skills_refresh_attempted_for"].is_null(), "{state}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_interrupted_experimental_install_is_retried() {
+    let rig = ExperimentalRig::new("experimental_interrupted");
+    let kill = rig.bin.join("fail_kill");
+    fs::write(&kill, "").unwrap();
+    let output = rig.run("agent-context", &["skills", "install", "--global"]);
+    assert!(!output.status.success(), "{output:?}");
+
+    fs::remove_file(&kill).unwrap();
+    fs::remove_file(rig.home.join(".cx/skills-refresh.lock")).unwrap();
+    rig.run("agent-context", &["cleanup"]);
+    rig.wait_until_done();
+    rig.assert_installs(&[
+        "published",
+        "experimental AI_AGENT=cx --json",
+        "experimental AI_AGENT=cx --json",
+    ]);
+}
+
+/// cx-context is updated by the first command that has its feature on.
+#[cfg(unix)]
+#[test]
+fn an_upgrade_with_the_feature_off_leaves_the_experimental_skill_for_later() {
+    let rig = ExperimentalRig::new("experimental_upgrade_off");
+    let lock = rig.home.join("state/skills/.skill-lock.json");
+    let old_skill = r#""skills":{"cx-context":{"source":"coralogix/cx-cli","ref":"v0.0.1"},"#;
+    let contents = fs::read_to_string(&lock).unwrap();
+    fs::write(&lock, contents.replace(r#""skills":{"#, old_skill)).unwrap();
+    rig.run("", &["cleanup"]);
+    let state = read_state(&rig.home);
+    assert!(state["skills_refresh_attempted_for"].is_null(), "{state}");
+
+    let old_state = r#"{"skills_installed_for":"0.0.1","skills_agents":["codex"]}"#;
+    fs::write(state_path(&rig.home), old_state).unwrap();
+    rig.run("", &["skills", "auto-refresh"]);
+    rig.assert_installs(&["published"]);
+
+    rig.run("agent-context", &["cleanup"]);
+    rig.wait_until_done();
+    rig.assert_installs(&["published", "experimental -a codex --json"]);
 }
 
 #[cfg(unix)]
@@ -942,7 +993,7 @@ fn a_failed_published_refresh_leaves_the_experimental_skills_pending() {
     fs::remove_file(&fail_published).unwrap();
     rig.run("agent-context", &["cleanup"]);
     rig.wait_until_done();
-    rig.assert_installs(&["published", "experimental --json"]);
+    rig.assert_installs(&["published", "experimental AI_AGENT=cx --json"]);
 }
 
 /// The user may have declined the skill in an interactive install.

@@ -13,7 +13,7 @@ This file covers the governance side of OpenAI's Compliance export, shared by Ch
   `<R>` = `<metric>{<f>}[<window>]`, `<P>` = `(max_over_time(<R>) <= bool clamp_min(resets(<R>), 1))`. For a per-day series add `date` to the labels and drop dates outside the window.
 - **Snapshot gauges** (everything else below): one export per day with a `date` label. Read `sum by (workspace_id, <labels>, date) (last_over_time(<metric>[<N>d]))` (per-user gauges: `max by` with `user_id`) at the window end, `<N>` = window days, at least 2, and keep each workspace's newest `date`. Never sum days.
 - **Sweep date**: per-user families (`library_files`, `recordings`, `automations`, `remote_control_clients`, `remote_control_environments`) also have `openai_compliance_fanout_sweep_users{family, outcome}`. When its newest `outcome="ok"` date is newer than the family's own newest date, the newest sweep found nothing: the older rows are no longer current.
-- **Raw log**: `source default/ai.raw.openai.compliance_logs | filter $d.stream == 'openai.compliance.<stream>'`; fields are under `$d.data`. Aggregate in the query (`groupby`, `distinct_count`, `max_by`); a read cut off at a row cap is not an answer. Snapshot streams are re-exported whole: read [end - 2d, end], keep the newest export (records within 1 h of the workspace's newest), then the newest record per `$d.data.id`. Event streams are read over the window unless a definition says otherwise.
+- **Raw log**: `source default/ai.raw.openai.compliance_logs | filter $d.stream == 'openai.compliance.<stream>'`; fields are under `$d.data`. The Codex, remote-control, ChatGPT conversation and canvas, GPT and project streams have their own dataset (Dataset column below), so read them as `source <dataset> | union (source default/ai.raw.openai.compliance_logs) | filter ...`: the older records stayed in the compliance log. When a dataset cannot be read, follow datasets.md. Aggregate in the query (`groupby`, `distinct_count`, `max_by`); a read cut off at a row cap is not an answer. Snapshot streams are re-exported whole: read [end - 2d, end], keep the newest export (records within 1 h of the workspace's newest), then the newest record per `$d.data.id`. Event streams are read over the window unless a definition says otherwise.
 - **Ids and names**: a user id can carry a workspace suffix (`user-...__<workspace_id>`); strip it before joining. Name a user by `openai_compliance_user_identity` (`email`), else the `users` stream `email`, else the id.
 
 ## Metrics
@@ -41,24 +41,24 @@ Every metric also has `workspace_id`, `date` and `organization`.
 
 ## Raw log streams
 
-| Stream | Key fields (`$d.data.`) | Read |
-|---|---|---|
-| `conversation_message` | `actor.user_id`, `principal.id`, `message.author.model` (null on a member's message) | Event stream. Model: strip a `-wm` suffix, drop `UNKNOWN` |
-| `costs` | `payload.identity.user_id`, `payload.{day, hour, product, surface, client, model, service_tier, reasoning}`, `payload.measures.billing[]` of `sku`, `cost.value` (credits), `estimated_cost_usd.value` (USD), `quantity.unit` (`tokens`, `counts`, `duration_s`), `quantity.value` | Per-user ledger, restated: see Per-person cost |
-| `app` | `app_id`, `app_name`, `app_type`, `log_type` (`request`/`response`), `actor.user_id` | Event stream |
-| `app_auth` | `app_id`, `principal.id`, `actor.user_id`, `actor.user_email`, `action` (`link`, ...) | Event stream, read [end - 90d, end] |
-| `auth` | `action_data.action` (`login_success`, `native_login_success`, `token_issued`, `logout_success`), `actor.user_id`, `actor.user_email`, `request_metadata.{client_ip, client_user_agent, client_ip_details.city, client_ip_details.country}` | Event stream |
-| `codex` | `actor.user_id`, `event_details.session_id` (more in codex.md) | Event stream |
-| `custom_agents` | `event_details.connector_id`, `event_details.connector_name` | Event stream, connector names |
-| `users` | `id`, `email`, `name`, `status` (`active`/`inactive`), `role` | Snapshot |
-| `skills` | `id`, `name`, `original_product_surface`, `creator`, `created_at`, `updated_at` (epoch seconds) | Snapshot |
-| `plugins` | `id`, `name` (a machine id), `current_release.display_name` (the plugin's name), `status`, `installation_policy`, `discoverability`, `authentication_policy`, `workspace_id`, `creator_account_user_id` | Snapshot |
-| `codex_environments` | `id`, `label`, `creator_id` (workspace = suffix after `__`), `share_settings`, `machine_id`, `is_pinned`, `agent_network_access.mode`, `secrets`, `task_count`, `created_at`, `repos` | Snapshot |
-| `remote_control_clients` | `id`, `user_id`, `account_user_id`, `device_model`, `platform`, `os_version`, `device_key_protection_class`, `is_deleted` (bool), `last_seen_country`, `last_seen_at` (ISO), `last_seen_bucket` | Snapshot |
-| `remote_control_environments` | `id`, `user_id`, `name` (host), `kind`, `app_server.{os, arch, client_name, client_version, connection_status, busy, last_seen_at}` | Snapshot |
-| `library_files` | `id`, `user_id`, `is_trashed` (bool), `file_size_bytes` | Snapshot, read at least 2 days |
+| Stream | Dataset | Key fields (`$d.data.`) | Read |
+|---|---|---|---|
+| `conversation_message` | `default/ai.raw.openai.chatgpt.logs` | `actor.user_id`, `principal.id`, `message.author.model` (null on a member's message) | Event stream. Model: strip a `-wm` suffix, drop `UNKNOWN` |
+| `costs` | compliance log | `payload.identity.user_id`, `payload.{day, hour, product, surface, client, model, service_tier, reasoning}`, `payload.measures.billing[]` of `sku`, `cost.value` (credits), `estimated_cost_usd.value` (USD), `quantity.unit` (`tokens`, `counts`, `duration_s`), `quantity.value` | Per-user ledger, restated: see Per-person cost |
+| `app` | compliance log | `app_id`, `app_name`, `app_type`, `log_type` (`request`/`response`), `actor.user_id` | Event stream |
+| `app_auth` | compliance log | `app_id`, `principal.id`, `actor.user_id`, `actor.user_email`, `action` (`link`, ...) | Event stream, read [end - 90d, end] |
+| `auth` | compliance log | `action_data.action` (`login_success`, `native_login_success`, `token_issued`, `logout_success`), `actor.user_id`, `actor.user_email`, `request_metadata.{client_ip, client_user_agent, client_ip_details.city, client_ip_details.country}` | Event stream |
+| `codex` | `default/ai.raw.openai.codex.logs` | `actor.user_id`, `event_details.session_id` (more in codex.md) | Event stream |
+| `custom_agents` | compliance log | `event_details.connector_id`, `event_details.connector_name` | Event stream, connector names |
+| `users` | compliance log | `id`, `email`, `name`, `status` (`active`/`inactive`), `role` | Snapshot |
+| `skills` | compliance log | `id`, `name`, `original_product_surface`, `creator`, `created_at`, `updated_at` (epoch seconds) | Snapshot |
+| `plugins` | compliance log | `id`, `name` (a machine id), `current_release.display_name` (the plugin's name), `status`, `installation_policy`, `discoverability`, `authentication_policy`, `workspace_id`, `creator_account_user_id` | Snapshot |
+| `codex_environments` | `default/ai.raw.openai.codex.logs` | `id`, `label`, `creator_id` (workspace = suffix after `__`), `share_settings`, `machine_id`, `is_pinned`, `agent_network_access.mode`, `secrets`, `task_count`, `created_at`, `repos` | Snapshot |
+| `remote_control_clients` | `default/ai.raw.openai.codex.logs` | `id`, `user_id`, `account_user_id`, `device_model`, `platform`, `os_version`, `device_key_protection_class`, `is_deleted` (bool), `last_seen_country`, `last_seen_at` (ISO), `last_seen_bucket` | Snapshot |
+| `remote_control_environments` | `default/ai.raw.openai.codex.logs` | `id`, `user_id`, `name` (host), `kind`, `app_server.{os, arch, client_name, client_version, connection_status, busy, last_seen_at}` | Snapshot |
+| `library_files` | compliance log | `id`, `user_id`, `is_trashed` (bool), `file_size_bytes` | Snapshot, read at least 2 days |
 
-Other streams: `agents`, `agent_skills`, `audit`, `automations`, `canvases`, `codex_tasks`, `gpts`, `gpt_shared_users`, `invites`, `memories`, `projects`, `project_configs`, `project_shared_users`, `recordings`, and `*_content` variants holding content.
+Other streams in the compliance log: `agents`, `agent_skills`, `audit`, `automations`, `invites`, `memories`, `recordings`. In their own datasets (datasets.md): `canvases`, `codex_tasks`, `gpts`, `gpt_shared_users`, `projects`, `project_configs`, `project_shared_users`. A `*_content` variant holds the content and is in the same dataset as its stream.
 
 ## Definitions
 

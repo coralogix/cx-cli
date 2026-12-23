@@ -21,14 +21,14 @@ When `VENDOR_GITHUB_APP` is connected, cost and usage come from its metrics (net
 
 | Signal | Identifier | What it holds |
 |---|---|---|
-| Spans (`NATIVE_OTLP`) | `source spans \| filter $l.serviceName == 'github-copilot' \|\| tags['otel.scope.name'] == 'github.copilot'` | Matches either identifier because each one can be overridden separately (`OTEL_SERVICE_NAME`, `COPILOT_OTEL_SOURCE_NAME`) |
+| Spans (`NATIVE_OTLP`) | `source spans \| union (source default/ai.raw.github.copilot.cli.spans) \| filter $l.serviceName == 'github-copilot' \|\| tags['otel.scope.name'] == 'github.copilot'` | Matches either identifier because each one can be overridden separately (`OTEL_SERVICE_NAME`, `COPILOT_OTEL_SOURCE_NAME`) |
 | ↳ `invoke_agent` span | `tags['gen_ai.operation.name'] == 'invoke_agent'` | Root span per user turn. Holds rolled-up tokens, cost units, session, repo, org, user, and prompt/answer messages. **Use it for all sums.** |
 | ↳ `chat` span | `tags['gen_ai.operation.name'] == 'chat'` | One per LLM API call. Holds duration, `gen_ai.response.model`, and message count per session |
 | ↳ `execute_tool` span | `tags['gen_ai.operation.name'] == 'execute_tool'` | One per tool call (`gen_ai.tool.name`) |
 | Metrics (`VENDOR_GITHUB_APP`) | `github_copilot_org_*`, `github_copilot_user_*`, `github_copilot_billing_*` | Daily gauges from the GitHub API: billing USD, seats/teams, DAU/WAU/MAU, interactions, LoC, PRs |
 | Metrics (`NATIVE_OTLP`, CLI metric export) | `gen_ai_client_token_usage__token__sum`, `gen_ai_client_operation_duration_s_{sum,count}`, `github_copilot_tool_call_count__call__total` (`service_name="github-copilot"`) | Each CLI process starts a new stream, so `increase()` can undercount. Use spans instead. |
 
-No logs and no custom DataPrime datasets are used. The old `copilot_cli_session_repo_info` gauge and `copilot_cli.*` prompt logs have been replaced by native span attributes.
+CLI spans that carry the source marker are in `default/ai.raw.github.copilot.cli.spans`, the others in `spans`. The dataset is restricted by default and is often missing: when the union fails with `source does not exist`, run the query on `source spans` alone and follow datasets.md. No figure here uses logs. The old `copilot_cli_session_repo_info` gauge and `copilot_cli.*` prompt logs have been replaced by native span attributes.
 
 ## GitHub App metrics (`VENDOR_GITHUB_APP`)
 
@@ -59,6 +59,7 @@ Per day, as a range query at step `1d` from the window start: `sum by (<labels>)
 Base filter for sums (`BASE`):
 ```
 source spans
+| union (source default/ai.raw.github.copilot.cli.spans)
 | filter $l.serviceName == 'github-copilot' || tags['otel.scope.name'] == 'github.copilot'
 | filter tags['gen_ai.operation.name'] == 'invoke_agent'
 ```

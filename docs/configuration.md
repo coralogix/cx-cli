@@ -694,6 +694,11 @@ Error: Write operation 'create' is blocked in read-only mode
 (--read-only flag, CX_READ_ONLY env var, global or per-profile read_only config, or an administrator policy).
 ```
 
+This also covers commands that add content or send a real test message:
+`cx cases comment`, `cx olly ask`, `cx webhooks test`, `cx integrations test`,
+`cx integrations contextual-data test`, and
+`cx notifications test connector|destination|preset`.
+
 Local commands (`profiles`, `cleanup`, `completions`) are exempt from read-only enforcement - they manage local configuration and never touch the Coralogix API.
 
 The env var accepts `1`, `true`, `yes`, or `on` (case-insensitive).

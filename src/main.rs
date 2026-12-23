@@ -540,8 +540,8 @@ Examples:
     #[command(after_help = "\
 Examples:
   cx logs 'filter $m.severity == ERROR'
-  cx logs 'filter $d.message ~ \"timeout\"' --start now-6h --tier archive
-  cx logs 'filter $l.applicationname == \"api\"' --limit 200 -o json
+  cx logs \"filter \\$d.message ~ 'timeout'\" --start now-6h --tier archive
+  cx logs \"filter \\$l.applicationname == 'api'\" --limit 200 -o json
 
 RUM (frontend) data: query cx dataprime query --source rum.events '<query>' first.
 Legacy cx_rum logs are only a fallback when rum.events has no data.")]
@@ -582,8 +582,8 @@ Legacy cx_rum logs are only a fallback when rum.events has no data.")]
     /// Query spans using DataPrime syntax.
     #[command(after_help = "\
 Examples:
-  cx spans 'filter $d.traceID == \"abc123\"'
-  cx spans 'filter $l.serviceName == \"checkout\"' --start now-2h --limit 50
+  cx spans \"filter \\$d.traceID == 'abc123'\"
+  cx spans \"filter \\$l.serviceName == 'checkout'\" --start now-2h --limit 50
   cx spans 'groupby $l.operationName aggregate avg($m.duration) as avg_latency'
   cx spans 'filter $m.duration > 1000000' --tier archive -o json")]
     Spans {
@@ -881,7 +881,7 @@ Examples:
   cx ai-center model-pricing get
   cx ai-center insights --area code-agents --dashboard cursor --tab cost -o json
   cx ai-center code-agents integrations
-  cx ai-center code-agents summary --first-day 2026-11-01 --last-day 2026-11-07"
+  cx ai-center code-agents summary --start now-30d --end now"
     )]
     AiCenter {
         #[command(subcommand)]
@@ -1035,7 +1035,7 @@ Examples:
 Examples:
   cx olly ask \"What alerts fired today?\"
   cx olly ask \"Show me error logs\" --chat-id <id>
-  cx olly ask \"Analyze this metric\" --model claude-sonnet-4-5
+  cx olly ask \"Analyze this metric\" --model claude-balanced
   cx olly ask \"Investigate the checkout latency\" --no-wait
   cx olly ask \"What is wrong in this screenshot?\" --file error.png
   cx olly interactions get <chat-id> <interaction-id>
@@ -1326,7 +1326,7 @@ enum DataprimeCmd {
     /// query itself or use `--source` to set the default source.
     #[command(after_help = "\
 Examples:
-  cx dataprime query 'source logs | filter $m.severity == \"ERROR\"'
+  cx dataprime query 'source logs | filter $m.severity == ERROR'
   cx dataprime query --source logs 'filter $m.severity == ERROR'
   cx dataprime query --source spans 'filter $m.duration > 1000000' --start now-6h
   cx dataprime query 'source logs | groupby $l.subsystemname aggregate count()' --limit 50")]
@@ -1370,7 +1370,7 @@ enum OllyCmd {
 Examples:
   cx olly ask \"What alerts fired today?\"
   cx olly ask \"Show me error logs\" --chat-id <uuid>
-  cx olly ask \"Analyze this\" --model claude-sonnet-4-5
+  cx olly ask \"Analyze this\" --model claude-balanced
   cx olly ask \"Find error logs that start with 'Cart Not Found' in the last 6 hours\" --agent-to-agent-mode
   cx olly ask \"Investigate the checkout latency\" --no-wait
   cx olly ask \"What is wrong in this screenshot?\" --file error.png --file requests.csv")]
@@ -1382,9 +1382,14 @@ Examples:
         #[arg(long, value_parser = parse_chat_id)]
         chat_id: Option<String>,
 
-        /// Model choice. Run `cx olly models` to list the models available in your region.
-        #[arg(long, default_value = "gpt-5.2")]
-        model: String,
+        /// Model alias from `cx olly models` [default: chosen by Olly].
+        #[arg(long)]
+        model: Option<String>,
+
+        /// How much reasoning the model applies [default: the model's own].
+        /// `cx olly models` lists the efforts each model accepts.
+        #[arg(long, value_parser = REASONING_EFFORTS)]
+        reasoning_effort: Option<String>,
 
         /// Maximum seconds to wait for an Olly response.
         #[arg(long, default_value_t = 900)]
@@ -1417,7 +1422,7 @@ are not supported.
 Examples:
   cx olly scheduled-tasks list
   cx olly scheduled-tasks create --title \"Daily errors\" --prompt \"Summarize new errors\" \\
-      --model <model-id> --start-at now+1h --every 1d --yes
+      --model <alias> --start-at now+1h --every 1d --yes
   cx olly scheduled-tasks run <task-id> --yes
   cx olly scheduled-tasks runs <task-id>")]
     ScheduledTasks {
@@ -1443,12 +1448,12 @@ Examples:
         cmd: OllyChatsCmd,
     },
 
-    /// List the models available in this region (the values `ask --model` accepts).
+    /// List the model aliases available in this region (the values to pass to `--model`).
     #[command(after_help = "\
 Examples:
   cx olly models
   cx olly models -o json
-  cx olly ask \"What alerts fired today?\" --model <model-id>")]
+  cx olly ask \"What alerts fired today?\" --model <alias>")]
     Models,
 
     /// Manage rules: instructions Olly follows in your chats, or in everyone's with --team.
@@ -1832,7 +1837,7 @@ Example file (only title, prompt, model_choice and next_run_at are required):
   {
     \"title\": \"Checkout dashboard watch\",
     \"prompt\": \"Check the checkout dashboard for anomalies\",
-    \"model_choice\": \"<model-id>\",
+    \"model_choice\": \"<alias>\",
     \"reasoning_effort\": \"medium\",
     \"next_run_at\": \"<ISO-8601 time>\",
     \"interval_seconds\": 86400,
@@ -1865,9 +1870,9 @@ any request.
 
 Examples:
   cx olly scheduled-tasks create --title \"Daily errors\" --prompt \"Summarize new errors\" \\
-      --model <model-id> --start-at now+1h --every 1d --yes
+      --model <alias> --start-at now+1h --every 1d --yes
   cx olly scheduled-tasks create --title \"Deploy check\" --prompt \"Did the deploy raise errors?\" \\
-      --model <model-id> --start-at now+1d --yes
+      --model <alias> --start-at now+1d --yes
   cx olly scheduled-tasks create --from-file task.json --yes
   cat task.json | cx olly scheduled-tasks create --from-file - --yes")]
     Create {
@@ -1886,7 +1891,7 @@ Examples:
         #[arg(long, required_unless_present = "from_file")]
         prompt: Option<String>,
 
-        /// Model ID. Run `cx olly models` to list the models available in your region.
+        /// Model alias from `cx olly models`.
         #[arg(long, required_unless_present = "from_file")]
         model: Option<String>,
 
@@ -1928,7 +1933,7 @@ Example file:
 
 Examples:
   cx olly scheduled-tasks update <task-id> --title \"Daily error summary\" --yes
-  cx olly scheduled-tasks update <task-id> --model <model-id> --reasoning-effort high --yes
+  cx olly scheduled-tasks update <task-id> --model <alias> --reasoning-effort high --yes
   cx olly scheduled-tasks update <task-id> --from-file changes.json --yes")]
     Update {
         /// Task ID.
@@ -1950,7 +1955,7 @@ Examples:
         #[arg(long)]
         prompt: Option<String>,
 
-        /// The new model ID. Run `cx olly models` to list the models available in your region.
+        /// The new model alias, from `cx olly models`.
         #[arg(long)]
         model: Option<String>,
 
@@ -3644,7 +3649,7 @@ other dashboards have none, so --tab returns nothing there"
 Examples:
   cx ai-center code-agents integrations
   cx ai-center code-agents integrations -o json
-  cx ai-center code-agents summary --first-day 2026-11-01 --last-day 2026-11-07 -o json")]
+  cx ai-center code-agents summary --start now-30d --end now -o json")]
     CodeAgents {
         #[command(subcommand)]
         cmd: CodeAgentsCmd,
@@ -3660,22 +3665,23 @@ enum CodeAgentsCmd {
     ///
     /// One read of the whole team for whole UTC days: how many people used the agents
     /// and how many used several, the top people by sessions, each agent's billed and
-    /// list cost, and every Claude and Cursor model by billed cost.
+    /// list cost, and every Claude and Cursor model by cost.
     #[command(after_help = "\
 People are merged by email in code. Costs are USD; billed and list cost are kept apart. A
 figure whose read failed is null and named in `warnings`; a cost with no data is null too.
 Never read null as 0. The window can be at most 92 days.
 
 Examples:
-  cx ai-center code-agents summary --first-day 2026-11-01 --last-day 2026-11-07 -o json
-  cx ai-center code-agents summary --first-day 2026-11-01 --last-day 2026-11-30 --top 25")]
+  cx ai-center code-agents summary --start now-30d --end now -o json
+  cx ai-center code-agents summary --start 2026-11-01T00:00:00Z --end 2026-12-01T00:00:00Z --top 25")]
     Summary {
-        /// First UTC day of the window (YYYY-MM-DD).
-        #[arg(long, value_name = "YYYY-MM-DD")]
-        first_day: String,
-        /// Last UTC day of the window, included (YYYY-MM-DD).
-        #[arg(long, value_name = "YYYY-MM-DD")]
-        last_day: String,
+        /// Start time in ISO 8601 or relative format, rounded to its whole UTC day.
+        #[arg(long)]
+        start: String,
+        /// End time. `now` includes today, which is partial; an end at midnight leaves
+        /// that day out.
+        #[arg(long, default_value = "now")]
+        end: String,
         /// How many people to list, 1 to 200. Models are always all listed.
         #[arg(long, default_value_t = 10)]
         top: usize,
@@ -6606,21 +6612,10 @@ async fn main() -> Result<()> {
         || safety::env_is_truthy("CX_NO_CONSOLE_LINK")
         || global_cfg_early.no_console_link;
     if read_only {
-        let top = safety::get_top_level_subcommand_name(&matches);
-        let is_local = matches!(
-            top.as_deref(),
-            Some("profiles")
-                | Some("cleanup")
-                | Some("completions")
-                | Some("docs")
-                | Some("skills")
-                | Some("init")
-        );
-        if !is_local {
-            if let Some(leaf) = safety::get_leaf_subcommand_name(&matches) {
-                safety::enforce_read_only_with_reason(&leaf, &read_only_sources.join("; "))?;
-            }
-        }
+        safety::enforce_read_only_with_reason(
+            &safety::get_subcommand_path(&matches),
+            &read_only_sources.join("; "),
+        )?;
     }
 
     // Risky command gating (iam, archive write operations).
@@ -6905,8 +6900,8 @@ async fn main() -> Result<()> {
     // failure behavior. A profile that cannot be loaded is left to
     // `resolve_all` below, which reports its configuration error with the
     // usual guidance.
-    let leaf = safety::get_leaf_subcommand_name(&matches);
-    let is_write = leaf.as_deref().is_some_and(safety::is_write_verb);
+    let command_path = safety::get_subcommand_path(&matches);
+    let is_write = safety::is_write_command(&command_path);
     let mut execution_profiles = selected_profiles.clone();
     let mut read_only_profiles = Vec::new();
     if is_write {
@@ -6936,7 +6931,7 @@ async fn main() -> Result<()> {
                 .join(", ");
             bail!(
                 "Write operation '{}' is blocked in read-only mode: read_only = true in profile TOML for profile{}: {}.",
-                leaf.as_deref().expect("write command has a leaf"),
+                command_path.last().expect("write command has a leaf"),
                 if read_only_profiles.len() == 1 {
                     ""
                 } else {
@@ -6951,7 +6946,7 @@ async fn main() -> Result<()> {
                 .unwrap_or_else(|_| format!("~/.cx/profiles/{profile}.toml"));
             eprintln!(
                 "error from profile '{profile}': Write operation '{}' is blocked in read-only mode: read_only = true in {path}.",
-                leaf.as_deref().expect("write command has a leaf"),
+                command_path.last().expect("write command has a leaf"),
             );
         }
     }
@@ -6959,15 +6954,12 @@ async fn main() -> Result<()> {
     // A write that reaches several profiles says so up front, on stderr, so
     // stdout stays clean for scripts. The per-command confirmation still
     // follows; this only makes the blast radius visible.
-    if let Some(notice) = safety::multi_profile_write_notice(
-        &safety::get_subcommand_path(&matches),
-        &execution_profiles,
-    ) {
+    if let Some(notice) = safety::multi_profile_write_notice(&command_path, &execution_profiles) {
         eprintln!("{notice}");
     } else if is_write && selected_profiles.len() > 1 && execution_profiles.len() == 1 {
         eprintln!(
             "Running '{}' against 1 profile: {}",
-            safety::get_subcommand_path(&matches).join(" "),
+            command_path.join(" "),
             execution_profiles[0],
         );
     }
@@ -8427,12 +8419,12 @@ async fn main() -> Result<()> {
                             .await?;
                     }
                     CodeAgentsCmd::Summary {
-                        first_day,
-                        last_day,
+                        start,
+                        end,
                         top,
                     } => {
                         commands::ai_center::run_code_agents_summary(
-                            &targets, &first_day, &last_day, top, output,
+                            &targets, &start, &end, top, output,
                         )
                         .await?;
                     }
@@ -9359,6 +9351,7 @@ async fn main() -> Result<()> {
                     message,
                     chat_id,
                     model,
+                    reasoning_effort,
                     timeout,
                     files,
                     no_wait,
@@ -9369,10 +9362,15 @@ async fn main() -> Result<()> {
                         &message,
                         &files,
                         chat_id.as_deref(),
-                        &model,
+                        model.as_deref(),
+                        reasoning_effort.as_deref(),
                         (!no_wait).then_some(timeout),
                         agent_to_agent_mode,
-                        selected_profiles.first().map(String::as_str),
+                        // Read-only profiles were dropped: name the one that ran.
+                        selected_profiles
+                            .first()
+                            .and(execution_profiles.first())
+                            .map(String::as_str),
                         output,
                     )
                     .await?;

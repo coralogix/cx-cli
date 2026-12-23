@@ -2,7 +2,7 @@
 
 This file covers every Claude product the Anthropic org uses (Claude Code, Cowork, claude.ai surfaces), using data pulled from Anthropic's Analytics API (Admin and Compliance keys are only detected, not read for usage), merged with Claude Code OTel telemetry where the org also exports it.
 
-**All Anthropic API data is PromQL metrics (`anthropic_*`). There are no DataPrime datasets and no spans for it.** The only DataPrime source for Claude products is the Claude Code OTel session-log dataset (see `claude-code.md`).
+**Every figure from the Anthropic APIs is read from PromQL metrics (`anthropic_*`), never from raw records or spans.** The records behind them (API keys, activity events, users, projects, chats) are in the `default/ai.raw.anthropic.*_logs` datasets, restricted by default: use them only for a question about the records themselves (datasets.md). The one DataPrime source of figures here is the Claude Code OTel session-log dataset (see `claude-code.md`).
 
 ## Integration types
 

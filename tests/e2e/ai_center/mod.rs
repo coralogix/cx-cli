@@ -639,15 +639,14 @@ fn ai_center_code_agents_summary() {
     if harness::require_creds("ai_center_code_agents_summary").is_none() {
         return;
     }
-    let day = (chrono::Utc::now().date_naive() - chrono::Days::new(2)).to_string();
     let base = [
         "ai-center",
         "code-agents",
         "summary",
-        "--first-day",
-        &day,
-        "--last-day",
-        &day,
+        "--start",
+        "now-3d",
+        "--end",
+        "now-2d",
         "--top",
         "3",
     ];

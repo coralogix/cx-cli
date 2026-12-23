@@ -45,7 +45,7 @@ A type that could not be verified because its probe failed: treat it as unknown 
 | Team key, Enterprise | `cursor_bugbot_*` (`/analytics/team/bugbot`, `/analytics/team/bugbot-reviews`, `/bugbot/repos`) | Bugbot reviews, issues and cost |
 | Team key, Enterprise | `cursor_model_access_*`, `cursor_repo_blocklist_rules` | Model access policy, repo blocklist |
 | Org key | `cursor_org_*` (`/organizations/pooled-usage`, `/spend`, `/members`), `cursor_directory_group_*{group_scope="organization"}` (`/organizations/groups`) | Pooled budget, contract dates and spend, organization and team membership, organization directory groups |
-| Hook | `source spans \| filter $l.serviceName == 'cursor-agent'` | Prompts and responses, tool, shell and MCP calls, file reads and edits, subagents, sessions, compaction, errors (DataPrime) |
+| Hook | `source spans \| union (source default/ai.raw.anysphere.cursor.spans) \| filter $l.serviceName == 'cursor-agent'` | Prompts and responses, tool, shell and MCP calls, file reads and edits, subagents, sessions, compaction, errors (DataPrime) |
 
 Read metrics with PromQL instant or range queries. The APIs have no per-conversation `cwd` or `git_branch`; the hook can carry `cursor.cwd` on shell spans and `cursor.git_branch` on subagent spans, but only when Cursor sends them (often missing).
 
@@ -58,7 +58,7 @@ count(last_over_time(cursor_events_total[30d]) or last_over_time(cursor_member_s
 Team-key data exists if this is greater than 0. Integration probes: `count(max_over_time(cursor_member_info[10d]))` (team key, every plan), `count(max_over_time(cursor_org_members[10d]))` (org key, with or without a pool). Hook:
 
 ```dataprime
-source spans | filter $l.serviceName == 'cursor-agent' | aggregate count() as spans
+source spans | union (source default/ai.raw.anysphere.cursor.spans) | filter $l.serviceName == 'cursor-agent' | aggregate count() as spans
 ```
 
 ## Metric rules (read before querying)
@@ -236,7 +236,7 @@ Repository coverage: `cursor_bugbot_repos{enabled, manual_only}` holds a count o
 
 ## Hook spans (DataPrime; `CORALOGIX_HOOK`)
 
-Every query starts with `source spans | filter $l.serviceName == 'cursor-agent'`. Each hook event is one span, named `cursor.<event>` in `$l.operationName`. Fields on every span: `tags['cursor.conversation_id']` (session), `tags['cursor.generation_id']`, `tags['cursor.user_email']`, `tags['cursor.cursor_version']`, `tags['gen_ai.request.model']` (skip `'unknown'`), `$l.applicationName`, `$l.subsystemName`. Per event:
+Every query starts with `source spans | union (source default/ai.raw.anysphere.cursor.spans) | filter $l.serviceName == 'cursor-agent'`: spans that carry the source marker are in the dataset, the others in `spans`. The dataset is restricted by default and is often missing: when the union fails with `source does not exist`, run the query on `source spans` alone and follow datasets.md. Each hook event is one span, named `cursor.<event>` in `$l.operationName`. Fields on every span: `tags['cursor.conversation_id']` (session), `tags['cursor.generation_id']`, `tags['cursor.user_email']`, `tags['cursor.cursor_version']`, `tags['gen_ai.request.model']` (skip `'unknown'`), `$l.applicationName`, `$l.subsystemName`. Per event:
 
 | Span (`$l.operationName`) | Fields |
 |---|---|

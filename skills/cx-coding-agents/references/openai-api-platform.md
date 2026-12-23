@@ -18,6 +18,8 @@ Check which integrations are connected first. Both products come from the same a
 - **Both**: join usage to keys on `api_key_id`, and to projects on `project_id`.
 - **Neither**: say no OpenAI API Platform data is integrated and that it needs an OpenAI admin key connected in AI Center.
 
+The records behind these metrics (audit events, keys, roles, rate limits) are in `default/ai.raw.openai.admin_logs`, restricted by default: use it for a question about a single record, never for a total (datasets.md).
+
 ## Metrics
 
 All series are prefixed `openai_administration_`. All are gauges with the UTC day on a `date` label (`YYYY-MM-DD`). Completions usage is written **once per minute of traffic**, each sample holding that minute's amount; everything else is written **once per day**.

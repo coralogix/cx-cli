@@ -1,6 +1,6 @@
 # Kiro
 
-Kiro (AWS) reports a daily user activity report that Coralogix stores as Prometheus gauges named `kiro_daily_*`. Every Kiro figure comes from these metrics: no logs, spans, DataPrime datasets or AWS billing metrics are read, so never answer a Kiro question from logs, spans or a billing log, and never say Kiro has no data before running the probe below.
+Kiro (AWS) reports a daily user activity report that Coralogix stores as Prometheus gauges named `kiro_daily_*`. Every Kiro figure comes from these metrics: no logs, spans, DataPrime datasets or AWS billing metrics are read, so never answer a Kiro usage question from logs, spans or a billing log, and never say Kiro has no data before running the probe below. Only a question about the session or event records themselves reads a dataset (datasets.md).
 
 ## Detection
 

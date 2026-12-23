@@ -1373,12 +1373,12 @@ fn render_code_agents_text(all: &[Value], include_profile: bool) {
 
 pub async fn run_code_agents_summary(
     targets: &[Arc<ExecutionTarget>],
-    first_day: &str,
-    last_day: &str,
+    start: &str,
+    end: &str,
     top: usize,
     output: OutputFormat,
 ) -> Result<()> {
-    let window = code_agents_summary::Window::parse(first_day, last_day, top, chrono::Utc::now())?;
+    let window = code_agents_summary::Window::parse(start, end, top, chrono::Utc::now())?;
     eprintln!("{}", "Reading the Code Agents summary...".dimmed());
     let include_profile = targets.len() > 1;
 
@@ -1478,10 +1478,16 @@ fn render_summary_text(all: &[Value], include_profile: bool) {
         &["/person", "/sessions", "/agents_used"],
     );
     table(
-        "Models by billed cost (Claude and Cursor)",
-        &["Model", "Billed USD", "Tokens", "Agents"],
+        "Models by cost (Claude and Cursor)",
+        &["Model", "Cost USD", "Tokens", "Agents"],
         "/models/models_by_cost",
-        &["/model", "/billed_cost_usd", "/tokens", "/agents"],
+        &["/model", "/cost_usd", "/tokens", "/agents"],
+    );
+    table(
+        "Models with no cost row",
+        &["Model", "Tokens", "Agents"],
+        "/models/models_with_no_cost",
+        &["/model", "/tokens", "/agents"],
     );
     for val in all {
         for w in val

@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use tokio::sync::Semaphore;
 
 use crate::error::CxError;
+use crate::time::parse_datetime_at;
 
 const CLAUDE: &str = "Claude";
 const CURSOR: &str = "Cursor";
@@ -32,7 +33,8 @@ type Amounts = BTreeMap<String, f64>;
 type ByModel = BTreeMap<String, BTreeMap<&'static str, f64>>;
 
 const OTEL_TOKEN_TYPES: [&str; 4] = ["input", "output", "cacheRead", "cacheCreation"];
-const COST_READS: [&str; 6] = [
+const COST_READS: [&str; 7] = [
+    "api_platform_cost",
     "claude_cost",
     "cursor_actual",
     "cursor_list",
@@ -61,7 +63,11 @@ fn split_label(name: &str) -> Option<&'static str> {
         | "claude_otel_tokens"
         | "claude_otel_started"
         | "claude_otel_sessions" => Some("user_email"),
-        "cursor_event_users" | "cursor_actual" | "cursor_list" => Some("email"),
+        "cursor_event_users"
+        | "cursor_actual"
+        | "cursor_list"
+        | "cursor_model_tokens"
+        | "cursor_model_cost" => Some("email"),
         _ if name.starts_with("claude_otel_model_") => Some("user_email"),
         _ => None,
     }
@@ -147,7 +153,7 @@ fn queries(first: NaiveDate, last: NaiveDate, now: DateTime<Utc>) -> Vec<(String
         (
             "claude_cost",
             format!(
-                "sum by (amount_type) (max_over_time(anthropic_analytics_cost{{{dated}}}[{since}]))"
+                "sum by (amount_type, date) (max_over_time(anthropic_analytics_cost{{{dated}}}[{since}]))"
             ),
         ),
         (
@@ -191,6 +197,10 @@ fn queries(first: NaiveDate, last: NaiveDate, now: DateTime<Utc>) -> Vec<(String
             format!(
                 "sum by (user_email) (max without (organization) (last_over_time(openai_analytics_codex_threads{{{dated}}}[{since}])))"
             ),
+        ),
+        (
+            "api_platform_cost",
+            format!("sum(last_over_time(openai_administration_cost_usd{{{dated}}}[{since}]))"),
         ),
         (
             "copilot_emails",
@@ -240,11 +250,13 @@ fn queries(first: NaiveDate, last: NaiveDate, now: DateTime<Utc>) -> Vec<(String
         ),
         (
             "cursor_model_tokens",
-            format!("sum by (model) (sum_over_time(cursor_event_tokens_total[{window}]))"),
+            format!(
+                "sum by (model) (sum_over_time(cursor_event_tokens_total{{{SPLIT}}}[{window}]))"
+            ),
         ),
         (
             "cursor_model_cost",
-            format!("sum by (model) (sum_over_time(cursor_event_cost_usd[{window}]))"),
+            format!("sum by (model) (sum_over_time(cursor_event_cost_usd{{{SPLIT}}}[{window}]))"),
         ),
         (
             "copilot_users",
@@ -269,7 +281,7 @@ fn queries(first: NaiveDate, last: NaiveDate, now: DateTime<Utc>) -> Vec<(String
     let ledger = (
         "codex_ledger".to_string(),
         format!(
-            r#"sum(last_over_time(openai_compliance_costs_usd{{product="codex",{dated}}}[{ledger_window}]))"#
+            r#"sum by (date) (last_over_time(openai_compliance_costs_usd{{product="codex",{dated}}}[{ledger_window}]))"#
         ),
         ledger_at,
     );
@@ -373,6 +385,17 @@ fn amount(rows: &Rows, amount_type: Option<&str>) -> Option<f64> {
     (!values.is_empty()).then(|| round2(values.iter().sum()))
 }
 
+fn days_with_rows(rows: &Rows, amount_type: Option<&str>) -> Value {
+    let days: BTreeSet<&String> = rows
+        .iter()
+        .filter(|(metric, _)| {
+            amount_type.is_none_or(|t| metric.get("amount_type").is_some_and(|a| a == t))
+        })
+        .filter_map(|(metric, _)| metric.get("date").filter(|day| !day.is_empty()))
+        .collect();
+    json!({ "days": days.len(), "first_day": days.first(), "last_day": days.last() })
+}
+
 fn keys(amounts: &Amounts) -> BTreeSet<String> {
     amounts.keys().cloned().collect()
 }
@@ -429,10 +452,13 @@ fn people(data: &Reads, top: usize) -> Value {
     let mut cursor_users = keys(&person("cursor_event_users", "email"));
     cursor_users.extend(keys(&person("cursor_dated_users", "email")));
     let codex_users = keys(&person("codex_users", "user_email"));
+    // The window's own rows win: the 30-day map is read from now and can miss a login.
     let emails: BTreeMap<String, String> = data
         .get("copilot_emails")
         .iter()
+        .chain(data.get("copilot_users"))
         .map(|(metric, _)| (label(metric, "user_login"), label(metric, "user_email")))
+        .filter(|(login, email)| !login.is_empty() && !email.is_empty())
         .collect();
     let copilot = |read: &str| copilot_by_person(data.get(read), &emails);
 
@@ -548,6 +574,13 @@ fn cost(data: &Reads, failed: &[&str]) -> Value {
     json!({
         "actual_billed": BTreeMap::from_iter(AGENTS.into_iter().zip(actual)),
         "actual_billed_total": total,
+        "days_with_billed_cost": {
+            CLAUDE: (!any_failed(&["claude_cost"]))
+                .then(|| days_with_rows(data.get("claude_cost"), Some("actual"))),
+            CODEX: (!any_failed(&["codex_ledger"]))
+                .then(|| days_with_rows(data.get("codex_ledger"), None)),
+        },
+        "openai_api_platform_billed": read("api_platform_cost", None),
         "claude_code_people_with_no_billed_cost": unbilled,
         "list_price": {
             CLAUDE: {
@@ -629,37 +662,43 @@ fn models(data: &Reads) -> Value {
             .then(a.cmp(b))
     });
 
+    let row = |name: &String| {
+        let agents: Vec<&str> = [CLAUDE, CURSOR]
+            .into_iter()
+            .filter(|agent| of(&tokens, name, agent) > 0.0 || of(&cost, name, agent) > 0.0)
+            .collect();
+        let by_agent: BTreeMap<&str, i64> = [CLAUDE, CURSOR]
+            .into_iter()
+            .map(|agent| (agent, of(&tokens, name, agent)))
+            .filter(|(_, count)| *count != 0.0)
+            .map(|(agent, count)| (agent, whole(count)))
+            .collect();
+        json!({
+            "model": name,
+            "agents": agents,
+            "cost_usd": cost.contains_key(name).then(|| round2(total(&cost, name))),
+            "tokens": whole(total(&tokens, name)),
+            "tokens_by_agent": by_agent,
+            "tokens_with_no_billed_cost": whole(total(&unbilled, name)),
+        })
+    };
+    let (with_cost, no_cost): (Vec<&String>, Vec<&String>) = ranked
+        .iter()
+        .copied()
+        .partition(|name| cost.contains_key(*name));
+
     let all_tokens: f64 = ranked.iter().map(|name| total(&tokens, name)).sum();
     json!({
         "covers": [CLAUDE, CURSOR],
-        "still_to_add": "Codex rows: tokens and list-price `cost_usd` per model from the \
-    Usage query in codex.md. GitHub Copilot has no cost per model.",
+        "still_to_add": "Before ranking: (1) the list cost of each row in \
+    `models_with_no_cost`: claude-products.md, List cost, step 2, by model; (2) Codex rows: \
+    tokens and list-price `cost_usd` per model from the Usage query in codex.md. GitHub \
+    Copilot has no cost per model.",
         "models_with_usage": ranked.len(),
         "tokens_of_all_models": whole(all_tokens),
         // Every row: the Codex rows join before the cut to a top N.
-        "models_by_cost": ranked
-            .iter()
-            .map(|name| {
-                let agents: Vec<&str> = [CLAUDE, CURSOR]
-                    .into_iter()
-                    .filter(|agent| of(&tokens, name, agent) > 0.0 || of(&cost, name, agent) > 0.0)
-                    .collect();
-                let by_agent: BTreeMap<&str, i64> = [CLAUDE, CURSOR]
-                    .into_iter()
-                    .map(|agent| (agent, of(&tokens, name, agent)))
-                    .filter(|(_, count)| *count != 0.0)
-                    .map(|(agent, count)| (agent, whole(count)))
-                    .collect();
-                json!({
-                    "model": name,
-                    "agents": agents,
-                    "billed_cost_usd": cost.contains_key(*name).then(|| round2(total(&cost, name))),
-                    "tokens": whole(total(&tokens, name)),
-                    "tokens_by_agent": by_agent,
-                    "tokens_with_no_billed_cost": whole(total(&unbilled, name)),
-                })
-            })
-            .collect::<Vec<_>>(),
+        "models_by_cost": with_cost.into_iter().map(row).collect::<Vec<_>>(),
+        "models_with_no_cost": no_cost.into_iter().map(row).collect::<Vec<_>>(),
     })
 }
 
@@ -672,21 +711,21 @@ pub struct Window {
 }
 
 impl Window {
-    pub fn parse(first_day: &str, last_day: &str, top: usize, now: DateTime<Utc>) -> Result<Self> {
-        let day = |s: &str| {
-            NaiveDate::parse_from_str(s, "%Y-%m-%d")
-                .ok()
-                .filter(|day| day.to_string() == s)
-        };
-        let (Some(first), Some(last)) = (day(first_day), day(last_day)) else {
-            bail!("first_day and last_day must be YYYY-MM-DD.");
-        };
+    /// `now-30d` to `now` is 30 days, today included; fixed times take the days they touch.
+    pub fn parse(start: &str, end: &str, top: usize, now: DateTime<Utc>) -> Result<Self> {
+        let relative = |time: &str| time.trim().to_lowercase().starts_with("now");
+        let (from, to) = (parse_datetime_at(start, now)?, parse_datetime_at(end, now)?);
         let today = now.date_naive();
-        if first > last || first > today {
-            bail!(
-                "first_day must not be after last_day, nor in the future (today is {today} UTC)."
-            );
+        if from >= to || from.date_naive() > today {
+            bail!("--start must be before --end and must not be in the future (now is {now}).");
         }
+        let (first, last) = if relative(start) && relative(end) {
+            let days = ((to - from).num_seconds() as u64).div_ceil(86400).max(1);
+            (to.date_naive() - Days::new(days - 1), to.date_naive())
+        } else {
+            let last_instant = to - chrono::Duration::nanoseconds(1);
+            (from.date_naive(), last_instant.date_naive())
+        };
         if (last - first).num_days() >= MAX_WINDOW_DAYS {
             bail!("The window can be at most {MAX_WINDOW_DAYS} days.");
         }
@@ -850,21 +889,28 @@ mod tests {
                 ],
             ),
             (
-                "cursor_event_tokens_total[",
+                "sum by (model) (sum_over_time(cursor_event_tokens_total",
                 vec![
                     sample(json!({ "model": "opus" }), 5.0),
                     sample(json!({ "model": "grok" }), 7.0),
                 ],
             ),
             (
-                "sum by (model) (sum_over_time(cursor_event_cost_usd[",
+                "sum by (model) (sum_over_time(cursor_event_cost_usd",
                 vec![sample(json!({ "model": "grok" }), 50.0)],
             ),
             (
                 "anthropic_analytics_cost{",
                 vec![
-                    sample(json!({ "amount_type": "actual" }), 10.0),
-                    sample(json!({ "amount_type": "list" }), 12.0),
+                    sample(
+                        json!({ "amount_type": "actual", "date": "2026-11-28" }),
+                        4.0,
+                    ),
+                    sample(
+                        json!({ "amount_type": "actual", "date": "2026-12-04" }),
+                        6.0,
+                    ),
+                    sample(json!({ "amount_type": "list", "date": "2026-12-01" }), 12.0),
                 ],
             ),
             // Ann is reported by the API, so her telemetry must not be added again.
@@ -888,7 +934,11 @@ mod tests {
             ("cursor_event_cost_usd", total(21.0)),
             ("openai_analytics_codex_(credits", emails(1.0, &CODEX_USERS)),
             ("openai_analytics_codex_threads", emails(1.0, &CODEX_USERS)),
-            ("openai_compliance_costs_usd", total(30.0)),
+            (
+                "openai_compliance_costs_usd",
+                vec![sample(json!({ "date": "2026-12-03" }), 30.0)],
+            ),
+            ("openai_administration_cost_usd", total(60.0)),
             (
                 "github_copilot_user_user_initiated_interaction_count{",
                 vec![sample(
@@ -961,7 +1011,8 @@ mod tests {
         }
 
         async fn summary(&self, top: usize) -> Value {
-            let window = Window::parse("2026-11-28", "2026-12-04", top, now()).unwrap();
+            let window =
+                Window::parse("2026-11-28T00:00:00Z", "2026-12-05T00:00:00Z", top, now()).unwrap();
             summarize(window, top, |q, at| async move { self.answer(q, at) })
                 .await
                 .expect("the summary should not fail")
@@ -1030,6 +1081,14 @@ mod tests {
         assert_eq!(cost["list_price"][CLAUDE]["api_part"], 12.0);
         assert_eq!(cost["list_price"][CURSOR], 21.0);
         assert_eq!(cost["list_price"][COPILOT], 41.0);
+        assert_eq!(cost["openai_api_platform_billed"], 60.0);
+        assert_eq!(
+            cost["days_with_billed_cost"],
+            json!({
+                "Claude": { "days": 2, "first_day": "2026-11-28", "last_day": "2026-12-04" },
+                "Codex": { "days": 1, "first_day": "2026-12-03", "last_day": "2026-12-03" }
+            })
+        );
     }
 
     #[tokio::test]
@@ -1041,13 +1100,13 @@ mod tests {
             result["models"]["models_by_cost"],
             json!([
                 {
-                    "model": "grok", "agents": ["Cursor"], "billed_cost_usd": 50.0,
+                    "model": "grok", "agents": ["Cursor"], "cost_usd": 50.0,
                     "tokens": 7, "tokens_by_agent": { "Cursor": 7 },
                     "tokens_with_no_billed_cost": 0
                 },
                 // 100 API + 10 cache writes + 4 token types of the user the API misses + 5 Cursor.
                 {
-                    "model": "opus", "agents": ["Claude", "Cursor"], "billed_cost_usd": 10.0,
+                    "model": "opus", "agents": ["Claude", "Cursor"], "cost_usd": 10.0,
                     "tokens": 119, "tokens_by_agent": { "Claude": 114, "Cursor": 5 },
                     "tokens_with_no_billed_cost": 4
                 }
@@ -1077,13 +1136,15 @@ mod tests {
     #[tokio::test]
     async fn a_model_with_no_cost_row_has_null_cost_not_zero() {
         let fake = Fake {
-            empty: Some("sum by (model) (sum_over_time(cursor_event_cost_usd["),
+            empty: Some("sum by (model) (sum_over_time(cursor_event_cost_usd"),
             ..Fake::default()
         };
         let result = fake.summary(10).await;
-        let grok = &result["models"]["models_by_cost"][1];
+        let grok = &result["models"]["models_with_no_cost"][0];
         assert_eq!(grok["model"], "grok");
-        assert_eq!(grok["billed_cost_usd"], Value::Null);
+        assert_eq!(grok["cost_usd"], Value::Null);
+        let with_cost = result["models"]["models_by_cost"].as_array().unwrap();
+        assert_eq!(with_cost.len(), 1);
     }
 
     #[tokio::test]
@@ -1157,6 +1218,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cursor_model_reads_are_split_over_the_series_limit() {
+        for read in [
+            "sum by (model) (sum_over_time(cursor_event_cost_usd",
+            "sum by (model) (sum_over_time(cursor_event_tokens_total",
+        ] {
+            let fake = Fake {
+                too_large: Some(read),
+                ..Fake::default()
+            };
+            assert_eq!(fake.summary(10).await, Fake::default().summary(10).await);
+        }
+    }
+
+    #[test]
+    fn a_copilot_login_with_and_without_email_is_one_person() {
+        let row = |labels: &[(&str, &str)]| {
+            let labels = labels.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+            (labels.collect::<BTreeMap<_, _>>(), 1.0)
+        };
+        let rows = vec![
+            row(&[("user_login", "Late"), ("user_email", "ann@example.com")]),
+            row(&[("user_login", "late")]),
+        ];
+        let data = Reads(BTreeMap::from([
+            ("copilot_users".to_string(), Some(rows.clone())),
+            ("copilot_active".to_string(), Some(rows)),
+        ]));
+        assert_eq!(people(&data, 10)["people"], 1);
+    }
+
+    #[test]
+    fn a_window_is_rounded_to_whole_utc_days() {
+        for (start, end, first, last) in [
+            ("now-30d", "now", "2026-11-21", "2026-12-20"),
+            ("now-31d", "now-1d", "2026-11-20", "2026-12-19"),
+            ("now-6h", "now", "2026-12-20", "2026-12-20"),
+            (
+                "2026-12-01T00:00:00Z",
+                "2026-12-04T23:59:59Z",
+                "2026-12-01",
+                "2026-12-04",
+            ),
+        ] {
+            let window = Window::parse(start, end, 10, now()).unwrap();
+            assert_eq!(window.first.to_string(), first);
+            assert_eq!(window.last.to_string(), last);
+        }
+    }
+
+    #[tokio::test]
     async fn each_read_runs_at_its_own_time() {
         let fake = Fake::default();
         fake.summary(10).await;
@@ -1179,7 +1290,8 @@ mod tests {
 
     #[tokio::test]
     async fn an_error_when_every_read_fails() {
-        let window = Window::parse("2026-11-28", "2026-12-04", 10, now()).unwrap();
+        let window =
+            Window::parse("2026-11-28T00:00:00Z", "2026-12-05T00:00:00Z", 10, now()).unwrap();
         let result = summarize(window, 10, |_, _| async { bail!("unauthorized") }).await;
         assert!(result.unwrap_err().to_string().contains("unauthorized"));
     }
@@ -1194,22 +1306,30 @@ mod tests {
 
     #[test]
     fn rejects_a_bad_window() {
-        for (first, last, top, message) in [
-            ("2026-12-05T00:00:00Z", "2026-12-06", 10, "must be YYYY"),
-            ("2026-12-04", "2026-12-01", 10, "must not be after"),
-            ("2999-01-01", "2999-01-02", 10, "nor in the future"),
-            ("2026-01-01", "2026-12-01", 10, "at most 92 days"),
-            ("2026-12-01", "2026-12-02", 0, "between 1 and 200"),
-            ("2026-12-01", "2026-12-02", 201, "between 1 and 200"),
+        const DEC_1: &str = "2026-12-01T00:00:00Z";
+        for (start, end, top, message) in [
+            ("yesterday", "now", 10, "yesterday"),
+            ("2026-12-04T00:00:00Z", DEC_1, 10, "must be before"),
+            (
+                "2999-01-01T00:00:00Z",
+                "2999-01-02T00:00:00Z",
+                10,
+                "in the future",
+            ),
+            ("2026-01-01T00:00:00Z", DEC_1, 10, "at most 92 days"),
+            ("now-93d", "now", 10, "at most 92 days"),
+            ("now-1d", "now", 0, "between 1 and 200"),
+            ("now-1d", "now", 201, "between 1 and 200"),
         ] {
-            let error = Window::parse(first, last, top, now()).unwrap_err();
+            let error = Window::parse(start, end, top, now()).unwrap_err();
             assert!(error.to_string().contains(message), "{error}");
         }
     }
 
     #[test]
     fn a_window_that_ends_later_stops_today() {
-        let window = Window::parse("2026-12-18", "2026-12-25", 10, now()).unwrap();
+        let window =
+            Window::parse("2026-12-18T00:00:00Z", "2026-12-25T00:00:00Z", 10, now()).unwrap();
         assert_eq!(window.last.to_string(), "2026-12-20");
     }
 }

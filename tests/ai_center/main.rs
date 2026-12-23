@@ -1317,9 +1317,15 @@ async fn code_agents_summary_reads_at_the_window_end_and_renders() {
 
     let targets = vec![common::test_target("test-profile", &server.uri())];
     for output in [OutputFormat::Json, OutputFormat::Toon, OutputFormat::Text] {
-        run_code_agents_summary(&targets, "2025-11-01", "2025-11-01", 5, output)
-            .await
-            .expect("the summary should succeed");
+        run_code_agents_summary(
+            &targets,
+            "2025-11-01T00:00:00Z",
+            "2025-11-02T00:00:00Z",
+            5,
+            output,
+        )
+        .await
+        .expect("the summary should succeed");
     }
 }
 
@@ -1328,9 +1334,9 @@ async fn code_agents_summary_rejects_a_bad_window_before_any_call() {
     let server = MockServer::start().await;
     let targets = vec![common::test_target("test-profile", &server.uri())];
     for (first, last, top) in [
-        ("2025-11-02", "2025-11-01", 10),
-        ("2025-01-01", "2025-11-01", 10),
-        ("2025-11-01", "2025-11-01", 201),
+        ("2025-11-02T00:00:00Z", "2025-11-01T00:00:00Z", 10),
+        ("2025-01-01T00:00:00Z", "2025-11-01T00:00:00Z", 10),
+        ("2025-11-01T00:00:00Z", "2025-11-02T00:00:00Z", 201),
     ] {
         run_code_agents_summary(&targets, first, last, top, OutputFormat::Json)
             .await
@@ -1348,7 +1354,13 @@ async fn code_agents_summary_fails_when_nothing_is_readable() {
         .mount(&server)
         .await;
     let targets = vec![common::test_target("test-profile", &server.uri())];
-    run_code_agents_summary(&targets, "2025-11-01", "2025-11-01", 5, OutputFormat::Json)
-        .await
-        .expect_err("a bad key must not look like empty data");
+    run_code_agents_summary(
+        &targets,
+        "2025-11-01T00:00:00Z",
+        "2025-11-02T00:00:00Z",
+        5,
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("a bad key must not look like empty data");
 }

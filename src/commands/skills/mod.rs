@@ -18,7 +18,9 @@ use chrono::{DateTime, Utc};
 use inquire::{Confirm, Select};
 use serde::Deserialize;
 
-use crate::version_cache::{allow_skills_refresh_now, record_experimental_skills_pending};
+use crate::version_cache::{
+    allow_skills_refresh_now, not_covered_by, record_experimental_skills_pending,
+};
 
 /// The source passed to `skills add`. Points at the repo's user-facing
 /// `skills/` subdirectory, not the repo root: `--skill '*'` installs every
@@ -284,7 +286,7 @@ pub fn run_install(opts: InstallOptions) -> Result<InstallOutcome> {
     // keeps the chosen agents for the next refresh.
     if scope == SkillsScope::Global {
         crate::version_cache::record_global_skills_install(&opts.agents);
-        remember_stale_experimental(&opts.agents);
+        postpone_experimental(&opts.agents);
     }
     install_experimental(scope, &opts.agents, &experimental)?;
     Ok(InstallOutcome::Installed)
@@ -321,27 +323,35 @@ fn install_experimental(scope: SkillsScope, agents: &[String], skills: &[&str]) 
     Ok(())
 }
 
-/// After an install of the published skills with the features off: an older
-/// experimental skill stays until a command runs with its feature on.
-fn remember_stale_experimental(agents: &[String]) {
-    if crate::experimental::skills(&crate::experimental::enabled()).is_empty()
-        && crate::update_check::experimental_skills_are_stale(CX_VERSION)
-    {
+/// After an install of the published skills with the features off: leaves the
+/// experimental ones to the first command that has their feature on.
+fn postpone_experimental(agents: &[String]) {
+    if !crate::experimental::skills(&crate::experimental::enabled()).is_empty() {
+        return;
+    }
+    if crate::update_check::experimental_skills_are_stale(CX_VERSION) {
         record_experimental_skills_pending(agents, true);
+    }
+    let state = crate::version_cache::VersionCheckCache::load();
+    if !state.experimental_skills_pending.is_empty() {
         allow_skills_refresh_now();
     }
 }
 
 /// The installer's own diagnostics, shown before a retry hint: the reasons
-/// from its `--json` result, else (npx itself failed) both streams, because
-/// Node CLIs report errors on either.
+/// from its `--json` result when skills failed. When the whole command failed,
+/// only stderr says how to fix it (such as the valid agent names). With no
+/// result, npx itself failed: both streams, because Node CLIs report errors on
+/// either.
 fn print_installer_output(output: &std::process::Output, agents: &[String]) {
+    let results = add_results(output);
     let failures = install_failures(output, agents).unwrap_or_default();
-    if !failures.is_empty() {
+    if !failures.is_empty() && results.iter().flatten().all(|r| r.name.is_some()) {
         eprintln!("{}", failures.join("\n"));
         return;
     }
-    for captured in [&output.stdout, &output.stderr] {
+    let stdout = results.is_none().then_some(&output.stdout);
+    for captured in stdout.into_iter().chain([&output.stderr]) {
         let text = String::from_utf8_lossy(captured);
         let trimmed = text.trim();
         if !trimmed.is_empty() {
@@ -355,6 +365,20 @@ fn print_installer_output(output: &std::process::Output, agents: &[String]) {
 /// the installer exits 1 after it installed the skills for all the others.
 const PROMPTSCRIPT_UNSUPPORTED: &str = "PromptScript does not support global skill installation";
 
+/// One entry of the `skills add --json` result. It has no `name` when the
+/// whole command failed.
+#[derive(Deserialize)]
+struct AddResult {
+    name: Option<String>,
+    status: String,
+    error: Option<String>,
+    reason: Option<String>,
+}
+
+fn add_results(output: &std::process::Output) -> Option<Vec<AddResult>> {
+    serde_json::from_slice(&output.stdout).ok()
+}
+
 fn install_succeeded(output: &std::process::Output, agents: &[String]) -> bool {
     output.status.success()
         || install_failures(output, agents).is_some_and(|failures| failures.is_empty())
@@ -365,20 +389,10 @@ fn install_succeeded(output: &std::process::Output, agents: &[String]) -> bool {
 /// when the user named the `agents`: the result gives the first failure of a
 /// skill, and the agents after PromptScript share a folder with those before.
 fn install_failures(output: &std::process::Output, agents: &[String]) -> Option<Vec<String>> {
-    #[derive(Deserialize)]
-    struct AddResult {
-        name: Option<String>,
-        status: String,
-        error: Option<String>,
-        reason: Option<String>,
-    }
     let (ignored, results): (Vec<AddResult>, Vec<AddResult>) =
-        serde_json::from_slice::<Vec<AddResult>>(&output.stdout)
-            .ok()?
-            .into_iter()
-            .partition(|result| {
-                agents.is_empty() && result.error.as_deref() == Some(PROMPTSCRIPT_UNSUPPORTED)
-            });
+        add_results(output)?.into_iter().partition(|result| {
+            agents.is_empty() && result.error.as_deref() == Some(PROMPTSCRIPT_UNSUPPORTED)
+        });
     let mut failures: Vec<String> = results
         .into_iter()
         .filter(|result| result.status != "installed")
@@ -578,23 +592,24 @@ pub fn run_auto_refresh() -> Result<()> {
             return Ok(());
         }
         crate::version_cache::record_global_skills_install(&state.skills_agents);
-        remember_stale_experimental(&state.skills_agents);
+        postpone_experimental(&state.skills_agents);
     }
     let skills = crate::experimental::skills(&crate::experimental::enabled());
     if skills.is_empty() {
         return Ok(());
     }
     let mut installs = state.experimental_skills_pending;
-    if !only_experimental || stale {
-        installs.retain(|agents| *agents != state.skills_agents);
+    if (!only_experimental || stale) && !installs.contains(&state.skills_agents) {
         installs.insert(0, state.skills_agents);
     }
-    for agents in installs {
+    while !installs.is_empty() {
+        let agents = installs.remove(0);
         // This also moves it to the end of the list, so an install that hangs
         // does not take the time of the others again.
         record_experimental_skills_pending(&agents, true);
         if install(Bundle::Experimental(&skills), &agents) {
             record_experimental_skills_pending(&agents, false);
+            installs = not_covered_by(&agents, installs);
         }
         if Instant::now() >= deadline {
             break;
@@ -708,8 +723,14 @@ pub fn run_advanced_install() -> Result<()> {
     let skills = crate::experimental::skills(&crate::experimental::enabled());
     // The installer exits 0 when the user cancels it too, so ask before
     // starting a second one.
-    if !skills.is_empty()
-        && std::io::stdin().is_terminal()
+    if !skills.is_empty() && !std::io::stdin().is_terminal() {
+        println!(
+            "Skipped the experimental skills ({}): there is no terminal to ask in. \
+             `{}` installs them.",
+            skills.join(", "),
+            retry_command(SkillsScope::Global, &[])
+        );
+    } else if !skills.is_empty()
         && Confirm::new(&format!(
             "Also install the experimental skills ({})?",
             skills.join(", ")

@@ -345,10 +345,6 @@ fn noninteractive_install_failure_surfaces_installer_stdout() {
     );
 }
 
-/// Fail-open contract (see `installed_cx_skills`): an old installer without
-/// `--json` prints human-formatted text on exit 0, which fails to parse as
-/// JSON. That must count as nothing installed and let the install proceed,
-/// rather than erroring out.
 #[cfg(unix)]
 #[test]
 fn a_skill_that_fails_to_install_is_reported_and_not_recorded() {
@@ -374,6 +370,35 @@ echo '[{"name":"cx-alerts","status":"failed","error":"EACCES: permission denied"
     assert_eq!(recorded_skills_version(&home), None);
 }
 
+/// Only the installer's stderr has the valid names.
+#[cfg(unix)]
+#[test]
+fn a_wrong_agent_name_shows_the_valid_ones() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = temp_dir("wrong_agent");
+    let bin = temp_dir("wrong_agent_bin");
+    let npx = bin.join("npx");
+    let script = r#"#!/bin/sh
+case "$*" in *add*) ;; *) echo '[]'; exit 0;; esac
+echo "fix: Valid agents: claude-code, cursor" >&2
+echo '[{"status":"failed","error":"Invalid agents: claude"}]'; exit 1
+"#;
+    fs::write(&npx, script).unwrap();
+    fs::set_permissions(&npx, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let output = cx(&home, &bin)
+        .args(["skills", "install", "--global", "--agent", "claude"])
+        .output()
+        .expect("failed to run cx");
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Valid agents: claude-code"), "{stderr}");
+}
+
+/// Fail-open contract (see `installed_cx_skills`): an old installer without
+/// `--json` prints human-formatted text on exit 0, which fails to parse as
+/// JSON. That must count as nothing installed and let the install proceed,
+/// rather than erroring out.
 #[cfg(unix)]
 #[test]
 fn install_treats_unparseable_ls_output_as_nothing_installed() {

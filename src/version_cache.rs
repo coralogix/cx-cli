@@ -132,17 +132,20 @@ pub fn record_experimental_skills_pending(agents: &[String], pending: bool) {
 
 /// What is left of `installs` after an install for `agents`. An auto-detected
 /// install covers only another one: cx does not know the agents it finds.
-fn not_covered_by(agents: &[String], installs: Vec<Vec<String>>) -> Vec<Vec<String>> {
-    installs
-        .into_iter()
-        .filter_map(|mut install| {
-            if install.is_empty() {
-                return (!agents.is_empty()).then_some(install);
-            }
+pub fn not_covered_by(agents: &[String], installs: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    let mut left = Vec::new();
+    for mut install in installs {
+        let covered = if install.is_empty() {
+            agents.is_empty()
+        } else {
             install.retain(|agent| !agents.contains(agent));
-            (!install.is_empty()).then_some(install)
-        })
-        .collect()
+            install.is_empty()
+        };
+        if !covered && !left.contains(&install) {
+            left.push(install);
+        }
+    }
+    left
 }
 
 /// Let the next refresh start without the wait after the last attempt, which
@@ -246,6 +249,7 @@ mod tests {
         assert_eq!(left(&["codex"]), [agents(&[]), agents(&["cursor"])]);
         assert_eq!(left(&["codex", "cursor"]), [agents(&[])]);
         assert_eq!(left(&["windsurf"]).len(), 3);
+        assert_eq!(left(&["cursor"]), [agents(&[]), agents(&["codex"])]);
         assert_eq!(
             left(&[]),
             [agents(&["cursor", "codex"]), agents(&["codex"])]

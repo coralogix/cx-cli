@@ -1,7 +1,15 @@
 //! A small PromQL token scan. It is not a parser: the backend accepts
 //! MetricsQL, which a strict PromQL parser may reject.
 
+use std::io::IsTerminal;
+
 use anyhow::{bail, Result};
+
+use crate::safety::confirm_destructive;
+
+/// The most joins (`or`, or an extra `union` argument) a query can have
+/// before cx refuses to send it.
+const MAX_JOINS: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Token<'a> {
@@ -61,6 +69,72 @@ fn tokens(expr: &str) -> impl Iterator<Item = Token<'_>> {
         rest = &rest[len..];
         Some(token)
     })
+}
+
+/// How many extra branches `expr` joins into one query. The backend runs all
+/// of them at the same time. Counts the `or` operators, and the commas between
+/// the arguments of `union(a, b)` and of its short form `(a, b)`. An `or`
+/// between the filters in `{...}` is one read, so it does not count.
+fn count_joins(expr: &str) -> usize {
+    let mut joins = 0;
+    let mut in_braces = false;
+    // For every open parenthesis, whether it lists union arguments.
+    let mut parens: Vec<bool> = Vec::new();
+    let mut prev = None;
+    for token in tokens(expr) {
+        match token {
+            Token::Punct('#') => continue,
+            Token::Punct('{') => in_braces = true,
+            Token::Punct('}') => in_braces = false,
+            _ if in_braces => {}
+            Token::Word(w) if w.eq_ignore_ascii_case("or") => joins += 1,
+            Token::Punct('(') => parens.push(match prev {
+                None => true,
+                Some(Token::Word(w)) => ["union", "or", "and", "unless", "default", "if", "ifnot"]
+                    .iter()
+                    .any(|k| w.eq_ignore_ascii_case(k)),
+                // `sum by (job) (x)`: the arguments of an aggregation.
+                Some(Token::Punct(c)) => c != ')',
+            }),
+            Token::Punct(')') => {
+                parens.pop();
+            }
+            Token::Punct(',') if parens.last() == Some(&true) => joins += 1,
+            _ => {}
+        }
+        prev = Some(token);
+    }
+    joins
+}
+
+/// Stops a query that joins many sub-queries before it is sent. A person in a
+/// terminal is asked; an agent or a script gets an error that names the safe
+/// way, because nobody would see a warning.
+pub fn confirm_many_joins(expr: &str, yes: bool, agent_mode: bool) -> Result<()> {
+    let joins = count_joins(expr);
+    if joins <= MAX_JOINS {
+        return Ok(());
+    }
+    let problem = format!(
+        "This query joins {} sub-queries into one. They all run at the same time on shared \
+         metrics storage and can make other queries fail.",
+        joins + 1
+    );
+    if !yes && (agent_mode || !std::io::stdin().is_terminal()) {
+        // An agent could take a mention of --yes as permission to use it.
+        let skip = if agent_mode {
+            ""
+        } else {
+            "\nPass --yes to send it anyway."
+        };
+        bail!(
+            "{problem} The query was not sent.\n\
+             Run one query per label (or per metric), one after another, and stop when one fails.\n\
+             To count the distinct values of each label of a metric, use: \
+             cx metrics count-label-values <metric>{skip}"
+        );
+    }
+    confirm_destructive(&format!("{problem} Send it anyway?"), yes, agent_mode)
 }
 
 fn quote(s: &str) -> String {
@@ -169,5 +243,94 @@ mod tests {
             count_values_query("__name__=\"x\"", "service.name", 60),
             "count(count by (\"service.name\") (last_over_time({__name__=\"x\",\"service.name\"!=\"\"}[60s])))"
         );
+    }
+
+    fn branches(n: usize, separator: &str) -> String {
+        (0..n)
+            .map(|i| {
+                format!(
+                    "label_replace(count(count by (l{i}) (last_over_time(\
+                     http_requests_total{{job=\"order\"}}[5m]))), \"label\", \"l{i}\", \"\", \"\")"
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(separator)
+    }
+
+    #[test]
+    fn counts_or_in_any_case_and_position() {
+        for (expr, joins) in [
+            ("a or b", 1),
+            ("a OR b Or c", 2),
+            ("a\nor b\n  or\nc", 2),
+            ("(a)or(b)", 1),
+            ("sort_desc(a or b or c)", 2),
+            ("sum by (job) (a or (b or c)) > 0", 2),
+            ("a or on (job) b", 1),
+            ("a # one or two or three\nor b", 1),
+        ] {
+            assert_eq!(count_joins(expr), joins, "{expr}");
+        }
+        assert_eq!(count_joins(&branches(40, " or ")), 39);
+        assert_eq!(count_joins(&branches(40, "\nor ")), 39);
+        assert_eq!(
+            count_joins(&format!("sort_desc({})", branches(40, "\nor "))),
+            39
+        );
+    }
+
+    #[test]
+    fn counts_union_arguments() {
+        for (expr, joins) in [
+            ("union(a, b, c)", 2),
+            ("UNION (a, b)", 1),
+            ("(a, b, c)", 2),
+            ("sort_desc((a, b))", 1),
+            ("x or (a, b)", 2),
+            ("union(label_set(a, \"l\", \"x\"), b)", 1),
+        ] {
+            assert_eq!(count_joins(expr), joins, "{expr}");
+        }
+        assert_eq!(count_joins(&format!("union({})", branches(40, ", "))), 39);
+        assert_eq!(count_joins(&format!("({})", branches(40, ", "))), 39);
+    }
+
+    #[test]
+    fn does_not_count_text_that_only_looks_like_a_join() {
+        for expr in [
+            "errors_total",
+            "or_something",
+            "http_requests_total{job=\"order\"}",
+            "sum by (or_something) (x{or_something=\"1\"})",
+            "x{a=\"b or c or d\"}",
+            "label_replace(x, \"l\", 'a or b', \"src\", `c:\\ or (d, e)`)",
+            "x{a=\"quote \\\" or b\"}",
+            "x{a=\"b\" or c=\"d\" or e=\"f\"}",
+            "sum by (a, b, c, d, e, f, g, h, i, j, k, l) (x)",
+            "a * on (b, c) group_left (d, e) f",
+            "foo\\-or",
+            "",
+        ] {
+            assert_eq!(count_joins(expr), 0, "{expr}");
+        }
+    }
+
+    #[test]
+    fn refuses_only_above_the_limit() {
+        for expr in [
+            "sum(rate(http_errors_total[5m])) or vector(0)".to_string(),
+            branches(3, " or "),
+            branches(MAX_JOINS + 1, " or "),
+        ] {
+            assert!(confirm_many_joins(&expr, false, true).is_ok(), "{expr}");
+        }
+        let expr = branches(MAX_JOINS + 2, " or ");
+        let err = confirm_many_joins(&expr, false, true)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("joins 12 sub-queries"), "{err}");
+        assert!(err.contains("count-label-values"), "{err}");
+        assert!(!err.contains("--yes"), "{err}");
+        assert!(confirm_many_joins(&expr, true, true).is_ok());
     }
 }

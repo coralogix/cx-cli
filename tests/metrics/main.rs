@@ -529,3 +529,72 @@ async fn count_label_values_works_in_read_only_mode_and_shows_unused_labels_as_z
         "{stdout}"
     );
 }
+
+// ── Queries that join many sub-queries ───────────────────────────────────────
+
+fn many_branches() -> String {
+    let branches: Vec<String> = (0..40)
+        .map(|i| format!("count(count by (l{i}) (http_requests_total))"))
+        .collect();
+    format!("sort_desc({})", branches.join("\nor "))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn many_joined_sub_queries_are_refused_before_any_metrics_request() {
+    let server = MockServer::start().await;
+    let home = home_for(&server.uri());
+    let expr = many_branches();
+
+    for command in ["query", "query-range"] {
+        for output in ["text", "json", "toon", "visualize"] {
+            for agent in [true, false] {
+                let mut cmd = cx(&home);
+                if agent {
+                    cmd.env("CX_AGENT_MODE", "1");
+                }
+                let (ok, stdout, stderr) =
+                    run(&mut cmd, &["metrics", command, &expr, "-o", output]);
+                let case = format!("{command} -o {output}, agent {agent}: {stderr}");
+                assert!(!ok, "{case}");
+                assert!(stdout.is_empty(), "{case}");
+                assert!(stderr.contains("The query was not sent"), "{case}");
+                assert!(stderr.contains("cx metrics count-label-values"), "{case}");
+                assert_eq!(stderr.contains("--yes"), !agent, "{case}");
+            }
+        }
+    }
+    assert_eq!(metrics_requests(&server).await, []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn yes_sends_a_query_with_many_joined_sub_queries() {
+    let server = MockServer::start().await;
+    Mock::given(path("/metrics/api/v1/query"))
+        .respond_with(count(1))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let home = home_for(&server.uri());
+    let expr = many_branches();
+    let (ok, _, stderr) = run(&mut cx(&home), &["metrics", "query", &expr, "--yes"]);
+    assert!(ok, "{stderr}");
+    assert!(stderr.contains("auto-approved via --yes"), "{stderr}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_few_joined_sub_queries_are_sent_untouched() {
+    let server = MockServer::start().await;
+    Mock::given(path("/metrics/api/v1/query"))
+        .respond_with(count(1))
+        .mount(&server)
+        .await;
+    let home = home_for(&server.uri());
+    for expr in ["a or vector(0)", "a or b or c"] {
+        let mut cmd = cx(&home);
+        cmd.env("CX_AGENT_MODE", "1");
+        let (ok, _, stderr) = run(&mut cmd, &["metrics", "query", expr]);
+        assert!(ok, "{stderr}");
+        let sent = metrics_requests(&server).await;
+        assert_eq!(sent.last().unwrap().1, expr);
+    }
+}

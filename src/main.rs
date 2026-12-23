@@ -6971,6 +6971,13 @@ async fn main() -> Result<()> {
     // Wrap the dispatch in an async block so we can capture its Result and
     // always run the update notice afterwards (even on error).
     let cmd_result = async {
+        // Before the split, so `-o visualize` cannot skip it.
+        if let Commands::Metrics {
+            cmd: MetricsCmd::Query { expr, .. } | MetricsCmd::QueryRange { expr, .. },
+        } = &cli.command
+        {
+            commands::metrics::confirm_many_joins(expr, yes, agent_mode)?;
+        }
         if visualize {
             return run_visualize(&targets, cli.command, global_config.strict_fields_validation).await;
         }

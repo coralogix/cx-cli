@@ -202,4 +202,4 @@ PromQL results can be large. After every few queries, summarize:
 - **Align step with window**: when using `max_over_time(metric[1d])`, set `--step 1d`
 - **Filter empty labels**: if results have blank label values, add `{label!=""}` to the filter
 - **Aggregate early**: use `sum by (...)` to reduce cardinality before further operations
-- **Do not pack queries**: never join many sub-queries with `or`; run them one after another
+- **Do not combine many queries into one**: never join many sub-queries with `or`; run them one after another

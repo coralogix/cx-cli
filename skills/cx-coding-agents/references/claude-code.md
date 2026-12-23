@@ -32,7 +32,7 @@ Whether the hook is installed and reporting: any `claude_code_session_repo_info`
 | Metric (info, `CORALOGIX_HOOK`) | `claude_code_session_repo_info` | session to `repository_name` mapping (bare `org/repo`) | PromQL |
 | Logs dataset (`NATIVE_OTLP` log export) | `source default/ai.raw.anthropic.claude_code.logs` | Per-event session log: one `api_request` per model call (`cost_usd`, tokens, `effort`), user prompts, API response bodies, tool events | DataPrime |
 
-When it fails with "source does not exist", try `ai_sessions_claude` (some accounts still send there). When neither exists, keep going on the metrics: per-session cost falls back to `claude_code_cost_usage_USD_total` (Session cost below); say the logs dataset is missing or the user has no access to it (datasets.md).
+The dataset does not always reach back to the start of the window. For a figure from these logs, read the window's first event (`aggregate min($m.timestamp)`); when `claude_code_cost_usage_USD_total` has data on earlier days of the window, say that the figure is complete only from the day after that first event, and never present it as the whole window. When it fails with "source does not exist", try `ai_sessions_claude` (some accounts still send there). When neither exists, keep going on the metrics: per-session cost falls back to `claude_code_cost_usage_USD_total` (Session cost below); say the logs dataset is missing or the user has no access to it (datasets.md).
 
 ## Metrics and labels
 

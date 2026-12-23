@@ -816,8 +816,60 @@ fn an_experimental_install_that_cannot_start_is_pending() {
     let output = rig.run("agent-context", &install);
     assert!(!output.status.success(), "{output:?}");
     let state = read_state(&rig.home);
-    let pending = serde_json::json!(["cursor"]);
+    let pending = serde_json::json!([["cursor"]]);
     assert_eq!(state["experimental_skills_pending"], pending, "{state}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_install_keeps_the_retries_of_other_agents() {
+    let rig = ExperimentalRig::new("experimental_other_agent");
+    let install = |agent| {
+        let args = ["skills", "install", "--global", "--agent", agent];
+        rig.run("agent-context", &args)
+    };
+    fs::write(&rig.fail, "").unwrap();
+    assert!(!install("cursor").status.success());
+    assert!(!install("codex").status.success());
+    let state = read_state(&rig.home);
+    let pending = serde_json::json!([["cursor"], ["codex"]]);
+    assert_eq!(state["experimental_skills_pending"], pending, "{state}");
+
+    fs::remove_file(&rig.fail).unwrap();
+    assert!(install("codex").status.success());
+    rig.run("agent-context", &["cleanup"]);
+    rig.wait_until_done();
+    rig.assert_installs(&[
+        "published",
+        "experimental -a cursor --json",
+        "published",
+        "experimental -a codex --json",
+        "published",
+        "experimental -a codex --json",
+        "experimental -a cursor --json",
+    ]);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_upgrade_refreshes_all_agents_while_one_is_pending() {
+    let rig = ExperimentalRig::new("experimental_upgrade");
+    let state = r#"{"skills_installed_for":"0.0.1","skills_agents":["codex"],"experimental_skills_pending":[["cursor"]]}"#;
+    fs::write(state_path(&rig.home), state).unwrap();
+    let lock = rig.home.join("state/skills/.skill-lock.json");
+    let contents = fs::read_to_string(&lock).unwrap();
+    let old = contents.replace(env!("CARGO_PKG_VERSION"), "0.0.1");
+    fs::write(&lock, old).unwrap();
+
+    rig.run("agent-context", &["skills", "auto-refresh"]);
+    rig.assert_installs(&[
+        "published",
+        "experimental -a codex --json",
+        "experimental -a cursor --json",
+    ]);
+    let state = read_state(&rig.home);
+    assert_eq!(state["skills_installed_for"], env!("CARGO_PKG_VERSION"));
+    assert!(state["experimental_skills_pending"].is_null(), "{state}");
 }
 
 /// The skills were installed with plain `npx`: cx has no version for them, and

@@ -40,10 +40,10 @@ Key operations:
 ### Total Unique Sessions
 
 ```bash
-cx spans 'filter $l.serviceName == "cursor-agent"
-| filter tags["cursor.conversation_id"] != null
-| aggregate distinct_count(tags["cursor.conversation_id"]) as totalSessions
-| choose totalSessions' --start now-7d -o toon
+cx spans "filter \$l.serviceName == 'cursor-agent'
+| filter tags['cursor.conversation_id'] != null
+| aggregate distinct_count(tags['cursor.conversation_id']) as totalSessions
+| choose totalSessions" --start now-7d -o toon
 ```
 
 ```text
@@ -81,12 +81,12 @@ source spans
 
 ```bash
 # Replace <interval>ms with e.g. 3600000 for 1-hour buckets
-cx spans 'filter $l.serviceName == "cursor-agent"
-| filter $l.operationName == "cursor.beforeSubmitPrompt"
-| create promptLength from tags["cursor.prompt_len"]:number
-| groupby roundTime($m.timestamp, <interval>ms) as Time aggregate sum(promptLength) as totalInput
+cx spans "filter \$l.serviceName == 'cursor-agent'
+| filter \$l.operationName == 'cursor.beforeSubmitPrompt'
+| create promptLength from tags['cursor.prompt_len']:number
+| groupby roundTime(\$m.timestamp, <interval>ms) as Time aggregate sum(promptLength) as totalInput
 | sort by Time asc
-| choose Time, totalInput' --start now-7d -o toon
+| choose Time, totalInput" --start now-7d -o toon
 ```
 
 ```text

@@ -1,0 +1,200 @@
+init
+profiles list
+profiles add
+profiles refresh
+profiles delete
+profiles set-default
+profiles labels get
+profiles labels add
+profiles labels remove
+profiles labels set
+profiles labels clear
+completions generate
+completions install
+completions refresh
+cleanup
+skills install
+logs
+metrics query
+metrics query-range
+metrics search
+metrics get-labels
+spans
+dashboards catalog
+dashboards get
+dashboards check
+dashboards search
+dashboards query-search
+dashboards folders list
+alerts list
+alerts get
+alerts events
+alerts event-stats
+alerts suppression-rules list
+alerts suppression-rules get
+cases get
+cases deep-links
+cases linked
+cases events list
+cases events get
+cases notifications
+notifications connectors list
+notifications connectors recipients
+notifications connectors get
+notifications connectors types
+notifications connectors entity-types
+notifications connectors entity-subtypes
+notifications routers list
+notifications routers get
+notifications routers validate-matcher
+notifications presets list
+notifications presets get
+notifications test routing-condition
+notifications test template-render
+usage summary
+usage daily
+usage logs-count
+usage spans-count
+usage capabilities
+usage query
+usage export-status
+tco list
+tco get
+tco test
+tco settings
+retentions list
+retentions status
+e2m list
+e2m get
+e2m limits
+recording-rules list
+recording-rules get
+parsing-rules list
+parsing-rules get
+parsing-rules usage-limits
+configuration-groups list
+configuration-groups get
+configuration-overlays list
+configuration-overlays get
+enrichments list
+enrichments limit
+enrichments settings
+enrichments custom list
+enrichments custom get
+enrichments custom search
+integrations list
+integrations get
+integrations definition
+integrations deployed
+integrations template
+integrations extensions list
+integrations extensions get
+integrations extensions deployed
+integrations contextual-data list
+integrations contextual-data get
+integrations contextual-data definition
+webhooks list
+webhooks get
+webhooks types
+webhooks actions list
+webhooks actions get
+views list
+views get
+views folders list
+views folders get
+iam api-keys list
+iam api-keys get
+iam api-keys send-data-keys
+iam api-keys admin list
+iam roles list
+iam roles get
+iam roles system
+iam scopes list
+iam scopes get
+iam users search
+iam users get
+iam groups list
+iam groups get
+iam groups get-by-name
+iam groups users
+iam ip-access get
+archive metrics get
+archive metrics validate
+archive logs get
+ai-center applications list
+ai-center applications get
+ai-center evaluations list
+ai-center evaluations get
+ai-center custom-evaluations list
+ai-center custom-evaluations list-for-application
+ai-center coverage
+ai-center model-pricing get
+ai-center insights
+slos list
+slos get
+slos status
+infra resources types
+infra resources filters
+infra resources list
+infra resources health-history
+infra resources config-changes
+infra resources config-diff
+infra resources raw-data
+infra health-rules list
+infra health-rules get
+infra health-rules policies
+service-catalog entity-types
+service-catalog schema
+service-catalog entities
+service-catalog facets
+service-catalog data
+service-catalog entity-data
+service-catalog insights
+service-catalog entity-insights
+service-catalog insight-drilldown
+service-catalog entity-insight-drilldown
+profiling services
+profiling metadata
+profiling filters
+profiling metrics
+profiling flame-graph
+rum source-maps list
+rum stacktrace
+product-analytics applications list
+product-analytics views list
+product-analytics actions list
+product-analytics filter-values
+product-analytics funnels list
+product-analytics funnels get
+product-analytics funnels query
+product-analytics funnels matching-users
+product-analytics pathways list
+product-analytics pathways get
+product-analytics pathways query
+product-analytics heatmaps list
+product-analytics heatmaps get
+product-analytics heatmaps query
+product-analytics heatmaps scroll-map
+product-analytics settings get
+search-fields
+datasets list
+datasets fields
+datasets field-values
+dataprime list
+dataprime show
+dataprime query
+docs search
+docs fetch
+schema
+whoami
+olly scheduled-tasks list
+olly scheduled-tasks get
+olly scheduled-tasks runs
+olly interactions get
+olly artifacts list
+olly artifacts get
+olly chats list
+olly chats get
+olly models
+olly rules list
+olly rules get

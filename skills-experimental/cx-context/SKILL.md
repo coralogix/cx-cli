@@ -8,7 +8,7 @@ description: >
   how it wants things done. Not for unrelated code, local-machine work or the
   agent's personal memory.
 metadata:
-  version: "0.3.11"
+  version: "0.3.12"
   internal: "true"
 ---
 
@@ -85,6 +85,8 @@ cx context memories create --yes \
   --subject alert:8f3a2c1e-5b7d-4e2a-9c1f-0d6b3a4e5f60 \
   --body-file note.md                # or --body-file - to read stdin
 ```
+
+A memory can have several subjects: repeat `--subject` when the finding is about more than one thing, or when a later investigation could start from any of them, for example the service and the alert that fired. "Choosing subjects" below says which to pick.
 
 `cx` generates the memory's ID before it sends the request. If a create fails, for example on a timeout, the memory may already be saved. Retry with the same content and the ID from the error (`--id <UUID>`), so it is not saved twice. To change the text, use `update` after that. Say a memory was saved only after `cx` confirms it.
 

@@ -83,7 +83,7 @@ cx olly ask "Explain this error" --model claude-deep --agent-to-agent-mode
 ```
 
 - If the user names a real model that is the `served_model` of an alias, pass the alias. Otherwise pass the real model name.
-- If `ask`, `scheduled-tasks create` or `scheduled-tasks update` fails because the model is not available, retry once with the alias the error suggests (for example, "Use 'gpt-balanced' instead"). For `ask`, reuse the `--chat-id` from the error if it has one. Tell the user which model you used.
+- If `ask`, `scheduled-tasks create` or `scheduled-tasks update` fails because the model is not available, retry once with the alias the error suggests (for example, "Use 'gpt-balanced' instead"). If the error suggests none, use the closest alias from `cx olly models`. For `ask`, reuse the `--chat-id` from the error if it has one. Tell the user which model you used.
 - Leave `--reasoning-effort` out to use the model's default. Set it only if the user asks for a specific effort, to one of the model's `reasoning_efforts` in `cx olly models`; an effort the model does not support falls back to the default.
 
 ### Timeout

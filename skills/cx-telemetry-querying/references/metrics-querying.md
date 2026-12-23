@@ -6,13 +6,12 @@ Query and analyze Coralogix metrics using the `cx metrics` CLI commands with Pro
 
 ## CLI Commands
 
-All metrics operations use `cx metrics` with these subcommands:
+All metrics operations use `cx metrics` with four subcommands:
 
 | Command | Purpose | Key flags |
 |---|---|---|
 | `cx metrics search --name <pattern>` | Find metrics by name (wildcard or substring) | `--name` |
 | `cx metrics get-labels <metric>` | List available label names for a metric | - |
-| `cx metrics count-label-values <metric>` | Count the distinct values of each label of a metric | `--selector`, `--window` |
 | `cx metrics query '<expr>'` | Instant PromQL query (single point in time) | `--time <timestamp>` |
 | `cx metrics query-range '<expr>'` | Range PromQL query (time series) | `--start`, `--end`, `--step` |
 
@@ -113,17 +112,6 @@ cx metrics get-labels <metric_name>
 
 Use the returned label names to build precise PromQL filters. Note: label *values* are not directly queryable via the CLI - infer them from query results or domain knowledge.
 
-To see how many distinct values each label has, use the command that asks for one label at a time:
-
-```bash
-cx metrics count-label-values <metric_name>
-cx metrics count-label-values <metric_name> --selector 'service="checkout"' --window 15m
-```
-
-By default the counts cover the last 5 minutes. `--window` takes up to `1h`, and the window always ends now. State the window when you report the counts. For a longer period, tell the user that the command looks back at most 1 hour, and run it with `--window 1h`.
-
-If the command stops partway, it exits non-zero with `Partial result`, and the labels it did not count have no number. Report the labels it counted, name the ones it did not, and do not run it again right away. For an older `cx` without this command, and for the rule against joining queries, see "Performance & Safety Guidelines" in `promql-guidelines.md`.
-
 ### 4. Query Construction & Execution
 
 Choose the right query type:
@@ -153,7 +141,7 @@ If a query returns no results or an error:
 4. If filtering on a label that may be empty, exclude empty values: `{label!=""}`
 5. Try an alternative metric name or structure
 
-Maximum 5 retry attempts per query, each with a concrete improvement. These retries fix a wrong query, not a timeout, a 429 or a 5xx: for those, see "Performance & Safety Guidelines" in `promql-guidelines.md`.
+Maximum 5 retry attempts per query, each with a concrete improvement.
 
 ### 6. Pattern Recognition & Root Cause Analysis
 
@@ -202,4 +190,3 @@ PromQL results can be large. After every few queries, summarize:
 - **Align step with window**: when using `max_over_time(metric[1d])`, set `--step 1d`
 - **Filter empty labels**: if results have blank label values, add `{label!=""}` to the filter
 - **Aggregate early**: use `sum by (...)` to reduce cardinality before further operations
-- **Do not combine many queries into one**: never join many sub-queries with `or`; run them one after another

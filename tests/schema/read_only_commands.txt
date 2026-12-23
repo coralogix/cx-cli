@@ -19,7 +19,6 @@ metrics query
 metrics query-range
 metrics search
 metrics get-labels
-metrics count-label-values
 spans
 dashboards catalog
 dashboards get

@@ -222,7 +222,7 @@ Commands are grouped by domain. Run `cx --help` for the full organized listing, 
 |---|---|
 | `cx logs` | Query logs using DataPrime |
 | `cx spans` | Query distributed spans |
-| `cx metrics` | Query metrics using PromQL: `query`, `query-range`, `search`, `get-labels`, `count-label-values` |
+| `cx metrics` | Query metrics using PromQL: `query`, `query-range`, `search`, `get-labels` |
 | `cx dataprime` | DataPrime language reference and raw queries: `list`, `show`, `query` |
 | `cx docs` | Search and fetch official Coralogix product documentation: `search`, `fetch` |
 | `cx search-fields` | Find log or span fields by description (default) or by value content (`-s value`) |

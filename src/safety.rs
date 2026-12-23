@@ -167,7 +167,7 @@ pub fn enforce_read_only_with_reason<S: AsRef<str>>(
     Ok(())
 }
 
-pub const AGENT_ENV_VARS: &[&str] = &[
+pub(crate) const AGENT_ENV_VARS: &[&str] = &[
     "AIDER",
     "AMAZON_Q",
     "AWS_Q_DEVELOPER",

@@ -116,20 +116,4 @@ impl<'a> MetricsApi<'a> {
             .get("/metrics/api/v1/labels", &[("match[]", metric)])
             .await
     }
-
-    /// Fetch the label names of the series that `selector` matches between
-    /// `start` and `end`. The backend may round the range to whole days.
-    pub async fn labels_in_range(
-        &self,
-        selector: &str,
-        start: &str,
-        end: &str,
-    ) -> Result<PromLabelsResponse> {
-        self.client
-            .get(
-                "/metrics/api/v1/labels",
-                &[("match[]", selector), ("start", start), ("end", end)],
-            )
-            .await
-    }
 }

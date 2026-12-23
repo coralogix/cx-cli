@@ -431,3 +431,49 @@ fn range_column_order() {
         ]
     );
 }
+
+// ── join guard ────────────────────────────────────────────────────────────────
+
+fn or_branches(n: usize) -> String {
+    (0..n)
+        .map(|i| format!("label_replace(count(count by (l{i}) (x{{job=\"a\"}})), \"label\", \"l{i}\", \"\", \"\")"))
+        .collect::<Vec<_>>()
+        .join("\nor ")
+}
+
+#[test]
+fn count_joins_counts_or_outside_filters_strings_and_comments() {
+    for (expr, joins) in [
+        ("a or b", 1),
+        ("a OR b Or c", 2),
+        ("(a)or(b)", 1),
+        ("sum by (job) (a or (b or c)) > 0", 2),
+        ("a # one or two\nor b", 1),
+        ("or_something + x{a=\"b or c\"}", 0),
+        ("x{a=\"b\" or c=\"d\" or e=\"f\"}", 0),
+        ("x{route=\"/a/{id}\" or b=\"}\"} or y", 1),
+        ("label_replace(x, \"l\", 'a or b', \"s\", `c or d`)", 0),
+    ] {
+        assert_eq!(count_joins(expr), joins, "{expr}");
+    }
+    assert_eq!(count_joins(&or_branches(40)), 39);
+}
+
+#[test]
+fn refuse_many_joins_only_above_the_limit() {
+    assert!(refuse_many_joins("sum(rate(e[5m])) or vector(0)", false, true).is_ok());
+    assert!(refuse_many_joins(&or_branches(MAX_JOINS + 1), false, true).is_ok());
+    let expr = or_branches(MAX_JOINS + 2);
+    let agent = refuse_many_joins(&expr, false, true)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        agent.contains("joins 12 sub-queries") && !agent.contains("--yes"),
+        "{agent}"
+    );
+    let person = refuse_many_joins(&expr, false, false)
+        .unwrap_err()
+        .to_string();
+    assert!(person.contains("--yes"), "{person}");
+    assert!(refuse_many_joins(&expr, true, true).is_ok());
+}

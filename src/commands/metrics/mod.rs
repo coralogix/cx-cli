@@ -7,11 +7,6 @@ use serde_json::{json, Value};
 use toon_format::encode_default as toon_encode;
 
 pub mod api;
-mod label_values;
-mod promql;
-
-pub use label_values::{parse_window, run_count_label_values};
-pub use promql::confirm_many_joins;
 
 use api::{MetricsApi, PromQueryInstantResponse, PromQueryRangeResponse};
 
@@ -21,6 +16,67 @@ use crate::config::OutputFormat;
 use crate::execution::{fan_out, report_errors_and_collect_successes, ExecutionTarget};
 use crate::render;
 use crate::time::parse_timestamp;
+
+// ── Join guard ────────────────────────────────────────────────────────────────
+
+/// The most `or` joins a query can have before cx refuses to send it.
+const MAX_JOINS: usize = 10;
+
+/// Counts the `or` operators of `expr`. Skips strings, `#` comments and the
+/// `{...}` label filters, where an `or` is one read and not a sub-query.
+fn count_joins(expr: &str) -> usize {
+    let mut code = String::new();
+    let mut in_braces = false;
+    let mut chars = expr.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' | '\'' | '`' => {
+                while let Some(d) = chars.next() {
+                    if d == c {
+                        break;
+                    }
+                    if d == '\\' && c != '`' {
+                        chars.next();
+                    }
+                }
+                code.push(' ');
+            }
+            '#' => {
+                chars.by_ref().find(|&d| d == '\n');
+                code.push(' ');
+            }
+            '{' => in_braces = true,
+            '}' => in_braces = false,
+            _ if in_braces => {}
+            c => code.push(c),
+        }
+    }
+    code.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | ':' | '.')))
+        .filter(|w| w.eq_ignore_ascii_case("or"))
+        .count()
+}
+
+/// Refuses a query that joins many sub-queries with `or`: the backend runs
+/// them all at the same time on shared storage. The agent error does not
+/// mention `--yes`, so an agent does not take it as permission.
+pub fn refuse_many_joins(expr: &str, yes: bool, agent_mode: bool) -> Result<()> {
+    let joins = count_joins(expr);
+    if yes || joins <= MAX_JOINS {
+        return Ok(());
+    }
+    let skip = if agent_mode {
+        ""
+    } else {
+        "\nPass --yes to send it anyway."
+    };
+    bail!(
+        "This query joins {} sub-queries with `or`. They all run at the same time on shared \
+         metrics storage and can make other queries fail. The query was not sent.\n\
+         Run one query per label (or per metric), one after another, and stop when one fails. \
+         To count the distinct values of one label: count(count by (<label>) (<metric>{{<label>!=\"\"}})){skip}",
+        joins + 1
+    );
+}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 

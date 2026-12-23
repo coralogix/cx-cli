@@ -3660,7 +3660,7 @@ enum CodeAgentsCmd {
     ///
     /// One read of the whole team for whole UTC days: how many people used the agents
     /// and how many used several, the top people by sessions, each agent's billed and
-    /// list cost, and the top models by billed cost.
+    /// list cost, and every Claude and Cursor model by billed cost.
     #[command(after_help = "\
 People are merged by email in code. Costs are USD; billed and list cost are kept apart. A
 figure whose read failed is null and named in `warnings`; a cost with no data is null too.
@@ -3676,7 +3676,7 @@ Examples:
         /// Last UTC day of the window, included (YYYY-MM-DD).
         #[arg(long, value_name = "YYYY-MM-DD")]
         last_day: String,
-        /// How many people and models to list, 1 to 200.
+        /// How many people to list, 1 to 200. Models are always all listed.
         #[arg(long, default_value_t = 10)]
         top: usize,
     },

@@ -9,10 +9,13 @@ use std::sync::LazyLock;
 
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Days, NaiveDate, NaiveTime, Utc};
+use colored::Colorize;
 use futures::future::join_all;
 use regex::Regex;
 use serde_json::{json, Value};
 use tokio::sync::Semaphore;
+
+use crate::error::CxError;
 
 const CLAUDE: &str = "Claude";
 const CURSOR: &str = "Cursor";
@@ -241,7 +244,7 @@ fn queries(first: NaiveDate, last: NaiveDate, now: DateTime<Utc>) -> Vec<(String
         ),
         (
             "cursor_model_cost",
-            format!("sum by (model) (sum_over_time(cursor_event_cost_usd{{{PERSON}}}[{window}]))"),
+            format!("sum by (model) (sum_over_time(cursor_event_cost_usd[{window}]))"),
         ),
         (
             "copilot_users",
@@ -574,7 +577,7 @@ fn model_name(metric: &BTreeMap<String, String>) -> String {
     }
 }
 
-fn models(data: &Reads, top: usize) -> Value {
+fn models(data: &Reads) -> Value {
     fn add<'a>(
         into: &mut ByModel,
         agent: &'static str,
@@ -626,14 +629,16 @@ fn models(data: &Reads, top: usize) -> Value {
             .then(a.cmp(b))
     });
 
+    let all_tokens: f64 = ranked.iter().map(|name| total(&tokens, name)).sum();
     json!({
         "covers": [CLAUDE, CURSOR],
         "still_to_add": "Codex rows: tokens and list-price `cost_usd` per model from the \
     Usage query in codex.md. GitHub Copilot has no cost per model.",
         "models_with_usage": ranked.len(),
-        "top_models_by_cost": ranked
+        "tokens_of_all_models": whole(all_tokens),
+        // Every row: the Codex rows join before the cut to a top N.
+        "models_by_cost": ranked
             .iter()
-            .take(top)
             .map(|name| {
                 let agents: Vec<&str> = [CLAUDE, CURSOR]
                     .into_iter()
@@ -696,11 +701,16 @@ impl Window {
     }
 }
 
+/// The API answers 422 when a query passes its limit of series.
+fn over_the_limit(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(CxError::Api { status: 422, .. }))
+}
+
 /// People, sessions, cost and models across the agents. `query` runs one instant
 /// PromQL query at a unix time and returns the API's response.
 ///
 /// A failed read never turns into a zero: it is named in `warnings` and the figures
-/// that need it are null. Errors only when every read failed (e.g. a bad API key).
+/// that need it are null.
 pub async fn summarize<F, Fut>(window: Window, top: usize, query: F) -> Result<Value>
 where
     F: Fn(String, i64) -> Fut,
@@ -717,7 +727,8 @@ where
     };
     let read = |(name, promql, at): (String, String, i64)| async move {
         let mut result = run(unsplit(&promql), at).await;
-        if let (Err(_), Some(label)) = (&result, split_label(&name)) {
+        let label = split_label(&name).filter(|_| result.as_ref().is_err_and(over_the_limit));
+        if let Some(label) = label {
             let parts = split(&promql, label).into_iter().map(|part| run(part, at));
             result = join_all(parts)
                 .await
@@ -728,22 +739,20 @@ where
         (name, result)
     };
 
-    let mut errors = Vec::new();
+    let mut errors = BTreeSet::new();
     let results = join_all(queries(first, last, now).into_iter().map(read)).await;
     let data = Reads(
         results
             .into_iter()
             .map(|(name, result)| {
-                let rows = result.map_err(|e| errors.push(e)).ok();
+                let rows = result.map_err(|e| errors.insert(format!("{e:#}"))).ok();
                 (name, rows)
             })
             .collect(),
     );
     let failed = data.failed();
-    if failed.len() == data.0.len() {
-        if let Some(error) = errors.into_iter().next() {
-            return Err(error.context("every read of the summary failed"));
-        }
+    for error in errors {
+        eprintln!("{}", format!("A summary read failed: {error}").yellow());
     }
 
     let people_failed = failed
@@ -761,7 +770,7 @@ where
         },
         "people": (!people_failed).then(|| people(&data, top)),
         "cost_usd": cost(&data, &failed),
-        "models": (!models_failed).then(|| models(&data, top)),
+        "models": (!models_failed).then(|| models(&data)),
     });
     if !failed.is_empty() {
         result["warnings"] = json!([format!(
@@ -844,7 +853,7 @@ mod tests {
                 ],
             ),
             (
-                "sum by (model) (sum_over_time(cursor_event_cost_usd{",
+                "sum by (model) (sum_over_time(cursor_event_cost_usd[",
                 vec![sample(json!({ "model": "grok" }), 50.0)],
             ),
             (
@@ -923,7 +932,11 @@ mod tests {
             let reads = reads();
             if let Some(fragment) = self.too_large.filter(|f| promql.contains(f)) {
                 if !promql.contains("(?i)") {
-                    bail!("series limit exceeded");
+                    return Err(CxError::Api {
+                        status: 422,
+                        message: "series limit exceeded".into(),
+                    }
+                    .into());
                 }
                 let first = promql.contains("[a-b]");
                 let rows = reads.into_iter().find(|(f, _)| first && *f == fragment);
@@ -1019,8 +1032,9 @@ mod tests {
     async fn models_merge_claude_and_cursor_by_name() {
         let result = Fake::default().summary(10).await;
         assert_eq!(result["models"]["models_with_usage"], 2);
+        assert_eq!(result["models"]["tokens_of_all_models"], 126);
         assert_eq!(
-            result["models"]["top_models_by_cost"],
+            result["models"]["models_by_cost"],
             json!([
                 {
                     "model": "grok", "agents": ["Cursor"], "billed_cost_usd": 50.0,
@@ -1038,13 +1052,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn every_model_is_returned_whatever_the_top() {
+        let result = Fake::default().summary(1).await;
+        assert_eq!(result["models"]["models_with_usage"], 2);
+        let rows = result["models"]["models_by_cost"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_error_that_is_not_the_series_limit_is_not_split() {
+        let fake = Fake {
+            failing: Some(COST),
+            ..Fake::default()
+        };
+        assert_eq!(fake.summary(10).await["people"], Value::Null);
+        let calls = fake.calls.lock().unwrap();
+        assert!(!calls.iter().any(|(q, _)| q.contains("(?i)")));
+    }
+
+    #[tokio::test]
     async fn a_model_with_no_cost_row_has_null_cost_not_zero() {
         let fake = Fake {
-            empty: Some("sum by (model) (sum_over_time(cursor_event_cost_usd{"),
+            empty: Some("sum by (model) (sum_over_time(cursor_event_cost_usd["),
             ..Fake::default()
         };
         let result = fake.summary(10).await;
-        let grok = &result["models"]["top_models_by_cost"][1];
+        let grok = &result["models"]["models_by_cost"][1];
         assert_eq!(grok["model"], "grok");
         assert_eq!(grok["billed_cost_usd"], Value::Null);
     }
@@ -1141,10 +1174,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_error_when_every_read_fails() {
+    async fn nulls_and_a_warning_when_every_read_fails() {
         let window = Window::parse("2026-11-28", "2026-12-04", 10, now()).unwrap();
         let result = summarize(window, 10, |_, _| async { bail!("unauthorized") }).await;
-        assert!(format!("{:#}", result.unwrap_err()).contains("unauthorized"));
+        let result = result.unwrap();
+        assert_eq!(result["people"], Value::Null);
+        assert_eq!(result["models"], Value::Null);
+        assert_eq!(result["cost_usd"]["actual_billed_total"], Value::Null);
+        assert_eq!(result["warnings"].as_array().unwrap().len(), 1);
     }
 
     #[test]

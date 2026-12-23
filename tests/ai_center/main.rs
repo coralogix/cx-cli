@@ -1340,7 +1340,7 @@ async fn code_agents_summary_rejects_a_bad_window_before_any_call() {
 }
 
 #[tokio::test]
-async fn code_agents_summary_fails_when_nothing_is_readable() {
+async fn code_agents_summary_with_no_readable_data_still_answers() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(PROMQL))
@@ -1350,5 +1350,5 @@ async fn code_agents_summary_fails_when_nothing_is_readable() {
     let targets = vec![common::test_target("test-profile", &server.uri())];
     run_code_agents_summary(&targets, "2025-11-01", "2025-11-01", 5, OutputFormat::Json)
         .await
-        .expect_err("a bad key must not look like empty data");
+        .expect("failed reads are null figures with a warning, as in Olly");
 }

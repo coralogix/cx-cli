@@ -137,13 +137,13 @@ Run `cx ai-center code-agents integrations -o json` at Start here, step 2. It re
 - It can leave out an integration whose data exists (a hook has been seen missing): when the question needs an integration the result does not list, check that integration's own metrics directly (the reference names them) before saying it is not connected. A product it covers that is missing from `integrations`, and whose own metrics are empty too, is not connected.
 - Pairs under `unverified` could not be checked (the references call them integrations that could not be verified); treat them as unknown, not absent. If the command fails, run all the probes in detect-integrations.md; a probe that fails is an integration that could not be verified.
 - It does not check the span-only integrations or Gemini CLI: run those probes from detect-integrations.md with `cx spans` and `cx metrics query`. For Cursor, run the hook spans probe before saying Cursor is not connected.
-- It never returns Codex's `CORALOGIX_TRANSCRIPT_COLLECTOR` (detection disabled) or Kiro and the ChatGPT products: run their reference's probe.
+- It never returns Kiro or the ChatGPT products: run their reference's probe. If it lists Codex's `CORALOGIX_TRANSCRIPT_COLLECTOR`, do not rely on it (codex.md).
 
 ### Cross-agent summary
 
 `cx ai-center code-agents summary --first-day <YYYY-MM-DD> --last-day <YYYY-MM-DD> [--top <n>] -o json` is the cross-agent summary: people, sessions, cost and models across Claude, Cursor, Codex and GitHub Copilot, merged in code. Run it for every question that combines agents (cross-agent.md, Definitions) before writing your own query.
 
-- The days are whole UTC days, both included, at most 92. `--top` (default 10, up to 200) is how many people and models to list.
+- The days are whole UTC days, both included, at most 92. `--top` (default 10, up to 200) is how many people to list. Models are always all listed: add the Codex rows the result names, rank all rows by cost, and only then cut to a top N.
 - A null figure is not 0: its read failed (named in `warnings`), or that source has no data.
 - When you must merge lists yourself, write every row to a file with `-o json` and let a script merge, count and sort it.
 

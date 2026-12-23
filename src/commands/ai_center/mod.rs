@@ -1478,9 +1478,9 @@ fn render_summary_text(all: &[Value], include_profile: bool) {
         &["/person", "/sessions", "/agents_used"],
     );
     table(
-        "Top models by billed cost (Claude and Cursor)",
+        "Models by billed cost (Claude and Cursor)",
         &["Model", "Billed USD", "Tokens", "Agents"],
-        "/models/top_models_by_cost",
+        "/models/models_by_cost",
         &["/model", "/billed_cost_usd", "/tokens", "/agents"],
     );
     for val in all {

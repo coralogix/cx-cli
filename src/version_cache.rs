@@ -127,7 +127,7 @@ pub fn record_experimental_skills_pending(agents: &[String], pending: bool) {
 }
 
 /// What is left of `installs` after an install for `agents`. An auto-detected
-/// install covers only another one: cx does not know which agents it reached.
+/// install covers only another one: cx does not know the agents it finds.
 pub fn not_covered_by(agents: &[String], installs: Vec<Vec<String>>) -> Vec<Vec<String>> {
     installs
         .into_iter()

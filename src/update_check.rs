@@ -380,6 +380,9 @@ fn refresh_decision(
 /// run the install.
 fn skills_status_with_refresh(state: &VersionCheckCache, current: &str) -> SkillsStatus {
     let status = skills_status(state, current);
+    // Retried without a notice: the published skills are not old.
+    let only_pending = !state.experimental_skills_pending.is_empty()
+        && published_skills_are_current(state, current);
     let decision = refresh_decision(
         &status,
         auto_refresh_allowed,
@@ -389,17 +392,19 @@ fn skills_status_with_refresh(state: &VersionCheckCache, current: &str) -> Skill
         Utc::now(),
     );
     match decision {
-        RefreshDecision::Start if spawn_skills_refresh() => {
-            crate::version_cache::record_skills_refresh_attempt(current);
-            SkillsStatus::Refreshing
-        }
-        RefreshDecision::InProgress => SkillsStatus::Current,
-        // Only experimental skills failed to install, and that was reported.
-        _ if !state.experimental_skills_pending.is_empty()
-            && published_skills_are_current(state, current) =>
-        {
+        RefreshDecision::Start if crate::commands::skills::global_install_is_running() => {
             SkillsStatus::Current
         }
+        RefreshDecision::Start if spawn_skills_refresh() => {
+            crate::version_cache::record_skills_refresh_attempt(current);
+            if only_pending {
+                SkillsStatus::Current
+            } else {
+                SkillsStatus::Refreshing
+            }
+        }
+        RefreshDecision::InProgress => SkillsStatus::Current,
+        _ if only_pending => SkillsStatus::Current,
         _ => without_repeat_unknown_notice(
             status,
             state.skills_unknown_noticed_for.as_deref(),
@@ -464,10 +469,15 @@ fn spawn_skills_refresh() -> bool {
 }
 
 fn skills_status(state: &VersionCheckCache, current: &str) -> SkillsStatus {
-    let lock = crate::commands::skills::global_lock_cx_skills;
+    let experimental = !crate::experimental::skills(&crate::experimental::enabled()).is_empty();
+    // A refresh does not update experimental skills whose features are off.
+    let lock = if experimental {
+        crate::commands::skills::global_lock_cx_skills
+    } else {
+        crate::commands::skills::global_lock_published_skills
+    };
     let status = recorded_skills_status(state, current, lock);
-    let pending = !state.experimental_skills_pending.is_empty()
-        && !crate::experimental::skills(&crate::experimental::enabled()).is_empty();
+    let pending = experimental && !state.experimental_skills_pending.is_empty();
     with_pending_skills(
         status,
         pending,
@@ -480,6 +490,12 @@ fn skills_status(state: &VersionCheckCache, current: &str) -> SkillsStatus {
 pub fn published_skills_are_current(state: &VersionCheckCache, current: &str) -> bool {
     let lock = crate::commands::skills::global_lock_published_skills;
     recorded_skills_status(state, current, lock) == SkillsStatus::Current
+}
+
+/// Whether an installed experimental skill is older than `current`.
+pub fn experimental_skills_are_stale(current: &str) -> bool {
+    let lock = crate::commands::skills::global_lock_experimental_skills;
+    skills_status_with(None, current, binary_built_at(), lock) == SkillsStatus::Unknown
 }
 
 fn recorded_skills_status(

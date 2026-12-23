@@ -231,6 +231,9 @@ pub fn run_install(opts: InstallOptions) -> Result<InstallOutcome> {
         },
     };
 
+    // Keeps the background refresh from installing at the same time.
+    let _lock = (scope == SkillsScope::Global).then(RefreshLock::acquire);
+
     // The single already-installed probe (npx spawns are slow — seconds on a
     // cold first run — so callers must not duplicate it). Detection is scoped
     // to the scope we're about to install into, so skills present in the
@@ -281,6 +284,7 @@ pub fn run_install(opts: InstallOptions) -> Result<InstallOutcome> {
     // keeps the chosen agents for the next refresh.
     if scope == SkillsScope::Global {
         crate::version_cache::record_global_skills_install(&opts.agents);
+        remember_stale_experimental(&opts.agents);
     }
     install_experimental(scope, &opts.agents, &experimental)?;
     Ok(InstallOutcome::Installed)
@@ -295,20 +299,12 @@ fn install_experimental(scope: SkillsScope, agents: &[String], skills: &[&str]) 
     let names = skills.join(", ");
     println!("Installing experimental skills: {names}…");
     let global = scope == SkillsScope::Global;
-    // Pending only after a failure: a cx command that runs during the install
-    // would start a refresh.
+    // Saved before the install, so an interrupted one is retried too.
     if global {
-        record_experimental_skills_pending(agents, false);
-    }
-    let result = run_npx_install(Bundle::Experimental(skills), scope, agents, Run::Foreground);
-    let succeeded = result
-        .as_ref()
-        .is_ok_and(|output| install_succeeded(output, agents));
-    if global && !succeeded {
         record_experimental_skills_pending(agents, true);
     }
-    let output = result?;
-    if !succeeded {
+    let output = run_npx_install(Bundle::Experimental(skills), scope, agents, Run::Foreground)?;
+    if !install_succeeded(&output, agents) {
         print_installer_output(&output, agents);
         bail!(
             "skills installer exited with {} while installing the experimental skills ({names}).\n\
@@ -317,8 +313,21 @@ fn install_experimental(scope: SkillsScope, agents: &[String], skills: &[&str]) 
             retry_command(scope, agents)
         );
     }
+    if global {
+        record_experimental_skills_pending(agents, false);
+    }
     println!("✓ Installed experimental skills: {names}");
     Ok(())
+}
+
+/// After an install of the published skills with the features off: an older
+/// experimental skill stays until a command runs with its feature on.
+fn remember_stale_experimental(agents: &[String]) {
+    if crate::experimental::skills(&crate::experimental::enabled()).is_empty()
+        && crate::update_check::experimental_skills_are_stale(CX_VERSION)
+    {
+        record_experimental_skills_pending(agents, true);
+    }
 }
 
 /// The installer's own diagnostics, shown before a retry hint: the reasons
@@ -420,6 +429,12 @@ fn run_npx_install(
         cmd.args(build_install_args(source, bundle.skills(), scope, agents));
         if let Bundle::Experimental(_) = bundle {
             cmd.env("INSTALL_INTERNAL_SKILLS", "1");
+            // Inside a coding agent, the installer picks only that agent. A
+            // name it does not know makes it pick all the installed ones, so a
+            // retry covers the same agents wherever it starts.
+            if agents.is_empty() && scope == SkillsScope::Global {
+                cmd.env("AI_AGENT", "cx");
+            }
         }
         match run {
             Run::Foreground => cmd.output().context("failed to run npx"),
@@ -558,6 +573,7 @@ pub fn run_auto_refresh() -> Result<()> {
     let published = only_pending || install(Bundle::Published, &state.skills_agents);
     if published && !only_pending {
         crate::version_cache::record_global_skills_install(&state.skills_agents);
+        remember_stale_experimental(&state.skills_agents);
     }
     let skills = crate::experimental::skills(&crate::experimental::enabled());
     if !skills.is_empty() {
@@ -567,10 +583,12 @@ pub fn run_auto_refresh() -> Result<()> {
             installs.insert(0, state.skills_agents);
         }
         for agents in installs {
-            let installed = published && install(Bundle::Experimental(&skills), &agents);
-            record_experimental_skills_pending(&agents, !installed);
-            // A failed install is now last in the list, so one that hangs does
-            // not take the time of the others again.
+            // This also moves it to the end of the list, so an install that
+            // hangs does not take the time of the others again.
+            record_experimental_skills_pending(&agents, true);
+            if published && install(Bundle::Experimental(&skills), &agents) {
+                record_experimental_skills_pending(&agents, false);
+            }
             if Instant::now() >= deadline {
                 break;
             }
@@ -585,7 +603,18 @@ pub fn run_auto_refresh() -> Result<()> {
 struct RefreshLock(std::path::PathBuf);
 
 impl RefreshLock {
+    const FILE: &str = "skills-refresh.lock";
     const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+    fn is_held(path: &std::path::Path) -> bool {
+        std::fs::metadata(path)
+            .and_then(|m| m.modified())
+            .is_ok_and(|modified| {
+                modified
+                    .elapsed()
+                    .map_or(true, |age| age <= Self::STALE_AFTER)
+            })
+    }
 
     fn acquire() -> Option<Self> {
         // `~/.cx` may not exist yet (skills installed with plain `npx`, and
@@ -593,13 +622,8 @@ impl RefreshLock {
         // needs the directory.
         let dir = crate::config::config_dir().ok()?;
         std::fs::create_dir_all(&dir).ok()?;
-        let path = dir.join("skills-refresh.lock");
-        let stale = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|modified| modified.elapsed().ok())
-            .is_some_and(|age| age > Self::STALE_AFTER);
-        if stale {
+        let path = dir.join(Self::FILE);
+        if path.exists() && !Self::is_held(&path) {
             let _ = std::fs::remove_file(&path);
         }
         std::fs::OpenOptions::new()
@@ -615,6 +639,11 @@ impl Drop for RefreshLock {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
+}
+
+/// Whether a global skills install is running now.
+pub fn global_install_is_running() -> bool {
+    crate::config::config_dir().is_ok_and(|dir| RefreshLock::is_held(&dir.join(RefreshLock::FILE)))
 }
 
 /// True when an `npx` executable is on `PATH`. A plain directory scan, so it
@@ -810,6 +839,10 @@ pub fn global_lock_published_skills() -> Option<LockedCxSkills> {
     global_lock_skills(|name| !is_experimental(name))
 }
 
+pub fn global_lock_experimental_skills() -> Option<LockedCxSkills> {
+    global_lock_skills(is_experimental)
+}
+
 fn global_lock_skills(include: fn(&str) -> bool) -> Option<LockedCxSkills> {
     let xdg_state_home = std::env::var_os("XDG_STATE_HOME").map(std::path::PathBuf::from);
     let path = global_lock_path(xdg_state_home, dirs::home_dir())?;
@@ -969,6 +1002,26 @@ mod tests {
         assert_eq!(failures("[]", "", &[]), None);
         let installed = r#"[{"name": "cx-alerts", "status": "installed"}]"#;
         assert_eq!(failures(installed, "", &[]), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_install_succeeds_only_without_a_failed_skill() {
+        use std::os::unix::process::ExitStatusExt;
+        let succeeded = |code: i32, error: &str| {
+            let output = std::process::Output {
+                status: std::process::ExitStatus::from_raw(code << 8),
+                stdout: format!(
+                    r#"[{{"name": "cx-slos", "status": "failed", "error": "{error}"}}]"#
+                )
+                .into(),
+                stderr: Vec::new(),
+            };
+            install_succeeded(&output, &[])
+        };
+        assert!(!succeeded(1, "EACCES"));
+        assert!(succeeded(1, PROMPTSCRIPT_UNSUPPORTED));
+        assert!(succeeded(0, ""));
     }
 
     #[test]

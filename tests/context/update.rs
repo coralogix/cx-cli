@@ -188,7 +188,7 @@ async fn update_body_from_file_and_stdin() {
         std::fs::write(&file, "New body.\n").unwrap();
         let file = file.to_string_lossy().into_owned();
         let source = if from_stdin { "-" } else { file.as_str() };
-        let output = cx(&home, false)
+        let output = cx(&home, true)
             .args(["--api-key", "test", "--region", &server.uri(), "-o", "text"])
             .args(update_args("instructions", "1", &["--body-file", source]))
             .write_stdin("New body.\n")
@@ -571,7 +571,7 @@ async fn writes_without_yes_are_refused_before_any_request() {
         ] {
             let server = MockServer::start().await;
             let home = Home::new();
-            let mut cmd = cx(&home, false);
+            let mut cmd = cx(&home, true);
             if agent {
                 cmd.env("CX_AGENT_MODE", "1");
             }

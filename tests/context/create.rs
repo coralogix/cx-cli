@@ -217,7 +217,7 @@ async fn create_reads_the_body_from_stdin() {
         ResponseTemplate::new(201).set_body_json(receipt("memory", checkout(), false, 1));
     let server = serve("memories", Some(request), response).await;
     let home = Home::new();
-    let output = cx(&home, false)
+    let output = cx(&home, true)
         .args(["--api-key", "test", "--region", &server.uri(), "-o", "text"])
         .args(create_args("memories", "-", &SUBJECT_FLAGS))
         .write_stdin("from stdin\n")
@@ -289,7 +289,7 @@ async fn create_without_yes_is_refused_before_reading_the_body() {
     for (agent, expected) in cases {
         let server = MockServer::start().await;
         let home = Home::new();
-        let mut cmd = cx(&home, false);
+        let mut cmd = cx(&home, true);
         if agent {
             cmd.env("CX_AGENT_MODE", "1");
         }

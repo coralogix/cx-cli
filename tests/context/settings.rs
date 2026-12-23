@@ -132,7 +132,7 @@ async fn a_label_over_a_read_only_and_a_writable_profile_sends_nothing() {
         "read_only = true\nlabels = [\"all\"]\n",
     );
     home.write_profile_with("prod", &server.uri(), "labels = [\"all\"]\n");
-    let output = cx(&home, false)
+    let output = cx(&home, true)
         .args(["--label", "all", "--yes", "-o", "text"])
         .args(["context", "settings", "update", "--enabled", "false"])
         .output()

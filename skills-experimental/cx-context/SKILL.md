@@ -8,7 +8,7 @@ description: >
   how it wants things done. Not for unrelated code, local-machine work or the
   agent's personal memory.
 metadata:
-  version: "0.3.9"
+  version: "0.3.10"
   internal: "true"
 ---
 
@@ -16,10 +16,11 @@ metadata:
 
 ## Notice
 
-`cx context` is experimental and may change. The commands below work as shown. `cx --help` and `cx schema` leave them out unless the experimental feature is turned on (`CX_EXPERIMENTAL=agent-context`); `cx context --help` always works.
+`cx context` is experimental and may change.
 
 If team context cannot be read, carry on with the task without it. What to tell the user depends on the message:
 
+- **Turned off in `cx`:** end the answer with one line saying so and how to turn it on. The error names both ways.
 - **Disabled for this team:** end the answer with one line saying that team context is off and a team admin can turn it on.
 - **Not available for this team:** nothing, unless the user asked about team context. Nobody on the team can turn it on.
 - **Cannot be reached:** it may be down. Retry once; if it still fails, say so.

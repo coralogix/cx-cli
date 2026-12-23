@@ -73,9 +73,10 @@ pub fn cx(home: &Home, flag: bool) -> assert_cmd::Command {
     controlled(assert_cmd::cargo::cargo_bin("cx"), home, flag)
 }
 
-/// `sh -c script` with the same environment as [`cx`]; `$CX` is the binary.
+/// `sh -c script` with the same environment as [`cx`] and the feature on;
+/// `$CX` is the binary.
 pub fn shell(home: &Home, script: &str) -> Output {
-    controlled("sh".into(), home, false)
+    controlled("sh".into(), home, true)
         .env("CX", assert_cmd::cargo::cargo_bin("cx"))
         .args(["-c", script])
         .output()
@@ -104,9 +105,10 @@ fn controlled(program: PathBuf, home: &Home, flag: bool) -> assert_cmd::Command 
     cmd
 }
 
-/// Runs `cx --api-key test --region <server> -o <format> <args>`.
+/// Runs `cx --api-key test --region <server> -o <format> <args>` with the
+/// feature on.
 pub fn run(home: &Home, server: &MockServer, format: &str, args: &[&str]) -> Output {
-    cx(home, false)
+    cx(home, true)
         .args(["--api-key", "test", "--region", &server.uri(), "-o", format])
         .args(args)
         .output()

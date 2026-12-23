@@ -48,6 +48,43 @@ fn flag_off_hides_context() {
     }
 }
 
+#[tokio::test]
+async fn context_runs_only_while_the_feature_is_on() {
+    let server = MockServer::start().await;
+    let home = Home::new();
+    home.write_profile("a", &server.uri());
+    let get = |flag| {
+        cx(&home, flag)
+            .args(["-p", "a", "context", "get"])
+            .output()
+            .unwrap()
+    };
+
+    let output = get(false);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let message = stderr(&output);
+    for part in [
+        "`cx context` is experimental and is turned off.",
+        "experimental = [\"agent-context\"]",
+        "CX_EXPERIMENTAL=agent-context",
+        "the cx-context agent skill",
+    ] {
+        assert!(message.contains(part), "{part}: {message}");
+    }
+    assert_eq!(request_count(&server).await, 0);
+
+    get(true);
+    assert_eq!(request_count(&server).await, 1);
+
+    std::fs::write(
+        home.path().join(".cx").join("config.toml"),
+        "experimental = [\"agent-context\"]\n",
+    )
+    .unwrap();
+    get(false);
+    assert_eq!(request_count(&server).await, 2);
+}
+
 #[test]
 fn typed_hidden_command_still_completes_its_arguments() {
     let home = Home::new();
@@ -103,7 +140,7 @@ async fn assert_multi_profile_refused(extra: &[&str]) {
     let home = Home::new();
     home.write_profile("a", &server.uri());
     home.write_profile("b", &server.uri());
-    let output = cx(&home, false)
+    let output = cx(&home, true)
         .args(extra)
         .args(["-o", "text", "context", "get"])
         .output()

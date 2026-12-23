@@ -178,6 +178,7 @@ fn read_only_env_yes_blocks_write() {
 fn context_under_read_only(args: &[&str]) -> String {
     let output = cx()
         .env_remove("CX_READ_ONLY")
+        .env("CX_EXPERIMENTAL", "agent-context")
         .args([
             "--read-only",
             "--api-key",

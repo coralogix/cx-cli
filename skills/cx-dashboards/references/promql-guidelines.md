@@ -182,6 +182,11 @@ Run as range query with `--step 1d --start now-6d --end now`. (Starting from 6 d
 
 ## Performance & Safety Guidelines
 
+- **Never pack many queries into one.** Do not join many sub-queries with `or`, `union(...)` or a `(q1, q2, ...)` list, and do not build such a query with a shell loop. Run one query per label (or per metric, or per service), one after another, and stop when one fails or is rate-limited.
+  - Why: all the branches run at the same time on storage that many teams share, so one such query can make other queries fail. A small probe that passes does not prove that the full query is safe.
+  - This holds even when the user asks for a single query. Say why, then run the queries one by one.
+  - A few branches are fine: `sum(rate(http_errors_total[5m])) or vector(0)`.
+  - To count the distinct values of every label of a metric, use `cx metrics count-label-values <metric>`. If your `cx` does not have it, run `count(count by (<label>) (<metric>{<label>!=""}))` for one label at a time.
 - Prefer **short windows** for `rate()` (e.g., 1–5m) unless data is bursty or sparse.
 - Avoid unbounded fan-out (e.g., joining massive label sets).
 - Keep **cardinality** under control; aggregate early (`sum by (...)`) when only totals are needed.

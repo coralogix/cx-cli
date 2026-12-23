@@ -6,12 +6,13 @@ Query and analyze Coralogix metrics using the `cx metrics` CLI commands with Pro
 
 ## CLI Commands
 
-All metrics operations use `cx metrics` with four subcommands:
+All metrics operations use `cx metrics` with these subcommands:
 
 | Command | Purpose | Key flags |
 |---|---|---|
 | `cx metrics search --name <pattern>` | Find metrics by name (wildcard or substring) | `--name` |
 | `cx metrics get-labels <metric>` | List available label names for a metric | - |
+| `cx metrics count-label-values <metric>` | Count the distinct values of each label of a metric | `--selector`, `--window` |
 | `cx metrics query '<expr>'` | Instant PromQL query (single point in time) | `--time <timestamp>` |
 | `cx metrics query-range '<expr>'` | Range PromQL query (time series) | `--start`, `--end`, `--step` |
 
@@ -112,6 +113,15 @@ cx metrics get-labels <metric_name>
 
 Use the returned label names to build precise PromQL filters. Note: label *values* are not directly queryable via the CLI - infer them from query results or domain knowledge.
 
+To see how many distinct values each label has, use the command that asks for one label at a time:
+
+```bash
+cx metrics count-label-values <metric_name>
+cx metrics count-label-values <metric_name> --selector 'service="checkout"' --window 15m
+```
+
+If your `cx` does not have this command, run one `count(count by (<label>) (<metric_name>{<label>!=""}))` query per label, one after another, and stop when one fails or is rate-limited. Never join the labels into one query with `or` (see "Performance & Safety Guidelines" in `promql-guidelines.md`).
+
 ### 4. Query Construction & Execution
 
 Choose the right query type:
@@ -190,3 +200,4 @@ PromQL results can be large. After every few queries, summarize:
 - **Align step with window**: when using `max_over_time(metric[1d])`, set `--step 1d`
 - **Filter empty labels**: if results have blank label values, add `{label!=""}` to the filter
 - **Aggregate early**: use `sum by (...)` to reduce cardinality before further operations
+- **One query at a time**: never join many sub-queries with `or`; run them one after another

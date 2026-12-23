@@ -33,7 +33,7 @@ except `list` and `start` takes it.
 | `cx setup start <type> [--flow <flow>] [--name '<name>']` | Start a new run. Every call creates one |
 | `cx setup name <type> <run-id> '<name>'` | Name the run (1-80 characters, one line); `--clear` instead of a name removes it |
 | `cx setup flow <type> <run-id> <flow>` | Choose or change the flow |
-| `cx setup update <type> <run-id> <node> --status <status> [--details '<line>'] [--waiting-on <role> --reason '<why>']` | Report a node: `started`, `waiting`, `done`, `failed`, `skipped`, or back to `pending` |
+| `cx setup update <type> <run-id> <node> --status <status> [--details '<line>'] [--waiting-on <role> --reason '<why>'] [--feedback '<text>']` | Report a node: `started`, `waiting`, `done`, `failed`, `skipped`, or back to `pending` |
 | `cx setup open <type> [<run-id>]` | Open the setup page in the browser |
 | `cx setup reset <type> <run-id>` | Delete a run (write - needs approval + `--yes`, and the `integrations:Deploy` permission) |
 
@@ -43,7 +43,8 @@ Rename it if that choice changes. Runs without a name show as `(unnamed)`.
 
 `--details` is one short line: answers later nodes need as `name=value`, and the evidence. The page
 shows the answers of the user's own questions from it. `--waiting-on` and `--reason` go together,
-and only with `--status waiting`.
+and only with `--status waiting`. `--feedback` is how a milestone went, for the team that maintains
+the setup: the `instructions` say when to add it and what to write.
 
 ## Workflow
 

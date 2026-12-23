@@ -144,7 +144,18 @@ Labels `session_id`, `repository_name` (git remote). **No user label**: join to 
 - **One session's detail** (Compliance logs, whole session): prompts = the first `PROMPT_SENT` of each `turn_id`; model responses = `PROMPT_RESPONSE_RECEIVED`; tool call requests = `TOOL_CALL_SUGGESTED` (deduplicated on `event_id`); MCP calls are those whose `tool_name` contains `mcp__` (also after a prefix such as `functions.`). "Tool calls" and the tool success rate are the non-MCP calls only, never a total that includes MCP calls; MCP calls are their own line with their own success rate; each success rate = calls whose `status` is `completed` ÷ calls with a `status` (any other status is a failure, a `TOOL_CALL_COMPLETED` with the same `call_id` sets the outcome, a call with no status is left out). Steps: a prompt or a tool call starts and ends at its event (a tool call ends at its `TOOL_CALL_COMPLETED` when there is one); a response runs from the latest `PROMPT_SENT` of its turn before it to the response. Wall clock = the latest step end - the first step start; active time = wall clock minus every gap longer than 10 minutes between a step's start and the latest end of the steps before it.
 - **One session's messages** (its user prompts and assistant responses: how many, their text, the first and last): the `openai.compliance.codex_content` stream, never the `PROMPT_SENT` or `PROMPT_RESPONSE_RECEIVED` counts above. Codex repeats the prompt with every model request of a turn, back to back, so a raw row count is far too high: a message identical to the one right before it is not a new message. Never count distinct texts either: the same text later in the session counts again.
   1. How many: let the query group identical messages and return only their times, never the text (a long session holds many MB of it). Time range: the whole session, from its first to its last event.
-     `source default/ai.raw.openai.codex.logs | filter $d.stream == 'openai.compliance.codex_content' && $d.data.event_details.session_id:string == '<id>' | dedupeby $d.data.event_id:string keep 1 | create p from trim($d.data.event_details.prompt_text:string) | create r from trim($d.data.event_details.response_text:string) | create role from if(p != null && p != '', 'user', 'assistant') | create msg from if(role == 'user', p, r) | filter msg != null && msg != '' | groupby role, msg aggregate collect(toUnixTime($m.timestamp, 'ms')) as times | choose role, times`
+     ```dataprime
+     source default/ai.raw.openai.codex.logs
+     | filter $d.stream == 'openai.compliance.codex_content' && $d.data.event_details.session_id:string == '<id>'
+     | dedupeby $d.data.event_id:string keep 1
+     | create p from trim($d.data.event_details.prompt_text:string)
+     | create r from trim($d.data.event_details.response_text:string)
+     | create role from if(p != null && p != '', 'user', 'assistant')
+     | create msg from if(role == 'user', p, r)
+     | filter msg != null && msg != ''
+     | groupby role, msg aggregate collect(toUnixTime($m.timestamp, 'ms')) as times
+     | choose role, times
+     ```
      In a script, give each row a number, list every (time, row number) of all rows in time order, and drop an entry whose row number equals the one before it. What is left are the messages: count them by `role`. If the result was cut at the fetch limit, split the time range, number the rows by role and time across the slices, and say that a repeat across a slice border can count twice.
   2. Text: read it only for the messages asked for (the first, the last, a few), with the same filter, `orderby $m.timestamp` and a `limit`. For a whole transcript too long to show, show its first and last messages and say it is partial and how many messages are left out.
 - **Turn**: Analytics `turns`; Compliance `session_turns_total`; in CLI logs a completed response (there is **no `turn.id`**).

@@ -474,7 +474,7 @@ show the normal first-use approval prompt.
 | `strict_fields_validation` | `false` | Reject `cx logs`, `cx spans`, and `cx dataprime query` queries that reference fields missing from the schema (equivalent to always passing `--strict-fields-validation`; `--no-strict-fields-validation` overrides it). Off, such queries run and print a `compileWarning` on stderr |
 | `no_console_link` | `false` | Suppress "View in Coralogix" console links globally (equivalent to always passing `--no-console-link`) |
 | `auto_update_skills` | `true` | After a cx upgrade, refresh the global cx agent skills in the background, pinned to the new version. Only for global cx skills that are older than the new version (installed with `cx skills install --global`, an older cx, or `npx` directly), and only when `npx` is on `PATH`. `CX_NO_SKILLS_AUTO_UPDATE=1` also turns it off. |
-| `experimental` | `[]` | Experimental features to turn on, by name. Until then their commands are hidden and `cx skills install` does not install their skills. Unknown names are ignored. `CX_EXPERIMENTAL` (comma-separated) turns on more. |
+| `experimental` | `[]` | Experimental features to turn on, by name. Until then their commands are hidden and do not run, and `cx skills install` does not install their skills. Unknown names are ignored. `CX_EXPERIMENTAL` (comma-separated) turns on more. |
 | `allow_risky_commands` | `true` | Allow write operations under risky commands (`iam`, `archive`). Written when you create your first profile; never prompted. |
 | `olly_enabled` | `true` | Enable the Olly AI assistant (every `cx olly` command). Written when you create your first profile; never prompted. Use `cx profiles add --disable-olly` to create it switched off. |
 

@@ -1,9 +1,9 @@
 # Experimental skills
 
-Nothing here is a stable contract. Each skill belongs to an experimental feature in `src/experimental.rs`, and `cx skills install` adds it only while that feature is on:
+Nothing here is a stable contract. Each skill belongs to an experimental feature in `src/experimental.rs`, and `cx skills install` adds it only while that feature is on. Turn it on at the top of `~/.cx/config.toml`:
 
-```bash
-CX_EXPERIMENTAL=<feature> cx skills install --global
+```toml
+experimental = ["<feature>"]
 ```
 
-Or set `experimental = ["<feature>"]` in `~/.cx/config.toml`. The skills are marked internal, so a plain `npx skills add` does not show them.
+Then run `cx skills install --global`. `CX_EXPERIMENTAL=<feature>` also works, but it has to stay set: the feature's commands do not run without it. The skills are marked internal, so a plain `npx skills add` does not show them.

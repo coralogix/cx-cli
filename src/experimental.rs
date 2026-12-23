@@ -1,21 +1,22 @@
-//! Experimental features: their commands are hidden and their skills are not
-//! installed until the feature is turned on by name, in `CX_EXPERIMENTAL`
-//! (comma-separated) or in `experimental` in `config.toml`. Either source
-//! turns a feature on. Unknown names are ignored, so a list that still names a
-//! feature made public keeps working.
+//! Experimental features. Until a feature is turned on by name, its commands
+//! are hidden and do not run, and its skills are not installed. The names come
+//! from `CX_EXPERIMENTAL` (comma-separated) and `experimental` in
+//! `config.toml`; either turns a feature on. Unknown names are ignored, so a
+//! list that still names a feature made public keeps working.
 //!
 //! To make a feature public, delete its entry and its hiding tests, and move
 //! its skills from `skills-experimental/` to `skills/`, dropping their
 //! `metadata.internal`: the published install does not show internal skills.
+
+use anyhow::{bail, Result};
 
 pub const ENV_VAR: &str = "CX_EXPERIMENTAL";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Feature {
     pub name: &'static str,
-    /// Top-level commands hidden from help, `cx schema` and completions while
-    /// the feature is off. They still run when typed: the service decides who
-    /// may use them.
+    /// Top-level commands that are left out of help, `cx schema` and
+    /// completions, and do not run, while the feature is off.
     pub commands: &'static [&'static str],
     /// Skills in `skills-experimental/` that `cx skills install` adds while
     /// the feature is on.
@@ -60,6 +61,39 @@ fn hidden_in(features: &[Feature], enabled: &[&Feature]) -> Vec<&'static str> {
         .filter(|f| !enabled.contains(f))
         .flat_map(|f| f.commands.iter().copied())
         .collect()
+}
+
+/// Refuses a top-level command whose feature is off.
+pub fn check_command(command: &str) -> Result<()> {
+    check_in(FEATURES, &enabled(), command)
+}
+
+fn check_in(features: &[Feature], enabled: &[&Feature], command: &str) -> Result<()> {
+    let off = features
+        .iter()
+        .find(|f| f.commands.contains(&command) && !enabled.contains(f));
+    if let Some(feature) = off {
+        bail!(off_message(feature, command));
+    }
+    Ok(())
+}
+
+fn off_message(feature: &Feature, command: &str) -> String {
+    let name = feature.name;
+    let mut message = format!(
+        "`cx {command}` is experimental and is turned off.\n\n\
+         There are two ways to turn it on:\n  \
+         - at the top of ~/.cx/config.toml: experimental = [\"{name}\"]\n  \
+         - as an environment variable: {ENV_VAR}={name}"
+    );
+    if !feature.skills.is_empty() {
+        let plural = if feature.skills.len() > 1 { "s" } else { "" };
+        message.push_str(&format!(
+            "\n\nWhen the feature is on, `cx skills install` also installs the {} agent skill{plural}.",
+            feature.skills.join(", ")
+        ));
+    }
+    message
 }
 
 /// The skills of the features that are on.
@@ -129,6 +163,29 @@ mod tests {
         assert_eq!(skills(&enabled), ["one-skill"]);
         assert_eq!(hidden_in(TABLE, &[]), ["one-cmd"]);
         assert!(skills(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_command_is_refused_only_while_its_feature_is_off() {
+        assert!(check_in(TABLE, &[], "one-cmd").is_err());
+        assert!(check_in(TABLE, &enabled_in(TABLE, Some("two"), &[]), "one-cmd").is_err());
+        assert!(check_in(TABLE, &enabled_in(TABLE, Some("one"), &[]), "one-cmd").is_ok());
+        assert!(check_in(TABLE, &[], "logs").is_ok());
+    }
+
+    #[test]
+    fn the_refusal_names_both_ways_to_turn_the_feature_on_and_its_skill() {
+        assert_eq!(
+            off_message(&TABLE[0], "one-cmd"),
+            "`cx one-cmd` is experimental and is turned off.\n\
+             \n\
+             There are two ways to turn it on:\n  \
+             - at the top of ~/.cx/config.toml: experimental = [\"one\"]\n  \
+             - as an environment variable: CX_EXPERIMENTAL=one\n\
+             \n\
+             When the feature is on, `cx skills install` also installs the one-skill agent skill."
+        );
+        assert!(!off_message(&TABLE[1], "two-cmd").contains("cx skills install"));
     }
 
     #[test]

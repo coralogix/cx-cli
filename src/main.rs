@@ -6509,6 +6509,9 @@ async fn main() -> Result<()> {
     }
 
     let matches = cmd.get_matches();
+    if let Some(name) = matches.subcommand_name() {
+        experimental::check_command(name)?;
+    }
     let cli = Cli::from_arg_matches(&matches)?;
     let visualize = cli.output == Some(OutputArg::Visualize);
     check_visualize(&cli.command, visualize)?;

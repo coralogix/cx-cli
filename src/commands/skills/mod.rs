@@ -295,7 +295,7 @@ fn install_experimental(scope: SkillsScope, agents: &[String], skills: &[&str]) 
     if !output.status.success() {
         print_installer_output(&output);
         bail!(
-            "skills installer exited with {} on the experimental skills ({names}).\n\
+            "skills installer exited with {} while installing the experimental skills ({names}).\n\
              Retry with `{}`.",
             output.status,
             retry_command(scope, agents)
@@ -604,7 +604,7 @@ pub fn run_advanced_install() -> Result<()> {
             .status()
             .context("failed to run npx")?;
         if !status.success() {
-            bail!("skills installer exited with {status} on the experimental skills");
+            bail!("skills installer exited with {status} while installing the experimental skills");
         }
     }
     // Not recorded: the installer exits 0 when the user cancels, and the user

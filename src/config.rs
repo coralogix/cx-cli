@@ -366,7 +366,7 @@ where
         ExperimentalValue::Invalid(_) => {
             INVALID_EXPERIMENTAL_WARNING.call_once(|| {
                 eprintln!(
-                    "warning: ignoring the invalid experimental value in config.toml; expected a list of feature names"
+                    "warning: ignoring invalid `experimental` value in config.toml; expected a list of feature names"
                 );
             });
             vec![]

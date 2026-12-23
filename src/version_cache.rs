@@ -118,9 +118,13 @@ pub fn record_global_skills_install(agents: &[String]) {
 /// still to be done.
 pub fn record_experimental_skills_pending(agents: &[String], pending: bool) {
     let mut state = VersionCheckCache::load();
-    let mut installs = not_covered_by(agents, state.experimental_skills_pending);
+    let mut installs = state.experimental_skills_pending;
     if pending {
+        // The others stay: one of them may succeed where this one fails.
+        installs.retain(|install| install != agents);
         installs.push(agents.to_vec());
+    } else {
+        installs = not_covered_by(agents, installs);
     }
     state.experimental_skills_pending = installs;
     let _ = state.save();
@@ -128,7 +132,7 @@ pub fn record_experimental_skills_pending(agents: &[String], pending: bool) {
 
 /// What is left of `installs` after an install for `agents`. An auto-detected
 /// install covers only another one: cx does not know the agents it finds.
-pub fn not_covered_by(agents: &[String], installs: Vec<Vec<String>>) -> Vec<Vec<String>> {
+fn not_covered_by(agents: &[String], installs: Vec<Vec<String>>) -> Vec<Vec<String>> {
     installs
         .into_iter()
         .filter_map(|mut install| {
@@ -139,6 +143,15 @@ pub fn not_covered_by(agents: &[String], installs: Vec<Vec<String>>) -> Vec<Vec<
             (!install.is_empty()).then_some(install)
         })
         .collect()
+}
+
+/// Let the next refresh start without the wait after the last attempt, which
+/// did not cover the install recorded now.
+pub fn allow_skills_refresh_now() {
+    let mut state = VersionCheckCache::load();
+    state.skills_refresh_attempted_for = None;
+    state.skills_refresh_attempted_at = None;
+    let _ = state.save();
 }
 
 /// Record that the background skills refresh started for `version` now.

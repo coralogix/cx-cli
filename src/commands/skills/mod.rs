@@ -18,7 +18,7 @@ use chrono::{DateTime, Utc};
 use inquire::{Confirm, Select};
 use serde::Deserialize;
 
-use crate::version_cache::{not_covered_by, record_experimental_skills_pending};
+use crate::version_cache::{allow_skills_refresh_now, record_experimental_skills_pending};
 
 /// The source passed to `skills add`. Points at the repo's user-facing
 /// `skills/` subdirectory, not the repo root: `--skill '*'` installs every
@@ -302,6 +302,7 @@ fn install_experimental(scope: SkillsScope, agents: &[String], skills: &[&str]) 
     // Saved before the install, so an interrupted one is retried too.
     if global {
         record_experimental_skills_pending(agents, true);
+        allow_skills_refresh_now();
     }
     let output = run_npx_install(Bundle::Experimental(skills), scope, agents, Run::Foreground)?;
     if !install_succeeded(&output, agents) {
@@ -327,6 +328,7 @@ fn remember_stale_experimental(agents: &[String]) {
         && crate::update_check::experimental_skills_are_stale(CX_VERSION)
     {
         record_experimental_skills_pending(agents, true);
+        allow_skills_refresh_now();
     }
 }
 
@@ -429,10 +431,10 @@ fn run_npx_install(
         cmd.args(build_install_args(source, bundle.skills(), scope, agents));
         if let Bundle::Experimental(_) = bundle {
             cmd.env("INSTALL_INTERNAL_SKILLS", "1");
-            // Inside a coding agent, the installer picks only that agent. A
-            // name it does not know makes it pick all the installed ones, so a
-            // retry covers the same agents wherever it starts.
-            if agents.is_empty() && scope == SkillsScope::Global {
+            // Inside a coding agent, the installer picks only that agent, which
+            // may not be the one the failed install was for. A name it does not
+            // know makes it pick all the installed ones.
+            if agents.is_empty() && run != Run::Foreground {
                 cmd.env("AI_AGENT", "cx");
             }
         }
@@ -549,8 +551,8 @@ fn is_missing_ref(output: &std::process::Output) -> bool {
 /// recorded global install (same agents) with this version's skills, with no
 /// output. When no install was recorded (skills from an older cx or plain
 /// `npx`), there are no recorded agents, so the installer auto-detects them,
-/// as `cx skills install --global` does. When only experimental skills failed
-/// to install, it leaves the published ones alone: a reinstall would overwrite
+/// as `cx skills install --global` does. When only experimental skills need
+/// an install, it leaves the published ones alone: a reinstall would overwrite
 /// local edits. Exits quietly on any problem: the update notice is the fallback.
 pub fn run_auto_refresh() -> Result<()> {
     let Some(_lock) = RefreshLock::acquire() else {
@@ -568,30 +570,34 @@ pub fn run_auto_refresh() -> Result<()> {
         run_npx_install(bundle, SkillsScope::Global, agents, run)
             .is_ok_and(|output| install_succeeded(&output, agents))
     };
-    let only_pending =
-        pending && crate::update_check::published_skills_are_current(&state, CX_VERSION);
-    let published = only_pending || install(Bundle::Published, &state.skills_agents);
-    if published && !only_pending {
+    let stale = crate::update_check::experimental_skills_are_stale(CX_VERSION);
+    let only_experimental =
+        (pending || stale) && crate::update_check::published_skills_are_current(&state, CX_VERSION);
+    if !only_experimental {
+        if !install(Bundle::Published, &state.skills_agents) {
+            return Ok(());
+        }
         crate::version_cache::record_global_skills_install(&state.skills_agents);
         remember_stale_experimental(&state.skills_agents);
     }
     let skills = crate::experimental::skills(&crate::experimental::enabled());
-    if !skills.is_empty() {
-        let mut installs = state.experimental_skills_pending;
-        if !only_pending {
-            installs = not_covered_by(&state.skills_agents, installs);
-            installs.insert(0, state.skills_agents);
+    if skills.is_empty() {
+        return Ok(());
+    }
+    let mut installs = state.experimental_skills_pending;
+    if !only_experimental || stale {
+        installs.retain(|agents| *agents != state.skills_agents);
+        installs.insert(0, state.skills_agents);
+    }
+    for agents in installs {
+        // This also moves it to the end of the list, so an install that hangs
+        // does not take the time of the others again.
+        record_experimental_skills_pending(&agents, true);
+        if install(Bundle::Experimental(&skills), &agents) {
+            record_experimental_skills_pending(&agents, false);
         }
-        for agents in installs {
-            // This also moves it to the end of the list, so an install that
-            // hangs does not take the time of the others again.
-            record_experimental_skills_pending(&agents, true);
-            if published && install(Bundle::Experimental(&skills), &agents) {
-                record_experimental_skills_pending(&agents, false);
-            }
-            if Instant::now() >= deadline {
-                break;
-            }
+        if Instant::now() >= deadline {
+            break;
         }
     }
     Ok(())
@@ -703,12 +709,14 @@ pub fn run_advanced_install() -> Result<()> {
     // The installer exits 0 when the user cancels it too, so ask before
     // starting a second one.
     if !skills.is_empty()
+        && std::io::stdin().is_terminal()
         && Confirm::new(&format!(
             "Also install the experimental skills ({})?",
             skills.join(", ")
         ))
         .with_default(true)
-        .prompt()?
+        .prompt_skippable()?
+        .unwrap_or(false)
     {
         let source = pinned_source(EXPERIMENTAL_SKILLS_SOURCE, CX_VERSION);
         let names = skills.join(" ");

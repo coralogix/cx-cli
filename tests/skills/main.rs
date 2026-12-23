@@ -725,7 +725,7 @@ impl ExperimentalRig {
 if [ "$3" = "ls" ]; then echo '[{{"name":"cx-alerts","source":"coralogix/cx-cli"}}]'; exit 0; fi
 case "$*" in
 *cx-context*) args="$*"; echo "experimental ${{args#* -g }}" >> "{log}"; while read -r line; do echo "$line"; done < "{state}" > "{log}.state"; [ ! -e "{fail}" ];;
-*add*) echo published >> "{log}"; [ ! -e "{fail}_published" ];;
+*add*) echo published >> "{log}"; [ ! -e "{fail}_spawn" ] || /bin/rm "$0"; [ ! -e "{fail}_published" ];;
 esac
 "#,
             log = log.display(),
@@ -807,12 +807,30 @@ fn a_failed_experimental_install_is_retried_without_the_published_skills() {
     ]);
 }
 
-/// The skills were installed with plain `npx`: cx has no version for them.
+#[cfg(unix)]
+#[test]
+fn an_experimental_install_that_cannot_start_is_pending() {
+    let rig = ExperimentalRig::new("experimental_spawn");
+    fs::write(rig.bin.join("fail_spawn"), "").unwrap();
+    let install = ["skills", "install", "--global", "--agent", "cursor"];
+    let output = rig.run("agent-context", &install);
+    assert!(!output.status.success(), "{output:?}");
+    let state = read_state(&rig.home);
+    let pending = serde_json::json!(["cursor"]);
+    assert_eq!(state["experimental_skills_pending"], pending, "{state}");
+}
+
+/// The skills were installed with plain `npx`: cx has no version for them, and
+/// the experimental one is old.
 #[cfg(unix)]
 #[test]
 fn an_experimental_install_that_fails_in_init_is_retried_for_its_agents() {
     let rig = ExperimentalRig::new("experimental_init");
     fs::write(state_path(&rig.home), r#"{"skills_agents":["windsurf"]}"#).unwrap();
+    let lock = rig.home.join("state/skills/.skill-lock.json");
+    let old_skill = r#""skills":{"cx-context":{"source":"coralogix/cx-cli","ref":"v0.0.1"},"#;
+    let contents = fs::read_to_string(&lock).unwrap();
+    fs::write(&lock, contents.replace(r#""skills":{"#, old_skill)).unwrap();
     fs::write(&rig.fail, "").unwrap();
     let output = rig.run(
         "agent-context",
@@ -828,6 +846,10 @@ fn an_experimental_install_that_fails_in_init_is_retried_for_its_agents() {
         ],
     );
     assert!(output.status.success(), "{output:?}");
+
+    // No notice asks to reinstall the published skills.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("[cx update]"), "{stderr}");
 
     fs::remove_file(&rig.fail).unwrap();
     rig.run("agent-context", &["cleanup"]);

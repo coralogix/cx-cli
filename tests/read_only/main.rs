@@ -284,3 +284,56 @@ fn read_only_flag_blocks_product_analytics_writes() {
         assert!(stderr.contains("read-only mode"), "stderr: {stderr}");
     }
 }
+
+/// Commands that change something although their last word is not a write verb.
+const WRITES_WITHOUT_A_WRITE_VERB: &[&[&str]] = &[
+    &["cases", "comment", "abc", "--text", "hi"],
+    &["olly", "ask", "hi"],
+    &["notifications", "test", "connector"],
+    &["notifications", "test", "destination"],
+    &["notifications", "test", "preset"],
+    &["integrations", "test", "--id", "abc"],
+    &["integrations", "contextual-data", "test", "abc"],
+    &["webhooks", "test", "abc"],
+];
+
+#[test]
+fn read_only_flag_blocks_writes_without_a_write_verb() {
+    for args in WRITES_WITHOUT_A_WRITE_VERB {
+        let output = cx()
+            .args(["--read-only", "--yes"])
+            .args(*args)
+            .args(["--api-key", "fake", "--region", "us1"])
+            .write_stdin("{}")
+            .output()
+            .expect("failed to run cx");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{args:?} should be blocked");
+        assert!(stderr.contains("read-only mode"), "{args:?}: {stderr}");
+    }
+}
+
+#[test]
+fn read_only_profile_blocks_writes_without_a_write_verb() {
+    let home = temp_home();
+    let profiles = home.join(".cx").join("profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(
+        profiles.join("ro.toml"),
+        "region = \"us1\"\nread_only = true\n",
+    )
+    .unwrap();
+    for args in WRITES_WITHOUT_A_WRITE_VERB {
+        let output = Command::cargo_bin("cx")
+            .expect("cx binary should build")
+            .env("CX_HOME", &home)
+            .args(["--profile", "ro", "--yes"])
+            .args(*args)
+            .write_stdin("{}")
+            .output()
+            .expect("failed to run cx");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{args:?} should be blocked");
+        assert!(stderr.contains("read-only mode"), "{args:?}: {stderr}");
+    }
+}

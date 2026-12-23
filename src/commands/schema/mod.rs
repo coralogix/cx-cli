@@ -2,7 +2,7 @@ use anyhow::Result;
 use clap::{ArgAction, Command};
 use serde_json::{json, Value};
 
-use crate::update_check;
+use crate::{safety, update_check};
 
 pub fn run(cmd: Command) -> Result<()> {
     let mut schema = build_schema(&cmd);
@@ -20,22 +20,44 @@ pub fn build_schema(cmd: &Command) -> Value {
     json!({
         "name": cmd.get_name(),
         "version": version,
+        // Accepted before or after any command.
+        "global_arguments": build_arguments(cmd),
         "commands": cmd.get_subcommands()
             .filter(|sub| !sub.is_hide_set() && sub.get_name() != "help")
-            .map(build_command)
+            .map(|sub| build_command(sub, &[]))
             .collect::<Vec<_>>()
     })
 }
 
-fn build_command(cmd: &Command) -> Value {
+fn build_command(cmd: &Command, parents: &[&str]) -> Value {
+    let path = [parents, &[cmd.get_name()]].concat();
     let subcommands: Vec<Value> = cmd
         .get_subcommands()
         .filter(|sub| !sub.is_hide_set() && sub.get_name() != "help")
-        .map(build_command)
+        .map(|sub| build_command(sub, &path))
         .collect();
+    let arguments = build_arguments(cmd);
 
-    let arguments: Vec<Value> = cmd
-        .get_arguments()
+    let mut obj = json!({
+        "name": cmd.get_name(),
+    });
+    if let Some(about) = cmd.get_about() {
+        obj["description"] = json!(about.to_string());
+    }
+    if subcommands.is_empty() {
+        // What read-only mode allows, so a caller can tell before running it.
+        obj["read_only"] = json!(safety::is_read_only_command(&path));
+    } else {
+        obj["subcommands"] = json!(subcommands);
+    }
+    if !arguments.is_empty() {
+        obj["arguments"] = json!(arguments);
+    }
+    obj
+}
+
+fn build_arguments(cmd: &Command) -> Vec<Value> {
+    cmd.get_arguments()
         .filter(|arg| arg.get_id() != "help" && arg.get_id() != "version")
         .map(|arg| {
             let positional = arg.is_positional();
@@ -74,19 +96,5 @@ fn build_command(cmd: &Command) -> Value {
             }
             obj
         })
-        .collect();
-
-    let mut obj = json!({
-        "name": cmd.get_name(),
-    });
-    if let Some(about) = cmd.get_about() {
-        obj["description"] = json!(about.to_string());
-    }
-    if !subcommands.is_empty() {
-        obj["subcommands"] = json!(subcommands);
-    }
-    if !arguments.is_empty() {
-        obj["arguments"] = json!(arguments);
-    }
-    obj
+        .collect()
 }

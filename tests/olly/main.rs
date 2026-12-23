@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use assert_cmd::Command as AssertCommand;
-use serde_json::json;
+use serde_json::{json, Value};
 use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -169,7 +169,8 @@ async fn ask_creates_chat_and_sends_message() {
         "What alerts fired today?",
         &[],
         None,
-        "gpt-5.2",
+        Some("gpt-5.2"),
+        None,
         Some(900),
         true,
         None,
@@ -211,7 +212,8 @@ async fn ask_continues_existing_chat() {
         "Tell me more",
         &[],
         Some("11111111-1111-4111-8111-111111111111"),
-        "gpt-5.2",
+        Some("gpt-5.2"),
+        None,
         Some(900),
         true,
         None,
@@ -264,7 +266,8 @@ async fn ask_with_different_models() {
         "Analyze this complex issue",
         &[],
         None,
-        "advanced",
+        Some("advanced"),
+        None,
         Some(900),
         true,
         None,
@@ -309,7 +312,8 @@ async fn ask_handles_cancelled_response() {
         "Query that gets cancelled",
         &[],
         None,
-        "gpt-5.2",
+        Some("gpt-5.2"),
+        None,
         Some(900),
         true,
         None,
@@ -330,7 +334,8 @@ async fn ask_rejects_multi_profile() {
         "Hello",
         &[],
         None,
-        "gpt-5.2",
+        Some("gpt-5.2"),
+        None,
         Some(900),
         true,
         None,
@@ -385,7 +390,8 @@ async fn ask_sends_skill_interaction_mode() {
         "Test message",
         &[],
         None,
-        "gpt-5.2",
+        Some("gpt-5.2"),
+        None,
         Some(900),
         true,
         None,
@@ -437,7 +443,8 @@ async fn ask_sends_agent_to_agent_mode_when_enabled() {
         "Test message",
         &[],
         None,
-        "gpt-5.2",
+        Some("gpt-5.2"),
+        None,
         Some(900),
         true,
         None,
@@ -489,7 +496,8 @@ async fn ask_can_disable_agent_to_agent_mode() {
         "Test message",
         &[],
         None,
-        "gpt-5.2",
+        Some("gpt-5.2"),
+        None,
         Some(900),
         false,
         None,
@@ -696,6 +704,144 @@ async fn agent_to_agent_mode_does_not_swallow_positional_message() {
         .success();
 }
 
+// ── `ask --model` and `--reasoning-effort` ───────────────────────────────────
+
+const ASK_CHAT_ID: &str = "11111111-1111-4111-8111-111111111111";
+
+/// Run `ask` with `extra` flags and return the body it sent.
+async fn ask_body(extra: &[&str]) -> Value {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/api/v2/olly/v2/chats/{ASK_CHAT_ID}/interactions/"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "i1", "chat_id": ASK_CHAT_ID, "status": "COMPLETED", "responses": []
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let home = cli_temp_home();
+    cli_write_profile(&home, &server.uri());
+
+    cx_olly(&home)
+        .args(["olly", "ask", "Hi", "--chat-id", ASK_CHAT_ID])
+        .args(extra)
+        .assert()
+        .success();
+    let requests = server.received_requests().await.unwrap();
+    serde_json::from_slice(&requests[0].body).unwrap()
+}
+
+#[tokio::test]
+async fn ask_leaves_the_model_and_effort_to_the_api_by_default() {
+    let body = ask_body(&[]).await;
+    assert!(body.get("model_choice").is_none(), "{body}");
+    assert!(body.get("reasoning_effort").is_none(), "{body}");
+}
+
+#[tokio::test]
+async fn ask_sends_the_model_alias_and_effort() {
+    let body = ask_body(&["--model", "gpt-balanced", "--reasoning-effort", "high"]).await;
+    assert_eq!(body["model_choice"], "gpt-balanced");
+    assert_eq!(body["reasoning_effort"], "high");
+}
+
+/// Run a failing `ask`, answered with `response`, and return its stderr.
+async fn failed_ask_stderr(response: ResponseTemplate, args: &[&str]) -> String {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v2/olly/v2/chats/"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"id": ASK_CHAT_ID, "title": ""})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/api/v2/olly/v2/chats/{ASK_CHAT_ID}/interactions/"
+        )))
+        .respond_with(response)
+        .expect(1)
+        .mount(&server)
+        .await;
+    let home = cli_temp_home();
+    cli_write_profile(&home, &server.uri());
+
+    let output = cx_olly(&home)
+        .args(["olly", "ask", "Hi"])
+        .args(args)
+        .output()
+        .expect("cx must run");
+    assert!(!output.status.success());
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// Run `ask` with an unserved model and return its stderr.
+async fn unserved_model_stderr(extra: &[&str]) -> String {
+    let response = ResponseTemplate::new(400).set_body_json(json!({
+        "detail": "Model 'gpt-5.5' is not available in this environment. Use 'gpt-balanced' instead.",
+        "code": "model_not_available",
+        "model": "gpt-5.5",
+        "suggested_model": "gpt-balanced"
+    }));
+    failed_ask_stderr(response, &[&["--model", "gpt-5.5"], extra].concat()).await
+}
+
+#[tokio::test]
+async fn ask_failing_on_a_new_chat_shows_the_suggested_alias_and_the_chat_to_reuse() {
+    let stderr = unserved_model_stderr(&[]).await;
+    assert!(stderr.contains("Use 'gpt-balanced' instead."), "{stderr}");
+    assert!(
+        stderr.contains(&format!("--chat-id {ASK_CHAT_ID}")),
+        "{stderr}"
+    );
+}
+
+#[tokio::test]
+async fn ask_failing_on_an_existing_chat_shows_only_the_api_error() {
+    let stderr = unserved_model_stderr(&["--chat-id", ASK_CHAT_ID]).await;
+    assert!(stderr.contains("Use 'gpt-balanced' instead."), "{stderr}");
+    assert!(!stderr.contains("If you retry"), "{stderr}");
+}
+
+fn assert_check_hint(stderr: &str, suffix: &str) {
+    let hint = format!("Check before you retry: cx olly chats get {ASK_CHAT_ID}{suffix}");
+    assert!(stderr.lines().any(|l| l.ends_with(&hint)), "{stderr}");
+    assert!(!stderr.contains("If you retry"), "{stderr}");
+}
+
+#[tokio::test]
+async fn ask_timing_out_on_a_new_chat_says_to_check_before_retrying() {
+    let response = ResponseTemplate::new(200)
+        .set_delay(Duration::from_secs(4))
+        .set_body_json(json!({}));
+    let stderr = failed_ask_stderr(response, &["--http-timeout", "2"]).await;
+    assert!(stderr.contains("HTTP request timed out"), "{stderr}");
+    assert_check_hint(&stderr, "");
+}
+
+#[tokio::test]
+async fn ask_with_an_unclear_failure_on_a_new_chat_says_to_check_before_retrying() {
+    for status in [408, 500, 504] {
+        let stderr = failed_ask_stderr(ResponseTemplate::new(status), &["-p", "default"]).await;
+        assert!(stderr.contains(&status.to_string()), "{stderr}");
+        assert_check_hint(&stderr, " -p default");
+    }
+}
+
+#[tokio::test]
+async fn ask_forbidden_on_a_new_chat_shows_the_chat_to_reuse() {
+    let stderr = failed_ask_stderr(ResponseTemplate::new(403), &[]).await;
+    assert!(
+        stderr.contains(&format!(
+            "If you retry, reuse the new chat: --chat-id {ASK_CHAT_ID}"
+        )),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("may still be working"), "{stderr}");
+}
+
 // ── `ask --no-wait` and `interactions get` ───────────────────────────────────
 
 #[tokio::test]
@@ -768,6 +914,50 @@ async fn ask_no_wait_does_not_block_and_prints_the_next_command() {
     let requests = server.received_requests().await.unwrap();
     let body: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
     assert!(body.get("timeout_seconds").is_none(), "body: {body}");
+}
+
+#[tokio::test]
+async fn ask_no_wait_hint_names_the_writable_profile_that_ran_it() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(
+            "/api/v2/olly/v2/chats/11111111-1111-4111-8111-111111111111/interactions/",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "22222222-2222-4222-8222-222222222222",
+            "chat_id": "11111111-1111-4111-8111-111111111111",
+            "status": "in_progress",
+            "responses": null
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let home = cli_temp_home();
+    cli_write_profile(&home, &server.uri());
+    std::fs::write(
+        home.join(".cx").join("profiles").join("ro.toml"),
+        "region = \"us1\"\nread_only = true\n",
+    )
+    .unwrap();
+
+    let output = cx_olly(&home)
+        .env("NO_COLOR", "1")
+        .args(["-p", "ro", "-p", "default", "olly", "ask", "Investigate"])
+        .args([
+            "--chat-id",
+            "11111111-1111-4111-8111-111111111111",
+            "--no-wait",
+            "-o",
+            "text",
+        ])
+        .output()
+        .expect("failed to run cx");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.trim_end().ends_with(" -p default"),
+        "output: {output:?}"
+    );
 }
 
 #[tokio::test]

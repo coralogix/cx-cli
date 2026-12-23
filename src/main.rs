@@ -540,8 +540,8 @@ Examples:
     #[command(after_help = "\
 Examples:
   cx logs 'filter $m.severity == ERROR'
-  cx logs 'filter $d.message ~ \"timeout\"' --start now-6h --tier archive
-  cx logs 'filter $l.applicationname == \"api\"' --limit 200 -o json
+  cx logs \"filter \\$d.message ~ 'timeout'\" --start now-6h --tier archive
+  cx logs \"filter \\$l.applicationname == 'api'\" --limit 200 -o json
 
 RUM (frontend) data: query cx dataprime query --source rum.events '<query>' first.
 Legacy cx_rum logs are only a fallback when rum.events has no data.")]
@@ -582,8 +582,8 @@ Legacy cx_rum logs are only a fallback when rum.events has no data.")]
     /// Query spans using DataPrime syntax.
     #[command(after_help = "\
 Examples:
-  cx spans 'filter $d.traceID == \"abc123\"'
-  cx spans 'filter $l.serviceName == \"checkout\"' --start now-2h --limit 50
+  cx spans \"filter \\$d.traceID == 'abc123'\"
+  cx spans \"filter \\$l.serviceName == 'checkout'\" --start now-2h --limit 50
   cx spans 'groupby $l.operationName aggregate avg($m.duration) as avg_latency'
   cx spans 'filter $m.duration > 1000000' --tier archive -o json")]
     Spans {
@@ -1325,7 +1325,7 @@ enum DataprimeCmd {
     /// query itself or use `--source` to set the default source.
     #[command(after_help = "\
 Examples:
-  cx dataprime query 'source logs | filter $m.severity == \"ERROR\"'
+  cx dataprime query 'source logs | filter $m.severity == ERROR'
   cx dataprime query --source logs 'filter $m.severity == ERROR'
   cx dataprime query --source spans 'filter $m.duration > 1000000' --start now-6h
   cx dataprime query 'source logs | groupby $l.subsystemname aggregate count()' --limit 50")]

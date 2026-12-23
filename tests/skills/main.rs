@@ -1013,6 +1013,28 @@ fn a_failed_published_refresh_is_retried_with_the_experimental_skills() {
     rig.assert_installs(&["published", "published", "experimental AI_AGENT=cx --json"]);
 }
 
+/// The installer marks a skill that failed for only one agent as current.
+#[cfg(unix)]
+#[test]
+fn a_partly_failed_published_refresh_keeps_the_experimental_install() {
+    let rig = ExperimentalRig::new("experimental_partial");
+    let state = r#"{"skills_installed_for":"0.0.1","skills_agents":["codex"]}"#;
+    fs::write(state_path(&rig.home), state).unwrap();
+    let lock = rig.home.join("state/skills/.skill-lock.json");
+    let current = fs::read_to_string(&lock).unwrap();
+    let old = current.replace(env!("CARGO_PKG_VERSION"), "0.0.1");
+    fs::write(&lock, old).unwrap();
+    let fail_published = rig.bin.join("fail_published");
+    fs::write(&fail_published, "").unwrap();
+    rig.run("agent-context", &["skills", "auto-refresh"]);
+
+    fs::remove_file(&fail_published).unwrap();
+    fs::write(&lock, current).unwrap();
+    rig.run("agent-context", &["cleanup"]);
+    rig.wait_until_done();
+    rig.assert_installs(&["published", "experimental -a codex --json"]);
+}
+
 /// The published skills are current, so their local edits stay.
 #[cfg(unix)]
 #[test]
@@ -1029,14 +1051,66 @@ fn an_old_experimental_skill_is_refreshed_without_the_published_ones() {
 
 #[cfg(unix)]
 #[test]
+fn a_retry_that_covers_an_agent_replaces_its_own_retry() {
+    let rig = ExperimentalRig::new("experimental_covered");
+    let pending = r#"{"experimental_skills_pending":[["codex","cursor"],["codex"]]}"#;
+    fs::write(state_path(&rig.home), pending).unwrap();
+    rig.run("agent-context", &["skills", "auto-refresh"]);
+    rig.assert_installs(&["experimental -a codex cursor --json"]);
+}
+
+/// Else one that hangs would take the time of the others every day.
+#[cfg(unix)]
+#[test]
+fn a_retry_for_the_usual_agents_keeps_its_place() {
+    let rig = ExperimentalRig::new("experimental_order");
+    let state =
+        r#"{"skills_agents":["codex"],"experimental_skills_pending":[["cursor"],["codex"]]}"#;
+    fs::write(state_path(&rig.home), state).unwrap();
+    let lock = rig.home.join("state/skills/.skill-lock.json");
+    let old_skill = r#""skills":{"cx-context":{"source":"coralogix/cx-cli","ref":"v0.0.1"},"#;
+    let contents = fs::read_to_string(&lock).unwrap();
+    fs::write(&lock, contents.replace(r#""skills":{"#, old_skill)).unwrap();
+    rig.run("agent-context", &["skills", "auto-refresh"]);
+    rig.assert_installs(&[
+        "experimental -a cursor --json",
+        "experimental -a codex --json",
+    ]);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_upgrade_with_the_feature_off_does_not_delay_a_retry() {
+    let rig = ExperimentalRig::new("experimental_off_attempt");
+    let version = env!("CARGO_PKG_VERSION");
+    let now = chrono::Utc::now().to_rfc3339();
+    let state = format!(
+        r#"{{"skills_installed_for":"0.0.1","experimental_skills_pending":[["cursor"]],"skills_refresh_attempted_for":"{version}","skills_refresh_attempted_at":"{now}"}}"#
+    );
+    fs::write(state_path(&rig.home), state).unwrap();
+    let lock = rig.home.join("state/skills/.skill-lock.json");
+    let contents = fs::read_to_string(&lock).unwrap();
+    fs::write(&lock, contents.replace(version, "0.0.1")).unwrap();
+    rig.run("", &["skills", "auto-refresh"]);
+    rig.assert_installs(&["published"]);
+    let state = read_state(&rig.home);
+    assert!(state["skills_refresh_attempted_for"].is_null(), "{state}");
+}
+
+#[cfg(unix)]
+#[test]
 fn interactive_install_without_a_terminal_skips_the_experimental_question() {
     let rig = ExperimentalRig::new("experimental_no_tty");
     let output = rig.run("agent-context", &["skills", "install", "--interactive"]);
     assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let skipped = "Skipped the experimental skills (cx-context)";
+    assert!(stdout.contains(skipped), "{stdout}");
     rig.assert_installs(&["published"]);
 }
 
-/// The user may have declined the skill in an interactive install.
+/// The user may have declined the skill in an interactive install. An upgrade
+/// installs it.
 #[cfg(unix)]
 #[test]
 fn a_missing_experimental_skill_is_not_installed_unasked() {

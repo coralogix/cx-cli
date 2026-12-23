@@ -293,13 +293,15 @@ fn install_experimental(scope: SkillsScope, agents: &[String], skills: &[&str]) 
         return Ok(());
     }
     let names = skills.join(", ");
-    let global = scope == SkillsScope::Global;
-    if global {
-        record_experimental_skills_pending(Some(agents));
-    }
     println!("Installing experimental skills: {names}…");
     let output = run_npx_install(Bundle::Experimental(skills), scope, agents, Run::Foreground)?;
-    if !install_succeeded(&output, agents) {
+    let succeeded = install_succeeded(&output, agents);
+    // Not before the install: a cx command that runs meanwhile would start a
+    // refresh.
+    if scope == SkillsScope::Global {
+        record_experimental_skills_pending((!succeeded).then_some(agents));
+    }
+    if !succeeded {
         print_installer_output(&output, agents);
         bail!(
             "skills installer exited with {} while installing the experimental skills ({names}).\n\
@@ -307,9 +309,6 @@ fn install_experimental(scope: SkillsScope, agents: &[String], skills: &[&str]) 
             output.status,
             retry_command(scope, agents)
         );
-    }
-    if global {
-        record_experimental_skills_pending(None);
     }
     println!("✓ Installed experimental skills: {names}");
     Ok(())
@@ -536,29 +535,29 @@ pub fn run_auto_refresh() -> Result<()> {
         return Ok(());
     };
     let state = crate::version_cache::VersionCheckCache::load();
-    let run = Run::Background(Instant::now() + BACKGROUND_TIMEOUT);
-    let only_pending = state.experimental_skills_pending.is_some()
-        && crate::update_check::published_skills_are_current(&state, CX_VERSION);
-    if !only_pending {
-        let agents = &state.skills_agents;
-        let output = run_npx_install(Bundle::Published, SkillsScope::Global, agents, run)?;
-        if !install_succeeded(&output, agents) {
-            return Ok(());
-        }
-        crate::version_cache::record_global_skills_install(agents);
-    }
-    let skills = crate::experimental::skills(&crate::experimental::enabled());
-    if skills.is_empty() {
+    let pending = state.experimental_skills_pending.is_some();
+    // Another command finished the work since this refresh was started.
+    if !pending && state.skills_installed_for.as_deref() == Some(CX_VERSION) {
         return Ok(());
     }
-    let agents = state
-        .experimental_skills_pending
-        .unwrap_or(state.skills_agents);
-    record_experimental_skills_pending(Some(&agents));
-    let bundle = Bundle::Experimental(&skills);
-    let output = run_npx_install(bundle, SkillsScope::Global, &agents, run)?;
-    if install_succeeded(&output, &agents) {
-        record_experimental_skills_pending(None);
+    let run = Run::Background(Instant::now() + BACKGROUND_TIMEOUT);
+    let install = |bundle: Bundle, agents: &[String]| {
+        run_npx_install(bundle, SkillsScope::Global, agents, run)
+            .is_ok_and(|output| install_succeeded(&output, agents))
+    };
+    let only_pending =
+        pending && crate::update_check::published_skills_are_current(&state, CX_VERSION);
+    let published = only_pending || install(Bundle::Published, &state.skills_agents);
+    if published && !only_pending {
+        crate::version_cache::record_global_skills_install(&state.skills_agents);
+    }
+    let skills = crate::experimental::skills(&crate::experimental::enabled());
+    if !skills.is_empty() {
+        let agents = state
+            .experimental_skills_pending
+            .unwrap_or(state.skills_agents);
+        let installed = published && install(Bundle::Experimental(&skills), &agents);
+        record_experimental_skills_pending((!installed).then_some(&agents));
     }
     Ok(())
 }

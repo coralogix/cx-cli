@@ -394,6 +394,8 @@ fn skills_status_with_refresh(state: &VersionCheckCache, current: &str) -> Skill
             SkillsStatus::Refreshing
         }
         RefreshDecision::InProgress => SkillsStatus::Current,
+        // Only experimental skills are missing, and their install reported it.
+        _ if published_skills_are_current(state, current) => SkillsStatus::Current,
         _ => without_repeat_unknown_notice(
             status,
             state.skills_unknown_noticed_for.as_deref(),

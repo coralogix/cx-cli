@@ -143,10 +143,10 @@ fn install_adds_the_skills_of_experimental_features_that_are_on() {
         lines,
         [
             format!(
-                "internal= -y skills@1.8.1 add coralogix/cx-cli/skills#v{version} --skill * -y -g -a cursor"
+                "internal= -y skills@1.8.1 add coralogix/cx-cli/skills#v{version} --skill * -y -g -a cursor --json"
             ),
             format!(
-                "internal=1 -y skills@1.8.1 add coralogix/cx-cli/skills-experimental#v{version} --skill cx-context -y -g -a cursor"
+                "internal=1 -y skills@1.8.1 add coralogix/cx-cli/skills-experimental#v{version} --skill cx-context -y -g -a cursor --json"
             ),
         ]
     );
@@ -699,6 +699,154 @@ fn outdated_global_skills_refresh_in_the_background() {
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// A fake `npx` that lists cx-alerts as installed and appends each install to
+/// `log`, with its last arguments for the experimental skills. Installing cx-context fails while `fail` exists. The
+/// lock file has cx-alerts for this version.
+#[cfg(unix)]
+struct ExperimentalRig {
+    home: PathBuf,
+    bin: PathBuf,
+    fail: PathBuf,
+    log: PathBuf,
+}
+
+#[cfg(unix)]
+impl ExperimentalRig {
+    fn new(tag: &str) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let home = temp_dir(tag);
+        let bin = temp_dir(&format!("{tag}_bin"));
+        let (fail, log) = (bin.join("fail"), bin.join("log"));
+        let npx = bin.join("npx");
+        let script = format!(
+            r#"#!/bin/sh
+if [ "$3" = "ls" ]; then echo '[{{"name":"cx-alerts","source":"coralogix/cx-cli"}}]'; exit 0; fi
+case "$*" in
+*cx-context*) args="$*"; echo "experimental ${{args#* -g }}" >> "{log}"; [ ! -e "{fail}" ];;
+*add*) echo published >> "{log}";;
+esac
+"#,
+            log = log.display(),
+            fail = fail.display()
+        );
+        fs::write(&npx, script).unwrap();
+        fs::set_permissions(&npx, fs::Permissions::from_mode(0o755)).unwrap();
+        let lock_dir = home.join("state").join("skills");
+        fs::create_dir_all(&lock_dir).unwrap();
+        let version = env!("CARGO_PKG_VERSION");
+        fs::write(
+            lock_dir.join(".skill-lock.json"),
+            format!(
+                r#"{{"version":3,"skills":{{"cx-alerts":{{"source":"coralogix/cx-cli","ref":"v{version}"}}}}}}"#
+            ),
+        )
+        .unwrap();
+        fs::create_dir_all(home.join(".cx")).unwrap();
+        Self {
+            home,
+            bin,
+            fail,
+            log,
+        }
+    }
+
+    fn run(&self, experimental: &str, args: &[&str]) -> std::process::Output {
+        cx(&self.home, &self.bin)
+            .env("XDG_STATE_HOME", self.home.join("state"))
+            .env("CX_EXPERIMENTAL", experimental)
+            .env_remove("CX_NO_UPDATE_NOTIFIER")
+            .env_remove("CX_NO_SKILLS_AUTO_UPDATE")
+            .args(args)
+            .output()
+            .expect("failed to run cx")
+    }
+
+    fn assert_installs(&self, expected: &[&str]) {
+        let log = fs::read_to_string(&self.log).unwrap();
+        assert_eq!(log.lines().collect::<Vec<_>>(), expected);
+    }
+
+    fn wait_until_done(&self) {
+        let recorded = || {
+            let state = read_state(&self.home);
+            state["experimental_skills_pending"].is_null()
+        };
+        assert!(
+            wait_for(recorded),
+            "the retry never finished; state: {}",
+            read_state(&self.home)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_experimental_install_is_retried_without_the_published_skills() {
+    let rig = ExperimentalRig::new("experimental_retry");
+    fs::write(&rig.fail, "").unwrap();
+    let output = rig.run(
+        "agent-context",
+        &["skills", "install", "--global", "--agent", "cursor"],
+    );
+    assert!(!output.status.success(), "{output:?}");
+
+    fs::remove_file(&rig.fail).unwrap();
+    rig.run("", &["cleanup"]);
+    let state = read_state(&rig.home);
+    assert!(state["skills_refresh_attempted_for"].is_null(), "{state}");
+
+    rig.run("agent-context", &["cleanup"]);
+    rig.wait_until_done();
+    rig.assert_installs(&[
+        "published",
+        "experimental -a cursor --json",
+        "experimental -a cursor --json",
+    ]);
+}
+
+/// The skills were installed with plain `npx`: cx has no version for them.
+#[cfg(unix)]
+#[test]
+fn an_experimental_install_that_fails_in_init_is_retried_for_its_agents() {
+    let rig = ExperimentalRig::new("experimental_init");
+    fs::write(state_path(&rig.home), r#"{"skills_agents":["windsurf"]}"#).unwrap();
+    fs::write(&rig.fail, "").unwrap();
+    let output = rig.run(
+        "agent-context",
+        &[
+            "init",
+            "--url",
+            "http://127.0.0.1:9",
+            "--api-key",
+            "k",
+            "--global-skills",
+            "--agent",
+            "cursor",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+
+    fs::remove_file(&rig.fail).unwrap();
+    rig.run("agent-context", &["cleanup"]);
+    rig.wait_until_done();
+    rig.assert_installs(&[
+        "experimental -a cursor --json",
+        "experimental -a cursor --json",
+    ]);
+}
+
+/// The user may have declined the skill in an interactive install.
+#[cfg(unix)]
+#[test]
+fn a_missing_experimental_skill_is_not_installed_unasked() {
+    let rig = ExperimentalRig::new("experimental_unasked");
+    let output = rig.run("agent-context", &["cleanup"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("[cx update]"), "{stderr}");
+    let state = read_state(&rig.home);
+    assert!(state["skills_refresh_attempted_for"].is_null(), "{state}");
 }
 
 #[cfg(unix)]

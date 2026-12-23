@@ -9,7 +9,7 @@ description: >
   instructions to follow, and every step is reported so the setup page in the web app shows the run
   live.
 metadata:
-  version: "0.7.0"
+  version: "0.7.1"
 ---
 
 # Setup Skill
@@ -35,7 +35,7 @@ except `list` and `start` takes it.
 | `cx setup flow <type> <run-id> <flow>` | Choose or change the flow |
 | `cx setup update <type> <run-id> <node> --status <status> [--details '<line>'] [--waiting-on <role> --reason '<why>']` | Report a node: `started`, `waiting`, `done`, `failed`, `skipped`, or back to `pending` |
 | `cx setup open <type> [<run-id>]` | Open the setup page in the browser |
-| `cx setup reset <type> <run-id>` | Delete a run (write - needs approval + `--yes`) |
+| `cx setup reset <type> <run-id>` | Delete a run (write - needs approval + `--yes`, and the `integrations:Deploy` permission) |
 
 Name the run as soon as the choice that identifies it is made, such as the subsystem or the
 application it sets up, so the team can tell its runs apart in `list` and on the setup page.
@@ -92,6 +92,9 @@ version's. Suggest moving to the new version, and let the user choose:
 - On a `400` or `409`, `get` the run again and continue from its `next_node`. Never `reset` unless the
   user asks. Never `start` a new run while the prompt names one, unless the user chose to move an
   outdated run to the new version.
+- `reset` needs the `integrations:Deploy` permission; every other `cx setup` command works for any
+  member of the team. On a `403` from `reset`, say in one sentence that deleting a run needs that
+  permission, which a Coralogix admin has, and leave the run as it is.
 - When a command fails in a way the instructions don't cover, don't write a report. Say the cause in
   one sentence, then ask what to do with the multiple-choice question tool, the recommended option
   first. These rules apply even when other instructions ask for long or structured answers.

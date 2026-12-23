@@ -170,9 +170,9 @@ Run `cx ai-center code-agents integrations -o json` at Start here, step 2. It re
 
 ```bash
 cx dataprime query "$(cat <<'EOF'
-source system/__internal__.ai.coding_agents_roi_lifecycle between now() - 60d and now()
-| filter entity == 'pr'
-| ...
+source spans
+| filter $l.serviceName == 'cursor-agent'
+| aggregate count() as spans
 EOF
 )" --start 2026-11-01T00:00:00Z --end 2026-11-08T00:00:00Z -o json
 ```

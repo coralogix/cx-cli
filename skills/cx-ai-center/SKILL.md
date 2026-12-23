@@ -208,7 +208,7 @@ When several reports are requested, write them one after another, each under its
 Time range: use the range in the request; if it has none, use the last 7 days. Every number in the report is for that range.
 
 Shared rules for every report (each reference adds only its own):
-- **Scope** = the current application (its `application` + `subsystem`). Never hardcode an app name.
+- **Scope** = the application the user names (its `application` + `subsystem`, from `cx ai-center applications list`); the references call it the current application. Never hardcode an app name.
 - **Comparison** = the previous period of the same length (`[from − length, from)`). Show the change for every headline number; "WoW" and "vs last week" in the references mean this period.
 - **Conversation unit**: pick once and keep it: `gen_ai.conversation.id` when the app records it; otherwise the app's own conversation or session ID, found as rule 5 says; otherwise `traceID`. Label the report with the matching noun ("conversations", "sessions" or "traces").
 - **User** = the end-user expression in [data-model.md](references/data-model.md). When it's an email, also segment by **company domain** (the label before the TLD: `a@example.com` → `example`).

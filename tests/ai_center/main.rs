@@ -617,6 +617,38 @@ async fn remove_failed_get_writes_nothing() {
         .expect_err("a failed GET must fail");
 }
 
+#[tokio::test]
+async fn model_names_are_trimmed_and_blank_names_rejected() {
+    let server = MockServer::start().await;
+    mock_current(&server, json!({ "model-a": price(1.0, 2.0, 0.5, 0.25) })).await;
+    mock_put(&server, json!({ "model-a": price(9.0, 2.0, 0.5, 0.25) }), 1).await;
+    mock_put(&server, json!({}), 1).await;
+
+    update(
+        &server,
+        "trim",
+        json!({ " model-a ": { "inputPricePerMillionTokens": 9.0 } }),
+    )
+    .await
+    .expect("update should match the trimmed name");
+    remove(&server, &[" model-a "])
+        .await
+        .expect("remove should match the trimmed name");
+
+    let err = update(
+        &server,
+        "blank",
+        json!({ "  ": { "inputPricePerMillionTokens": 1.0 } }),
+    )
+    .await
+    .expect_err("a blank model name must fail");
+    assert!(format!("{err:#}").contains("a model name is empty"));
+    let err = remove(&server, &[" "])
+        .await
+        .expect_err("a blank model name must fail");
+    assert!(format!("{err:#}").contains("a model name is empty"));
+}
+
 fn cx_agent(args: &[&str]) -> std::process::Output {
     let home = std::env::temp_dir().join(format!(
         "cx_ai_center_cli_{}_{}",

@@ -8298,6 +8298,7 @@ async fn main() -> Result<()> {
                             .await?;
                     }
                     ModelPricingCmd::Remove { models } => {
+                        let models = commands::ai_center::model_names(&models)?;
                         confirm_destructive(
                             &format!("Remove team model pricing for {}?", models.join(", ")),
                             yes,

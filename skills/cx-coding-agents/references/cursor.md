@@ -27,7 +27,7 @@ A type that could not be verified because its probe failed: treat it as unknown 
 - **Enterprise, team keys only (legacy)**: spend is for the keyed team(s) only, split by `team_id`. There is no pooled or contract budget; suggest integrating a Cursor organization admin key.
 - **Enterprise with the org key**: full picture. Use `cursor_event_cost_usd` for a window and `cursor_org_*` for the contract budget.
 - **Cloud agents** (Enterprise): DAU is `cursor_active_users_cloud_agent`. For cloud agent cost, filter the team key's events on `is_cloud_agent="true"` (every plan).
-- **Nothing listed**: Cursor is not connected. Say so instead of reporting zero. If the integrations check comes with warnings, run the probes below before saying it.
+- **Nothing listed**: Cursor is not connected. Say so instead of reporting zero. If the integrations check comes with warnings, or lists a Cursor integration as unverified, that is unknown, not absent: run the probes below before saying it.
 
 ## Data sources
 

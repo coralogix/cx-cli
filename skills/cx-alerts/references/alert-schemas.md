@@ -52,9 +52,14 @@ Every alert definition has this top-level shape. The alert type config (e.g. `lo
 | `ALERT_DEF_TYPE_LOGS_TIME_RELATIVE_THRESHOLD` | `logsTimeRelativeThreshold` |
 | `ALERT_DEF_TYPE_METRIC_THRESHOLD` | `metricThreshold` |
 | `ALERT_DEF_TYPE_METRIC_ANOMALY` | `metricAnomaly` |
+| `ALERT_DEF_TYPE_METRIC_SUDDEN_CHANGE` | `metricSuddenChange` (preview) |
+| `ALERT_DEF_TYPE_METRIC_FORECAST_DRIFT` | `metricForecastDrift` (preview) |
+| `ALERT_DEF_TYPE_METRIC_OUT_OF_SYNC` | `metricOutOfSync` (preview) |
 | `ALERT_DEF_TYPE_TRACING_IMMEDIATE` | `tracingImmediate` |
 | `ALERT_DEF_TYPE_TRACING_THRESHOLD` | `tracingThreshold` |
 | `ALERT_DEF_TYPE_FLOW` | `flow` |
+| `ALERT_DEF_TYPE_ANALYTICS_RESULT_COUNT` | `analyticsResultCount` (preview) |
+| `ALERT_DEF_TYPE_ANALYTICS_THRESHOLD` | `analyticsThreshold` (preview) |
 
 ---
 
@@ -115,7 +120,7 @@ Optional. Settings for the cases this alert creates. In Cases mode the alert sen
 
 ### Notification Group (`notificationGroup`)
 
-**`groupByKeys` — both modes.** Decides how the alert's groups become Cases (or notifications): list keys for one per group, or leave it empty (or the whole object out) for one combined case. The keys must be a subset of the alert's `groupByKeys`; for metric alerts those are the PromQL query's `by (...)` labels. The API rejects other keys (for SLO alerts, when it checks the SLO), but does not check metric alerts, so a key outside the query's `by` clause is accepted without an error. In Cases mode this is the only field to set: `{"groupByKeys": ["service"]}`.
+**`groupByKeys` — both modes.** Decides how the alert's groups become Cases (or notifications): list keys for one per group, or leave it empty (or the whole object out) for one combined case. The keys must be a subset of the alert's `groupByKeys`; for metric alerts those are the PromQL query's `by (...)` labels. The API rejects other keys (for SLO alerts, when it checks the SLO), but does not check metric alerts, so a key outside the query's `by` clause is accepted without an error. In Cases mode this is the only field to set: `{"groupByKeys": ["service"]}`. Sudden Change, Forecast Drift and Out of Sync alerts reject it (see Fast-Anomaly metric alerts below).
 
 **`router`, `destinations`, `webhooks` — Alerts mode only.** `router` is the mode switch: when it is present the alert sends its own notifications through router rules with `entityType: "ALERTS"`. Cases are opened in both modes. `router.id` pins one router. `destinations` and `webhooks` are older direct notifications sent by the alert itself. Only set any of these when the user explicitly asks for alert-based notifications; to notify a connector about this alert's cases, use `caseSettings.destinations` instead.
 
@@ -533,7 +538,114 @@ ML-based anomaly detection on metrics.
 
 **metricTimeWindowSpecificValue (ofTheLast):** `METRIC_TIME_WINDOW_VALUE_MINUTES_1_OR_UNSPECIFIED`, `..._MINUTES_5`, `..._MINUTES_10`, `..._MINUTES_15`, `..._MINUTES_20`, `..._MINUTES_30`, `..._HOUR_1`, `..._HOURS_2`, `..._HOURS_4`, `..._HOURS_6`, `..._HOURS_12`, `..._HOURS_24`, `..._HOURS_36`
 
-### 10. Tracing Immediate (`tracingImmediate`)
+### Fast-Anomaly metric alerts (preview)
+
+Sections 10-12 are statistical metric alerts. Each one computes a band around the value of its PromQL query and triggers when the value leaves the band. They need no training: they work from the first evaluation. What they share:
+
+- **Preview, per company.** A company without the `alerts-fast-anomaly` feature gets an error that Fast-Anomaly alerts are not enabled for this company; the user must ask support to enable it.
+- **Cases only.** Leave `notificationGroup` out. The API returns 400 if `notificationGroup` has `groupByKeys`, `destinations`, `webhooks` or `router`, so these alerts cannot open one case per group. Routing labels (`entityLabels`) and `caseSettings` work as usual.
+- **One rule, no override.** `rules` holds exactly one rule, and the rule has only `condition`. The alert triggers with its own `priority`.
+- **No threshold.** Every condition field is optional, so `"condition": {}` is valid. A read returns the values in effect.
+- **PromQL.** The query must not contain `cx_expression_var_` (a prefix the alert reserves). Group-by keys are taken from the query's `by (...)` clause when `groupByKeys` is left empty.
+- **`smoothing`** (optional, default `false`): smooth the query before evaluating it, which ignores short spikes.
+
+**sensitivity:** `FAST_ANOMALY_SENSITIVITY_HIGH` (narrowest band, triggers most often), `FAST_ANOMALY_SENSITIVITY_BALANCED` (default), `FAST_ANOMALY_SENSITIVITY_LOW` (widest band)
+
+**window** (the lookback the band is computed from): `FAST_ANOMALY_WINDOW_1H`, `..._3H`, `..._6H`, `..._12H` (default), `..._24H`, `..._3D`, `..._7D`
+
+### 10. Metric Sudden Change (`metricSuddenChange`)
+
+Trigger when a metric jumps outside its own recent behavior. The band is the mean of the window, widened by its standard deviation times the sensitivity.
+
+```json
+{
+  "alertDefProperties": {
+    "name": "Checkout latency sudden change",
+    "priority": "ALERT_DEF_PRIORITY_P2",
+    "type": "ALERT_DEF_TYPE_METRIC_SUDDEN_CHANGE",
+    "enabled": true,
+    "metricSuddenChange": {
+      "metricFilter": {
+        "promql": "histogram_quantile(0.99, sum by (le, service) (rate(http_server_duration_bucket{service=\"checkout\"}[5m])))"
+      },
+      "rules": [{
+        "condition": {
+          "conditionType": "METRIC_SUDDEN_CHANGE_CONDITION_TYPE_SPIKES",
+          "sensitivity": "FAST_ANOMALY_SENSITIVITY_HIGH",
+          "window": "FAST_ANOMALY_WINDOW_6H"
+        }
+      }],
+      "smoothing": true
+    }
+  }
+}
+```
+
+**Required:** `metricFilter`, `rules` (exactly one rule with a `condition`).
+
+**conditionType:** `METRIC_SUDDEN_CHANGE_CONDITION_TYPE_SPIKES` (above the band), `METRIC_SUDDEN_CHANGE_CONDITION_TYPE_DROPS` (below the band), `METRIC_SUDDEN_CHANGE_CONDITION_TYPE_SPIKES_OR_DROPS` (default)
+
+### 11. Metric Forecast Drift (`metricForecastDrift`)
+
+Trigger when a metric drifts from its own trend, before it crosses a fixed line. The band is a linear forecast from the window, plus or minus a margin relative to the forecast.
+
+This example sets only the required fields; the condition gets its defaults (`ABOVE_OR_BELOW`, `BALANCED`, `12H`) and `smoothing` is `false`.
+
+```json
+{
+  "alertDefProperties": {
+    "name": "Disk usage drift",
+    "priority": "ALERT_DEF_PRIORITY_P3",
+    "type": "ALERT_DEF_TYPE_METRIC_FORECAST_DRIFT",
+    "enabled": true,
+    "metricForecastDrift": {
+      "metricFilter": {
+        "promql": "avg by (instance) (node_filesystem_avail_bytes)"
+      },
+      "rules": [{ "condition": {} }]
+    }
+  }
+}
+```
+
+**Required:** `metricFilter`, `rules` (exactly one rule with a `condition`).
+
+**conditionType:** `METRIC_FORECAST_DRIFT_CONDITION_TYPE_ABOVE` (above the band), `METRIC_FORECAST_DRIFT_CONDITION_TYPE_BELOW` (below the band), `METRIC_FORECAST_DRIFT_CONDITION_TYPE_ABOVE_OR_BELOW` (default)
+
+### 12. Metric Out of Sync (`metricOutOfSync`)
+
+Trigger when two metrics that usually move together stop doing so. Each query is scaled to its own range over the window, and the alert watches the gap between them. It evaluates only the label sets that both queries return, and its group-by keys come from query A (`metricFilter`).
+
+```json
+{
+  "alertDefProperties": {
+    "name": "Ingest vs. indexed out of sync",
+    "priority": "ALERT_DEF_PRIORITY_P2",
+    "type": "ALERT_DEF_TYPE_METRIC_OUT_OF_SYNC",
+    "enabled": true,
+    "metricOutOfSync": {
+      "metricFilter": {
+        "promql": "sum by (cluster) (rate(ingest_events_total[5m]))"
+      },
+      "metricFilterB": {
+        "promql": "sum by (cluster) (rate(indexed_events_total[5m]))"
+      },
+      "rules": [{
+        "condition": {
+          "conditionType": "METRIC_OUT_OF_SYNC_CONDITION_TYPE_A_AHEAD",
+          "window": "FAST_ANOMALY_WINDOW_24H"
+        }
+      }]
+    }
+  }
+}
+```
+
+**Required:** `metricFilter` (query A), `metricFilterB` (query B), `rules` (exactly one rule with a `condition`).
+
+**conditionType:** `METRIC_OUT_OF_SYNC_CONDITION_TYPE_A_AHEAD` (query A moves ahead of query B), `METRIC_OUT_OF_SYNC_CONDITION_TYPE_B_AHEAD` (query B moves ahead of query A), `METRIC_OUT_OF_SYNC_CONDITION_TYPE_EITHER` (default)
+
+### 13. Tracing Immediate (`tracingImmediate`)
 
 Trigger instantly on matching trace spans.
 
@@ -568,7 +680,7 @@ Trigger instantly on matching trace spans.
 }
 ```
 
-### 11. Tracing Threshold (`tracingThreshold`)
+### 14. Tracing Threshold (`tracingThreshold`)
 
 Trigger when span count crosses a threshold.
 
@@ -616,7 +728,7 @@ Trigger when span count crosses a threshold.
 
 **tracingTimeWindowSpecificValue:** `TRACING_TIME_WINDOW_VALUE_MINUTES_5_OR_UNSPECIFIED`, `..._MINUTES_10`, `..._MINUTES_15`, `..._MINUTES_20`, `..._MINUTES_30`, `..._HOUR_1`, `..._HOURS_2`, `..._HOURS_4`, `..._HOURS_6`, `..._HOURS_12`, `..._HOURS_24`, `..._HOURS_36`
 
-### 12. SLO Threshold (`sloThreshold`)
+### 15. SLO Threshold (`sloThreshold`)
 
 Monitor error budget consumption or burn rate. Exactly one of `errorBudget` or `burnRate` must be set.
 
@@ -675,7 +787,7 @@ Monitor error budget consumption or burn rate. Exactly one of `errorBudget` or `
 
 - **groupByKeys for metric alerts**: Leave empty to let the API infer from the PromQL `by` clause. If provided, keys must be in **alphabetical order** (the API infers alphabetically, not in query order).
 - **Priority**: Always ask the user -- never pick a default.
-- **override in rules**: The rule's own priority, using the same `ALERT_DEF_PRIORITY_*` enum values. The create API rejects a logs-threshold rule without it (400 `Required` at `rules.0.override`), so always set it. With one rule, use the alert's `priority`. `ALERT_DEF_PRIORITY_P5_OR_UNSPECIFIED` means P5 (info); it does not inherit the alert-level priority. Rules in one alert must have different priorities (the API returns 400 "Different condition rules cannot have the same priority").
+- **override in rules**: The rule's own priority, using the same `ALERT_DEF_PRIORITY_*` enum values. The create API rejects a logs-threshold rule without it (400 `Required` at `rules.0.override`), so always set it. With one rule, use the alert's `priority`. `ALERT_DEF_PRIORITY_P5_OR_UNSPECIFIED` means P5 (info); it does not inherit the alert-level priority. Rules in one alert must have different priorities (the API returns 400 "Different condition rules cannot have the same priority"). Sudden Change, Forecast Drift and Out of Sync rules have no `override`: those alerts use their own `priority`.
 - **notificationPayloadFilter**: List of log/span field paths to include in notifications (e.g. `["obj.field"]`).
-- **Cases mode**: when copying an existing alert, keep its `routing.*` labels but do not copy `notificationGroup.router`, `destinations`, `webhooks` or `incidentsSettings` unless the user explicitly wants alert-based notifications.
+- **Cases mode**: when copying an existing alert, keep its `routing.*` labels but do not copy `notificationGroup.router`, `destinations`, `webhooks` or `incidentsSettings` unless the user explicitly wants alert-based notifications. Sudden Change, Forecast Drift and Out of Sync alerts take no `notificationGroup` at all, `groupByKeys` included.
 - **Best practice**: Fetch an existing alert with `cx alerts get <id> -o json` to see the exact response shape, then use it as a template for creating new alerts.

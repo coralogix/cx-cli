@@ -30,9 +30,9 @@ Whether the hook is installed and reporting: any `claude_code_session_repo_info`
 |---|---|---|---|
 | Metrics (`NATIVE_OTLP`) | `claude_code_*` (OTel counters, per session) | Cost, tokens, sessions, active time, lines/commits/PRs, edit-tool decisions | PromQL |
 | Metric (info, `CORALOGIX_HOOK`) | `claude_code_session_repo_info` | session to `repository_name` mapping (bare `org/repo`) | PromQL |
-| Logs dataset (`NATIVE_OTLP` log export) | `source default/ai.raw.anthropic.claude_code.logs`; events before 2026-11-10 are in `source ai.sessions.claude` (legacy name `ai_sessions_claude`) | Per-event session log: one `api_request` per model call (`cost_usd`, tokens, `effort`), user prompts, API response bodies, tool events | DataPrime |
+| Logs dataset (`NATIVE_OTLP` log export) | `source default/ai.raw.anthropic.claude_code.logs` | Per-event session log: one `api_request` per model call (`cost_usd`, tokens, `effort`), user prompts, API response bodies, tool events | DataPrime |
 
-For a range that starts before 2026-11-10, read both: `source default/ai.raw.anthropic.claude_code.logs | union (source ai.sessions.claude)`. A missing source fails the whole query, so drop the one that does not exist (or use `ai_sessions_claude`). When neither exists ("source does not exist"), keep going on the metrics: per-session cost falls back to `claude_code_cost_usage_USD_total` (Session cost below); say the logs dataset is missing or the user has no access to it (datasets.md).
+When it fails with "source does not exist", try `ai_sessions_claude` (some accounts still send there). When neither exists, keep going on the metrics: per-session cost falls back to `claude_code_cost_usage_USD_total` (Session cost below); say the logs dataset is missing or the user has no access to it (datasets.md).
 
 ## Metrics and labels
 

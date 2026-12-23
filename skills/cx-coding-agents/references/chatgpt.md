@@ -1,6 +1,6 @@
 # ChatGPT (Enterprise and Business workspaces)
 
-This file covers the org's ChatGPT workspace: credits, USD cost, tokens, models, messages and members, from OpenAI's Compliance export (integration types `CHATGPT` and `CHATGPT_COMPLIANCE`). It is not Codex (codex.md) and not the OpenAI API Platform (openai-api-platform.md), although the cost ledger below also holds Codex rows. Messages per person, apps, connectors, plugins, skills, library and devices come from the raw records and inventory metrics in openai-compliance.md, which names each stream's dataset (chat messages are in `default/ai.raw.openai.chatgpt.logs`, older ones in `default/ai.raw.openai.compliance_logs`).
+This file covers the org's ChatGPT workspace: credits, USD cost, tokens, models, messages and members, from OpenAI's Compliance export (integration types `CHATGPT` and `CHATGPT_COMPLIANCE`). It is not Codex (codex.md) and not the OpenAI API Platform (openai-api-platform.md), although the cost ledger below also holds Codex rows. Messages per person, apps, connectors, plugins, skills, library and devices come from the raw records and inventory metrics in openai-compliance.md, which names each stream's dataset (chat messages are in `default/ai.raw.openai.chatgpt.logs`).
 
 ## Is it connected
 

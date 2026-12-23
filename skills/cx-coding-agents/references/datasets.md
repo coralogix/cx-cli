@@ -1,6 +1,6 @@
 # Raw datasets: where agent records are, and who can read them
 
-Metrics did not move: totals, costs, tokens and counts come from the metrics each agent's reference names. This file is for the records behind them (logs and spans): which dataset holds them, how to read data split over two places, and how to tell a dataset the user may not read from a real 0.
+Totals, costs, tokens and counts come from the metrics each agent's reference names. This file is for the records behind them (logs and spans): which dataset holds them, how to read data split over two places, and how to tell a dataset the user may not read from a real 0.
 
 Use a raw dataset only where a reference names it for a figure, or for a question about the records themselves. Never recompute from raw records a figure a reference takes from metrics: records are re-exported, so their sums are wrong.
 
@@ -14,7 +14,7 @@ Records pulled from vendor APIs have the record type in `$d.stream` and its fiel
 | `default/ai.raw.openai.chatgpt.logs` | `openai.compliance.` streams `conversation_message`, `canvases`, and their `_content` | `openai_compliance_events_total{event_type="CONVERSATION_MESSAGE"}` |
 | `default/ai.raw.openai.gpts.logs` | `openai.compliance.` streams `gpts`, `gpt_configs`, `gpt_shared_users` | `openai_compliance_events_total` |
 | `default/ai.raw.openai.projects.logs` | `openai.compliance.` streams `projects`, `project_configs`, `project_shared_users` | `openai_compliance_events_total` |
-| `default/ai.raw.openai.compliance_logs` | Every other `openai.compliance.` stream (`audit`, `auth`, `app`, `app_auth`, `costs`, `users`, `skills`, `plugins`, `agents`, `library_files`, `memories`, `automations`, `recordings`, ...), and the older records of the four rows above | `openai_compliance_events_total` |
+| `default/ai.raw.openai.compliance_logs` | Every other `openai.compliance.` stream (`audit`, `auth`, `app`, `app_auth`, `costs`, `users`, `skills`, `plugins`, `agents`, `library_files`, `memories`, `automations`, `recordings`, ...) | `openai_compliance_events_total` |
 | `default/ai.raw.openai.codex.analytics_logs` | Codex Analytics usage and code review (codex.md) | `openai_analytics_codex_credits` |
 | `default/ai.raw.openai.admin_logs` | OpenAI API Platform: `openai.administration.` streams for usage, costs, projects, users, keys, roles, rate limits, audit | `openai_administration_cost_usd`, `openai_administration_project_api_key_info` |
 | `default/ai.raw.anthropic.admin_logs` | Anthropic API keys and their usage (`anthropic.api_keys`, `anthropic.api_keys_usage`), Claude Code per user and day (`anthropic.claude_code`) | `anthropic_admin_api_key_usage` |
@@ -32,17 +32,18 @@ Records pulled from vendor APIs have the record type in `$d.stream` and its fiel
 
 Codex's own telemetry (codex.md, CLI logs and spans) is still in the default `logs` and `spans`.
 
+**The first four datasets start during 2026-12-17** (`min($m.timestamp)` gives the exact time). For a window that starts earlier, read what is there and say that the answer is complete only from 2026-12-18. Never present it as the whole window, and never as a drop or a start of usage.
+
 ## Data split over two places
 
-Three kinds of records can be in two places, and no record is in both, so read both together:
+Two kinds of records can be in two places, and no record is in both, so read both together:
 
 | Records | Read |
 |---|---|
-| Codex, ChatGPT, GPT and project streams of the OpenAI Compliance export (they moved around 2026-12-17; older records were not copied) | `source <their dataset above> \| union (source default/ai.raw.openai.compliance_logs)` |
 | Claude Code spans, its hook's included | `source default/ai.raw.anthropic.claude_code.spans \| union (source spans)` |
 | Copilot CLI spans | `source spans \| union (source default/ai.raw.github.copilot.cli.spans)` |
 
-Put the filters after the union. One unreadable source fails the whole query: with `source does not exist`, run it again without the source the error names; with `mixing dataset_version_id selectors`, run each source alone. Then answer from what could be read and say what may be missing: for the OpenAI streams, records after (or before) the move; for spans, those that carry the marker. Never present that part as the whole.
+Put the filters after the union. One unreadable source fails the whole query: with `source does not exist`, run it again without the source the error names; with `mixing dataset_version_id selectors`, run each source alone. Then answer from what could be read and say what may be missing: the spans that carry the source marker, or those that do not. Never present that part as the whole.
 
 ## No access, or really 0
 

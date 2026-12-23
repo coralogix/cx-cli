@@ -18,6 +18,8 @@ use chrono::{DateTime, Utc};
 use inquire::{Confirm, Select};
 use serde::Deserialize;
 
+use crate::version_cache::record_experimental_skills_pending;
+
 /// The source passed to `skills add`. Points at the repo's user-facing
 /// `skills/` subdirectory, not the repo root: `--skill '*'` installs every
 /// `SKILL.md` the installer discovers, and the repo root also carries the
@@ -261,8 +263,8 @@ pub fn run_install(opts: InstallOptions) -> Result<InstallOutcome> {
     println!("Installing cx agent skills…");
 
     let output = run_npx_install(Bundle::Published, scope, &opts.agents, Run::Foreground)?;
-    if !output.status.success() {
-        print_installer_output(&output);
+    if !install_succeeded(&output, &opts.agents) {
+        print_installer_output(&output, &opts.agents);
         bail!(
             "skills installer exited with {}.\n\
              Retry with `{}`, or run the installer directly: {}",
@@ -284,16 +286,21 @@ pub fn run_install(opts: InstallOptions) -> Result<InstallOutcome> {
     Ok(InstallOutcome::Installed)
 }
 
-/// Adds the skills of the experimental features that are on.
+/// Adds the skills of the experimental features that are on. The background
+/// refresh retries a global install that does not finish.
 fn install_experimental(scope: SkillsScope, agents: &[String], skills: &[&str]) -> Result<()> {
     if skills.is_empty() {
         return Ok(());
     }
     let names = skills.join(", ");
+    let global = scope == SkillsScope::Global;
+    if global {
+        record_experimental_skills_pending(Some(agents));
+    }
     println!("Installing experimental skills: {names}…");
     let output = run_npx_install(Bundle::Experimental(skills), scope, agents, Run::Foreground)?;
-    if !output.status.success() {
-        print_installer_output(&output);
+    if !install_succeeded(&output, agents) {
+        print_installer_output(&output, agents);
         bail!(
             "skills installer exited with {} while installing the experimental skills ({names}).\n\
              Retry with `{}`.",
@@ -301,13 +308,22 @@ fn install_experimental(scope: SkillsScope, agents: &[String], skills: &[&str]) 
             retry_command(scope, agents)
         );
     }
+    if global {
+        record_experimental_skills_pending(None);
+    }
     println!("✓ Installed experimental skills: {names}");
     Ok(())
 }
 
-/// The installer's own diagnostics, shown before a retry hint. Node CLIs
-/// report errors on either stream, so both are shown.
-fn print_installer_output(output: &std::process::Output) {
+/// The installer's own diagnostics, shown before a retry hint: the reasons
+/// from its `--json` result, else (npx itself failed) both streams, because
+/// Node CLIs report errors on either.
+fn print_installer_output(output: &std::process::Output, agents: &[String]) {
+    let failures = install_failures(output, agents).unwrap_or_default();
+    if !failures.is_empty() {
+        eprintln!("{}", failures.join("\n"));
+        return;
+    }
     for captured in [&output.stdout, &output.stderr] {
         let text = String::from_utf8_lossy(captured);
         let trimmed = text.trim();
@@ -315,6 +331,57 @@ fn print_installer_output(output: &std::process::Output) {
             eprintln!("{trimmed}");
         }
     }
+}
+
+/// Inside a coding agent, the installer adds agents of its own choice to a
+/// global install. PromptScript is one of them and has no global skills, so
+/// the installer exits 1 after it installed the skills for all the others.
+const PROMPTSCRIPT_UNSUPPORTED: &str = "PromptScript does not support global skill installation";
+
+fn install_succeeded(output: &std::process::Output, agents: &[String]) -> bool {
+    output.status.success()
+        || install_failures(output, agents).is_some_and(|failures| failures.is_empty())
+}
+
+/// Why the installer exited with an error, one line per failure, or `None` if
+/// its `--json` result does not say. [`PROMPTSCRIPT_UNSUPPORTED`] counts only
+/// when the user named the `agents`: the result gives the first failure of a
+/// skill, and the agents after PromptScript share a folder with those before.
+fn install_failures(output: &std::process::Output, agents: &[String]) -> Option<Vec<String>> {
+    #[derive(Deserialize)]
+    struct AddResult {
+        name: Option<String>,
+        status: String,
+        error: Option<String>,
+        reason: Option<String>,
+    }
+    let (ignored, results): (Vec<AddResult>, Vec<AddResult>) =
+        serde_json::from_slice::<Vec<AddResult>>(&output.stdout)
+            .ok()?
+            .into_iter()
+            .partition(|result| {
+                agents.is_empty() && result.error.as_deref() == Some(PROMPTSCRIPT_UNSUPPORTED)
+            });
+    let mut failures: Vec<String> = results
+        .into_iter()
+        .filter(|result| result.status != "installed")
+        .map(|result| {
+            let why = result.error.or(result.reason).unwrap_or(result.status);
+            match result.name {
+                Some(name) => format!("{name}: {}", why.trim()),
+                None => why.trim().to_string(),
+            }
+        })
+        .collect();
+    // The result lists these skills as installed.
+    failures.extend(
+        String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .filter_map(|line| line.find("Installed ").map(|start| &line[start..]))
+            .filter(|line| line.contains("but could not record it in"))
+            .map(String::from),
+    );
+    (!failures.is_empty() || !ignored.is_empty()).then_some(failures)
 }
 
 /// How the installer runs: attached to the user's terminal, or inside the
@@ -461,31 +528,38 @@ fn is_missing_ref(output: &std::process::Output) -> bool {
 /// recorded global install (same agents) with this version's skills, with no
 /// output. When no install was recorded (skills from an older cx or plain
 /// `npx`), there are no recorded agents, so the installer auto-detects them,
-/// as `cx skills install --global` does. Exits quietly on any problem: the
-/// update notice is the fallback.
+/// as `cx skills install --global` does. When only experimental skills failed
+/// to install, it leaves the published ones alone: a reinstall would overwrite
+/// local edits. Exits quietly on any problem: the update notice is the fallback.
 pub fn run_auto_refresh() -> Result<()> {
     let Some(_lock) = RefreshLock::acquire() else {
         return Ok(());
     };
-    let agents = crate::version_cache::VersionCheckCache::load().skills_agents;
+    let state = crate::version_cache::VersionCheckCache::load();
     let run = Run::Background(Instant::now() + BACKGROUND_TIMEOUT);
-    let output = run_npx_install(Bundle::Published, SkillsScope::Global, &agents, run)?;
-    if !output.status.success() {
-        return Ok(());
-    }
-    let skills = crate::experimental::skills(&crate::experimental::enabled());
-    if !skills.is_empty() {
-        let output = run_npx_install(
-            Bundle::Experimental(&skills),
-            SkillsScope::Global,
-            &agents,
-            run,
-        )?;
-        if !output.status.success() {
+    let only_pending = state.experimental_skills_pending.is_some()
+        && crate::update_check::published_skills_are_current(&state, CX_VERSION);
+    if !only_pending {
+        let agents = &state.skills_agents;
+        let output = run_npx_install(Bundle::Published, SkillsScope::Global, agents, run)?;
+        if !install_succeeded(&output, agents) {
             return Ok(());
         }
+        crate::version_cache::record_global_skills_install(agents);
     }
-    crate::version_cache::record_global_skills_install(&agents);
+    let skills = crate::experimental::skills(&crate::experimental::enabled());
+    if skills.is_empty() {
+        return Ok(());
+    }
+    let agents = state
+        .experimental_skills_pending
+        .unwrap_or(state.skills_agents);
+    record_experimental_skills_pending(Some(&agents));
+    let bundle = Bundle::Experimental(&skills);
+    let output = run_npx_install(bundle, SkillsScope::Global, &agents, run)?;
+    if install_succeeded(&output, &agents) {
+        record_experimental_skills_pending(None);
+    }
     Ok(())
 }
 
@@ -771,6 +845,8 @@ fn lock_cx_skills(contents: &str) -> Option<LockedCxSkills> {
 ///
 /// The leading `-y` is npx's own auto-approve (first-run package download
 /// prompt); the trailing `-y` is the installer's skip-all-confirmations.
+/// `--json` gives a result to check (see [`install_succeeded`]); without it,
+/// the installer prints a failure for an agent and exits 0.
 fn build_install_args(
     source: &str,
     skills: &[&str],
@@ -793,6 +869,7 @@ fn build_install_args(
         args.push("-a".into());
         args.extend(agents.iter().cloned());
     }
+    args.push("--json".into());
     args
 }
 
@@ -831,6 +908,65 @@ fn ask_scope() -> Result<SkillsScope> {
 mod tests {
     use super::*;
 
+    fn failures(stdout: &str, stderr: &str, agents: &[&str]) -> Option<Vec<String>> {
+        let output = std::process::Output {
+            status: Default::default(),
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        };
+        let agents: Vec<String> = agents.iter().map(|a| a.to_string()).collect();
+        install_failures(&output, &agents)
+    }
+
+    #[test]
+    fn install_failures_name_the_skill_and_the_reason() {
+        let json = r#"[
+            {"name": "cx-alerts", "status": "installed", "agents": ["Cursor"]},
+            {"name": "cx-slos", "status": "failed", "error": "EACCES: permission denied"},
+            {"name": "cx-one", "status": "skipped", "reason": "No matching skill found in source"},
+            {"status": "failed", "error": "Failed to clone repository\n"}
+        ]"#;
+        let stderr = "│\n■  Installed cx-alerts but could not record it in /l.json: EACCES\n";
+        assert_eq!(
+            failures(json, stderr, &[]).unwrap(),
+            [
+                "cx-slos: EACCES: permission denied",
+                "cx-one: No matching skill found in source",
+                "Failed to clone repository",
+                "Installed cx-alerts but could not record it in /l.json: EACCES",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unexplained_installer_error_is_not_a_success() {
+        assert_eq!(failures("npm error 404", "", &[]), None);
+        assert_eq!(failures("[]", "", &[]), None);
+        let installed = r#"[{"name": "cx-alerts", "status": "installed"}]"#;
+        assert_eq!(failures(installed, "", &[]), None);
+    }
+
+    #[test]
+    fn only_an_unnamed_promptscript_is_ignored() {
+        let json = |agent: &str| {
+            format!(
+                r#"[{{"name": "cx-alerts", "status": "failed",
+                "error": "{agent} does not support global skill installation"}}]"#
+            )
+        };
+        let promptscript = json("PromptScript");
+        assert_eq!(failures(&promptscript, "", &[]), Some(vec![]));
+        assert_eq!(
+            failures(&promptscript, "", &["promptscript"])
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(failures(&json("Eve"), "", &[]).unwrap().len(), 1);
+        let lock_error = "■  Installed cx-alerts but could not record it in /l.json: EACCES";
+        assert_eq!(failures(&promptscript, lock_error, &[]).unwrap().len(), 1);
+    }
+
     #[test]
     fn install_args_local_scope() {
         let args = build_install_args(SKILLS_SOURCE, &["*"], SkillsScope::Local, &[]);
@@ -843,7 +979,8 @@ mod tests {
                 SKILLS_SOURCE,
                 "--skill",
                 "*",
-                "-y"
+                "-y",
+                "--json"
             ]
         );
     }
@@ -861,7 +998,8 @@ mod tests {
                 "--skill",
                 "*",
                 "-y",
-                "-g"
+                "-g",
+                "--json"
             ]
         );
     }
@@ -887,7 +1025,8 @@ mod tests {
                 "-g",
                 "-a",
                 "claude-code",
-                "cursor"
+                "cursor",
+                "--json"
             ]
         );
     }
@@ -1073,7 +1212,8 @@ mod tests {
                 "cx-one",
                 "cx-two",
                 "-y",
-                "-g"
+                "-g",
+                "--json"
             ]
         );
     }

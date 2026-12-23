@@ -44,6 +44,12 @@ pub struct VersionCheckCache {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills_agents: Vec<String>,
 
+    /// The agents (`--agent`, empty for auto-detected) of a global install of
+    /// experimental skills that did not finish. The background refresh retries
+    /// it while a feature is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experimental_skills_pending: Option<Vec<String>>,
+
     /// The `cx` version for which the background skills refresh last started,
     /// and when. Limits it to one attempt per version per day, so a failing
     /// refresh (offline, installer error) does not run after every command.
@@ -105,6 +111,14 @@ pub fn record_global_skills_install(agents: &[String]) {
     let mut state = VersionCheckCache::load();
     state.skills_installed_for = Some(env!("CARGO_PKG_VERSION").to_string());
     state.skills_agents = agents.to_vec();
+    let _ = state.save();
+}
+
+/// Record the agents of an unfinished global install of experimental skills,
+/// or `None` when it is done.
+pub fn record_experimental_skills_pending(agents: Option<&[String]>) {
+    let mut state = VersionCheckCache::load();
+    state.experimental_skills_pending = agents.map(<[String]>::to_vec);
     let _ = state.save();
 }
 
@@ -192,6 +206,7 @@ mod tests {
             skills_installed_for: Some("0.1.30".into()),
             skills_unknown_noticed_for: Some("0.1.29".into()),
             skills_agents: vec!["cursor".into()],
+            experimental_skills_pending: Some(vec![]),
             skills_refresh_attempted_for: Some("0.1.30".into()),
             skills_refresh_attempted_at: Some(Utc::now()),
             ..Default::default()
@@ -204,6 +219,7 @@ mod tests {
             Some("0.1.29")
         );
         assert_eq!(reloaded.skills_agents, vec!["cursor".to_string()]);
+        assert_eq!(reloaded.experimental_skills_pending, Some(vec![]));
         assert_eq!(
             reloaded.skills_refresh_attempted_for.as_deref(),
             Some("0.1.30")

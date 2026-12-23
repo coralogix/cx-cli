@@ -85,6 +85,7 @@ pub async fn fetch_if_stale() {
     state.skills_installed_for = latest_state.skills_installed_for;
     state.skills_unknown_noticed_for = latest_state.skills_unknown_noticed_for;
     state.skills_agents = latest_state.skills_agents;
+    state.experimental_skills_pending = latest_state.experimental_skills_pending;
     state.skills_refresh_attempted_for = latest_state.skills_refresh_attempted_for;
     state.skills_refresh_attempted_at = latest_state.skills_refresh_attempted_at;
     let _ = state.save();
@@ -457,12 +458,47 @@ fn spawn_skills_refresh() -> bool {
 }
 
 fn skills_status(state: &VersionCheckCache, current: &str) -> SkillsStatus {
+    let status = recorded_skills_status(state, current);
+    let pending = state.experimental_skills_pending.is_some()
+        && !crate::experimental::skills(&crate::experimental::enabled()).is_empty();
+    with_pending_skills(
+        status,
+        pending,
+        state.skills_installed_for.as_deref(),
+        current,
+    )
+}
+
+/// Whether the installed skills match `current`, apart from experimental ones
+/// that failed to install.
+pub fn published_skills_are_current(state: &VersionCheckCache, current: &str) -> bool {
+    recorded_skills_status(state, current) == SkillsStatus::Current
+}
+
+fn recorded_skills_status(state: &VersionCheckCache, current: &str) -> SkillsStatus {
     skills_status_with(
         state.skills_installed_for.as_deref(),
         current,
         binary_built_at(),
         crate::commands::skills::global_lock_cx_skills,
     )
+}
+
+/// Experimental skills that failed to install make current skills `Unknown`,
+/// so the refresh retries them. Not with skills from a newer cx: the retry
+/// would install older ones.
+fn with_pending_skills(
+    status: SkillsStatus,
+    pending: bool,
+    installed_for: Option<&str>,
+    current: &str,
+) -> SkillsStatus {
+    let newer = installed_for.is_some_and(|v| is_newer(v, current));
+    if status == SkillsStatus::Current && pending && !newer {
+        SkillsStatus::Unknown
+    } else {
+        status
+    }
 }
 
 /// When this binary was built (set by `build.rs`).
@@ -762,6 +798,23 @@ mod tests {
                 lock_at("2026-10-02T08:00:00Z")
             }),
             SkillsStatus::Current
+        );
+    }
+
+    #[test]
+    fn pending_experimental_skills_are_refreshed() {
+        let status = |status, pending, installed_for| {
+            with_pending_skills(status, pending, installed_for, "0.1.30")
+        };
+        let current = || SkillsStatus::Current;
+        let unknown = SkillsStatus::Unknown;
+        assert_eq!(status(current(), true, Some("0.1.30")), unknown);
+        assert_eq!(status(current(), true, None), unknown);
+        assert_eq!(status(current(), false, Some("0.1.30")), current());
+        assert_eq!(status(current(), true, Some("0.1.31")), current());
+        assert_eq!(
+            status(SkillsStatus::Outdated, true, Some("0.1.29")),
+            SkillsStatus::Outdated
         );
     }
 

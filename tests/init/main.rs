@@ -136,7 +136,7 @@ async fn init_writes_profile_then_installs_skills() {
     assert_eq!(
         recorded.trim(),
         format!(
-            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -g",
+            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -g --json",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -315,7 +315,7 @@ async fn init_agents_flag_reaches_the_installer() {
     assert_eq!(
         recorded.trim(),
         format!(
-            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -g -a claude-code cursor",
+            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -g -a claude-code cursor --json",
             env!("CARGO_PKG_VERSION")
         )
     );

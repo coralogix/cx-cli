@@ -122,7 +122,7 @@ fn install_global_runs_fully_noninteractive_command() {
     assert_eq!(
         recorded.trim(),
         format!(
-            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -g",
+            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -g --json",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -153,7 +153,7 @@ fn install_local_with_agents_passes_them_through() {
     assert_eq!(
         recorded.trim(),
         format!(
-            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -a claude-code cursor",
+            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -a claude-code cursor --json",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -502,7 +502,7 @@ fn install_falls_back_to_default_branch_when_tag_is_missing() {
     let recorded = fs::read_to_string(&args_file).unwrap();
     assert_eq!(
         recorded.trim(),
-        "-y skills@1.8.1 add coralogix/cx-cli/skills --skill * -y -g"
+        "-y skills@1.8.1 add coralogix/cx-cli/skills --skill * -y -g --json"
     );
 }
 
@@ -586,7 +586,7 @@ fn outdated_global_skills_refresh_in_the_background() {
     assert_eq!(
         recorded.trim(),
         format!(
-            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -g -a cursor",
+            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -g -a cursor --json",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -674,7 +674,7 @@ fn unrecorded_old_skills_refresh_with_auto_detected_agents() {
     assert_eq!(
         recorded.trim(),
         format!(
-            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -g",
+            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -g --json",
             env!("CARGO_PKG_VERSION")
         )
     );

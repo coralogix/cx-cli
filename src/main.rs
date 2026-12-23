@@ -1034,7 +1034,7 @@ Examples:
 Examples:
   cx olly ask \"What alerts fired today?\"
   cx olly ask \"Show me error logs\" --chat-id <id>
-  cx olly ask \"Analyze this metric\" --model claude-sonnet-4-5
+  cx olly ask \"Analyze this metric\" --model claude-balanced
   cx olly ask \"Investigate the checkout latency\" --no-wait
   cx olly ask \"What is wrong in this screenshot?\" --file error.png
   cx olly interactions get <chat-id> <interaction-id>
@@ -1369,7 +1369,7 @@ enum OllyCmd {
 Examples:
   cx olly ask \"What alerts fired today?\"
   cx olly ask \"Show me error logs\" --chat-id <uuid>
-  cx olly ask \"Analyze this\" --model claude-sonnet-4-5
+  cx olly ask \"Analyze this\" --model claude-balanced
   cx olly ask \"Find error logs that start with 'Cart Not Found' in the last 6 hours\" --agent-to-agent-mode
   cx olly ask \"Investigate the checkout latency\" --no-wait
   cx olly ask \"What is wrong in this screenshot?\" --file error.png --file requests.csv")]
@@ -1381,9 +1381,14 @@ Examples:
         #[arg(long, value_parser = parse_chat_id)]
         chat_id: Option<String>,
 
-        /// Model choice. Run `cx olly models` to list the models available in your region.
-        #[arg(long, default_value = "gpt-5.2")]
-        model: String,
+        /// Model alias from `cx olly models` [default: chosen by Olly].
+        #[arg(long)]
+        model: Option<String>,
+
+        /// How much reasoning the model applies [default: the model's own].
+        /// `cx olly models` lists the efforts each model accepts.
+        #[arg(long, value_parser = REASONING_EFFORTS)]
+        reasoning_effort: Option<String>,
 
         /// Maximum seconds to wait for an Olly response.
         #[arg(long, default_value_t = 900)]
@@ -1416,7 +1421,7 @@ are not supported.
 Examples:
   cx olly scheduled-tasks list
   cx olly scheduled-tasks create --title \"Daily errors\" --prompt \"Summarize new errors\" \\
-      --model <model-id> --start-at now+1h --every 1d --yes
+      --model <alias> --start-at now+1h --every 1d --yes
   cx olly scheduled-tasks run <task-id> --yes
   cx olly scheduled-tasks runs <task-id>")]
     ScheduledTasks {
@@ -1442,12 +1447,12 @@ Examples:
         cmd: OllyChatsCmd,
     },
 
-    /// List the models available in this region (the values `ask --model` accepts).
+    /// List the model aliases available in this region (the values to pass to `--model`).
     #[command(after_help = "\
 Examples:
   cx olly models
   cx olly models -o json
-  cx olly ask \"What alerts fired today?\" --model <model-id>")]
+  cx olly ask \"What alerts fired today?\" --model <alias>")]
     Models,
 
     /// Manage rules: instructions Olly follows in your chats, or in everyone's with --team.
@@ -1831,7 +1836,7 @@ Example file (only title, prompt, model_choice and next_run_at are required):
   {
     \"title\": \"Checkout dashboard watch\",
     \"prompt\": \"Check the checkout dashboard for anomalies\",
-    \"model_choice\": \"<model-id>\",
+    \"model_choice\": \"<alias>\",
     \"reasoning_effort\": \"medium\",
     \"next_run_at\": \"<ISO-8601 time>\",
     \"interval_seconds\": 86400,
@@ -1864,9 +1869,9 @@ any request.
 
 Examples:
   cx olly scheduled-tasks create --title \"Daily errors\" --prompt \"Summarize new errors\" \\
-      --model <model-id> --start-at now+1h --every 1d --yes
+      --model <alias> --start-at now+1h --every 1d --yes
   cx olly scheduled-tasks create --title \"Deploy check\" --prompt \"Did the deploy raise errors?\" \\
-      --model <model-id> --start-at now+1d --yes
+      --model <alias> --start-at now+1d --yes
   cx olly scheduled-tasks create --from-file task.json --yes
   cat task.json | cx olly scheduled-tasks create --from-file - --yes")]
     Create {
@@ -1885,7 +1890,7 @@ Examples:
         #[arg(long, required_unless_present = "from_file")]
         prompt: Option<String>,
 
-        /// Model ID. Run `cx olly models` to list the models available in your region.
+        /// Model alias from `cx olly models`.
         #[arg(long, required_unless_present = "from_file")]
         model: Option<String>,
 
@@ -1927,7 +1932,7 @@ Example file:
 
 Examples:
   cx olly scheduled-tasks update <task-id> --title \"Daily error summary\" --yes
-  cx olly scheduled-tasks update <task-id> --model <model-id> --reasoning-effort high --yes
+  cx olly scheduled-tasks update <task-id> --model <alias> --reasoning-effort high --yes
   cx olly scheduled-tasks update <task-id> --from-file changes.json --yes")]
     Update {
         /// Task ID.
@@ -1949,7 +1954,7 @@ Examples:
         #[arg(long)]
         prompt: Option<String>,
 
-        /// The new model ID. Run `cx olly models` to list the models available in your region.
+        /// The new model alias, from `cx olly models`.
         #[arg(long)]
         model: Option<String>,
 
@@ -9206,6 +9211,7 @@ async fn main() -> Result<()> {
                     message,
                     chat_id,
                     model,
+                    reasoning_effort,
                     timeout,
                     files,
                     no_wait,
@@ -9216,7 +9222,8 @@ async fn main() -> Result<()> {
                         &message,
                         &files,
                         chat_id.as_deref(),
-                        &model,
+                        model.as_deref(),
+                        reasoning_effort.as_deref(),
                         (!no_wait).then_some(timeout),
                         agent_to_agent_mode,
                         selected_profiles.first().map(String::as_str),

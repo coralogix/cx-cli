@@ -89,7 +89,7 @@ cx parsing-rules create --from-file rule-template.json
 Query recent logs to confirm fields are extracted (load `cx-telemetry-querying` for log querying):
 
 ```bash
-cx logs 'source logs | filter $d.subsystem == "my-service" | limit 10' -o json
+cx logs "source logs | filter \$d.subsystem == 'my-service' | limit 10" -o json
 ```
 
 ### 5. Check Usage Limits

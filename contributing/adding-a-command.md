@@ -138,7 +138,7 @@ enum Commands {
     /// Query your-domain data using DataPrime syntax.
     #[command(after_help = "\
 Examples:
-  cx your-domain 'filter $d.field == \"value\"'
+  cx your-domain \"filter \\$d.field == 'value'\"
   cx your-domain 'filter $m.severity == ERROR' --start now-6h")]
     YourDomain {
         /// DataPrime query string.
@@ -711,9 +711,9 @@ After building (`cargo build`), do at least one human-in-the-loop pass:
 
 ```bash
 # DataPrime commands:
-cx your-domain 'filter $d.field == "value"'
-cx your-domain 'filter $d.field == "value"' -o json
-cx your-domain 'filter $d.field == "value"' -o toon
+cx your-domain "filter \$d.field == 'value'"
+cx your-domain "filter \$d.field == 'value'" -o json
+cx your-domain "filter \$d.field == 'value'" -o toon
 
 # REST commands:
 cx your-domain list

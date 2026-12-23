@@ -120,7 +120,9 @@ cx metrics count-label-values <metric_name>
 cx metrics count-label-values <metric_name> --selector 'service="checkout"' --window 15m
 ```
 
-If your `cx` does not have this command, run one `count(count by (<label>) (<metric_name>{<label>!=""}))` query per label, one after another, and stop when one fails or is rate-limited. Never join the labels into one query with `or` (see "Performance & Safety Guidelines" in `promql-guidelines.md`).
+By default the counts cover the last 5 minutes. `--window` takes up to `1h`, and the window always ends now. State the window when you report the counts. For a longer period, tell the user that the command looks back at most 1 hour, and run it with `--window 1h`.
+
+If the command stops partway, it exits non-zero with `Partial result`, and the labels it did not count have no number. Report the labels it counted, name the ones it did not, and do not run it again right away. For an older `cx` without this command, and for the rule against joining queries, see "Performance & Safety Guidelines" in `promql-guidelines.md`.
 
 ### 4. Query Construction & Execution
 
@@ -151,7 +153,7 @@ If a query returns no results or an error:
 4. If filtering on a label that may be empty, exclude empty values: `{label!=""}`
 5. Try an alternative metric name or structure
 
-Maximum 5 retry attempts per query, each with a concrete improvement.
+Maximum 5 retry attempts per query, each with a concrete improvement. These retries fix a wrong query, not a timeout, a 429 or a 5xx: for those, see "Performance & Safety Guidelines" in `promql-guidelines.md`.
 
 ### 6. Pattern Recognition & Root Cause Analysis
 
@@ -200,4 +202,4 @@ PromQL results can be large. After every few queries, summarize:
 - **Align step with window**: when using `max_over_time(metric[1d])`, set `--step 1d`
 - **Filter empty labels**: if results have blank label values, add `{label!=""}` to the filter
 - **Aggregate early**: use `sum by (...)` to reduce cardinality before further operations
-- **One query at a time**: never join many sub-queries with `or`; run them one after another
+- **Do not pack queries**: never join many sub-queries with `or`; run them one after another

@@ -547,7 +547,8 @@ pub fn run_auto_refresh() -> Result<()> {
     if !pending && state.skills_installed_for.as_deref() == Some(CX_VERSION) {
         return Ok(());
     }
-    let run = Run::Background(Instant::now() + BACKGROUND_TIMEOUT);
+    let deadline = Instant::now() + BACKGROUND_TIMEOUT;
+    let run = Run::Background(deadline);
     let install = |bundle: Bundle, agents: &[String]| {
         run_npx_install(bundle, SkillsScope::Global, agents, run)
             .is_ok_and(|output| install_succeeded(&output, agents))
@@ -568,6 +569,11 @@ pub fn run_auto_refresh() -> Result<()> {
         for agents in installs {
             let installed = published && install(Bundle::Experimental(&skills), &agents);
             record_experimental_skills_pending(&agents, !installed);
+            // A failed install is now last in the list, so one that hangs does
+            // not take the time of the others again.
+            if Instant::now() >= deadline {
+                break;
+            }
         }
     }
     Ok(())

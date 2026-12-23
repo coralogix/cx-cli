@@ -632,3 +632,31 @@ fn ai_center_code_agents_integrations() {
     harness::run_ok_nonempty(&["ai-center", "code-agents", "integrations"]);
     harness::run_ok_nonempty(&["ai-center", "code-agents", "integrations", "-o", "toon"]);
 }
+
+#[test]
+#[ignore]
+fn ai_center_code_agents_summary() {
+    if harness::require_creds("ai_center_code_agents_summary").is_none() {
+        return;
+    }
+    let day = (chrono::Utc::now().date_naive() - chrono::Days::new(2)).to_string();
+    let base = [
+        "ai-center",
+        "code-agents",
+        "summary",
+        "--first-day",
+        &day,
+        "--last-day",
+        &day,
+        "--top",
+        "3",
+    ];
+    let v = harness::run_ok_json(&[&base[..], &["-o", "json"]].concat());
+    harness::assert_object_with_keys(&v, &["window", "people", "cost_usd", "models"]);
+    harness::assert_object_with_keys(
+        &v["cost_usd"],
+        &["actual_billed", "actual_billed_total", "list_price"],
+    );
+    harness::run_ok_nonempty(&base);
+    harness::run_ok_nonempty(&[&base[..], &["-o", "toon"]].concat());
+}

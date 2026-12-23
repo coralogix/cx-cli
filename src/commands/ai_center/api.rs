@@ -211,6 +211,16 @@ impl<'a> AiCenterApi<'a> {
             .await
     }
 
+    /// PromQL instant query at a unix time, raw response.
+    pub async fn promql_instant_at(&self, query: &str, time: i64) -> Result<Value> {
+        self.client
+            .get(
+                "/metrics/api/v1/query",
+                &[("query", query), ("time", &time.to_string())],
+            )
+            .await
+    }
+
     /// POST /ai/evaluations/v3 — create (enable) an evaluation on an application.
     pub async fn create_evaluation(&self, body: &Value) -> Result<Value> {
         self.client

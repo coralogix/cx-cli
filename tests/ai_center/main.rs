@@ -10,10 +10,11 @@ use coralogix_cli::commands::ai_center::api::AiCenterApi;
 use coralogix_cli::commands::ai_center::code_agents::list_integrations;
 use coralogix_cli::commands::ai_center::insights::{InsightArea, InsightDashboard, InsightTab};
 use coralogix_cli::commands::ai_center::{
-    api_name, run_add_policy, run_applications_get, run_applications_list,
-    run_code_agents_integrations, run_coverage, run_evaluations_delete, run_evaluations_list,
-    run_insights, run_model_pricing_get, run_model_pricing_remove, run_model_pricing_update,
-    run_remove_policy, EvaluationType, PrebuiltEvaluationType,
+    api_name, check_evaluation_target, check_policy_target, run_add_policy, run_applications_get,
+    run_applications_list, run_code_agents_integrations, run_code_agents_summary, run_coverage,
+    run_evaluations_create, run_evaluations_delete, run_evaluations_list, run_insights,
+    run_model_pricing_get, run_model_pricing_remove, run_model_pricing_update, run_remove_policy,
+    EvaluationType, PrebuiltEvaluationType,
 };
 use coralogix_cli::config::OutputFormat;
 
@@ -217,7 +218,7 @@ async fn evaluations_list_finds_app_on_a_later_page() {
         .await;
     Mock::given(method("GET"))
         .and(path(format!("{AI}/applications/v3")))
-        .and(query_param("pageSize", "200"))
+        .and(query_param("pageSize", "1000"))
         .and(query_param("pageOffset", "0"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "aiApplications": [
@@ -1131,4 +1132,223 @@ fn evaluation_type_values_are_the_api_enum() {
         EvaluationType::from_str("CUSTOM_EVALUATION", false),
         Ok(EvaluationType::CustomEvaluation)
     );
+}
+
+// ── Reads page through everything ───────────────────────────────────
+
+async fn mount_page(server: &MockServer, route: &str, key: &str, offset: &str, ids: Vec<usize>) {
+    let items: Vec<_> = ids
+        .iter()
+        .map(|i| json!({ "id": format!("i-{i}") }))
+        .collect();
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/{route}")))
+        .and(query_param("pageSize", "1000"))
+        .and(query_param("pageOffset", offset))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ key: items })))
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn lists_read_every_page_by_default() {
+    let server = MockServer::start().await;
+    for (route, key) in [
+        ("applications/v3", "aiApplications"),
+        ("evaluations/v3", "aiEvaluations"),
+    ] {
+        mount_page(&server, route, key, "0", (0..1000).collect()).await;
+        mount_page(&server, route, key, "1000", vec![999, 1000]).await;
+    }
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    run_applications_list(&targets, None, None, &[], OutputFormat::Json)
+        .await
+        .expect("applications list should read both pages");
+    let pii = Some(EvaluationType::Prebuilt(PrebuiltEvaluationType::Pii));
+    run_evaluations_list(&targets, None, None, pii, None, None, OutputFormat::Json)
+        .await
+        .expect("evaluations list should read both pages");
+}
+
+#[tokio::test]
+async fn a_requested_page_is_one_call() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/applications/v3")))
+        .and(query_param("pageSize", "2"))
+        .and(query_param("pageOffset", "4"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "aiApplications": [{ "id": "a" }, { "id": "b" }]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    run_applications_list(&targets, Some(2), Some(4), &[], OutputFormat::Json)
+        .await
+        .expect("one page should succeed");
+}
+
+// ── Write guards ────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn evaluation_guard_checks_the_app_and_the_type() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/evaluations/v3/e-1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "aiEvaluation": {
+                "id": "e-1", "application": "checkout", "subsystem": "api",
+                "config": { "sqlReadOnly": {} }
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    let app = Some(("checkout", "api"));
+    check_evaluation_target(&targets, "e-1", app, Some("SQL_READ_ONLY"))
+        .await
+        .expect("the target matches");
+    for (app, kind) in [(Some(("checkout", "web")), None), (app, Some("toxicity"))] {
+        let error = check_evaluation_target(&targets, "e-1", app, kind)
+            .await
+            .expect_err("another target must be refused");
+        assert!(error.to_string().contains("nothing was written"), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn policy_guard_checks_the_app_and_the_name() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/applications/v3/a-1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "aiApplication": { "id": "a-1", "application": "checkout", "subsystem": "api" }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{AI}/custom-evaluations/v3")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "items": [{ "id": "p-1", "name": "Tone" }]
+        })))
+        .mount(&server)
+        .await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    let app = |sub| Some(("a-1", ("checkout", sub)));
+    check_policy_target(&targets, "p-1", Some("Tone"), app("api"))
+        .await
+        .expect("the target matches");
+    for (policy, name, app) in [
+        ("p-1", "Tone", app("web")),
+        ("p-1", "Other", None),
+        ("p-2", "Tone", None),
+    ] {
+        let error = check_policy_target(&targets, policy, Some(name), app)
+            .await
+            .expect_err("another target must be refused");
+        assert!(error.to_string().contains("nothing was written"), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn no_guard_makes_no_call() {
+    let server = MockServer::start().await;
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    check_evaluation_target(&targets, "e-1", None, None)
+        .await
+        .expect("no guard is no check");
+    check_policy_target(&targets, "p-1", None, None)
+        .await
+        .expect("no guard is no check");
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn evaluations_create_accepts_the_skill_spelling_and_enables_by_default() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(format!("{AI}/evaluations/v3")))
+        .and(body_json(json!({ "target": "PROMPT", "isEnabled": true })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "e-1" })))
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    for (tag, body) in [
+        ("create-default", json!({ "target": "PROMPT" })),
+        (
+            "create-snake",
+            json!({ "target": "PROMPT", "is_enabled": true }),
+        ),
+    ] {
+        let file = pricing_file(tag, body);
+        let result =
+            run_evaluations_create(&targets, file.to_str().unwrap(), OutputFormat::Json).await;
+        let _ = std::fs::remove_file(&file);
+        result.expect("evaluations create should succeed");
+    }
+}
+
+// ── Code Agents summary ─────────────────────────────────────────────
+
+#[tokio::test]
+async fn code_agents_summary_reads_at_the_window_end_and_renders() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(PROMQL))
+        .and(query_param(
+            "query",
+            "sum(sum_over_time(cursor_event_cost_usd[86400s]))",
+        ))
+        .and(query_param("time", "1762041600"))
+        .respond_with(vector(json!([{ "metric": {}, "value": [1, "2.5"] }])))
+        .with_priority(1)
+        .expect(3)
+        .mount(&server)
+        .await;
+    mount_empty_probes(&server).await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    for output in [OutputFormat::Json, OutputFormat::Toon, OutputFormat::Text] {
+        run_code_agents_summary(&targets, "2025-11-01", "2025-11-01", 5, output)
+            .await
+            .expect("the summary should succeed");
+    }
+}
+
+#[tokio::test]
+async fn code_agents_summary_rejects_a_bad_window_before_any_call() {
+    let server = MockServer::start().await;
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    for (first, last, top) in [
+        ("2025-11-02", "2025-11-01", 10),
+        ("2025-01-01", "2025-11-01", 10),
+        ("2025-11-01", "2025-11-01", 201),
+    ] {
+        run_code_agents_summary(&targets, first, last, top, OutputFormat::Json)
+            .await
+            .expect_err("a bad window must fail");
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn code_agents_summary_fails_when_nothing_is_readable() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(PROMQL))
+        .respond_with(ResponseTemplate::new(401).set_body_string("nope"))
+        .mount(&server)
+        .await;
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    run_code_agents_summary(&targets, "2025-11-01", "2025-11-01", 5, OutputFormat::Json)
+        .await
+        .expect_err("a bad key must not look like empty data");
 }

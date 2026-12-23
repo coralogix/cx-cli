@@ -8,15 +8,17 @@
 
 pub mod api;
 pub mod code_agents;
+pub mod code_agents_summary;
 pub mod insights;
 
+use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
 use anyhow::{bail, Result};
 use clap::builder::PossibleValue;
 use clap::ValueEnum;
 use colored::Colorize;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use toon_format::encode_default as toon_encode;
 
 use crate::config::OutputFormat;
@@ -42,6 +44,28 @@ fn read_from_file(path: &str) -> Result<Value> {
         std::fs::read_to_string(path)?
     };
     Ok(serde_json::from_str(&raw)?)
+}
+
+/// The create fields the skill's shared `configuration.md` spells in snake_case.
+const CREATE_FIELDS: [(&str, &str); 4] = [
+    ("is_enabled", "isEnabled"),
+    ("policy_type", "policyType"),
+    ("should_include_system_prompt", "shouldIncludeSystemPrompt"),
+    ("application_ids", "applicationIds"),
+];
+
+/// Accept both spellings of the top-level create fields; the API takes camelCase only.
+fn camel_case_create(mut body: Value) -> Result<Value> {
+    if let Some(fields) = body.as_object_mut() {
+        for (snake, camel) in CREATE_FIELDS {
+            if let Some(value) = fields.remove(snake) {
+                if fields.insert(camel.into(), value).is_some() {
+                    bail!("give either `{snake}` or `{camel}`, not both");
+                }
+            }
+        }
+    }
+    Ok(body)
 }
 
 fn to_param_refs(params: &[(String, String)]) -> Vec<(&str, &str)> {
@@ -143,12 +167,6 @@ pub async fn run_applications_list(
     let include_profile = targets.len() > 1;
 
     let mut params: Vec<(String, String)> = Vec::new();
-    if let Some(n) = page_size {
-        params.push(("pageSize".into(), n.to_string()));
-    }
-    if let Some(n) = page_offset {
-        params.push(("pageOffset".into(), n.to_string()));
-    }
     for t in evaluation_types {
         params.push(("evaluationTypes".into(), api_name(t)));
     }
@@ -157,7 +175,10 @@ pub async fn run_applications_list(
         let params = params.clone();
         async move {
             let api = AiCenterApi::new(&t.client);
-            Ok(api.list_applications(&to_param_refs(&params)).await?)
+            list_pages(&params, page_size, page_offset, async |p| {
+                Ok(api.list_applications(p).await?)
+            })
+            .await
         }
     })
     .await;
@@ -318,9 +339,54 @@ pub fn api_name<T: ValueEnum>(value: &T) -> String {
         .unwrap_or_default()
 }
 
-const APP_PAGE_SIZE: usize = 200;
-/// Backstop for a server that ignores `pageOffset` (10k apps).
-const APP_MAX_PAGES: usize = 50;
+/// The API's maximum page size; it returns 200 by default.
+const PAGE_SIZE: usize = 1000;
+/// Backstop for a server that ignores `pageOffset`.
+const MAX_PAGES: usize = 50;
+
+/// One page when the caller asks for one, else every page; offset paging can repeat a
+/// row, so repeated ids are dropped.
+async fn list_pages<F>(
+    params: &[(String, String)],
+    page_size: Option<u32>,
+    page_offset: Option<u32>,
+    fetch: F,
+) -> Result<Vec<Value>>
+where
+    F: AsyncFn(&[(&str, &str)]) -> Result<Vec<Value>>,
+{
+    let mut params = params.to_vec();
+    if page_size.is_some() || page_offset.is_some() {
+        if let Some(n) = page_size {
+            params.push(("pageSize".into(), n.to_string()));
+        }
+        if let Some(n) = page_offset {
+            params.push(("pageOffset".into(), n.to_string()));
+        }
+        return fetch(&to_param_refs(&params)).await;
+    }
+
+    let mut items: Vec<Value> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut offset = 0;
+    for _ in 0..MAX_PAGES {
+        let mut paged = params.clone();
+        paged.push(("pageSize".into(), PAGE_SIZE.to_string()));
+        paged.push(("pageOffset".into(), offset.to_string()));
+        let page = fetch(&to_param_refs(&paged)).await?;
+        let len = page.len();
+        offset += len;
+        items.extend(
+            page.into_iter().filter(|item| {
+                col(item, "id").is_empty() || seen.insert(col(item, "id").to_string())
+            }),
+        );
+        if len < PAGE_SIZE {
+            break;
+        }
+    }
+    Ok(items)
+}
 
 /// Resolve an (application, subsystem) pair to its app UUID: custom evaluations are
 /// linked by app id, prebuilt ones by name. Pages until an empty page, so a missed app
@@ -330,9 +396,9 @@ async fn resolve_application_id(
     application: &str,
     subsystem: &str,
 ) -> Result<Option<String>> {
-    let size = APP_PAGE_SIZE.to_string();
+    let size = PAGE_SIZE.to_string();
     let mut offset = 0;
-    for _ in 0..APP_MAX_PAGES {
+    for _ in 0..MAX_PAGES {
         let off = offset.to_string();
         let page = api
             .list_applications(&[("pageSize", size.as_str()), ("pageOffset", off.as_str())])
@@ -380,12 +446,6 @@ pub async fn run_evaluations_list(
     if let Some(EvaluationType::Prebuilt(t)) = evaluation_type {
         params.push(("evaluationType".into(), api_name(&t)));
     }
-    if let Some(n) = page_size {
-        params.push(("pageSize".into(), n.to_string()));
-    }
-    if let Some(n) = page_offset {
-        params.push(("pageOffset".into(), n.to_string()));
-    }
     let app_pair = application
         .zip(subsystem)
         .map(|(a, s)| (a.to_string(), s.to_string()));
@@ -396,7 +456,10 @@ pub async fn run_evaluations_list(
         async move {
             let api = AiCenterApi::new(&t.client);
             let prebuilt = if want_prebuilt {
-                api.list_evaluations(&to_param_refs(&params)).await?
+                list_pages(&params, page_size, page_offset, async |p| {
+                    Ok(api.list_evaluations(p).await?)
+                })
+                .await?
             } else {
                 Vec::new()
             };
@@ -533,12 +596,110 @@ pub async fn run_evaluations_get(
     emit_objects(&all, include_profile, output, "AI evaluation not found.")
 }
 
+// ── Write guards ────────────────────────────────────────────────────
+
+/// The get-by-id routes wrap their object under one key.
+fn unwrap_one(resp: &Value) -> &Value {
+    match resp.as_object() {
+        Some(m) if m.len() == 1 => m.values().next().filter(|v| v.is_object()).unwrap_or(resp),
+        _ => resp,
+    }
+}
+
+fn check_app(kind: &str, id: &str, found: &Value, (app, sub): (&str, &str)) -> Result<()> {
+    let actual = (col(found, "application"), col(found, "subsystem"));
+    if actual != (app.trim(), sub.trim()) {
+        bail!(
+            "{kind} `{id}` belongs to {} / {}, not {} / {}; nothing was written",
+            actual.0,
+            actual.1,
+            app.trim(),
+            sub.trim()
+        );
+    }
+    Ok(())
+}
+
+fn type_key(value: &str) -> String {
+    value
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
+/// Refuse a write unless the evaluation is the app's and of the given type. Checks only
+/// what is given, in every profile, before anything is written.
+pub async fn check_evaluation_target(
+    targets: &[Arc<ExecutionTarget>],
+    id: &str,
+    app: Option<(&str, &str)>,
+    evaluation_type: Option<&str>,
+) -> Result<()> {
+    if app.is_none() && evaluation_type.is_none() {
+        return Ok(());
+    }
+    for t in targets {
+        let resp = AiCenterApi::new(&t.client).get_evaluation(id).await?;
+        let found = unwrap_one(&resp);
+        if let Some(app) = app {
+            check_app("evaluation", id, found, app)?;
+        }
+        if let Some(expected) = evaluation_type {
+            let actual = api::eval_config_type(found);
+            if type_key(&actual) != type_key(expected) {
+                bail!(
+                    "evaluation `{id}` is a `{actual}` evaluation, not `{}`; nothing was written",
+                    expected.trim()
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a write unless the application id is the given pair and the custom policy has
+/// the given name. Checks only what is given, in every profile, before anything is written.
+pub async fn check_policy_target(
+    targets: &[Arc<ExecutionTarget>],
+    policy_id: &str,
+    policy_name: Option<&str>,
+    app: Option<(&str, (&str, &str))>,
+) -> Result<()> {
+    for t in targets {
+        let api = AiCenterApi::new(&t.client);
+        if let Some((id, pair)) = app {
+            let resp = api.get_application(id).await?;
+            check_app("application", id, unwrap_one(&resp), pair)?;
+        }
+        if let Some(expected) = policy_name.map(str::trim) {
+            let policies = api.list_custom_evaluations().await?;
+            match policies.iter().find(|p| col(p, "id") == policy_id) {
+                Some(p) if col(p, "name").trim() == expected => {}
+                Some(p) => bail!(
+                    "custom evaluation `{policy_id}` is named \"{}\", not \"{expected}\"; \
+                     nothing was written",
+                    col(p, "name")
+                ),
+                None => bail!(
+                    "custom evaluation `{policy_id}` was not found, so it is not \
+                     \"{expected}\"; nothing was written"
+                ),
+            }
+        }
+    }
+    Ok(())
+}
+
 pub async fn run_evaluations_create(
     targets: &[Arc<ExecutionTarget>],
     from_file: &str,
     output: OutputFormat,
 ) -> Result<()> {
-    let body = read_from_file(from_file)?;
+    let mut body = camel_case_create(read_from_file(from_file)?)?;
+    if let Some(fields) = body.as_object_mut() {
+        fields.entry("isEnabled").or_insert(Value::Bool(true));
+    }
     eprintln!("{}", "Creating AI evaluation...".dimmed());
     let include_profile = targets.len() > 1;
 
@@ -682,7 +843,7 @@ pub async fn run_custom_evaluations_create(
     from_file: &str,
     output: OutputFormat,
 ) -> Result<()> {
-    let body = read_from_file(from_file)?;
+    let body = camel_case_create(read_from_file(from_file)?)?;
     eprintln!("{}", "Creating custom evaluation...".dimmed());
     let include_profile = targets.len() > 1;
 
@@ -977,6 +1138,18 @@ fn merge_pricing(current: &PriceMap, change: &PriceMap, defaults: &PriceMap) -> 
     Ok(merged)
 }
 
+/// Per new model, the fields the change left out and the default price filled in.
+fn filled_from_default(need: &[String], change: &PriceMap, merged: &PriceMap) -> PriceMap {
+    need.iter()
+        .filter_map(|model| {
+            let given = change.get(model)?;
+            let mut fields = merged.get(model)?.as_object()?.clone();
+            fields.retain(|field, _| given.get(field).is_none());
+            Some((model.clone(), Value::Object(fields)))
+        })
+        .collect()
+}
+
 fn remove_models(current: &PriceMap, models: &[String]) -> Result<PriceMap> {
     let unknown: Vec<&str> = models
         .iter()
@@ -1027,7 +1200,9 @@ pub async fn run_model_pricing_update(
                     .unwrap_or_default()
             };
             let merged = merge_pricing(&current, &change, &defaults)?;
-            Ok(api.set_model_pricing(&Value::Object(merged)).await?)
+            let filled = filled_from_default(&need, &change, &merged);
+            let result = api.set_model_pricing(&Value::Object(merged)).await?;
+            Ok(json!({ "result": result, "filledFromDefaultPrice": filled }))
         }
     })
     .await;
@@ -1193,5 +1368,177 @@ fn render_code_agents_text(all: &[Value], include_profile: bool) {
     }
     for w in warnings {
         eprintln!("{}", w.yellow());
+    }
+}
+
+pub async fn run_code_agents_summary(
+    targets: &[Arc<ExecutionTarget>],
+    first_day: &str,
+    last_day: &str,
+    top: usize,
+    output: OutputFormat,
+) -> Result<()> {
+    let window = code_agents_summary::Window::parse(first_day, last_day, top, chrono::Utc::now())?;
+    eprintln!("{}", "Reading the Code Agents summary...".dimmed());
+    let include_profile = targets.len() > 1;
+
+    let per_profile = fan_out(targets, |t| async move {
+        let api = AiCenterApi::new(&t.client);
+        let api = &api;
+        code_agents_summary::summarize(window, top, |query, at| async move {
+            Ok(api.promql_instant_at(&query, at).await?)
+        })
+        .await
+    })
+    .await;
+
+    let all = collect_objects(per_profile, include_profile)?;
+    match output {
+        OutputFormat::Json => render::render_json_auto(&all)?,
+        OutputFormat::Toon => {
+            let value = match all.as_slice() {
+                [one] => one.clone(),
+                _ => Value::Array(all.clone()),
+            };
+            let toon =
+                toon_encode(&value).map_err(|e| anyhow::anyhow!("TOON encoding failed: {e}"))?;
+            println!("{toon}");
+        }
+        OutputFormat::Text => render_summary_text(&all, include_profile),
+    }
+    Ok(())
+}
+
+fn render_summary_text(all: &[Value], include_profile: bool) {
+    // A null figure could not be read or has no data: never show it as 0.
+    fn cell(value: &Value, path: &str) -> String {
+        match value.pointer(path) {
+            None | Some(Value::Null) => "-".into(),
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Array(a)) => {
+                let items: Vec<&str> = a.iter().filter_map(Value::as_str).collect();
+                items.join(", ")
+            }
+            Some(v) => v.to_string(),
+        }
+    }
+    let table = |title: &str, headers: &[&str], list: &str, fields: &[&str]| {
+        let mut rows = Vec::new();
+        for val in all {
+            let items = val.pointer(list).and_then(Value::as_array);
+            for item in items.into_iter().flatten() {
+                let mut row = vec![col(val, "_profile").to_string()];
+                row.extend(fields.iter().map(|f| cell(item, f)));
+                rows.push(row);
+            }
+        }
+        if !rows.is_empty() {
+            println!("\n{}", title.bold());
+            render::render_table(headers, rows, include_profile);
+        }
+    };
+
+    for val in all {
+        println!(
+            "{}{} to {} (UTC): {} people, {} with activity, {} on 2 or more agents, billed {} USD",
+            if include_profile {
+                format!("[{}] ", col(val, "_profile"))
+            } else {
+                String::new()
+            },
+            cell(val, "/window/first_day"),
+            cell(val, "/window/last_day"),
+            cell(val, "/people/people"),
+            cell(val, "/people/people_with_activity"),
+            cell(val, "/people/people_on_2_or_more_agents"),
+            cell(val, "/cost_usd/actual_billed_total"),
+        );
+    }
+    let mut rows = Vec::new();
+    for val in all {
+        for agent in code_agents_summary::AGENTS {
+            rows.push(vec![
+                col(val, "_profile").to_string(),
+                agent.to_string(),
+                cell(val, &format!("/people/people_per_agent/{agent}/active")),
+                cell(val, &format!("/people/people_per_agent/{agent}/listed")),
+                cell(val, &format!("/cost_usd/actual_billed/{agent}")),
+            ]);
+        }
+    }
+    render::render_table(
+        &["Agent", "Active", "Listed", "Billed USD"],
+        rows,
+        include_profile,
+    );
+    table(
+        "Top people by sessions",
+        &["Person", "Sessions", "Agents"],
+        "/people/top_people_by_sessions",
+        &["/person", "/sessions", "/agents_used"],
+    );
+    table(
+        "Top models by billed cost (Claude and Cursor)",
+        &["Model", "Billed USD", "Tokens", "Agents"],
+        "/models/top_models_by_cost",
+        &["/model", "/billed_cost_usd", "/tokens", "/agents"],
+    );
+    for val in all {
+        for w in val
+            .get("warnings")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            eprintln!("{}", w.yellow());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn list_pages_drops_ids_that_paging_repeats() {
+        let items = list_pages(&[], None, None, async |params| {
+            let ids = if params.contains(&("pageOffset", "0")) {
+                0..PAGE_SIZE
+            } else {
+                PAGE_SIZE - 1..PAGE_SIZE + 1
+            };
+            Ok(ids.map(|i| json!({ "id": i.to_string() })).collect())
+        })
+        .await
+        .unwrap();
+        assert_eq!(items.len(), PAGE_SIZE + 1);
+    }
+
+    #[test]
+    fn create_takes_both_spellings_but_not_at_once() {
+        let body = json!({ "name": "n", "policy_type": "QUALITY", "applicationIds": ["a"] });
+        assert_eq!(
+            camel_case_create(body).unwrap(),
+            json!({ "name": "n", "policyType": "QUALITY", "applicationIds": ["a"] })
+        );
+        assert!(camel_case_create(json!({ "is_enabled": true, "isEnabled": false })).is_err());
+    }
+
+    #[test]
+    fn filled_from_default_lists_only_what_the_change_left_out() {
+        let map = |v: Value| v.as_object().unwrap().clone();
+        let change = map(json!({ "new": { "inputPricePerMillionTokens": 2.0 } }));
+        let default = PRICE_FIELDS.map(|f| (f.to_string(), Value::from(1.0)));
+        let defaults = map(json!({ "new": Map::from_iter(default) }));
+        let merged = merge_pricing(&PriceMap::new(), &change, &defaults).unwrap();
+        assert_eq!(
+            Value::Object(filled_from_default(&["new".into()], &change, &merged)),
+            json!({ "new": {
+                "outputPricePerMillionTokens": 1.0,
+                "cacheReadPricePerMillionTokens": 1.0,
+                "cacheWritePricePerMillionTokens": 1.0
+            } })
+        );
     }
 }

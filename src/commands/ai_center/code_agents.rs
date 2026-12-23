@@ -95,7 +95,7 @@ pub const CODE_AGENT_DETECTION_PROBES: &[DetectionProbe] = &[
         &[("CODEX", "VENDOR_ANALYTICS_API")],
     ),
     probe(
-        r#"count(increase(openai_compliance_events{event_type=~"CODEX_LOG|CODEX_SECURITY_LOG"}[10d]) > 0)"#,
+        r#"count(sum_over_time(openai_compliance_events_total{event_type=~"CODEX_LOG|CODEX_SECURITY_LOG"}[10d]) > 0)"#,
         &[("CODEX", "VENDOR_COMPLIANCE_API")],
     ),
     // Usage and compliance are separate products: an organization can have its

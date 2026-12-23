@@ -880,7 +880,8 @@ Examples:
   cx ai-center coverage
   cx ai-center model-pricing get
   cx ai-center insights --area code-agents --dashboard cursor --tab cost -o json
-  cx ai-center code-agents integrations"
+  cx ai-center code-agents integrations
+  cx ai-center code-agents summary --first-day 2026-11-01 --last-day 2026-11-07"
     )]
     AiCenter {
         #[command(subcommand)]
@@ -3638,11 +3639,12 @@ other dashboards have none, so --tab returns nothing there"
         )]
         tab: Option<commands::ai_center::insights::InsightTab>,
     },
-    /// Inspect Code Agents (coding assistant) integrations.
+    /// Code Agents (coding assistants): integrations and the cross-agent summary.
     #[command(after_help = "\
 Examples:
   cx ai-center code-agents integrations
-  cx ai-center code-agents integrations -o json")]
+  cx ai-center code-agents integrations -o json
+  cx ai-center code-agents summary --first-day 2026-11-01 --last-day 2026-11-07 -o json")]
     CodeAgents {
         #[command(subcommand)]
         cmd: CodeAgentsCmd,
@@ -3654,13 +3656,37 @@ enum CodeAgentsCmd {
     /// List the Code Agents integrations a team has, per product and integration type
     /// (marked in AI Center, or detected from the last 10 days of metrics).
     Integrations,
+    /// People, sessions, cost and models across Claude, Cursor, Codex and GitHub Copilot.
+    ///
+    /// One read of the whole team for whole UTC days: how many people used the agents
+    /// and how many used several, the top people by sessions, each agent's billed and
+    /// list cost, and the top models by billed cost.
+    #[command(after_help = "\
+People are merged by email in code. Costs are USD; billed and list cost are kept apart. A
+figure whose read failed is null and named in `warnings`; a cost with no data is null too.
+Never read null as 0. The window can be at most 92 days.
+
+Examples:
+  cx ai-center code-agents summary --first-day 2026-11-01 --last-day 2026-11-07 -o json
+  cx ai-center code-agents summary --first-day 2026-11-01 --last-day 2026-11-30 --top 25")]
+    Summary {
+        /// First UTC day of the window (YYYY-MM-DD).
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        first_day: String,
+        /// Last UTC day of the window, included (YYYY-MM-DD).
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        last_day: String,
+        /// How many people and models to list, 1 to 200.
+        #[arg(long, default_value_t = 10)]
+        top: usize,
+    },
 }
 
 #[derive(Subcommand)]
 enum ApplicationsCmd {
     /// List AI applications (incl. guarded status).
     List {
-        /// Maximum number of applications to return.
+        /// Return one page of at most this many applications (default: all of them).
         #[arg(long)]
         page_size: Option<u32>,
         /// Number of applications to skip for pagination.
@@ -3676,6 +3702,23 @@ enum ApplicationsCmd {
         /// Application UUID.
         id: String,
     },
+}
+
+/// The application a write is meant for; nothing is written when it is another one.
+#[derive(clap::Args)]
+struct ExpectedApp {
+    /// Write only if the target belongs to this application (requires --subsystem).
+    #[arg(long, requires = "subsystem")]
+    application: Option<String>,
+    /// Write only if the target belongs to this subsystem (requires --application).
+    #[arg(long, requires = "application")]
+    subsystem: Option<String>,
+}
+
+impl ExpectedApp {
+    fn pair(&self) -> Option<(&str, &str)> {
+        self.application.as_deref().zip(self.subsystem.as_deref())
+    }
 }
 
 #[derive(Subcommand)]
@@ -3694,7 +3737,7 @@ enum EvaluationsCmd {
         /// returns no custom evaluations; CUSTOM_EVALUATION returns only custom ones.
         #[arg(long = "evaluation-type", value_enum)]
         evaluation_type: Option<commands::ai_center::EvaluationType>,
-        /// Maximum number of prebuilt evaluations to return.
+        /// Return one page of at most this many prebuilt evaluations (default: all of them).
         #[arg(long)]
         page_size: Option<u32>,
         /// Number of prebuilt evaluations to skip for pagination.
@@ -3719,11 +3762,21 @@ enum EvaluationsCmd {
         from_file: String,
         /// Evaluation UUID.
         id: String,
+        #[command(flatten)]
+        expected: ExpectedApp,
+        /// Write only if the evaluation is of this type (its `config` key, e.g. `toxicity`).
+        #[arg(long)]
+        evaluation_type: Option<String>,
     },
     /// Delete a configured evaluation by UUID [requires --yes].
     Delete {
         /// Evaluation UUID.
         id: String,
+        #[command(flatten)]
+        expected: ExpectedApp,
+        /// Write only if the evaluation is of this type (its `config` key, e.g. `toxicity`).
+        #[arg(long)]
+        evaluation_type: Option<String>,
     },
 }
 
@@ -3742,6 +3795,9 @@ enum CustomEvaluationsCmd {
         from_file: String,
         /// Custom evaluation UUID.
         id: String,
+        /// Write only if the policy has this name.
+        #[arg(long)]
+        policy_name: Option<String>,
     },
     /// Attach a custom evaluation (policy) to an application [requires --yes].
     Add {
@@ -3749,6 +3805,11 @@ enum CustomEvaluationsCmd {
         evaluation_id: String,
         /// Application UUID.
         application_id: String,
+        #[command(flatten)]
+        expected: ExpectedApp,
+        /// Write only if the policy has this name.
+        #[arg(long)]
+        policy_name: Option<String>,
     },
     /// Detach a custom evaluation (policy) from an application [requires --yes].
     Remove {
@@ -3756,6 +3817,11 @@ enum CustomEvaluationsCmd {
         evaluation_id: String,
         /// Application UUID.
         application_id: String,
+        #[command(flatten)]
+        expected: ExpectedApp,
+        /// Write only if the policy has this name.
+        #[arg(long)]
+        policy_name: Option<String>,
     },
 }
 
@@ -8207,7 +8273,14 @@ async fn main() -> Result<()> {
                         commands::ai_center::run_evaluations_create(&targets, &from_file, output)
                             .await?;
                     }
-                    EvaluationsCmd::Update { from_file, id } => {
+                    EvaluationsCmd::Update { from_file, id, expected, evaluation_type } => {
+                        commands::ai_center::check_evaluation_target(
+                            &targets,
+                            &id,
+                            expected.pair(),
+                            evaluation_type.as_deref(),
+                        )
+                        .await?;
                         confirm_destructive(
                             &format!("Update AI evaluation '{id}'?"),
                             yes,
@@ -8218,7 +8291,14 @@ async fn main() -> Result<()> {
                         )
                         .await?;
                     }
-                    EvaluationsCmd::Delete { id } => {
+                    EvaluationsCmd::Delete { id, expected, evaluation_type } => {
+                        commands::ai_center::check_evaluation_target(
+                            &targets,
+                            &id,
+                            expected.pair(),
+                            evaluation_type.as_deref(),
+                        )
+                        .await?;
                         confirm_destructive(
                             &format!("Delete AI evaluation '{id}'?"),
                             yes,
@@ -8235,7 +8315,14 @@ async fn main() -> Result<()> {
                         )
                         .await?;
                     }
-                    CustomEvaluationsCmd::Update { from_file, id } => {
+                    CustomEvaluationsCmd::Update { from_file, id, policy_name } => {
+                        commands::ai_center::check_policy_target(
+                            &targets,
+                            &id,
+                            policy_name.as_deref(),
+                            None,
+                        )
+                        .await?;
                         confirm_destructive(
                             &format!("Update custom evaluation '{id}'?"),
                             yes,
@@ -8249,7 +8336,16 @@ async fn main() -> Result<()> {
                     CustomEvaluationsCmd::Add {
                         evaluation_id,
                         application_id,
+                        expected,
+                        policy_name,
                     } => {
+                        commands::ai_center::check_policy_target(
+                            &targets,
+                            &evaluation_id,
+                            policy_name.as_deref(),
+                            expected.pair().map(|pair| (application_id.as_str(), pair)),
+                        )
+                        .await?;
                         confirm_destructive(
                             &format!(
                                 "Attach policy '{evaluation_id}' to application '{application_id}'?"
@@ -8268,7 +8364,16 @@ async fn main() -> Result<()> {
                     CustomEvaluationsCmd::Remove {
                         evaluation_id,
                         application_id,
+                        expected,
+                        policy_name,
                     } => {
+                        commands::ai_center::check_policy_target(
+                            &targets,
+                            &evaluation_id,
+                            policy_name.as_deref(),
+                            expected.pair().map(|pair| (application_id.as_str(), pair)),
+                        )
+                        .await?;
                         confirm_destructive(
                             &format!(
                                 "Detach policy '{evaluation_id}' from application '{application_id}'?"
@@ -8320,6 +8425,16 @@ async fn main() -> Result<()> {
                     CodeAgentsCmd::Integrations => {
                         commands::ai_center::run_code_agents_integrations(&targets, output)
                             .await?;
+                    }
+                    CodeAgentsCmd::Summary {
+                        first_day,
+                        last_day,
+                        top,
+                    } => {
+                        commands::ai_center::run_code_agents_summary(
+                            &targets, &first_day, &last_day, top, output,
+                        )
+                        .await?;
                     }
                 },
             },

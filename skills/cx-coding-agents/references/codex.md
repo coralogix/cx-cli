@@ -46,15 +46,15 @@ Completed response filter:
 ### Token Totals
 
 ```bash
-cx logs 'filter $d.resource.attributes["service.name"]:string == "codex_cli_rs" || $d.resource.attributes["service.name"]:string == "codex-app-server"
-| filter firstNonNull($d.logRecord.attributes["event.name"], $d.attributes["event.name"]) == "codex.sse_event"
-| filter firstNonNull($d.logRecord.attributes["event.kind"], $d.attributes["event.kind"]) == "response.completed"
-| create input from firstNonNull($d.logRecord.attributes["input_token_count"], $d.attributes["input_token_count"])
-| create output from firstNonNull($d.logRecord.attributes["output_token_count"], $d.attributes["output_token_count"])
-| create cached from firstNonNull($d.logRecord.attributes["cached_token_count"], $d.attributes["cached_token_count"])
+cx logs "filter \$d.resource.attributes['service.name']:string == 'codex_cli_rs' || \$d.resource.attributes['service.name']:string == 'codex-app-server'
+| filter firstNonNull(\$d.logRecord.attributes['event.name'], \$d.attributes['event.name']) == 'codex.sse_event'
+| filter firstNonNull(\$d.logRecord.attributes['event.kind'], \$d.attributes['event.kind']) == 'response.completed'
+| create input from firstNonNull(\$d.logRecord.attributes['input_token_count'], \$d.attributes['input_token_count'])
+| create output from firstNonNull(\$d.logRecord.attributes['output_token_count'], \$d.attributes['output_token_count'])
+| create cached from firstNonNull(\$d.logRecord.attributes['cached_token_count'], \$d.attributes['cached_token_count'])
 | aggregate sum(input:number) as totalInput, sum(output:number) as totalOutput, sum(cached:number) as totalCached
 | create totalTokens from totalInput + totalOutput
-| choose totalTokens, totalInput, totalOutput, totalCached' \
+| choose totalTokens, totalInput, totalOutput, totalCached" \
   --start now-7d -o toon
 ```
 
@@ -74,13 +74,13 @@ source logs
 ### Unique Sessions
 
 ```bash
-cx logs 'filter $d.resource.attributes["service.name"]:string == "codex_cli_rs" || $d.resource.attributes["service.name"]:string == "codex-app-server"
-| filter firstNonNull($d.logRecord.attributes["event.name"], $d.attributes["event.name"]) == "codex.sse_event"
-| filter firstNonNull($d.logRecord.attributes["event.kind"], $d.attributes["event.kind"]) == "response.completed"
-| create conversation_id from firstNonNull($d.logRecord.attributes["conversation.id"], $d.attributes["conversation.id"])
+cx logs "filter \$d.resource.attributes['service.name']:string == 'codex_cli_rs' || \$d.resource.attributes['service.name']:string == 'codex-app-server'
+| filter firstNonNull(\$d.logRecord.attributes['event.name'], \$d.attributes['event.name']) == 'codex.sse_event'
+| filter firstNonNull(\$d.logRecord.attributes['event.kind'], \$d.attributes['event.kind']) == 'response.completed'
+| create conversation_id from firstNonNull(\$d.logRecord.attributes['conversation.id'], \$d.attributes['conversation.id'])
 | filter conversation_id != null
 | aggregate distinct_count(conversation_id) as uniqueSessions
-| choose uniqueSessions' --start now-7d -o toon
+| choose uniqueSessions" --start now-7d -o toon
 ```
 
 ```text
@@ -159,10 +159,10 @@ Use spans only for `run_turn` latency. Other metrics come from logs.
 
 ```bash
 # Average run_turn latency over the last day
-cx spans 'filter $l.serviceName == "codex_cli_rs" || $l.serviceName == "codex-app-server"
-| filter $l.operationName == "run_turn"
-| create dur_ms from $m.duration:number / 1000
-| aggregate avg(dur_ms) as avg_ms' --start now-1d -o toon
+cx spans "filter \$l.serviceName == 'codex_cli_rs' || \$l.serviceName == 'codex-app-server'
+| filter \$l.operationName == 'run_turn'
+| create dur_ms from \$m.duration:number / 1000
+| aggregate avg(dur_ms) as avg_ms" --start now-1d -o toon
 ```
 
 ```text

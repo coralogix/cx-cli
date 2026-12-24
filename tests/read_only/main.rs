@@ -175,6 +175,92 @@ fn read_only_env_yes_blocks_write() {
     assert!(stderr.contains("read-only mode"), "stderr: {stderr}");
 }
 
+fn context_under_read_only(args: &[&str]) -> String {
+    let output = cx()
+        .env_remove("CX_READ_ONLY")
+        .env("CX_EXPERIMENTAL", "agent-context")
+        .args([
+            "--read-only",
+            "--api-key",
+            "fake",
+            "--region",
+            "http://127.0.0.1:9",
+        ])
+        .args(["context"])
+        .args(args)
+        .output()
+        .expect("failed to run cx");
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn read_only_blocks_context_writes() {
+    let writes: [&[&str]; 5] = [
+        &[
+            "memories",
+            "revert",
+            "x",
+            "--to-revision",
+            "1",
+            "--expected-revision",
+            "2",
+        ],
+        &[
+            "instructions",
+            "revert",
+            "x",
+            "--to-revision",
+            "1",
+            "--expected-revision",
+            "2",
+        ],
+        &[
+            "memories",
+            "update",
+            "x",
+            "--expected-revision",
+            "1",
+            "--title",
+            "T",
+        ],
+        &["instructions", "delete", "x", "--expected-revision", "1"],
+        &[
+            "memories",
+            "create",
+            "--title",
+            "T",
+            "--summary",
+            "S",
+            "--team-wide",
+            "--body-file",
+            "-",
+        ],
+    ];
+    for args in writes {
+        let stderr = context_under_read_only(args);
+        assert!(stderr.contains("read-only mode"), "{args:?}: {stderr}");
+    }
+}
+
+#[test]
+fn read_only_allows_context_reads() {
+    let reads: [&[&str]; 5] = [
+        &["get"],
+        &["history"],
+        &["memories", "list"],
+        &["instructions", "get", "x"],
+        &["memories", "revisions", "x"],
+    ];
+    for args in reads {
+        let stderr = context_under_read_only(args);
+        assert!(!stderr.contains("read-only mode"), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("error sending request"),
+            "{args:?}: {stderr}"
+        );
+    }
+}
+
 #[test]
 fn read_only_profile_blocks_writes() {
     let home = temp_home();
@@ -282,5 +368,58 @@ fn read_only_flag_blocks_product_analytics_writes() {
         assert!(!output.status.success(), "{args:?} should be blocked");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("read-only mode"), "stderr: {stderr}");
+    }
+}
+
+/// Commands that change something although their last word is not a write verb.
+const WRITES_WITHOUT_A_WRITE_VERB: &[&[&str]] = &[
+    &["cases", "comment", "abc", "--text", "hi"],
+    &["olly", "ask", "hi"],
+    &["notifications", "test", "connector"],
+    &["notifications", "test", "destination"],
+    &["notifications", "test", "preset"],
+    &["integrations", "test", "--id", "abc"],
+    &["integrations", "contextual-data", "test", "abc"],
+    &["webhooks", "test", "abc"],
+];
+
+#[test]
+fn read_only_flag_blocks_writes_without_a_write_verb() {
+    for args in WRITES_WITHOUT_A_WRITE_VERB {
+        let output = cx()
+            .args(["--read-only", "--yes"])
+            .args(*args)
+            .args(["--api-key", "fake", "--region", "us1"])
+            .write_stdin("{}")
+            .output()
+            .expect("failed to run cx");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{args:?} should be blocked");
+        assert!(stderr.contains("read-only mode"), "{args:?}: {stderr}");
+    }
+}
+
+#[test]
+fn read_only_profile_blocks_writes_without_a_write_verb() {
+    let home = temp_home();
+    let profiles = home.join(".cx").join("profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(
+        profiles.join("ro.toml"),
+        "region = \"us1\"\nread_only = true\n",
+    )
+    .unwrap();
+    for args in WRITES_WITHOUT_A_WRITE_VERB {
+        let output = Command::cargo_bin("cx")
+            .expect("cx binary should build")
+            .env("CX_HOME", &home)
+            .args(["--profile", "ro", "--yes"])
+            .args(*args)
+            .write_stdin("{}")
+            .output()
+            .expect("failed to run cx");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{args:?} should be blocked");
+        assert!(stderr.contains("read-only mode"), "{args:?}: {stderr}");
     }
 }

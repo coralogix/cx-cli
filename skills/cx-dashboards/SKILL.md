@@ -211,7 +211,7 @@ Produce a single JSON document following [`references/widget-templates.md`](refe
 5. **Filters** - one entry per slicing dimension the user named, in the request or in a Phase 2 answer, and only when it applies to most widgets: a `metrics` filter narrows PromQL widgets only. A dimension you found in the data (many clusters, many tenants) is an assumption for the plan, where the user can ask for it; it is not a filter. Default operator `equals` with empty `values` so users can fill in. Use `notEquals` for environment exclusions (see [`references/widget-templates.md`](references/widget-templates.md)). With no requested dimension, emit `"filters": []`.
 6. **relativeTimeFrame** - default `"172800s"` (48h) unless the user specified otherwise.
 7. **Units** - set `unit` on every widget whose value has one (latency, bytes, percent, currency), and keep the unit out of the title: `"Checkout p95"` with `UNIT_MILLISECONDS`. Enum: `references/widget-templates.md` → *Unit enum quick-reference*.
-8. **Series names** - a grouped PromQL chart sets `seriesNameTemplate` to the grouping label (`"{{service_name}}"`); each query of a multi-query chart gets a `name` and a `seriesNameTemplate` that say which query it is (`"p95"`). Otherwise the legend shows the raw label set or `Query 1`, `Query 2`. Never join many sub-queries into one widget query with `or`, even when the user asks for one query: they all run at the same time on every load and refresh, so such a query is very heavy and can time out or be rejected. Give each sub-query its own `queryDefinitions` entry (one per label for a per-label count), or its own widget. A default of zero (`... or vector(0)`) is fine.
+8. **Series names** - a grouped PromQL chart sets `seriesNameTemplate` to the grouping label (`"{{service_name}}"`); each query of a multi-query chart gets a `name` and a `seriesNameTemplate` that say which query it is (`"p95"`). Otherwise the legend shows the raw label set or `Query 1`, `Query 2`.
 9. **Descriptions** - a widget gets a one-sentence `description` when its title leaves open what is counted, what is excluded, or which statuses count as errors.
 10. **Thresholds on headline numbers** - a stat or gauge for an error count, error rate, success rate or latency carries `thresholds`, so its colour says good or bad.
 11. **Per-series colors** - omit `colorOverrides` by default. When the user explicitly requests custom series colors, use the [opt-in example and supported locations](references/widget-templates.md#opt-in-per-series-color-overrides).
@@ -252,8 +252,6 @@ The two languages are verified against different windows:
 
 Full procedure (CLI invocations, `$RANGE` mapping table, retry budget, failure modes): [`references/verification.md`](references/verification.md).
 
-If a query can't be made to pass within the retry budget, surface it to the user with the CLI error verbatim - don't ship a broken widget.
-
 ---
 
 ## Phase 6: Self-verify structure
@@ -261,6 +259,7 @@ If a query can't be made to pass within the retry budget, surface it to the user
 Run this checklist against the final JSON. Fix and re-check if any item fails before Phase 7.
 
 ### Query syntax (dashboard-specific)
+- [ ] No widget query joins more than three sub-queries with `or`, even when the user asks for one query: such a query is very heavy and can time out or be rejected. Give each sub-query its own `queryDefinitions` entry and keep a widget to a few queries, because every query runs on each load and refresh. For a per-label count, ask the user which labels they need. A default of zero (`... or vector(0)`) is fine.
 - [ ] PromQL range vectors use `[${__range}]` in single-value widgets (gauge, pieChart, dynamic table or stat) and `[${__rate_interval}]` / `[${__interval}]` in `lineChart` widgets, where `[${__range}]` flattens the line into an average over the whole dashboard range. Never `[$__range]` (missing braces), never `[5m]` (unless the panel is intentionally a sliding window). Table: [`references/query-syntax.md`](references/query-syntax.md) §1.
 - [ ] `promqlQueryType` is `PROM_QL_QUERY_TYPE_INSTANT` for single-value widgets (gauge, pieChart, dynamic table or stat). Omitted for `lineChart`.
 - [ ] DataPrime log queries use `$d.<field>` / `$l.applicationname` / unquoted severity enums (full rules: [`references/dataprime-reference.md`](references/dataprime-reference.md)).

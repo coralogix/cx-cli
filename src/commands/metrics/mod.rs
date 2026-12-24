@@ -56,8 +56,8 @@ fn count_joins(expr: &str) -> usize {
         .count()
 }
 
-/// Refuses a query that joins many sub-queries with `or`: the backend runs
-/// them all at the same time on shared storage. The agent error does not
+/// Refuses a query that joins many sub-queries with `or`: they all run at
+/// the same time, so the query is very heavy. The agent error does not
 /// mention `--yes`, so an agent does not take it as permission.
 pub fn refuse_many_joins(expr: &str, yes: bool, agent_mode: bool) -> Result<()> {
     let joins = count_joins(expr);
@@ -74,7 +74,8 @@ pub fn refuse_many_joins(expr: &str, yes: bool, agent_mode: bool) -> Result<()> 
          query is very heavy and can time out or be rejected. The query was not sent.\n\
          Run one query per label (or per metric), one after another. If one of them times out \
          or gets a 429 or 5xx error, stop and do not send the rest. \
-         To count the distinct values of one label: count(count by (<label>) (<metric>{{<label>!=\"\"}})){skip}",
+         To count the distinct values of one label, run: \
+         cx metrics query 'count(count by (<label>) (<metric>{{<label>!=\"\"}}))'{skip}",
         joins + 1
     );
 }

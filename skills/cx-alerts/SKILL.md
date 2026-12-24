@@ -283,7 +283,7 @@ To read the numbers yourself, run the same command with `-o json`. Give the user
 
 - **Always ask for priority** (P1–P5) when creating alerts - never assume
 - **Cases mode by default** - route with `routing.*` labels and set case grouping with `notificationGroup.groupByKeys`; never set `notificationGroup.router`, `destinations`, `webhooks` or `incidentsSettings` unless the user explicitly asks for alert-based notifications
-- **One condition per metric alert** - never join many PromQL sub-queries with `or` in one alert. The query runs on every evaluation, and all of its parts run at the same time, so it is very heavy and can time out or be rejected. Make one alert per condition. A default of zero (`... or vector(0)`) is fine.
+- **One PromQL query per metric alert, without many `or` parts** - never join more than three PromQL sub-queries with `or` in one alert. The query runs on every evaluation, and all of its parts run at the same time, so it is very heavy and can time out or be rejected. Make one alert per PromQL query. A default of zero (`... or vector(0)`) is fine.
 - **Use `--name` filter** for large accounts with many alerts
 - **Use `-o json` with `jq`** for filtering and transformation
 - **Use `--from-file -`** to pipe JSON from stdin when constructing alerts programmatically

@@ -6,7 +6,7 @@ For query-language rules:
 
 - Dashboard-specific gotchas (`${__range}` vs `${__rate_interval}`, `promqlQueryType`, widget filters): [`query-syntax.md`](query-syntax.md).
 - Full DataPrime syntax: `cx-dataprime` skill → `skills/cx-dataprime/references/dataprime-reference.md`.
-- Full PromQL reference: `cx-metrics-query` skill → `skills/cx-metrics-query/references/promql-guidelines.md`.
+- Full PromQL reference: [`promql-guidelines.md`](promql-guidelines.md).
 
 > A stat (one number, no arc) is a `dynamic` widget with a `stat` visualization, for metrics, logs, spans and DataPrime alike (see *Widget: dynamic*). A typed `gauge` draws an arc from `min` to `max`, so use it only for a value with a known range: a percentage, or use of a known capacity. On a total such as bytes ingested or a request count the arc means nothing.
 

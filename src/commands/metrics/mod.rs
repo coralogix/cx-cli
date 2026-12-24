@@ -73,7 +73,7 @@ pub fn refuse_many_joins(expr: &str, yes: bool, agent_mode: bool) -> Result<()> 
         "This query joins {} sub-queries with `or`. They all run at the same time, so the \
          query is very heavy and can time out or be rejected. The query was not sent.\n\
          Run one query per label (or per metric), one after another. If one of them times out \
-         or is rejected, stop and do not send the rest. \
+         or gets a 429 or 5xx error, stop and do not send the rest. \
          To count the distinct values of one label: count(count by (<label>) (<metric>{{<label>!=\"\"}})){skip}",
         joins + 1
     );

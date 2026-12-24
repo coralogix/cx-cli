@@ -1042,8 +1042,8 @@ Examples:
   cx olly chats list
   cx olly chats get <chat-id>
   cx olly models
-  cx olly scheduled-tasks list
-  cx olly scheduled-tasks runs <task-id>
+  cx olly routines list
+  cx olly routines runs <task-id>
   cx olly artifacts list --chat-id <chat-id>
   cx olly artifacts get <artifact-id>
   cx olly rules list
@@ -1447,20 +1447,20 @@ Examples:
         agent_to_agent_mode: bool,
     },
 
-    /// Manage scheduled tasks: prompts Olly runs on a schedule.
+    /// Manage routines: prompts Olly runs on a schedule.
     #[command(after_help = "\
-Scheduled tasks need a personal API key or a logged-in profile. Team API keys
+Routines need a personal API key or a logged-in profile. Team API keys
 are not supported.
 
 Examples:
-  cx olly scheduled-tasks list
-  cx olly scheduled-tasks create --title \"Daily errors\" --prompt \"Summarize new errors\" \\
+  cx olly routines list
+  cx olly routines create --title \"Daily errors\" --prompt \"Summarize new errors\" \\
       --model <alias> --start-at now+1h --every 1d --yes
-  cx olly scheduled-tasks run <task-id> --yes
-  cx olly scheduled-tasks runs <task-id>")]
-    ScheduledTasks {
+  cx olly routines run <task-id> --yes
+  cx olly routines runs <task-id>")]
+    Routines {
         #[command(subcommand)]
-        cmd: OllyScheduledTasksCmd,
+        cmd: OllyRoutinesCmd,
     },
 
     /// Check on interactions (one question and its answer).
@@ -1821,14 +1821,14 @@ Examples:
 const REASONING_EFFORTS: [&str; 6] = ["none", "minimal", "low", "medium", "high", "xhigh"];
 
 #[derive(Subcommand)]
-enum OllyScheduledTasksCmd {
-    /// List your scheduled tasks.
+enum OllyRoutinesCmd {
+    /// List your routines.
     #[command(after_help = "\
 Examples:
-  cx olly scheduled-tasks list
-  cx olly scheduled-tasks list --kind watch_dashboard
-  cx olly scheduled-tasks list --shared
-  cx olly scheduled-tasks list --dashboard <dashboard-id> -o json")]
+  cx olly routines list
+  cx olly routines list --kind watch_dashboard
+  cx olly routines list --shared
+  cx olly routines list --dashboard <dashboard-id> -o json")]
     List {
         /// Only tasks of this kind. Cannot be combined with --dashboard.
         #[arg(long, value_parser = ["standard", "watch_dashboard"], conflicts_with = "dashboard")]
@@ -1843,20 +1843,20 @@ Examples:
         dashboard: Option<String>,
     },
 
-    /// Show one scheduled task.
+    /// Show one routine.
     #[command(after_help = "\
 You can see a task when you own it or it is shared with you.
 
 Examples:
-  cx olly scheduled-tasks get <task-id>
-  cx olly scheduled-tasks get <task-id> -o json > task.json")]
+  cx olly routines get <task-id>
+  cx olly routines get <task-id> -o json > task.json")]
     Get {
-        /// Task ID (from `cx olly scheduled-tasks list`).
+        /// Task ID (from `cx olly routines list`).
         #[arg(value_parser = commands::olly::parse_id)]
         task_id: String,
     },
 
-    /// Create a scheduled task from flags or from a JSON file [requires --yes].
+    /// Create a routine from flags or from a JSON file [requires --yes].
     #[command(after_help = "\
 Flags cover a plain task. Use --from-file for a notification, a dashboard
 watch, sharing or more than one fixed run time (`future_runs`): the file is
@@ -1902,12 +1902,12 @@ A key the API does not read (a typo, for example) fails the command before
 any request.
 
 Examples:
-  cx olly scheduled-tasks create --title \"Daily errors\" --prompt \"Summarize new errors\" \\
+  cx olly routines create --title \"Daily errors\" --prompt \"Summarize new errors\" \\
       --model <alias> --start-at now+1h --every 1d --yes
-  cx olly scheduled-tasks create --title \"Deploy check\" --prompt \"Did the deploy raise errors?\" \\
+  cx olly routines create --title \"Deploy check\" --prompt \"Did the deploy raise errors?\" \\
       --model <alias> --start-at now+1d --yes
-  cx olly scheduled-tasks create --from-file task.json --yes
-  cat task.json | cx olly scheduled-tasks create --from-file - --yes")]
+  cx olly routines create --from-file task.json --yes
+  cat task.json | cx olly routines create --from-file - --yes")]
     Create {
         /// Path to a JSON file with the task (`-` reads stdin). Cannot be
         /// combined with the other flags.
@@ -1965,9 +1965,9 @@ Example file:
   }
 
 Examples:
-  cx olly scheduled-tasks update <task-id> --title \"Daily error summary\" --yes
-  cx olly scheduled-tasks update <task-id> --model <alias> --reasoning-effort high --yes
-  cx olly scheduled-tasks update <task-id> --from-file changes.json --yes")]
+  cx olly routines update <task-id> --title \"Daily error summary\" --yes
+  cx olly routines update <task-id> --model <alias> --reasoning-effort high --yes
+  cx olly routines update <task-id> --from-file changes.json --yes")]
     Update {
         /// Task ID.
         #[arg(value_parser = commands::olly::parse_id)]
@@ -2006,9 +2006,9 @@ task is turned on, as the API does; run `disable` afterwards to keep it
 paused.
 
 Examples:
-  cx olly scheduled-tasks set-schedule <task-id> --start-at now+1h --every 6h --yes
-  cx olly scheduled-tasks set-schedule <task-id> --start-at now+1d --monthly --yes
-  cx olly scheduled-tasks set-schedule <task-id> --start-at now+2d --yes")]
+  cx olly routines set-schedule <task-id> --start-at now+1h --every 6h --yes
+  cx olly routines set-schedule <task-id> --start-at now+1d --monthly --yes
+  cx olly routines set-schedule <task-id> --start-at now+2d --yes")]
     SetSchedule {
         /// Task ID.
         #[arg(value_parser = commands::olly::parse_id)]
@@ -2038,7 +2038,7 @@ run time left cannot be enabled; give it a new time with `set-schedule`, which
 also enables it.
 
 Examples:
-  cx olly scheduled-tasks enable <task-id> --yes")]
+  cx olly routines enable <task-id> --yes")]
     Enable {
         /// Task ID.
         #[arg(value_parser = commands::olly::parse_id)]
@@ -2050,7 +2050,7 @@ Examples:
 The task keeps its schedule, including a one-off task's `future_runs`.
 
 Examples:
-  cx olly scheduled-tasks disable <task-id> --yes")]
+  cx olly routines disable <task-id> --yes")]
     Disable {
         /// Task ID.
         #[arg(value_parser = commands::olly::parse_id)]
@@ -2063,9 +2063,9 @@ An entity ID is a user's `user_id` from `cx iam users search` (300 per page;
 add --page-token 300, 600 and so on for more), not a team group's ID.
 
 Examples:
-  cx olly scheduled-tasks share <task-id> --with org --yes
-  cx olly scheduled-tasks share <task-id> --with private --yes
-  cx olly scheduled-tasks share <task-id> --with entities --entity-id <id> --entity-id <id> --yes")]
+  cx olly routines share <task-id> --with org --yes
+  cx olly routines share <task-id> --with private --yes
+  cx olly routines share <task-id> --with entities --entity-id <id> --entity-id <id> --yes")]
     Share {
         /// Task ID.
         #[arg(value_parser = commands::olly::parse_id)]
@@ -2082,12 +2082,12 @@ Examples:
         entity_id: Vec<String>,
     },
 
-    /// Delete a scheduled task [requires --yes].
+    /// Delete a routine [requires --yes].
     #[command(after_help = "\
 Only the task's owner can delete it.
 
 Examples:
-  cx olly scheduled-tasks delete <task-id> --yes")]
+  cx olly routines delete <task-id> --yes")]
     Delete {
         /// Task ID.
         #[arg(value_parser = commands::olly::parse_id)]
@@ -2100,8 +2100,8 @@ The run starts in the background and sends the task's notifications like a
 scheduled run. Follow it with `runs`, which shows its status and chat ID.
 
 Examples:
-  cx olly scheduled-tasks run <task-id> --yes
-  cx olly scheduled-tasks runs <task-id>")]
+  cx olly routines run <task-id> --yes
+  cx olly routines runs <task-id>")]
     Run {
         /// Task ID.
         #[arg(value_parser = commands::olly::parse_id)]
@@ -2114,8 +2114,8 @@ Each run has a status (pending, running, succeeded, failed, stopped), and a
 failed run has an error reason. Read a run's answer with its chat ID.
 
 Examples:
-  cx olly scheduled-tasks runs <task-id>
-  cx olly scheduled-tasks runs <task-id> -o json
+  cx olly routines runs <task-id>
+  cx olly routines runs <task-id> -o json
   cx olly chats get <chat-id>
   cx olly ask \"Summarize this run\" --chat-id <chat-id>")]
     Runs {
@@ -9258,8 +9258,8 @@ async fn main() -> Result<()> {
                     )
                     .await?;
                 }
-                OllyCmd::ScheduledTasks { cmd } => match cmd {
-                    OllyScheduledTasksCmd::List {
+                OllyCmd::Routines { cmd } => match cmd {
+                    OllyRoutinesCmd::List {
                         kind,
                         shared,
                         dashboard,
@@ -9273,7 +9273,7 @@ async fn main() -> Result<()> {
                         )
                         .await?;
                     }
-                    OllyScheduledTasksCmd::Get { task_id } => {
+                    OllyRoutinesCmd::Get { task_id } => {
                         commands::olly::run_tasks_get(
                             &targets,
                             &task_id,
@@ -9283,7 +9283,7 @@ async fn main() -> Result<()> {
                         )
                         .await?;
                     }
-                    OllyScheduledTasksCmd::Create {
+                    OllyRoutinesCmd::Create {
                         from_file,
                         title,
                         prompt,
@@ -9312,7 +9312,7 @@ async fn main() -> Result<()> {
                         )
                         .await?;
                     }
-                    OllyScheduledTasksCmd::Update {
+                    OllyRoutinesCmd::Update {
                         task_id,
                         from_file,
                         title,
@@ -9335,14 +9335,14 @@ async fn main() -> Result<()> {
                         )
                         .await?;
                     }
-                    OllyScheduledTasksCmd::SetSchedule {
+                    OllyRoutinesCmd::SetSchedule {
                         task_id,
                         start_at,
                         every,
                         monthly,
                     } => {
                         confirm_destructive(
-                            &format!("Replace the schedule of scheduled task '{task_id}'?"),
+                            &format!("Replace the schedule of routine '{task_id}'?"),
                             yes,
                             agent_mode,
                         )?;
@@ -9358,25 +9358,25 @@ async fn main() -> Result<()> {
                         )
                         .await?;
                     }
-                    OllyScheduledTasksCmd::Enable { task_id } => {
+                    OllyRoutinesCmd::Enable { task_id } => {
                         confirm_destructive(
-                            &format!("Enable scheduled task '{task_id}'?"),
+                            &format!("Enable routine '{task_id}'?"),
                             yes,
                             agent_mode,
                         )?;
                         commands::olly::run_tasks_set_enabled(&targets, &task_id, true, output)
                             .await?;
                     }
-                    OllyScheduledTasksCmd::Disable { task_id } => {
+                    OllyRoutinesCmd::Disable { task_id } => {
                         confirm_destructive(
-                            &format!("Disable scheduled task '{task_id}'?"),
+                            &format!("Disable routine '{task_id}'?"),
                             yes,
                             agent_mode,
                         )?;
                         commands::olly::run_tasks_set_enabled(&targets, &task_id, false, output)
                             .await?;
                     }
-                    OllyScheduledTasksCmd::Share {
+                    OllyRoutinesCmd::Share {
                         task_id,
                         with,
                         entity_id,
@@ -9385,7 +9385,7 @@ async fn main() -> Result<()> {
                             bail!("--entity-id is only allowed with `--with entities`.");
                         }
                         confirm_destructive(
-                            &format!("Share scheduled task '{task_id}' with: {with}?"),
+                            &format!("Share routine '{task_id}' with: {with}?"),
                             yes,
                             agent_mode,
                         )?;
@@ -9394,18 +9394,18 @@ async fn main() -> Result<()> {
                         )
                         .await?;
                     }
-                    OllyScheduledTasksCmd::Delete { task_id } => {
+                    OllyRoutinesCmd::Delete { task_id } => {
                         confirm_destructive(
-                            &format!("Delete scheduled task '{task_id}'?"),
+                            &format!("Delete routine '{task_id}'?"),
                             yes,
                             agent_mode,
                         )?;
                         commands::olly::run_tasks_delete(&targets, &task_id).await?;
                     }
-                    OllyScheduledTasksCmd::Run { task_id } => {
+                    OllyRoutinesCmd::Run { task_id } => {
                         confirm_destructive(
                             &format!(
-                                "Run scheduled task '{task_id}' now? It sends the task's \
+                                "Run routine '{task_id}' now? It sends the task's \
                                  notifications like a scheduled run."
                             ),
                             yes,
@@ -9419,7 +9419,7 @@ async fn main() -> Result<()> {
                         )
                         .await?;
                     }
-                    OllyScheduledTasksCmd::Runs { task_id } => {
+                    OllyRoutinesCmd::Runs { task_id } => {
                         commands::olly::run_tasks_runs(&targets, &task_id, output).await?;
                     }
                 },

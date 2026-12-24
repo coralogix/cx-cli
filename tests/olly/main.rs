@@ -1,6 +1,6 @@
 #[path = "../common/mod.rs"]
 mod common;
-mod scheduled_tasks;
+mod routines;
 
 mod ask_files;
 mod chats;

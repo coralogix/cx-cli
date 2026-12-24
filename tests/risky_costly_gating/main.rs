@@ -204,11 +204,11 @@ fn olly_enabled_allows_olly_artifacts() {
 }
 
 #[test]
-fn olly_disabled_blocks_olly_scheduled_tasks() {
+fn olly_disabled_blocks_olly_routines() {
     let tmp = temp_home();
     for args in [&["list"][..], &["run", "task-1", "--yes"]] {
         let output = cx_with_config(&tmp, "olly_enabled = false\n")
-            .args(["olly", "scheduled-tasks"])
+            .args(["olly", "routines"])
             .args(args)
             .args(["--api-key", "fake", "--region", "us1"])
             .output()

@@ -25,9 +25,9 @@ pub use rules::{
 use api::{ArtifactListFilters, OllyApi};
 use artifact::{download_content, ArtifactContent};
 
-mod scheduled_tasks;
+mod routines;
 
-pub use scheduled_tasks::{
+pub use routines::{
     parse_every, parse_id, parse_start_at, run_tasks_create, run_tasks_delete, run_tasks_get,
     run_tasks_list, run_tasks_run, run_tasks_runs, run_tasks_set_enabled, run_tasks_set_schedule,
     run_tasks_share, run_tasks_update, ScheduleFlags, TaskContentFlags,

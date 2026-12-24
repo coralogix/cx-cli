@@ -1,4 +1,4 @@
-//! `cx olly scheduled-tasks`, driven through the real binary so the flags,
+//! `cx olly routines`, driven through the real binary so the flags,
 //! the request and the printed output are all covered.
 
 use std::fs;
@@ -12,9 +12,9 @@ use coralogix_cli::config::OutputFormat;
 
 use super::{cli_temp_home, cli_write_profile, common, cx_olly};
 
-const TASKS: &str = "/api/v2/olly/scheduled-tasks/";
-const TASK_1: &str = "/api/v2/olly/scheduled-tasks/task-1";
-const SCHEDULE_1: &str = "/api/v2/olly/scheduled-tasks/task-1/schedule";
+const TASKS: &str = "/api/v2/olly/routines/";
+const TASK_1: &str = "/api/v2/olly/routines/task-1";
+const SCHEDULE_1: &str = "/api/v2/olly/routines/task-1/schedule";
 
 /// A recurring task as the API returns it.
 fn task(id: &str, title: &str) -> Value {
@@ -39,7 +39,7 @@ fn task(id: &str, title: &str) -> Value {
         "is_owner": true,
         "created_at": "2026-11-19T08:00:00Z",
         "updated_at": "2026-11-19T08:00:00Z",
-        "scheduled_task_type": "recurring"
+        "routine_type": "recurring"
     })
 }
 
@@ -94,7 +94,7 @@ async fn mount_my_task(server: &MockServer) {
 
 fn tasks_cmd(home: &std::path::Path, args: &[&str]) -> assert_cmd::Command {
     let mut cmd = cx_olly(home);
-    cmd.args(["olly", "scheduled-tasks"]).args(args);
+    cmd.args(["olly", "routines"]).args(args);
     cmd
 }
 
@@ -163,7 +163,7 @@ async fn list_sends_kind_and_shared_and_prints_a_table() {
 async fn list_dashboard_uses_the_dashboard_endpoint() {
     let (server, home) = server_with_home().await;
     Mock::given(method("GET"))
-        .and(path("/api/v2/olly/scheduled-tasks/for-dashboard/dash-1"))
+        .and(path("/api/v2/olly/routines/for-dashboard/dash-1"))
         .and(query_param("scope", "shared"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
         .expect(1)
@@ -174,7 +174,7 @@ async fn list_dashboard_uses_the_dashboard_endpoint() {
         &home,
         &["list", "--dashboard", "dash-1", "--shared"],
     ));
-    assert!(stdout.contains("No scheduled tasks found."), "{stdout}");
+    assert!(stdout.contains("No routines found."), "{stdout}");
 }
 
 #[tokio::test]
@@ -261,7 +261,7 @@ async fn create_from_file_sends_the_file_as_is() {
         &["create", "--from-file", file.to_str().unwrap(), "--yes"],
     ));
     assert!(
-        stderr.contains("Created scheduled task task-9 (monthly). Next run: 2026-11-26T09:00:00Z."),
+        stderr.contains("Created routine task-9 (monthly). Next run: 2026-11-26T09:00:00Z."),
         "{stderr}"
     );
 
@@ -319,7 +319,7 @@ async fn a_case_delivery_task_from_get_is_created_again_unchanged() {
         &home,
         &["create", "--from-file", file.to_str().unwrap(), "--yes"],
     ));
-    assert!(stderr.contains("Created scheduled task task-2"), "{stderr}");
+    assert!(stderr.contains("Created routine task-2"), "{stderr}");
 }
 
 #[tokio::test]
@@ -440,14 +440,14 @@ async fn create_explains_each_refusal_with_the_api_message() {
     for (status, detail, expected, unexpected) in [
         (
             409,
-            "You can have at most 20 scheduled tasks. Delete an existing task before creating a new one.",
-            "Scheduled task quota reached: You can have at most 20 scheduled tasks.",
+            "You can have at most 20 routines. Delete an existing task before creating a new one.",
+            "Routine quota reached: You can have at most 20 routines.",
             "already exists",
         ),
         (
             409,
             "Resource already exists",
-            "A scheduled task with this title already exists, or one already watches this dashboard.",
+            "A routine with this title already exists, or one already watches this dashboard.",
             "quota",
         ),
         (
@@ -662,10 +662,7 @@ async fn update_sends_only_the_given_fields() {
         &["--from-file", case_file.to_str().unwrap()],
     ] {
         let stderr = stderr_of(tasks_cmd(&home, &["update", "task-1", "--yes"]).args(extra));
-        assert!(
-            stderr.contains("Updated scheduled task task-1."),
-            "{stderr}"
-        );
+        assert!(stderr.contains("Updated routine task-1."), "{stderr}");
     }
 }
 
@@ -804,7 +801,7 @@ async fn set_schedule_replaces_the_schedule_and_turns_a_paused_task_on() {
             .args(extra),
         );
         assert!(
-            stderr.contains("Scheduled task task-1 now runs every 6h."),
+            stderr.contains("Routine task-1 now runs every 6h."),
             "{stderr}"
         );
         assert!(
@@ -849,7 +846,7 @@ async fn enable_and_disable_write_the_same_schedule_back() {
 
         let stderr = stderr_of(&mut tasks_cmd(&home, &[verb, "task-1", "--yes"]));
         assert!(
-            stderr.contains(&format!("Scheduled task task-1 is now {now_state}.")),
+            stderr.contains(&format!("Routine task-1 is now {now_state}.")),
             "{stderr}"
         );
         assert_eq!(
@@ -938,7 +935,7 @@ async fn enable_refuses_a_one_off_task_with_no_run_left_before_any_write() {
             "{stderr}"
         );
         assert!(
-            stderr.contains("cx olly scheduled-tasks set-schedule task-1 --start-at <time>"),
+            stderr.contains("cx olly routines set-schedule task-1 --start-at <time>"),
             "{stderr}"
         );
     }
@@ -1123,7 +1120,7 @@ async fn share_maps_with_to_the_api_shared_type() {
         json!({"shared_type": "specific_entities", "shared_entity_ids": ["team-a", "user-b"]}),
     ] {
         Mock::given(method("PATCH"))
-            .and(path("/api/v2/olly/scheduled-tasks/task-1/shared"))
+            .and(path("/api/v2/olly/routines/task-1/shared"))
             .and(body_json(body))
             .respond_with(ResponseTemplate::new(200).set_body_json(task("task-1", "Daily errors")))
             .expect(1)
@@ -1199,10 +1196,7 @@ async fn delete_asks_first_and_accepts_an_empty_204() {
     );
 
     let stderr = stderr_of(&mut tasks_cmd(&home, &["delete", "task-1", "--yes"]));
-    assert!(
-        stderr.contains("Deleted scheduled task task-1."),
-        "{stderr}"
-    );
+    assert!(stderr.contains("Deleted routine task-1."), "{stderr}");
 }
 
 // ── run, runs ────────────────────────────────────────────────────────────────
@@ -1212,20 +1206,16 @@ async fn run_starts_a_run_and_points_at_runs() {
     let (server, home) = server_with_home().await;
     mount_my_task(&server).await;
     Mock::given(method("POST"))
-        .and(path("/api/v2/olly/scheduled-tasks/task-1/manual-run"))
+        .and(path("/api/v2/olly/routines/task-1/manual-run"))
         .respond_with(ResponseTemplate::new(204))
         .expect(3)
         .mount(&server)
         .await;
 
     let text = stdout_of(&mut tasks_cmd(&home, &["run", "task-1", "--yes"]));
+    assert!(text.contains("Started a run of routine task-1."), "{text}");
     assert!(
-        text.contains("Started a run of scheduled task task-1."),
-        "{text}"
-    );
-    assert!(
-        text.trim_end()
-            .ends_with("cx olly scheduled-tasks runs task-1"),
+        text.trim_end().ends_with("cx olly routines runs task-1"),
         "{text}"
     );
 
@@ -1237,7 +1227,7 @@ async fn run_starts_a_run_and_points_at_runs() {
     assert!(
         with_profile
             .trim_end()
-            .ends_with("cx olly scheduled-tasks runs task-1 -p default"),
+            .ends_with("cx olly routines runs task-1 -p default"),
         "{with_profile}"
     );
 
@@ -1250,7 +1240,7 @@ async fn run_starts_a_run_and_points_at_runs() {
         json!({
             "task_id": "task-1",
             "status": "started",
-            "follow_with": "cx olly scheduled-tasks runs task-1"
+            "follow_with": "cx olly routines runs task-1"
         })
     );
 }
@@ -1261,7 +1251,7 @@ async fn runs_prints_the_history_as_a_table_and_as_json() {
     let runs = json!([
         {
             "id": "run-2",
-            "scheduled_task_id": "task-1",
+            "routine_id": "task-1",
             "team_id": "42",
             "status": "failed",
             "chat_id": null,
@@ -1275,7 +1265,7 @@ async fn runs_prints_the_history_as_a_table_and_as_json() {
         },
         {
             "id": "run-1",
-            "scheduled_task_id": "task-1",
+            "routine_id": "task-1",
             "team_id": "42",
             "status": "succeeded",
             "chat_id": "chat-9",
@@ -1289,9 +1279,7 @@ async fn runs_prints_the_history_as_a_table_and_as_json() {
         }
     ]);
     Mock::given(method("GET"))
-        .and(path(
-            "/api/v2/olly/scheduled-tasks/task-1/scheduled-task-runs",
-        ))
+        .and(path("/api/v2/olly/routines/task-1/routine-runs"))
         .respond_with(ResponseTemplate::new(200).set_body_json(&runs))
         .expect(2)
         .mount(&server)
@@ -1327,9 +1315,7 @@ async fn runs_prints_the_history_as_a_table_and_as_json() {
 async fn runs_says_when_the_task_has_not_run() {
     let (server, home) = server_with_home().await;
     Mock::given(method("GET"))
-        .and(path(
-            "/api/v2/olly/scheduled-tasks/task-1/scheduled-task-runs",
-        ))
+        .and(path("/api/v2/olly/routines/task-1/routine-runs"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
         .mount(&server)
         .await;
@@ -1362,7 +1348,7 @@ async fn read_only_blocks_every_write_and_allows_the_reads() {
     ] {
         let stderr = stderr_of_failure(
             cx_olly(&home)
-                .args(["--read-only", "olly", "scheduled-tasks"])
+                .args(["--read-only", "olly", "routines"])
                 .args(args)
                 .arg("--yes"),
         );
@@ -1373,7 +1359,7 @@ async fn read_only_blocks_every_write_and_allows_the_reads() {
     }
 
     cx_olly(&home)
-        .args(["--read-only", "olly", "scheduled-tasks", "list"])
+        .args(["--read-only", "olly", "routines", "list"])
         .assert()
         .success();
     assert_eq!(server.received_requests().await.unwrap().len(), 1);

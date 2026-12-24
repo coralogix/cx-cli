@@ -248,7 +248,7 @@ The two languages are verified against different windows:
 - **PromQL**: map `relativeTimeFrame` to a `$RANGE` token (e.g. `48h` for `172800s`), substitute `${__range}` with `[$RANGE]` (and `${__rate_interval}` / `${__interval}` with `[5m]`) for the CLI call, then restore the variables in the JSON before Phase 6. Range vectors are window-sensitive, so the check has to match what the dashboard will evaluate.
 - **DataPrime**: verify against a fixed short window (`now-15m` → `now`, `--limit 1`). The goal is syntax / field / pipeline validation, not data-presence on the dashboard's window — a short window is faster and a cleaner fail signal.
 
-**Verify all queries in one command.** Put the queries in a file or a loop and run them in a single tool call, printing each widget's title before its result. Re-run only the queries that failed. One call per query costs a model round trip each.
+**Verify all queries in one command.** Put the queries in a file or a loop and run them in a single tool call, printing each widget's title before its result. Re-run only the queries that failed because they were wrong. On a timeout, a 429 or a 5xx, stop: do not re-run it or send the rest, and tell the user which queries were not checked. One call per query costs a model round trip each.
 
 Full procedure (CLI invocations, `$RANGE` mapping table, retry budget, failure modes): [`references/verification.md`](references/verification.md).
 

@@ -75,9 +75,12 @@ fn ensure_region() {
 }
 
 /// Build a `cx` invocation. Inherits the parent process env, so credentials
-/// resolved by `require_creds` flow through automatically.
+/// resolved by `require_creds` flow through automatically. Experimental
+/// features with e2e tests are on.
 pub fn cx() -> Command {
-    Command::cargo_bin("cx").expect("cx binary should build")
+    let mut cmd = Command::cargo_bin("cx").expect("cx binary should build");
+    cmd.env("CX_EXPERIMENTAL", "agent-context");
+    cmd
 }
 
 /// Run `cx <args>` and assert success. Returns captured stdout bytes.

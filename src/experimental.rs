@@ -23,7 +23,11 @@ pub struct Feature {
     pub skills: &'static [&'static str],
 }
 
-pub const FEATURES: &[Feature] = &[];
+pub const FEATURES: &[Feature] = &[Feature {
+    name: "agent-context",
+    commands: &["context"],
+    skills: &["cx-context"],
+}];
 
 /// The features turned on now, in table order.
 pub fn enabled() -> Vec<&'static Feature> {

@@ -175,28 +175,88 @@ pub async fn run_chats_stop(
     Ok(())
 }
 
-/// List the models `cx olly ask --model` accepts in this region.
+/// List the model aliases `cx olly ask --model` accepts in this region.
 pub async fn run_models(targets: &[Arc<ExecutionTarget>], output: OutputFormat) -> Result<()> {
     let api = single_api(targets)?;
-    let models = api.list_models().await?;
-    let rows: Vec<Value> = models.iter().cloned().map(Value::String).collect();
+    let mut aliases = api.list_model_aliases().await?;
 
     match output {
-        OutputFormat::Json => render::render_json(&rows)?,
-        OutputFormat::Toon => render::render_toon(&rows)?,
-        OutputFormat::Text => {
-            for model in &models {
-                println!("{model}");
+        OutputFormat::Json => render::render_json(&aliases)?,
+        OutputFormat::Toon => {
+            // Agents don't need the old names: the API's 400 suggests the alias.
+            for alias in aliases.iter_mut().filter_map(Value::as_object_mut) {
+                alias.remove("replaces");
             }
+            render::render_toon(&aliases)?;
+        }
+        OutputFormat::Text => {
+            if aliases.is_empty() {
+                render::print_no_results("No models found.");
+                return Ok(());
+            }
+            let rows = aliases
+                .iter()
+                .map(|alias| {
+                    let mut row = ["", "name", "display_name", "served_model", "tier"]
+                        .map(|key| str_field(alias, key).to_string())
+                        .to_vec();
+                    row.push(format_efforts(alias));
+                    row
+                })
+                .collect();
+            render::render_table(
+                &[
+                    "ALIAS",
+                    "MODEL",
+                    "SERVED MODEL",
+                    "TIER",
+                    "REASONING EFFORTS",
+                ],
+                rows,
+                false,
+            );
         }
     }
     Ok(())
+}
+
+/// The efforts a model accepts, with its default marked: `low, medium (default)`.
+fn format_efforts(alias: &Value) -> String {
+    let default = alias
+        .get("default_reasoning_effort")
+        .and_then(Value::as_str);
+    let efforts: Vec<String> = alias
+        .get("reasoning_efforts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|effort| match default {
+            Some(d) if d == effort => format!("{effort} (default)"),
+            _ => effort.to_string(),
+        })
+        .collect();
+    if efforts.is_empty() {
+        return "-".to_string();
+    }
+    efforts.join(", ")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn efforts_mark_the_default_and_dash_when_the_model_does_not_reason() {
+        let alias = json!({
+            "reasoning_efforts": ["low", "medium"],
+            "default_reasoning_effort": "medium"
+        });
+        assert_eq!(format_efforts(&alias), "low, medium (default)");
+        let alias = json!({"reasoning_efforts": [], "default_reasoning_effort": null});
+        assert_eq!(format_efforts(&alias), "-");
+    }
 
     #[test]
     fn conversation_lists_messages_in_order_with_roles() {

@@ -435,8 +435,11 @@ impl OllyApi {
         Ok(())
     }
 
-    pub async fn list_models(&self) -> Result<Vec<String>> {
-        self.client.get(&format!("{CHATS_BASE}/models"), &[]).await
+    /// List the model aliases a chat can run on in this environment.
+    pub async fn list_model_aliases(&self) -> Result<Vec<Value>> {
+        self.client
+            .get(&format!("{CHATS_BASE}/llm-gateway-aliases"), &[])
+            .await
     }
 
     /// Send a message to an Olly chat.
@@ -450,11 +453,15 @@ impl OllyApi {
     ///
     /// `timeout_seconds`: `Some` waits for the answer up to that long; `None`
     /// returns at once with an `in_progress` interaction.
+    ///
+    /// `model_choice` and `reasoning_effort`: `None` uses the API's default.
+    #[allow(clippy::too_many_arguments)]
     pub async fn send_message(
         &self,
         chat_id: &str,
         content: &str,
-        model_choice: &str,
+        model_choice: Option<&str>,
+        reasoning_effort: Option<&str>,
         timeout_seconds: Option<u32>,
         agent_to_agent_mode: bool,
         user_file_ids: &[String],
@@ -463,10 +470,15 @@ impl OllyApi {
         let mut body = json!({
             "content": [InputContentBlock::text(content)],
             "interaction_mode": "skill",
-            "model_choice": model_choice,
             "should_block": timeout_seconds.is_some(),
             "agent_to_agent_mode": agent_to_agent_mode
         });
+        if let Some(model) = model_choice {
+            body["model_choice"] = json!(model);
+        }
+        if let Some(effort) = reasoning_effort {
+            body["reasoning_effort"] = json!(effort);
+        }
         if let Some(timeout) = timeout_seconds {
             body["timeout_seconds"] = json!(timeout);
         }
@@ -1198,13 +1210,6 @@ mod tests {
         assert_eq!(chat.messages[0].role, "user");
         assert_eq!(chat.messages[1].text_content(), "OK");
         assert!(chat.interactions[0].is_completed());
-    }
-
-    #[test]
-    fn deserialize_model_list() {
-        let models: Vec<String> =
-            serde_json::from_value(json!(["gpt-5.2", "claude-sonnet-4-5"])).unwrap();
-        assert_eq!(models, ["gpt-5.2", "claude-sonnet-4-5"]);
     }
 
     #[test]

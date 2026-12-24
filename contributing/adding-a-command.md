@@ -138,7 +138,7 @@ enum Commands {
     /// Query your-domain data using DataPrime syntax.
     #[command(after_help = "\
 Examples:
-  cx your-domain 'filter $d.field == \"value\"'
+  cx your-domain \"filter \\$d.field == 'value'\"
   cx your-domain 'filter $m.severity == ERROR' --start now-6h")]
     YourDomain {
         /// DataPrime query string.
@@ -711,9 +711,9 @@ After building (`cargo build`), do at least one human-in-the-loop pass:
 
 ```bash
 # DataPrime commands:
-cx your-domain 'filter $d.field == "value"'
-cx your-domain 'filter $d.field == "value"' -o json
-cx your-domain 'filter $d.field == "value"' -o toon
+cx your-domain "filter \$d.field == 'value'"
+cx your-domain "filter \$d.field == 'value'" -o json
+cx your-domain "filter \$d.field == 'value'" -o toon
 
 # REST commands:
 cx your-domain list
@@ -759,6 +759,7 @@ Copy this into your PR description:
 - [ ] `src/main.rs` - `Commands` enum variant added
 - [ ] `src/main.rs` - subcommand enum added (REST) or args defined (DataPrime)
 - [ ] `src/main.rs` - dispatch match arm added
+- [ ] `src/safety.rs` - a command that changes anything has its verb in `WRITE_VERBS`, or its full path in `WRITE_COMMANDS`. A command that only reads goes in `tests/schema/read_only_commands.txt`
 - [ ] `src/main.rs` - destructive subcommands (create/update/delete) guarded with `confirm_destructive()` and tagged `[requires --yes]` in their doc comment (see `src/safety.rs`)
 
 ### Tests

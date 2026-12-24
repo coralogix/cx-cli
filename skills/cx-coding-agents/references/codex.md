@@ -66,6 +66,8 @@ Write the days as dates, never as epoch numbers. `days` must equal the window's 
 | create usd_per_token from cost_usd / (input + output)
 ```
 
+The models add up to less than the total: some usage has no model name (an empty `models` array, which `explode` drops). For every per-model answer, also run the Usage query with `| filter arrayLength($d.data.models) == 0` before its last line, and show the result as its own row, "no model name" (its `days` can be fewer than the window's). Never leave it out, spread it over the models or rank it as a model.
+
 If the dataset does not exist or returns nothing with that range, use the metrics and say that usage with no user is not included because its logs are not readable (datasets.md says how to tell the user why); never estimate it.
 
 `start_time` is the UTC day. The amounts repeat per client in the array `$d.data.clients` and per model in `$d.data.models` (`model`, `speed`; anything not `fast` is `standard`: group by it too for model × speed). `explode` turns an array's items into rows; `[]` is not DataPrime syntax. A day is re-written as OpenAI fills it, so the query keeps the newest copy per workspace, person and day.

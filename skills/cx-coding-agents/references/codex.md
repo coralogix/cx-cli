@@ -66,7 +66,7 @@ Write the days as dates, never as epoch numbers. `days` must equal the window's 
 | create usd_per_token from cost_usd / (input + output)
 ```
 
-The models add up to less than the total: some usage has no model name (an empty `models` array, which `explode` drops). For every per-model answer, also run the Usage query with `| filter arrayLength($d.data.models) == 0` before its last line, and show the result as its own row, "no model name" (its `days` can be fewer than the window's). Never leave it out, spread it over the models or rank it as a model.
+The models add up to less than the total: some usage has no model name (its `models` array is empty, and `explode` drops it). Whenever you run the Usage query per model, run it once more with the same filters (days, workspace, person), its original last line, and `| filter firstNonNull(arrayLength($d.data.models), 0) == 0` before that line. Show the result as its own row, "no model name" (its `days` can be fewer than the window's), together with any per-model row whose model is empty. A person's split read from the metrics has the same gap: their "no model name" = max(0, their `cost_usd`, `credits` or tokens - the sum of the same `model_*` series). Never leave it out, spread it over the models or rank it as a model.
 
 If the dataset does not exist or returns nothing with that range, use the metrics and say that usage with no user is not included because its logs are not readable (datasets.md says how to tell the user why); never estimate it.
 

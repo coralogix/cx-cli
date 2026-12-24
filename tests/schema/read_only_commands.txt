@@ -198,3 +198,18 @@ olly chats get
 olly models
 olly rules list
 olly rules get
+context get
+context history
+context subjects
+context settings get
+context memories search
+context memories list
+context memories get
+context memories revisions
+context instructions search
+context instructions list
+context instructions get
+context instructions revisions
+setup list
+setup get
+setup open

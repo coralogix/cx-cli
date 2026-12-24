@@ -1,15 +1,15 @@
 ---
 name: cx-setup
 description: >
-  Use this skill when the user asks to "set up an integration with a guided flow", "run the guided
-  setup", "start the guided integration", "continue the setup", "resume the setup", "pick up where
-  we left off", "the admin finished the step", "show the setup progress", "open the setup page", or
-  pastes a setup prompt from the Coralogix web app that runs `cx setup`. Runs a guided setup with
-  the `cx setup` commands: the service returns the setup's graph, the team's run and the
-  instructions to follow, and every step is reported so the setup page in the web app shows the run
-  live.
+  Use this skill only for a Coralogix guided integration setup: when the user pastes a setup prompt
+  from the Coralogix web app that runs `cx setup`, or asks to "run the Coralogix guided setup",
+  "continue the Coralogix setup run", "resume the guided setup in Coralogix", "the Coralogix admin
+  finished the setup step", "show the Coralogix setup progress", or "open the Coralogix setup page".
+  Do not use it for other setup or install tasks. Runs the setup with the `cx setup` commands: the
+  service returns the setup's graph, the team's run and the instructions to follow, and every step
+  is reported so the setup page in the web app shows the run live.
 metadata:
-  version: "0.7.1"
+  version: "0.7.2"
 ---
 
 # Setup Skill

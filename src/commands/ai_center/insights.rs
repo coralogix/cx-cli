@@ -46,6 +46,44 @@ pub enum InsightDashboard {
     Kiro,
 }
 
+impl InsightDashboard {
+    /// The area whose GET serves this dashboard; as the server's area sets in
+    /// ws-ai-evaluation-configurations `insights.consts.ts`.
+    pub fn area(self) -> InsightArea {
+        use InsightDashboard::*;
+        match self {
+            AiAppsOverview | McpOverview | McpServer => InsightArea::AiApps,
+            AiAppsApplication => InsightArea::AiAppDrilldown,
+            CodeAgentsOverview | ClaudeCode | ClaudeProducts | CopilotCli | Cursor | Codex
+            | OpenaiAdmin | Chatgpt | Kiro => InsightArea::CodeAgents,
+            Aispm => InsightArea::AiSpm,
+            OpenaiCompliance | CodexCompliance | CursorCompliance | ChatgptCompliance => {
+                InsightArea::Compliance
+            }
+        }
+    }
+}
+
+/// The area to read: `--area`, else the area of `--dashboard`. A dashboard of another
+/// area is refused, as the server rejects it.
+pub fn resolve_area(
+    area: Option<InsightArea>,
+    dashboard: Option<InsightDashboard>,
+) -> std::result::Result<InsightArea, String> {
+    match (area, dashboard) {
+        (Some(area), Some(dashboard)) if dashboard.area() != area => Err(format!(
+            "dashboard {} is in area {}, not {}; drop --area or use --area {}",
+            flag_name(&dashboard),
+            flag_name(&dashboard.area()),
+            flag_name(&area),
+            flag_name(&dashboard.area()),
+        )),
+        (Some(area), _) => Ok(area),
+        (None, Some(dashboard)) => Ok(dashboard.area()),
+        (None, None) => Err("give --area or --dashboard".to_string()),
+    }
+}
+
 /// `InsightTab` without the `INSIGHT_TAB_` prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum InsightTab {
@@ -166,6 +204,31 @@ mod tests {
             "INSIGHT_TAB_COST"
         );
         assert_eq!(flag_name(&InsightArea::AiAppDrilldown), "ai-app-drilldown");
+    }
+
+    #[test]
+    fn resolve_area_from_dashboard() {
+        assert_eq!(
+            resolve_area(None, Some(InsightDashboard::Cursor)),
+            Ok(InsightArea::CodeAgents)
+        );
+        assert_eq!(
+            resolve_area(Some(InsightArea::AiApps), Some(InsightDashboard::McpServer)),
+            Ok(InsightArea::AiApps)
+        );
+        assert_eq!(
+            resolve_area(Some(InsightArea::AiSpm), None),
+            Ok(InsightArea::AiSpm)
+        );
+    }
+
+    #[test]
+    fn resolve_area_refuses_another_areas_dashboard() {
+        assert_eq!(
+            resolve_area(Some(InsightArea::AiApps), Some(InsightDashboard::Cursor)),
+            Err("dashboard cursor is in area code-agents, not ai-apps; drop --area or use --area code-agents".to_string())
+        );
+        assert!(resolve_area(None, None).is_err());
     }
 
     #[test]

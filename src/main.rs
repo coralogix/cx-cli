@@ -3860,20 +3860,23 @@ State marks `hidden` insights and `not fired` ones: rules that did not fire at t
 
 Examples:
   cx ai-center insights --area code-agents -o json
-  cx ai-center insights --area code-agents --dashboard cursor --tab cost -o json
-  cx ai-center insights --area code-agents --dashboard code-agents-overview
-  cx ai-center insights --area compliance -o json")]
+  cx ai-center insights --dashboard cursor --tab cost -o json
+  cx ai-center insights --dashboard code-agents-overview
+  cx ai-center insights --area compliance -o json",
+        group(ArgGroup::new("insights_target").required(true).multiple(true).args(["area", "dashboard"]))
+    )]
     Insights {
         #[arg(
             long,
             value_enum,
-            help = "Which part of AI Center to read: ai-apps, ai-app-drilldown, code-agents, ai-spm or compliance"
+            help = "Which part of AI Center to read: ai-apps, ai-app-drilldown, code-agents, ai-spm or compliance \
+(default: the area of --dashboard)"
         )]
-        area: commands::ai_center::insights::InsightArea,
+        area: Option<commands::ai_center::insights::InsightArea>,
         #[arg(
             long,
             value_enum,
-            help = "Only this dashboard of the area (default: every dashboard of the area). \
+            help = "Only this dashboard (default: every dashboard of --area). Its area is used when --area is not given. \
 ai-apps: ai-apps-overview, mcp-overview, mcp-server; \
 ai-app-drilldown: ai-apps-application; \
 code-agents: code-agents-overview, claude-code, claude-products, copilot-cli, cursor, codex, openai-admin, chatgpt, kiro; \
@@ -9987,6 +9990,21 @@ mod tests {
         assert!(parse(&["--page-size", "301"]).is_err());
         assert!(parse(&["--query", "a", "--page-token", "300"]).is_err());
         assert!(parse(&["--all", "--page-token", "300"]).is_err());
+    }
+
+    #[test]
+    fn ai_center_insights_needs_area_or_dashboard() {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(["cx", "ai-center", "insights"].iter().chain(args)).map(|_| ())
+        };
+        let missing = parse(&[]).unwrap_err().to_string();
+        assert!(
+            missing.contains("--area") && missing.contains("--dashboard"),
+            "{missing}"
+        );
+        assert!(parse(&["--area", "code-agents"]).is_ok());
+        assert!(parse(&["--dashboard", "cursor"]).is_ok());
+        assert!(parse(&["--area", "code-agents", "--dashboard", "cursor"]).is_ok());
     }
 
     fn datasets_command(args: &[&str]) -> Result<DatasetsCmd, clap::Error> {

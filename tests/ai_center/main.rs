@@ -278,7 +278,7 @@ async fn insights_area_is_one_get_passed_through() {
         .expect("insights should succeed");
     assert_eq!(got, body);
     for output in [OutputFormat::Json, OutputFormat::Toon, OutputFormat::Text] {
-        run_insights(&targets, InsightArea::Compliance, None, None, output)
+        run_insights(&targets, Some(InsightArea::Compliance), None, None, output)
             .await
             .expect("insights should succeed");
     }
@@ -307,7 +307,7 @@ async fn insights_sends_dashboard_and_tab() {
     for output in [OutputFormat::Json, OutputFormat::Toon, OutputFormat::Text] {
         run_insights(
             &targets,
-            InsightArea::CodeAgents,
+            Some(InsightArea::CodeAgents),
             Some(InsightDashboard::Cursor),
             Some(InsightTab::Cost),
             output,
@@ -322,7 +322,7 @@ async fn insights_sends_dashboard_and_tab() {
     assert_eq!(got, json!({}));
     run_insights(
         &targets,
-        InsightArea::CodeAgents,
+        Some(InsightArea::CodeAgents),
         Some(InsightDashboard::Kiro),
         None,
         OutputFormat::Text,
@@ -349,21 +349,58 @@ async fn insights_surfaces_api_errors() {
         .await;
 
     let targets = vec![common::test_target("test-profile", &server.uri())];
+    let err = AiCenterApi::new(&targets[0].client)
+        .get_insights(InsightArea::AiApps, Some(InsightDashboard::Cursor), None)
+        .await
+        .expect_err("HTTP 400 must fail");
+    assert!(
+        format!("{err:#}").contains("INSIGHT_DASHBOARD_CURSOR is not served"),
+        "{err:#}"
+    );
     let err = run_insights(
         &targets,
-        InsightArea::AiApps,
+        Some(InsightArea::AiSpm),
+        None,
+        None,
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("HTTP 403 must fail");
+    assert!(format!("{err:#}").contains("`ai-spm:Read`"), "{err:#}");
+}
+
+#[tokio::test]
+async fn insights_derives_or_checks_the_area() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{INSIGHTS}/code-agents")))
+        .and(query_param("dashboard", "INSIGHT_DASHBOARD_CURSOR"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    run_insights(
+        &targets,
+        None,
         Some(InsightDashboard::Cursor),
         None,
         OutputFormat::Json,
     )
     .await
-    .expect_err("HTTP 400 must fail");
+    .expect("the area comes from the dashboard");
+    let err = run_insights(
+        &targets,
+        Some(InsightArea::AiApps),
+        Some(InsightDashboard::Cursor),
+        None,
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("another area's dashboard must be refused before the request");
     assert!(
-        format!("{err:#}").contains("INSIGHT_DASHBOARD_CURSOR is not served"),
+        format!("{err:#}").contains("dashboard cursor is in area code-agents, not ai-apps"),
         "{err:#}"
     );
-    let err = run_insights(&targets, InsightArea::AiSpm, None, None, OutputFormat::Json)
-        .await
-        .expect_err("HTTP 403 must fail");
-    assert!(format!("{err:#}").contains("`ai-spm:Read`"), "{err:#}");
 }

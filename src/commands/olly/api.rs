@@ -774,10 +774,14 @@ pub struct SkillFields<'a> {
 /// content, enabled, created_at, scope, manual}`. Team skills add
 /// `updated_at`, `updated_by_display_name` and `extension_id`.
 impl OllyApi {
-    /// There is no single-skill endpoint; the list carries every skill's
-    /// full content.
+    /// The list carries every skill's full content.
     pub async fn list_skills(&self, scope: Scope) -> Result<Vec<Value>> {
         self.client.get(scope.skills_base(), &[]).await
+    }
+
+    pub async fn get_skill(&self, scope: Scope, skill_id: &str) -> Result<Value> {
+        let path = format!("{}/{skill_id}", scope.skills_base());
+        self.client.get(&path, &[]).await
     }
 
     /// The API checks the content for prompt injection and foul language and

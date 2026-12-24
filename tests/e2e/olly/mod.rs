@@ -652,8 +652,8 @@ const SKILL_KEYS: &[&str] = &[
     "scope",
 ];
 
-/// list -> create -> list -> update -> disable -> enable -> delete, then the
-/// skill must be gone from the list. `scope` is `&["--team"]` for team skills
+/// list -> create -> list -> get -> update -> disable -> enable -> delete, then
+/// the skill must be gone from the list and from `get`. `scope` is `&["--team"]` for team skills
 /// and empty for personal ones.
 fn skills_lifecycle(scope: &[&str]) {
     let label = if scope.is_empty() { "personal" } else { "team" };
@@ -762,6 +762,10 @@ fn skills_lifecycle(scope: &[&str]) {
         assert!(String::from_utf8_lossy(&out).contains(&id), "{format} list");
     }
 
+    let got = run_json(&["get", &id], false);
+    assert_eq!(got["name"], name, "{got}");
+    assert_eq!(got["content"], content, "{got}");
+
     // The same name again is the generic 409, which the CLI explains.
     let mut again = with_scope(&[
         "create",
@@ -802,6 +806,10 @@ fn skills_lifecycle(scope: &[&str]) {
         !harness::assert_array(&list).iter().any(|s| s["id"] == id),
         "the deleted skill is gone: {list}"
     );
+    let get = with_scope(&["get", &id]);
+    let get: Vec<&str> = get.iter().map(String::as_str).collect();
+    let stderr = harness::run_fail(&get);
+    assert!(stderr.contains("Olly skill has ID"), "{stderr}");
 }
 
 #[test]

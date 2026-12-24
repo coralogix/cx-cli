@@ -98,15 +98,30 @@ async fn list_team_uses_the_team_path_and_says_so_when_empty() {
 }
 
 #[tokio::test]
-async fn get_prints_one_skill_from_the_list_and_explains_an_unknown_id() {
+async fn get_prints_one_skill_and_explains_an_unknown_id() {
     let (server, home) = server_with_profile().await;
     let mut row = skill_row(ID, "Checkout runbook", true);
     row["extension_id"] = json!("okta");
-    let other = skill_row("22222222-2222-4222-8222-222222222222", "Other", true);
+    let missing = "33333333-3333-4333-8333-333333333333";
     Mock::given(method("GET"))
-        .and(path(TEAM))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([other, row.clone()])))
-        .expect(3)
+        .and(path(format!("{TEAM}/{ID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(row.clone()))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let personal = skill_row(ID, "My runbook", true);
+    Mock::given(method("GET"))
+        .and(path(format!("{PERSONAL}/{ID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(personal.clone()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{TEAM}/{missing}")))
+        .respond_with(
+            ResponseTemplate::new(404).set_body_json(json!({"detail": "Resource not found"})),
+        )
+        .expect(1)
         .mount(&server)
         .await;
 
@@ -121,12 +136,13 @@ async fn get_prints_one_skill_from_the_list_and_explains_an_unknown_id() {
     ] {
         assert!(text.contains(expected), "missing {expected}: {text}");
     }
-    assert!(!text.contains("Other"), "{text}");
 
     let json_out = stdout_of(cx(&home).args(["olly", "skills", "get", ID, "--team", "-o", "json"]));
     assert_eq!(serde_json::from_str::<Value>(&json_out).unwrap(), row);
 
-    let missing = "33333333-3333-4333-8333-333333333333";
+    let json_out = stdout_of(cx(&home).args(["olly", "skills", "get", ID, "-o", "json"]));
+    assert_eq!(serde_json::from_str::<Value>(&json_out).unwrap(), personal);
+
     let stderr = stderr_of_failure(cx(&home).args(["olly", "skills", "get", missing, "--team"]));
     assert!(
         stderr.contains(&format!(

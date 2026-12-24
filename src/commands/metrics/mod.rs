@@ -7,6 +7,11 @@ use serde_json::{json, Value};
 use toon_format::encode_default as toon_encode;
 
 pub mod api;
+mod label_values;
+mod promql;
+
+pub use label_values::{parse_window, run_count_label_values};
+pub use promql::confirm_many_joins;
 
 use api::{MetricsApi, PromQueryInstantResponse, PromQueryRangeResponse};
 

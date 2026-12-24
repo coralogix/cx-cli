@@ -2189,6 +2189,32 @@ Examples:
         /// Metric name to retrieve labels for. e.g. 'http_requests_total'
         metric: String,
     },
+
+    /// Count the distinct values of each label of a metric, one label at a time.
+    #[command(
+        name = "count-label-values",
+        long_about = "Count the distinct values of each label of a metric.\n\n\
+            Sends one small query per label and waits for each answer before the next one. \
+            Stops at the first error, prints what it has and exits non-zero; labels that were \
+            not counted have no number (null in JSON). Empty label values are not counted. \
+            A label shows 0 when no series had it in the window.",
+        after_help = "\
+Examples:
+  cx metrics count-label-values http_requests_total
+  cx metrics count-label-values http_requests_total --selector 'service=\"checkout\"' --window 15m"
+    )]
+    CountLabelValues {
+        /// Metric name, without label filters. e.g. 'http_requests_total'
+        metric: String,
+
+        /// Label matchers that narrow the series. e.g. 'service="checkout",env="prod"'
+        #[arg(long)]
+        selector: Option<String>,
+
+        /// How far back from now to look, up to 1h. e.g. "5m", "15m"
+        #[arg(long, default_value = "5m", value_parser = commands::metrics::parse_window)]
+        window: u64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -6982,6 +7008,13 @@ async fn main() -> Result<()> {
     // Wrap the dispatch in an async block so we can capture its Result and
     // always run the update notice afterwards (even on error).
     let cmd_result = async {
+        // Before the split, so `-o visualize` cannot skip it.
+        if let Commands::Metrics {
+            cmd: MetricsCmd::Query { expr, .. } | MetricsCmd::QueryRange { expr, .. },
+        } = &cli.command
+        {
+            commands::metrics::confirm_many_joins(expr, yes, agent_mode)?;
+        }
         if visualize {
             return run_visualize(&targets, cli.command, global_config.strict_fields_validation).await;
         }
@@ -7077,6 +7110,20 @@ async fn main() -> Result<()> {
                 }
                 MetricsCmd::GetLabels { metric } => {
                     commands::metrics::run_get_labels(&targets, &metric, output).await?;
+                }
+                MetricsCmd::CountLabelValues {
+                    metric,
+                    selector,
+                    window,
+                } => {
+                    commands::metrics::run_count_label_values(
+                        &targets,
+                        &metric,
+                        selector.as_deref(),
+                        window,
+                        output,
+                    )
+                    .await?;
                 }
             },
 

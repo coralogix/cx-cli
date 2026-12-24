@@ -211,6 +211,25 @@ fn metrics_get_labels() {
     );
 }
 
+/// Every label except `__name__` gets a count.
+#[test]
+#[ignore]
+fn metrics_count_label_values() {
+    if harness::require_creds("metrics_count_label_values").is_none() {
+        return;
+    }
+    let Some(metric) = discover_metric_name() else {
+        eprintln!("[e2e] skipping metrics_count_label_values: no metrics on test team");
+        return;
+    };
+    let v = harness::run_ok_json(&["metrics", "count-label-values", &metric, "-o", "json"]);
+    harness::assert_array_of_objects_with_keys(&v, &["label", "distinct_values"]);
+    for row in v.as_array().unwrap() {
+        assert!(row["distinct_values"].is_u64(), "{row}");
+        assert_ne!(row["label"], "__name__");
+    }
+}
+
 /// Output formats on one representative metrics command.
 #[test]
 #[ignore]

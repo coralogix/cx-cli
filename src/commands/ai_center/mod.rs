@@ -1376,6 +1376,7 @@ pub async fn run_code_agents_summary(
     start: &str,
     end: &str,
     top: usize,
+    include_models: bool,
     output: OutputFormat,
 ) -> Result<()> {
     let window = code_agents_summary::Window::parse(start, end, top, chrono::Utc::now())?;
@@ -1385,7 +1386,7 @@ pub async fn run_code_agents_summary(
     let per_profile = fan_out(targets, |t| async move {
         let api = AiCenterApi::new(&t.client);
         let api = &api;
-        code_agents_summary::summarize(window, top, |query, at| async move {
+        code_agents_summary::summarize(window, top, include_models, |query, at| async move {
             Ok(api.promql_instant_at(&query, at).await?)
         })
         .await

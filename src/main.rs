@@ -3665,7 +3665,7 @@ enum CodeAgentsCmd {
     ///
     /// One read of the whole team for whole UTC days: how many people used the agents
     /// and how many used several, the top people by sessions, each agent's billed and
-    /// list cost, and every Claude and Cursor model by cost.
+    /// list cost, and, with `--include-models`, every Claude and Cursor model by cost.
     #[command(after_help = "\
 People are merged by email in code. Costs are USD; billed and list cost are kept apart. A
 figure whose read failed is null and named in `warnings`; a cost with no data is null too.
@@ -3673,7 +3673,7 @@ Never read null as 0. The window can be at most 92 days.
 
 Examples:
   cx ai-center code-agents summary --start now-30d --end now -o json
-  cx ai-center code-agents summary --start 2026-11-01T00:00:00Z --end 2026-12-01T00:00:00Z --top 25")]
+  cx ai-center code-agents summary --start 2026-11-01T00:00:00Z --end 2026-12-01T00:00:00Z --include-models")]
     Summary {
         /// Start time in ISO 8601 or relative format, rounded to its whole UTC day.
         #[arg(long)]
@@ -3682,9 +3682,14 @@ Examples:
         /// that day out.
         #[arg(long, default_value = "now")]
         end: String,
-        /// How many people to list, 1 to 200. Models are always all listed.
+        /// How many people to list, 1 to 200.
         #[arg(long, default_value_t = 10)]
         top: usize,
+        /// Only for a question about models or tokens: add every model with its cost and
+        /// tokens, and the Claude and Cursor token total (Codex and Copilot tokens are read
+        /// apart). Makes the result about 10 times larger.
+        #[arg(long)]
+        include_models: bool,
     },
 }
 
@@ -8422,9 +8427,15 @@ async fn main() -> Result<()> {
                         start,
                         end,
                         top,
+                        include_models,
                     } => {
                         commands::ai_center::run_code_agents_summary(
-                            &targets, &start, &end, top, output,
+                            &targets,
+                            &start,
+                            &end,
+                            top,
+                            include_models,
+                            output,
                         )
                         .await?;
                     }

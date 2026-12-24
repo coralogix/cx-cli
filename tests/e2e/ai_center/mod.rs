@@ -649,6 +649,7 @@ fn ai_center_code_agents_summary() {
         "now-2d",
         "--top",
         "3",
+        "--include-models",
     ];
     let v = harness::run_ok_json(&[&base[..], &["-o", "json"]].concat());
     harness::assert_object_with_keys(&v, &["window", "people", "cost_usd", "models"]);

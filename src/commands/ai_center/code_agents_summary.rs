@@ -690,10 +690,13 @@ fn models(data: &Reads) -> Value {
     let all_tokens: f64 = ranked.iter().map(|name| total(&tokens, name)).sum();
     json!({
         "covers": [CLAUDE, CURSOR],
-        "still_to_add": "Before ranking: (1) the list cost of each row in \
-    `models_with_no_cost`: claude-products.md, List cost, step 2, by model; (2) Codex rows: \
-    tokens and list-price `cost_usd` per model from the Usage query in codex.md. GitHub \
-    Copilot has no cost per model.",
+        "still_to_add": "Before ranking: (1) claude-products.md, List cost, step 2, by \
+    model, read once for every model (no filter on the model): the answer's table shows it in \
+    its own `Unbilled list cost` column next to `cost_usd`, and it is the only cost of a row in \
+    `models_with_no_cost`; (2) Codex rows: tokens and list-price `cost_usd` per model from the \
+    Usage query in codex.md. GitHub Copilot has no cost per model. For a token total across \
+    agents: `tokens_of_all_models` covers Claude and Cursor only, so add the Codex and Copilot \
+    CLI tokens (cross-agent.md, Tokens row).",
         "models_with_usage": ranked.len(),
         "tokens_of_all_models": whole(all_tokens),
         // Every row: the Codex rows join before the cut to a top N.
@@ -750,7 +753,13 @@ fn over_the_limit(error: &anyhow::Error) -> bool {
 ///
 /// A failed read never turns into a zero: it is named in `warnings` and the figures
 /// that need it are null. Errors only when every read failed (e.g. a bad API key).
-pub async fn summarize<F, Fut>(window: Window, top: usize, query: F) -> Result<Value>
+/// `models` is most of the result's size, so it is read and returned only on request.
+pub async fn summarize<F, Fut>(
+    window: Window,
+    top: usize,
+    include_models: bool,
+    query: F,
+) -> Result<Value>
 where
     F: Fn(String, i64) -> Fut,
     Fut: Future<Output = Result<Value>>,
@@ -779,7 +788,10 @@ where
     };
 
     let mut errors = BTreeSet::new();
-    let results = join_all(queries(first, last, now).into_iter().map(read)).await;
+    let reads = queries(first, last, now)
+        .into_iter()
+        .filter(|(name, ..)| include_models || !is_model_read(name));
+    let results = join_all(reads.map(read)).await;
     let data = Reads(
         results
             .into_iter()
@@ -813,8 +825,10 @@ where
         },
         "people": (!people_failed).then(|| people(&data, top)),
         "cost_usd": cost(&data, &failed),
-        "models": (!models_failed).then(|| models(&data)),
     });
+    if include_models {
+        result["models"] = json!((!models_failed).then(|| models(&data)));
+    }
     if !failed.is_empty() {
         result["warnings"] = json!([format!(
             "Could not read: {}. Figures that need them are null.",
@@ -1011,11 +1025,17 @@ mod tests {
         }
 
         async fn summary(&self, top: usize) -> Value {
+            self.summary_with(top, true).await
+        }
+
+        async fn summary_with(&self, top: usize, include_models: bool) -> Value {
             let window =
                 Window::parse("2026-11-28T00:00:00Z", "2026-12-05T00:00:00Z", top, now()).unwrap();
-            summarize(window, top, |q, at| async move { self.answer(q, at) })
-                .await
-                .expect("the summary should not fail")
+            summarize(window, top, include_models, |q, at| async move {
+                self.answer(q, at)
+            })
+            .await
+            .expect("the summary should not fail")
         }
     }
 
@@ -1120,6 +1140,17 @@ mod tests {
         assert_eq!(result["models"]["models_with_usage"], 2);
         let rows = result["models"]["models_by_cost"].as_array().unwrap();
         assert_eq!(rows.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn models_are_read_only_on_request() {
+        let (short, full) = (Fake::default(), Fake::default());
+        let result = short.summary_with(10, false).await;
+        let mut expected = full.summary(10).await;
+        expected.as_object_mut().unwrap().remove("models");
+        assert_eq!(result, expected);
+        let reads = |fake: &Fake| fake.calls.lock().unwrap().len();
+        assert_eq!(reads(&full) - reads(&short), 9);
     }
 
     #[tokio::test]
@@ -1292,7 +1323,7 @@ mod tests {
     async fn an_error_when_every_read_fails() {
         let window =
             Window::parse("2026-11-28T00:00:00Z", "2026-12-05T00:00:00Z", 10, now()).unwrap();
-        let result = summarize(window, 10, |_, _| async { bail!("unauthorized") }).await;
+        let result = summarize(window, 10, true, |_, _| async { bail!("unauthorized") }).await;
         assert!(result.unwrap_err().to_string().contains("unauthorized"));
     }
 

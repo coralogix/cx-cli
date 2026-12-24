@@ -9,7 +9,8 @@ description: |
   adoption, usage, cost, bills, credits, tokens, seats, members, active users, sessions,
   models, top users, repos, tools, Tab completions, Bugbot, MCP, skill, connector and
   command use, work types, productivity, code impact, PRs, API projects, keys, ROI and
-  Jira or Linear epics (spend and merged PRs per ticket, epic, project, developer) and
+  Jira or Linear epics (spend and merged PRs per ticket, epic, project, developer; epic
+  trees, done tickets, story points) and
   compliance (AISPM) posture (audit logs, admin settings, sign-ins, connected apps).
   Not for the user's own GenAI applications or MCP servers (use cx-ai-center), even one
   whose app or subsystem is named after a coding tool.
@@ -143,9 +144,10 @@ Run `cx ai-center code-agents integrations -o json` at Start here, step 2. It re
 
 ### Cross-agent summary
 
-`cx ai-center code-agents summary --start <time> [--end <time>] [--top <n>] -o json` is the cross-agent summary: people, sessions, cost and models across Claude, Cursor, Codex and GitHub Copilot, merged in code. Run it for every question that combines agents (cross-agent.md, Definitions) before writing your own query.
+`cx ai-center code-agents summary --start <time> [--end <time>] [--top <n>] [--include-models] -o json` is the cross-agent summary: people, sessions, cost and models across Claude, Cursor, Codex and GitHub Copilot, merged in code. Run it for every question that combines agents (cross-agent.md, Definitions) before writing your own query.
 
-- The window is rounded to whole UTC days, at most 92: `--start now-30d` is the last 30 days, today included (partial); `--start now-31d --end now-1d` ends yesterday; an end at midnight leaves that day out. `window` in the result says which days were read. `--top` (default 10, up to 200) is how many people to list. Models are always all listed: follow the result's `still_to_add` first, rank all rows by cost, and only then cut to a top N.
+- The window is rounded to whole UTC days, at most 92: `--start now-30d` is the last 30 days, today included (partial); `--start now-31d --end now-1d` ends yesterday; an end at midnight leaves that day out. `window` in the result says which days were read. `--top` (default 10, up to 200) is how many people to list.
+- `--include-models` (`include_models` in cross-agent.md): only for a question about models or tokens, since it makes the result about 10 times larger. It lists every model: follow the result's `still_to_add` first, rank all rows by cost, and only then cut to a top N.
 - A null figure is not 0: its read failed (named in `warnings`), or that source has no data.
 - When you must merge lists yourself, write every row to a file with `-o json` and let a script merge, count and sort it.
 

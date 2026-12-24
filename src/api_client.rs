@@ -80,6 +80,23 @@ impl CxClient {
         self.checked_text(resp).await
     }
 
+    /// Send `method` with an optional JSON body, return the raw response text.
+    /// For endpoints whose JSON key order matters, which `serde_json::Value` doesn't keep.
+    pub async fn send_raw(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<String> {
+        let url = format!("{}{path}", self.endpoint);
+        let mut req = self.inner.request(method, &url);
+        if let Some(body) = body {
+            req = req.json(body);
+        }
+        let resp = req.send().await?;
+        self.checked_text(resp).await
+    }
+
     /// GET with optional query params, deserialize response into T.
     pub async fn get<T: DeserializeOwned>(&self, path: &str, params: &[(&str, &str)]) -> Result<T> {
         let url = format!("{}{path}", self.endpoint);

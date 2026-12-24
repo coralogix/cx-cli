@@ -250,6 +250,7 @@ const ROOT_HELP: &str = "\
 
 \x1b[1m\x1b[4mIntegrations:\x1b[0m
   \x1b[1mintegrations\x1b[0m       Manage integrations, extensions, and contextual data
+  \x1b[1msetup\x1b[0m              Guided setup of an integration, with progress the web app shows
 
 \x1b[1m\x1b[4mAccess:\x1b[0m
   \x1b[1miam\x1b[0m (risky)        Manage API keys, roles, scopes, users, groups, and IP access
@@ -826,6 +827,27 @@ Examples:
     Integrations {
         #[command(subcommand)]
         cmd: IntegrationsCmd,
+    },
+
+    /// Guided setup of an integration, with progress the web app shows.
+    ///
+    /// The integration-flows service keeps the team's runs of a setup's
+    /// graph: which node is done, which waits on someone, which is next. The
+    /// agent reports each step with `update`; the setup page in the web app
+    /// (`open`) shows the same run live.
+    #[command(after_help = "\
+Examples:
+  cx setup list claude-code
+  cx setup get claude-code <run-id>
+  cx setup start claude-code
+  cx setup flow claude-code <run-id> A
+  cx setup update claude-code <run-id> key.create --status done --details 'evidence=query'
+  cx setup update claude-code <run-id> key.create --status waiting --waiting-on coralogix_admin --reason 'cx answered 403'
+  cx setup open claude-code
+  cx setup reset claude-code <run-id> --yes")]
+    Setup {
+        #[command(subcommand)]
+        cmd: SetupCmd,
     },
 
     /// Manage outgoing webhooks and automation actions.
@@ -3542,6 +3564,97 @@ enum CustomEnrichmentsCmd {
 }
 
 #[derive(Subcommand)]
+enum SetupCmd {
+    /// List the team's runs of an integration, newest first, with the graph and instructions.
+    List {
+        /// Integration type, such as claude-code.
+        integration: String,
+    },
+    /// Show one run: its status, flow, next node and each node's state.
+    Get {
+        /// Integration type, such as claude-code.
+        integration: String,
+        /// The run's ID, from `start` or `list`.
+        run: String,
+    },
+    /// Start a new run. Every call creates one.
+    Start {
+        /// Integration type.
+        integration: String,
+        /// The flow to follow, when already known.
+        #[arg(long)]
+        flow: Option<String>,
+        /// The run's name, 1 to 80 characters, when already known. See `name`.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Name the run, or clear its name with --clear.
+    ///
+    /// The name tells the team's runs apart in `list` and on the setup page. Name the run as soon
+    /// as the choice that identifies it is made, such as the subsystem or the application it sets
+    /// up, and rename it if that choice changes.
+    Name {
+        /// Integration type.
+        integration: String,
+        /// The run's ID.
+        run: String,
+        /// The name, 1 to 80 characters after trimming, on one line.
+        #[arg(required_unless_present = "clear", conflicts_with = "clear")]
+        name: Option<String>,
+        /// Remove the run's name.
+        #[arg(long)]
+        clear: bool,
+    },
+    /// Choose or change the flow the run follows.
+    Flow {
+        /// Integration type.
+        integration: String,
+        /// The run's ID.
+        run: String,
+        /// Flow ID from the graph, such as A.
+        flow: String,
+    },
+    /// Report a node's status. Nodes move past pending in flow order.
+    Update {
+        /// Integration type.
+        integration: String,
+        /// The run's ID.
+        run: String,
+        /// Node ID from the graph, such as key.create.
+        node: String,
+        #[arg(long, value_parser = ["pending", "started", "waiting", "done", "failed", "skipped"])]
+        status: String,
+        /// The role the run waits on. Required with --status waiting, refused otherwise.
+        #[arg(long, requires = "reason")]
+        waiting_on: Option<String>,
+        /// Why the run waits on that role. Goes with --waiting-on.
+        #[arg(long, requires = "waiting_on")]
+        reason: Option<String>,
+        /// One short line about this update: answers later nodes need as name=value, and the
+        /// evidence. Never a secret.
+        #[arg(long)]
+        details: Option<String>,
+    },
+    /// Delete a run [requires --yes].
+    Reset {
+        /// Integration type.
+        integration: String,
+        /// The run's ID.
+        run: String,
+    },
+    /// Open the integration's setup page, which shows the run live.
+    Open {
+        /// Integration type.
+        integration: String,
+        /// The run's ID. Without it, the page shows the team's latest run.
+        run: Option<String>,
+        /// Print the URL without opening a browser.
+        #[arg(long)]
+        no_browser: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum IntegrationsCmd {
     /// List all integrations.
     List,
@@ -3593,6 +3706,13 @@ enum IntegrationsCmd {
         /// Deployed integration (instance) ID, as listed by `integrations get <key>`.
         #[arg(long)]
         integration_id: String,
+    },
+    // Hidden old name of `cx setup`: already-deployed agent instructions still call
+    // `cx integrations run`. Remove it once no deployed instructions use it.
+    #[command(hide = true)]
+    Run {
+        #[command(subcommand)]
+        cmd: SetupCmd,
     },
     /// Manage extensions.
     #[command(after_help = "\
@@ -6386,6 +6506,94 @@ async fn run_product_analytics_saved(
 /// True when a `--label` (or `--label=...`) appears before the `profiles`
 /// token on the command line, where clap may overwrite it with the
 /// subcommand's own `--label`.
+/// Run a `cx setup` subcommand. The hidden alias under `integrations` lands here too.
+async fn run_setup(
+    cmd: SetupCmd,
+    targets: &[std::sync::Arc<coralogix_cli::execution::ExecutionTarget>],
+    output: OutputFormat,
+    yes: bool,
+    agent_mode: bool,
+) -> Result<()> {
+    match cmd {
+        SetupCmd::List { integration } => {
+            commands::setup::run_list(targets, &integration, output).await?;
+        }
+        SetupCmd::Get { integration, run } => {
+            commands::setup::run_get(targets, &integration, &run, output).await?;
+        }
+        SetupCmd::Start {
+            integration,
+            flow,
+            name,
+        } => {
+            commands::setup::run_start(
+                targets,
+                &integration,
+                flow.as_deref(),
+                name.as_deref(),
+                output,
+            )
+            .await?;
+        }
+        SetupCmd::Name {
+            integration,
+            run,
+            name,
+            clear: _,
+        } => {
+            commands::setup::run_set_name(targets, &integration, &run, name.as_deref(), output)
+                .await?;
+        }
+        SetupCmd::Flow {
+            integration,
+            run,
+            flow,
+        } => {
+            commands::setup::run_set_flow(targets, &integration, &run, &flow, output).await?;
+        }
+        SetupCmd::Update {
+            integration,
+            run,
+            node,
+            status,
+            waiting_on,
+            reason,
+            details,
+        } => {
+            commands::setup::run_update(
+                targets,
+                &integration,
+                &run,
+                &node,
+                commands::setup::NodeUpdateArgs {
+                    status: &status,
+                    waiting_on: waiting_on.as_deref(),
+                    reason: reason.as_deref(),
+                    details: details.as_deref(),
+                },
+                output,
+            )
+            .await?;
+        }
+        SetupCmd::Reset { integration, run } => {
+            confirm_destructive(
+                &format!("Delete the {integration} run {run}? Its progress is lost."),
+                yes,
+                agent_mode,
+            )?;
+            commands::setup::run_reset(targets, &integration, &run).await?;
+        }
+        SetupCmd::Open {
+            integration,
+            run,
+            no_browser,
+        } => {
+            commands::setup::run_open(targets, &integration, run.as_deref(), no_browser).await?;
+        }
+    }
+    Ok(())
+}
+
 fn label_flag_precedes_profiles(args: impl IntoIterator<Item = String>) -> bool {
     let args: Vec<String> = args.into_iter().collect();
     let Some(profiles_at) = args
@@ -8168,6 +8376,9 @@ async fn main() -> Result<()> {
                 },
             },
 
+            Commands::Setup { cmd } => {
+                run_setup(cmd, &targets, output, yes, agent_mode).await?;
+            }
             Commands::Integrations { cmd } => match cmd {
                 IntegrationsCmd::List => {
                     commands::integrations::run_list(&targets, output).await?;
@@ -8206,6 +8417,9 @@ async fn main() -> Result<()> {
                 IntegrationsCmd::Template { integration_id } => {
                     commands::integrations::run_template(&targets, &integration_id, output)
                         .await?;
+                }
+                IntegrationsCmd::Run { cmd } => {
+                    run_setup(cmd, &targets, output, yes, agent_mode).await?;
                 }
                 IntegrationsCmd::Extensions { cmd } => match cmd {
                     ExtensionsCmd::List => {

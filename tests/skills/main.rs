@@ -28,6 +28,7 @@ fn cx(home: &Path, path_dir: &Path) -> Command {
     cmd.env("HOME", home)
         .env("CX_HOME", home)
         .env("PATH", path_dir)
+        .env_remove("CX_EXPERIMENTAL")
         .current_dir(cwd);
     cmd
 }
@@ -121,7 +122,7 @@ fn install_global_runs_fully_noninteractive_command() {
     assert_eq!(
         recorded.trim(),
         format!(
-            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -g",
+            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -g --json",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -152,7 +153,7 @@ fn install_local_with_agents_passes_them_through() {
     assert_eq!(
         recorded.trim(),
         format!(
-            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -a claude-code cursor",
+            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -a claude-code cursor --json",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -344,6 +345,56 @@ fn noninteractive_install_failure_surfaces_installer_stdout() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_skill_that_fails_to_install_is_reported_and_not_recorded() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = temp_dir("json_failure");
+    let bin = temp_dir("json_failure_bin");
+    let npx = bin.join("npx");
+    let script = r#"#!/bin/sh
+case "$*" in *add*) ;; *) echo '[]'; exit 0;; esac
+echo '[{"name":"cx-alerts","status":"failed","error":"EACCES: permission denied"}]'; exit 1
+"#;
+    fs::write(&npx, script).unwrap();
+    fs::set_permissions(&npx, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let output = cx(&home, &bin)
+        .args(["skills", "install", "--global"])
+        .output()
+        .expect("failed to run cx");
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let reason = "cx-alerts: EACCES: permission denied";
+    assert!(stderr.contains(reason), "{stderr}");
+    assert_eq!(recorded_skills_version(&home), None);
+}
+
+/// Only the installer's stderr has the valid names.
+#[cfg(unix)]
+#[test]
+fn a_wrong_agent_name_shows_the_valid_ones() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = temp_dir("wrong_agent");
+    let bin = temp_dir("wrong_agent_bin");
+    let npx = bin.join("npx");
+    let script = r#"#!/bin/sh
+case "$*" in *add*) ;; *) echo '[]'; exit 0;; esac
+echo "fix: Valid agents: claude-code, cursor" >&2
+echo '[{"status":"failed","error":"Invalid agents: claude"}]'; exit 1
+"#;
+    fs::write(&npx, script).unwrap();
+    fs::set_permissions(&npx, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let output = cx(&home, &bin)
+        .args(["skills", "install", "--global", "--agent", "claude"])
+        .output()
+        .expect("failed to run cx");
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Valid agents: claude-code"), "{stderr}");
+}
+
 /// Fail-open contract (see `installed_cx_skills`): an old installer without
 /// `--json` prints human-formatted text on exit 0, which fails to parse as
 /// JSON. That must count as nothing installed and let the install proceed,
@@ -501,7 +552,7 @@ fn install_falls_back_to_default_branch_when_tag_is_missing() {
     let recorded = fs::read_to_string(&args_file).unwrap();
     assert_eq!(
         recorded.trim(),
-        "-y skills@1.8.1 add coralogix/cx-cli/skills --skill * -y -g"
+        "-y skills@1.8.1 add coralogix/cx-cli/skills --skill * -y -g --json"
     );
 }
 
@@ -585,7 +636,7 @@ fn outdated_global_skills_refresh_in_the_background() {
     assert_eq!(
         recorded.trim(),
         format!(
-            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -g -a cursor",
+            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -g -a cursor --json",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -673,7 +724,7 @@ fn unrecorded_old_skills_refresh_with_auto_detected_agents() {
     assert_eq!(
         recorded.trim(),
         format!(
-            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -g",
+            "-y skills@1.8.1 add coralogix/cx-cli/skills#v{} --skill * -y -g --json",
             env!("CARGO_PKG_VERSION")
         )
     );

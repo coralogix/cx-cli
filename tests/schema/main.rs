@@ -8,15 +8,7 @@ mod main_mod;
 
 #[test]
 fn schema_outputs_valid_json_with_expected_commands() {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_cx"))
-        .arg("schema")
-        .output()
-        .expect("failed to run cx schema");
-
-    assert!(output.status.success(), "cx schema failed");
-
-    let schema: Value =
-        serde_json::from_slice(&output.stdout).expect("schema output is not valid JSON");
+    let schema = schema("");
 
     let commands = schema["commands"]
         .as_array()
@@ -308,11 +300,20 @@ fn root_help_lists_fleet_management_commands() {
     assert!(help.contains("configuration-overlays"), "help: {help}");
 }
 
-fn schema() -> Value {
+/// `cx schema` with only the named experimental features on, whatever the
+/// developer's own configuration says.
+fn schema(experimental: &str) -> Value {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_cx"))
         .arg("schema")
+        .env("CX_EXPERIMENTAL", experimental)
+        .env(
+            "CX_HOME",
+            std::env::temp_dir().join(format!("cx-schema-test-{}", std::process::id())),
+        )
+        .env("CX_NO_UPDATE_NOTIFIER", "1")
         .output()
         .expect("failed to run cx schema");
+    assert!(output.status.success(), "cx schema failed");
     serde_json::from_slice(&output.stdout).expect("schema output is not valid JSON")
 }
 
@@ -331,11 +332,16 @@ fn runnable_commands(node: &Value, path: &str, found: &mut Vec<(String, Value)>)
 
 /// Callers let a `read_only` command run without asking the user, and a write
 /// with an unknown verb looks like a read. So every read-only command is listed
-/// in `read_only_commands.txt`, and a new one fails here until someone decides.
+/// in `read_only_commands.txt`, and a new one fails here until someone decides,
+/// experimental ones included.
 #[test]
 fn schema_read_only_commands_are_reviewed() {
+    let experimental: Vec<_> = coralogix_cli::experimental::FEATURES
+        .iter()
+        .map(|f| f.name)
+        .collect();
     let mut commands = Vec::new();
-    runnable_commands(&schema(), "", &mut commands);
+    runnable_commands(&schema(&experimental.join(",")), "", &mut commands);
     let read_only: Vec<&str> = commands
         .iter()
         .filter(|(path, read_only)| {
@@ -367,7 +373,7 @@ fn schema_read_only_commands_are_reviewed() {
 
 #[test]
 fn schema_marks_writes_and_lists_global_arguments() {
-    let schema = schema();
+    let schema = schema("");
     let mut commands = Vec::new();
     runnable_commands(&schema, "", &mut commands);
     let read_only = |path: &str| {

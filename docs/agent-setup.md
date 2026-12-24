@@ -204,7 +204,7 @@ The commands below use `jq` to keep key values out of the output. If `jq` isn't 
 
 Setup ends at Step 6. Suggest these to the user, but don't run any of them until they ask:
 
-- **New Coralogix customer:** offer to find the guide for their stack (`cx docs search "<their stack> send data"`, then `cx docs fetch <result>`). Once data arrives, offer to query it with `--tier frequent`, e.g. `cx logs --tier frequent 'source logs | limit 10'`: new accounts have no archive, so the default archive tier returns `[]`.
+- **New Coralogix customer:** offer to find the guide for their stack (`cx docs search "send <their stack> logs to Coralogix"`, then `cx docs fetch <suffix>`). Once data arrives, offer to query it with `--tier frequent`, e.g. `cx logs --tier frequent 'source logs | limit 10'`: new accounts have no archive, so the default archive tier returns `[]`.
 - **New CLI user on an existing environment:** offer to show them their data, e.g. `cx logs 'source logs | limit 10'`. If that returns `[]`, retry with `--tier frequent`.
 - **Both:** if the skills were installed, the coding agent can now investigate data, build dashboards and set up alerts with `cx`. `cx schema` lists every command.
 

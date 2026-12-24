@@ -550,7 +550,10 @@ fn schema_lists_the_flags_of_the_query_commands() {
 #[ignore]
 fn docs_search_then_fetch_first_hit() {
     let v = harness::run_ok_json(&["docs", "search", "alerts", "--limit", "3", "-o", "json"]);
-    harness::assert_nonempty_array_of_objects_with_keys(&v, &["rank", "title", "suffix"]);
+    harness::assert_nonempty_array_of_objects_with_keys(
+        &v,
+        &["rank", "title", "suffix", "sections", "description"],
+    );
     let hits = v.as_array().unwrap();
     assert!(
         hits.len() <= 3,
@@ -567,7 +570,11 @@ fn docs_search_then_fetch_first_hit() {
         "a search for 'alerts' should rank an alerts page: {v}"
     );
 
-    let suffix = hits[0]["suffix"].as_str().unwrap().to_string();
+    // Fetch takes the suffix with a section's `#anchor` too, and returns the whole page.
+    let mut suffix = hits[0]["suffix"].as_str().unwrap().to_string();
+    if let Some(anchor) = hits[0]["sections"][0]["anchor"].as_str() {
+        suffix = format!("{suffix}#{anchor}");
+    }
     let page = harness::run_ok_json(&["docs", "fetch", &suffix, "-o", "json"]);
     harness::assert_object_with_keys(&page, &["suffix", "body"]);
     assert!(
@@ -598,12 +605,14 @@ fn docs_fetch_known_page_as_text_and_toon() {
         "expected the page heading: {text}"
     );
 
-    let toon = harness::run_ok_nonempty(&["docs", "fetch", suffix, "-o", "toon"]);
+    // A full docs link, as found inside fetched pages, works too.
+    let link = format!("https://coralogix.com/docs/{suffix}");
+    let toon = harness::run_ok_nonempty(&["docs", "fetch", &link, "-o", "toon"]);
     assert!(String::from_utf8_lossy(&toon).contains("Explore spans"));
 
-    // A full URL is not a suffix.
+    // Any other URL is rejected.
     let output = harness::cx()
-        .args(["docs", "fetch", "https://coralogix.com/docs/x"])
+        .args(["docs", "fetch", "https://example.com/docs/x"])
         .output()
         .expect("cx must run");
     assert!(!output.status.success());

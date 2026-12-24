@@ -1,42 +1,54 @@
-//! Search and fetch official Coralogix product documentation (public llms.txt index).
+//! Search and fetch official Coralogix product documentation.
+//!
+//! Search ranks the two files the docs portal publishes, the page index and the
+//! section index (see `rank`). Both are cached on disk for an hour.
 
-use std::sync::LazyLock;
-use std::time::{Duration, Instant};
+mod rank;
+
+use std::path::Path;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
-use strsim::jaro;
-use tokio::sync::Mutex;
+use serde_json::Value;
 use url::Url;
 
+use crate::commands::completions::write_atomically;
 use crate::config::OutputFormat;
 use crate::render;
 
-pub const DOCS_LLMS_INDEX_URL: &str = "https://coralogix.com/docs/llms.txt";
-const DOCS_HOST: &str = "coralogix.com";
 const DOCS_BASE_URL: &str = "https://coralogix.com/docs";
 /// Docs resources that are not pages and are fetched as-is (no `.md` suffix).
 const NON_PAGE_EXTENSIONS: &[&str] = &[".txt", ".json"];
-const INDEX_TTL: Duration = Duration::from_secs(3600);
 // The docs CDN rejects reqwest's default user agent. Keep the cx identity as
 // a product token while using a curl-compatible leading token.
 const DOCS_USER_AGENT: &str = concat!("curl/8.0 cx-cli/", env!("CARGO_PKG_VERSION"));
-/// Minimum best-hit score (same threshold as ws-ai-mcp `search_docs`).
-const MIN_FUZZY_SCORE: f64 = 0.2;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
+/// Cached index files are used without a download while both are younger than this.
+const FRESH_FOR: Duration = Duration::from_secs(3600);
 
-static INDEX_CACHE: LazyLock<Mutex<Option<CachedIndex>>> = LazyLock::new(|| Mutex::new(None));
-
-struct CachedIndex {
-    loaded_at: Instant,
-    entries: Vec<(String, String, String)>,
+/// A docs index file: where the site serves it, its name in the cache folder,
+/// and the list and per-entry string key the search reads.
+struct IndexFile {
+    path: &'static str,
+    file: &'static str,
+    list: &'static str,
+    key: &'static str,
 }
 
-#[derive(Debug, Serialize)]
-struct SearchHit {
-    rank: usize,
-    title: String,
-    suffix: String,
-}
+const PAGE_INDEX: IndexFile = IndexFile {
+    path: "docs-index.json",
+    file: "docs-index.json",
+    list: "pages",
+    key: "url",
+};
+const SECTION_INDEX: IndexFile = IndexFile {
+    path: "search/search_index.json",
+    file: "search_index.json",
+    list: "docs",
+    key: "location",
+};
 
 #[derive(Debug, Serialize)]
 struct FetchDocResult {
@@ -71,13 +83,21 @@ pub fn docs_suffix(url: &str) -> String {
     path.trim_start_matches('/').to_string()
 }
 
-/// Validate and normalize a docs path suffix from `cx docs search`.
+/// Validate and normalize a docs path suffix from `cx docs search`, or a full
+/// docs link such as one inside a fetched page.
 ///
 /// Strips a leading `/` or `docs/`, a trailing `/`, and any `#fragment` or
 /// `?query` (agents often paste heading links).
 pub fn normalize_suffix(value: &str) -> Result<String> {
+    let value = value
+        .strip_prefix(DOCS_BASE_URL)
+        .and_then(|path| path.strip_prefix('/'))
+        .unwrap_or(value);
     if value.starts_with("http://") || value.starts_with("https://") {
-        bail!("expected a path suffix from `cx docs search` (e.g. user-guides/foo)");
+        bail!(
+            "expected a path suffix from `cx docs search` (e.g. user-guides/foo) \
+             or a {DOCS_BASE_URL}/ link"
+        );
     }
     let mut suffix = value.trim();
     if let Some(idx) = suffix.find(['#', '?']) {
@@ -115,61 +135,16 @@ pub fn md_url(url: &str) -> String {
     }
 }
 
-fn is_coralogix_docs_url(url: &str) -> bool {
-    Url::parse(url)
-        .ok()
-        .and_then(|u| u.host_str().map(|h| h.contains(DOCS_HOST)))
-        .unwrap_or(false)
-}
-
-/// Parse docs index links, keeping the legacy text used for fuzzy ranking.
-pub fn parse_index(text: &str) -> Result<Vec<(String, String, String)>> {
-    let mut entries = Vec::new();
-    for line in text.lines() {
-        let Some((title, raw_url, ranking_url)) = parse_link_line(line) else {
-            continue;
-        };
-        if is_coralogix_docs_url(&raw_url) {
-            entries.push((title, docs_suffix(&raw_url), docs_suffix(&ranking_url)));
-        }
-    }
-    if entries.is_empty() {
-        bail!("docs index is empty");
-    }
-    Ok(entries)
-}
-
-fn parse_link_line(line: &str) -> Option<(String, String, String)> {
-    let line = line.trim();
-    let rest = line.strip_prefix("- [")?;
-    let (title, rest) = rest.split_once("](")?;
-    let (url, _) = rest.split_once(')')?;
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        return None;
-    }
-    Some((
-        title.to_string(),
-        url.to_string(),
-        rest.strip_suffix(')').unwrap_or(rest).to_string(),
-    ))
-}
-
-/// Fuzzy score for a query against title and path suffix (same approach as ws-ai-mcp).
-pub fn fuzzy_score(query: &str, title: &str, suffix: &str) -> f64 {
-    let q = query.to_lowercase();
-    if q.trim().is_empty() {
-        return 0.0;
-    }
-    let t = title.to_lowercase();
-    let s = suffix.to_lowercase();
-    (jaro(&q, &t) + jaro(&q, &s)) / 2.0
-}
-
-async fn fetch_text(url: &str) -> Result<String> {
-    let client = reqwest::Client::builder()
+fn docs_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
         .user_agent(DOCS_USER_AGENT)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(TOTAL_TIMEOUT)
         .build()
-        .context("failed to build documentation HTTP client")?;
+        .context("failed to build documentation HTTP client")
+}
+
+async fn get(client: &reqwest::Client, url: &str) -> Result<reqwest::Response> {
     let response = client
         .get(url)
         .send()
@@ -179,31 +154,110 @@ async fn fetch_text(url: &str) -> Result<String> {
     if !status.is_success() {
         bail!("HTTP {status} for {url}");
     }
-    response
-        .text()
-        .await
-        .with_context(|| format!("failed to read body from {url}"))
+    Ok(response)
 }
 
-async fn load_index() -> Result<Vec<(String, String, String)>> {
-    {
-        let guard = INDEX_CACHE.lock().await;
-        if let Some(cache) = guard.as_ref() {
-            if cache.loaded_at.elapsed() < INDEX_TTL {
-                return Ok(cache.entries.clone());
-            }
+/// An index file parses when it is a JSON object whose `list` is a non-empty
+/// array of entries that each have a string `key`. Returns that array.
+fn parse(bytes: &[u8], list: &str, key: &str) -> Option<Vec<Value>> {
+    let Value::Object(mut doc) = serde_json::from_slice(bytes).ok()? else {
+        return None;
+    };
+    let Value::Array(entries) = doc.remove(list)? else {
+        return None;
+    };
+    let valid = !entries.is_empty()
+        && entries
+            .iter()
+            .all(|entry| entry.get(key).is_some_and(Value::is_string));
+    valid.then_some(entries)
+}
+
+/// A cached file's entries and age, or `None` when it is missing or does not
+/// parse. The age is `None` when the file is dated in the future.
+fn read_cached(dir: &Path, index: &IndexFile) -> Option<(Vec<Value>, Option<Duration>)> {
+    let path = dir.join(index.file);
+    let entries = parse(&std::fs::read(&path).ok()?, index.list, index.key)?;
+    let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
+    Some((entries, SystemTime::now().duration_since(modified).ok()))
+}
+
+async fn download(
+    client: &reqwest::Client,
+    base: &str,
+    index: &IndexFile,
+) -> Result<(Vec<u8>, Vec<Value>)> {
+    let url = format!("{base}/{}", index.path);
+    let bytes = get(client, &url)
+        .await?
+        .bytes()
+        .await
+        .with_context(|| format!("failed to read body from {url}"))?;
+    let entries = parse(&bytes, index.list, index.key).with_context(|| {
+        format!(
+            "{url} has no `{}` list of entries with a `{}`",
+            index.list, index.key
+        )
+    })?;
+    Ok((bytes.into(), entries))
+}
+
+fn age_text(age: Duration) -> String {
+    match age.as_secs() / 60 {
+        minutes @ 0..120 => format!("{minutes} min"),
+        minutes @ 120..2880 => format!("{} h", minutes / 60),
+        minutes => format!("{} days", minutes / 1440),
+    }
+}
+
+/// The page index's `pages` and the section index's `docs`, from `dir` while
+/// both cached files are fresh, else downloaded from `base` (and cached when both
+/// parse). When the download fails, an old cache is used and the third value is
+/// the warning to print.
+async fn load_indexes(
+    dir: Option<&Path>,
+    base: &str,
+) -> Result<(Vec<Value>, Vec<Value>, Option<String>)> {
+    let cached = dir.and_then(|dir| {
+        Some((
+            read_cached(dir, &PAGE_INDEX)?,
+            read_cached(dir, &SECTION_INDEX)?,
+        ))
+    });
+    match cached {
+        Some(((pages, Some(a)), (sections, Some(b)))) if a < FRESH_FOR && b < FRESH_FOR => {
+            return Ok((pages, sections, None));
         }
+        _ => {}
     }
 
-    let text = fetch_text(DOCS_LLMS_INDEX_URL).await?;
-    let entries = parse_index(&text)?;
+    let client = docs_client()?;
+    let (pages, sections) = tokio::join!(
+        download(&client, base, &PAGE_INDEX),
+        download(&client, base, &SECTION_INDEX)
+    );
+    let err = match pages.and_then(|pages| Ok((pages, sections?))) {
+        Ok(((page_bytes, pages), (section_bytes, sections))) => {
+            if let Some(dir) = dir {
+                // Best effort: when the folder is not writable, the next run downloads again.
+                let _ = write_atomically(&dir.join(PAGE_INDEX.file), &page_bytes);
+                let _ = write_atomically(&dir.join(SECTION_INDEX.file), &section_bytes);
+            }
+            return Ok((pages, sections, None));
+        }
+        Err(err) => err,
+    };
 
-    let mut guard = INDEX_CACHE.lock().await;
-    *guard = Some(CachedIndex {
-        loaded_at: Instant::now(),
-        entries: entries.clone(),
-    });
-    Ok(entries)
+    let Some(((pages, a), (sections, b))) = cached else {
+        return Err(err);
+    };
+    let age = match a.zip(b) {
+        Some((a, b)) => format!("from {} ago", age_text(a.max(b))),
+        None => "dated in the future".to_string(),
+    };
+    let warning =
+        format!("warning: could not refresh the docs index ({err:#}); using the cached copy {age}");
+    Ok((pages, sections, Some(warning)))
 }
 
 pub async fn run_search(query: &str, limit: u32, output: OutputFormat) -> Result<()> {
@@ -213,68 +267,44 @@ pub async fn run_search(query: &str, limit: u32, output: OutputFormat) -> Result
     }
     let limit = limit.clamp(1, 20) as usize;
 
-    let index = load_index().await?;
-    let mut ranked: Vec<(String, String, f64)> = index
-        .into_iter()
-        .map(|(title, suffix, ranking_suffix)| {
-            let score = fuzzy_score(query, &title, &ranking_suffix);
-            (title, suffix, score)
-        })
-        .collect();
-    ranked.sort_by(|a, b| {
-        b.2.partial_cmp(&a.2)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
-    });
-
-    if ranked.is_empty() || ranked[0].2 < MIN_FUZZY_SCORE {
-        bail!("no docs matched {query:?}");
+    let dir = crate::config::config_dir()
+        .ok()
+        .map(|dir| dir.join("cache").join("docs"));
+    let (pages, sections, warning) = load_indexes(dir.as_deref(), DOCS_BASE_URL).await?;
+    if let Some(warning) = warning {
+        eprintln!("{warning}");
     }
-
-    let hits: Vec<(String, String)> = ranked
-        .into_iter()
-        .take(limit)
-        .map(|(title, suffix, _)| (title, suffix))
-        .collect();
-
-    let rows: Vec<SearchHit> = hits
-        .iter()
-        .enumerate()
-        .map(|(i, (title, suffix))| SearchHit {
-            rank: i + 1,
-            title: title.clone(),
-            suffix: suffix.clone(),
-        })
-        .collect();
+    let hits = rank::Index::build(&pages, &sections).search(query, limit);
+    if hits.is_empty() {
+        bail!("no docs matched {query:?}: matching uses whole words and ignores common words; try other words");
+    }
 
     match output {
         OutputFormat::Text => {
-            for hit in &rows {
-                println!("{}. {} — {}", hit.rank, hit.title, hit.suffix);
+            for hit in &hits {
+                println!("{}", hit.line());
             }
         }
-        OutputFormat::Json => {
-            let json_rows: Vec<serde_json::Value> = rows
-                .iter()
-                .map(|r| serde_json::to_value(r).unwrap_or_default())
-                .collect();
-            render::render_json(&json_rows)?;
-        }
-        OutputFormat::Toon => {
-            let values: Vec<serde_json::Value> = rows
-                .iter()
-                .map(|r| serde_json::to_value(r).unwrap_or_default())
-                .collect();
-            render::render_toon(&values)?;
-        }
+        OutputFormat::Json => render::render_json(&rows(&hits)?)?,
+        OutputFormat::Toon => render::render_toon(&rows(&hits)?)?,
     }
-
     Ok(())
+}
+
+fn rows(hits: &[rank::Hit]) -> Result<Vec<Value>> {
+    Ok(hits
+        .iter()
+        .map(serde_json::to_value)
+        .collect::<Result<_, _>>()?)
 }
 
 pub async fn run_fetch(suffix: &str, output: OutputFormat) -> Result<()> {
     let md = md_url(&page_url_from_suffix(suffix)?);
-    let body = fetch_text(&md).await?;
+    let body = get(&docs_client()?, &md)
+        .await?
+        .text()
+        .await
+        .with_context(|| format!("failed to read body from {md}"))?;
     let result = FetchDocResult {
         suffix: docs_suffix(&md),
         body: body.trim().to_string(),
@@ -300,32 +330,6 @@ pub async fn run_fetch(suffix: &str, output: OutputFormat) -> Result<()> {
 mod tests {
     use super::*;
 
-    const SAMPLE_INDEX: &str = r#"
-# Docs
-- [Explore spans](https://coralogix.com/docs/user-guides/data_exploration/spans/)
-- [API keys](https://coralogix.com/docs/user-guides/account-management/api-keys/)
-- [Other host](https://example.com/docs/page/)
-"#;
-    const INDEX_WITH_DESCRIPTION: &str = r#"
-- [Search](https://coralogix.com/docs/search.md): Find product docs.
-"#;
-
-    #[test]
-    fn parse_index_extracts_coralogix_suffixes() {
-        let entries = parse_index(SAMPLE_INDEX).unwrap();
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].1, "user-guides/data_exploration/spans");
-        assert_eq!(entries[0].2, "user-guides/data_exploration/spans");
-        assert!(entries[0].1.contains("user-guides"));
-    }
-
-    #[test]
-    fn parse_index_keeps_legacy_ranking_text() {
-        let entries = parse_index(INDEX_WITH_DESCRIPTION).unwrap();
-        assert_eq!(entries[0].1, "search.md");
-        assert!(entries[0].2.contains("Find%20product%20docs"));
-    }
-
     #[test]
     fn docs_suffix_strips_docs_prefix() {
         assert_eq!(
@@ -343,8 +347,19 @@ mod tests {
     }
 
     #[test]
-    fn normalize_suffix_rejects_url() {
-        assert!(normalize_suffix("https://coralogix.com/docs/foo").is_err());
+    fn normalize_suffix_accepts_docs_links_only() {
+        assert_eq!(
+            normalize_suffix("https://coralogix.com/docs/user-guides/logs.md#x").unwrap(),
+            "user-guides/logs.md"
+        );
+        for url in [
+            "https://example.com/docs/user-guides/logs",
+            "https://coralogix.com/blog/logs",
+            "https://coralogix.com.example.com/docs/logs",
+            "https://coralogix.com/docs/https://example.com/logs",
+        ] {
+            assert!(normalize_suffix(url).is_err(), "{url}");
+        }
     }
 
     #[test]
@@ -398,7 +413,7 @@ mod tests {
 
     #[test]
     fn md_url_keeps_suffixes_from_search() {
-        // `cx docs search` returns suffixes that already end in `.md`.
+        // Older `cx docs search` versions printed suffixes ending in `.md`.
         let page = page_url_from_suffix("user-guides/aaa/access-control/permissions.md").unwrap();
         assert_eq!(
             md_url(&page),
@@ -412,7 +427,7 @@ mod tests {
             md_url(&page_url_from_suffix("").unwrap()),
             "https://coralogix.com/docs/index.md"
         );
-        // `cx docs search` lists the root as `index.md`.
+        // Older `cx docs search` versions listed the root as `index.md`.
         assert_eq!(
             md_url(&page_url_from_suffix("index.md").unwrap()),
             "https://coralogix.com/docs/index.md"
@@ -464,23 +479,134 @@ mod tests {
         );
     }
 
-    #[test]
-    fn fuzzy_score_high_for_close_match() {
-        let s = fuzzy_score(
-            "explore spans",
-            "Explore spans",
-            "user-guides/data_exploration/spans",
+    // ── Cache ────────────────────────────────────────────────────────────────
+
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const PAGES_V1: &str = r#"{"pages": [{"url": "https://coralogix.com/docs/a/", "title": "A"}]}"#;
+    const SECTIONS_V1: &str = r#"{"docs": [{"location": "a/", "title": "A", "text": "alpha"}]}"#;
+    const PAGES_V2: &str = r#"{"pages": [{"url": "https://coralogix.com/docs/b/", "title": "B"}]}"#;
+    const SECTIONS_V2: &str = r#"{"docs": [{"location": "b/", "title": "B", "text": "beta"}]}"#;
+
+    /// A fresh cache folder holding `pages` and `sections`, last written `age` ago.
+    fn cache_dir(pages: &str, sections: &str, age: Duration) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("cx-docs-cache-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, body) in [(PAGE_INDEX.file, pages), (SECTION_INDEX.file, sections)] {
+            let path = dir.join(file);
+            std::fs::write(&path, body).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(SystemTime::now() - age)
+                .unwrap();
+        }
+        dir
+    }
+
+    fn cached_files(dir: &Path) -> (String, String) {
+        let read = |file| std::fs::read_to_string(dir.join(file)).unwrap();
+        (read(PAGE_INDEX.file), read(SECTION_INDEX.file))
+    }
+
+    async fn serve(pages: ResponseTemplate, sections: ResponseTemplate, calls: u64) -> MockServer {
+        rustls::crypto::ring::default_provider()
+            .install_default()
+            .ok();
+        let server = MockServer::start().await;
+        for (route, response) in [
+            ("/docs-index.json", pages),
+            ("/search/search_index.json", sections),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(route))
+                .respond_with(response)
+                .expect(calls)
+                .mount(&server)
+                .await;
+        }
+        server
+    }
+
+    fn ok(body: &str) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_string(body)
+    }
+
+    fn first_url(pages: &[Value]) -> &str {
+        pages[0]["url"].as_str().unwrap()
+    }
+
+    const MINUTE: Duration = Duration::from_secs(60);
+
+    #[tokio::test]
+    async fn fresh_cache_makes_no_request() {
+        let dir = cache_dir(PAGES_V1, SECTIONS_V1, MINUTE);
+        let server = serve(ok(PAGES_V2), ok(SECTIONS_V2), 0).await;
+        let (pages, _, warning) = load_indexes(Some(&dir), &server.uri()).await.unwrap();
+        assert_eq!(first_url(&pages), "https://coralogix.com/docs/a/");
+        assert!(warning.is_none());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn expired_cache_is_downloaded_again() {
+        let dir = cache_dir(PAGES_V1, SECTIONS_V1, 61 * MINUTE);
+        let server = serve(ok(PAGES_V2), ok(SECTIONS_V2), 1).await;
+        let (pages, sections, warning) = load_indexes(Some(&dir), &server.uri()).await.unwrap();
+        assert_eq!(first_url(&pages), "https://coralogix.com/docs/b/");
+        assert_eq!(sections[0]["location"], "b/");
+        assert!(warning.is_none());
+        assert_eq!(cached_files(&dir), (PAGES_V2.into(), SECTIONS_V2.into()));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn failed_download_falls_back_to_the_cache() {
+        let dir = cache_dir(PAGES_V1, SECTIONS_V1, 180 * MINUTE);
+        let server = serve(ResponseTemplate::new(503), ok(SECTIONS_V2), 1).await;
+        let (pages, _, warning) = load_indexes(Some(&dir), &server.uri()).await.unwrap();
+        assert_eq!(first_url(&pages), "https://coralogix.com/docs/a/");
+        let warning = warning.unwrap();
+        assert!(warning.contains("HTTP 503"), "{warning}");
+        assert!(
+            warning.ends_with("using the cached copy from 3 h ago"),
+            "{warning}"
         );
-        assert!(s >= MIN_FUZZY_SCORE);
+        assert_eq!(cached_files(&dir), (PAGES_V1.into(), SECTIONS_V1.into()));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn corrupt_cache_is_downloaded_again() {
+        let dir = cache_dir("{not json", SECTIONS_V1, MINUTE);
+        let server = serve(ok(PAGES_V2), ok(SECTIONS_V2), 1).await;
+        let (pages, _, warning) = load_indexes(Some(&dir), &server.uri()).await.unwrap();
+        assert_eq!(first_url(&pages), "https://coralogix.com/docs/b/");
+        assert!(warning.is_none());
+        assert_eq!(cached_files(&dir), (PAGES_V2.into(), SECTIONS_V2.into()));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn one_unparseable_download_replaces_neither_file() {
+        let dir = cache_dir(PAGES_V1, SECTIONS_V1, 61 * MINUTE);
+        let server = serve(ok(PAGES_V2), ok(r#"{"docs": []}"#), 1).await;
+        let (pages, _, warning) = load_indexes(Some(&dir), &server.uri()).await.unwrap();
+        assert_eq!(first_url(&pages), "https://coralogix.com/docs/a/");
+        assert!(warning.is_some());
+        assert_eq!(cached_files(&dir), (PAGES_V1.into(), SECTIONS_V1.into()));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
-    fn fuzzy_score_low_for_unrelated() {
-        let s = fuzzy_score(
-            "zzzznotfound",
-            "API keys",
-            "user-guides/account-management/api-keys",
-        );
-        assert!(s < MIN_FUZZY_SCORE);
+    fn parse_checks_the_key_the_search_reads() {
+        let parse_pages = |body: &str| parse(body.as_bytes(), "pages", "url").is_some();
+        assert!(parse_pages(PAGES_V1));
+        assert!(!parse_pages(r#"{"pages": []}"#));
+        assert!(!parse_pages(r#"{"pages": [{"url": 1}]}"#));
+        assert!(!parse_pages(r#"[{"pages": [{"url": "x"}]}]"#));
+        assert!(!parse_pages(r#"{"pages": [{"url": "x"}, ["x"]]}"#));
     }
 }

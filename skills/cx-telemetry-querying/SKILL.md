@@ -129,6 +129,14 @@ This confirms the semantic meaning and helps you choose the right pillar.
 
 Based on discovery results, pick the pillar with the clearest signal, load its reference files (see [Loading References](#loading-references)), then query.
 
+Keep the time range of one log or span query to 7 days or less. For a longer range, split it into consecutive windows of 7 days or less and run them one at a time.
+
+- **Safe to combine:** plain row queries (`filter`, `choose`), `count()`, `sum()`, `min()`, `max()`, and `groupby` with those aggregates, when the query has no `limit`. Concatenate the rows, add the counts and sums per group, and take the min of the mins and the max of the maxes.
+- **A `limit` applies to each window, not to the whole range.** For a plain row query, run the windows newest first, stop once you have enough rows, and cut the combined rows to the limit yourself. Never add up an aggregate that was computed after a `limit`, such as `limit 10 | count()`: each window would report up to 10 and the total would be wrong.
+- **Not safe to combine:** `avg()`, `percentile()`, `median()`, `stddev()`, `variance()`, `distinct_count()`, `approx_count_distinct()`, `top`, and any query that sorts and then takes a limit. An average of per-window averages is wrong, the same value can appear in several windows, and the top N of each window is not the top N overall. For these, narrow the range with a tighter filter, or run one window and tell the user the answer covers only that window.
+
+Narrow the range first when the question allows it.
+
 ### Step 5: Show the Evidence
 
 Before you write the answer, draw the 2 or 3 main findings: run the query that proves each one again with `cx … -o visualize`, so the user sees the chart (see [Show it to the user](#show-it-to-the-user)). Draw a chart for a finding, not for each query. To read numbers yourself, use `-o toon`, not `-o json` and a script.

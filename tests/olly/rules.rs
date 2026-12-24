@@ -19,13 +19,13 @@ fn rule_row(id: &str, text: &str, enabled: bool) -> Value {
     })
 }
 
-fn cx(home: &std::path::Path) -> assert_cmd::Command {
+pub(super) fn cx(home: &std::path::Path) -> assert_cmd::Command {
     let mut cmd = cx_olly(home);
     cmd.env("CX_NO_SKILLS_AUTO_UPDATE", "1");
     cmd
 }
 
-fn stdout_of(cmd: &mut assert_cmd::Command) -> String {
+pub(super) fn stdout_of(cmd: &mut assert_cmd::Command) -> String {
     let output = cmd.output().expect("cx must run");
     assert!(
         output.status.success(),
@@ -35,13 +35,13 @@ fn stdout_of(cmd: &mut assert_cmd::Command) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn stderr_of_failure(cmd: &mut assert_cmd::Command) -> String {
+pub(super) fn stderr_of_failure(cmd: &mut assert_cmd::Command) -> String {
     let output = cmd.output().expect("cx must run");
     assert!(!output.status.success(), "expected the command to fail");
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-async fn server_with_profile() -> (MockServer, std::path::PathBuf) {
+pub(super) async fn server_with_profile() -> (MockServer, std::path::PathBuf) {
     let server = MockServer::start().await;
     let home = cli_temp_home();
     cli_write_profile(&home, &server.uri());

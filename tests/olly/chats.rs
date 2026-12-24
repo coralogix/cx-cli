@@ -271,27 +271,52 @@ async fn chats_get_shows_the_api_error() {
 }
 
 #[tokio::test]
-async fn models_prints_one_id_per_line_in_text_and_an_array_in_json() {
+async fn models_lists_the_aliases_in_every_format() {
     let server = MockServer::start().await;
+    let aliases = json!([{
+        "name": "gpt-balanced",
+        "display_name": "GPT-5.6 Terra",
+        "served_model": "gpt-5.6-terra",
+        "replaces": ["gpt-5.2", "gpt-5.4"],
+        "family": "openai",
+        "tier": "balanced",
+        "reasoning_efforts": ["low", "medium", "high"],
+        "default_reasoning_effort": "medium"
+    }, {
+        "name": "custom",
+        "display_name": "Custom",
+        "served_model": "custom-1",
+        "replaces": [],
+        "family": "openai",
+        "tier": null,
+        "reasoning_efforts": [],
+        "default_reasoning_effort": null
+    }]);
     Mock::given(method("GET"))
-        .and(path("/api/v2/olly/v2/chats/models"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!(["gpt-5.2", "claude-sonnet-4-5"])),
-        )
-        .expect(2)
+        .and(path("/api/v2/olly/v2/chats/llm-gateway-aliases"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&aliases))
+        .expect(3)
         .mount(&server)
         .await;
     let home = cli_temp_home();
     cli_write_profile(&home, &server.uri());
 
-    let text = stdout_of(cx_olly(&home).args(["olly", "models"]));
-    assert_eq!(text, "gpt-5.2\nclaude-sonnet-4-5\n");
+    let text = stdout_of(cx_olly(&home).args(["olly", "models", "-o", "text"]));
+    for expected in [
+        "gpt-balanced",
+        "GPT-5.6 Terra",
+        "gpt-5.6-terra",
+        "low, medium (default), high",
+    ] {
+        assert!(text.contains(expected), "missing {expected}: {text}");
+    }
 
     let json = stdout_of(cx_olly(&home).args(["olly", "models", "-o", "json"]));
-    assert_eq!(
-        serde_json::from_str::<Value>(&json).unwrap(),
-        json!(["gpt-5.2", "claude-sonnet-4-5"])
-    );
+    assert_eq!(serde_json::from_str::<Value>(&json).unwrap(), aliases);
+
+    let toon = stdout_of(cx_olly(&home).args(["olly", "models", "-o", "toon"]));
+    assert!(toon.contains("gpt-5.6-terra"), "{toon}");
+    assert!(!toon.contains("replaces"), "{toon}");
 }
 
 // ── Write commands ───────────────────────────────────────────────────────────

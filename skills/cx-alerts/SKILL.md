@@ -1,6 +1,6 @@
 ---
 name: cx-alerts
-description: This skill should be used when the user asks to "manage alerts", "create alert", "list alerts", "delete alert", "check alert status", "enable alert", "disable alert", "investigate firing alerts", "check which alerts are active", "find alerting rules", "set up an alert", "configure alerting", "mute an alert", "silence an alert", "see alert definitions", "check alert priority", or wants to manage Coralogix alert definitions using the cx CLI.
+description: This skill should be used when the user asks to "manage alerts", "create alert", "list alerts", "delete alert", "check alert status", "enable alert", "disable alert", "investigate firing alerts", "check which alerts are active", "find alerting rules", "set up an alert", "configure alerting", "mute an alert", "silence an alert", "see alert definitions", "check alert priority", "why did my alert fire", "why didn't my alert trigger", "alert doesn't match Log Explorer", "debug an alert", "do I have duplicate alerts", "I was paged twice", or wants to manage or debug Coralogix alert definitions using the cx CLI.
 metadata:
   version: "0.1.0"
 ---
@@ -205,6 +205,10 @@ cx alerts get <alert-id>
 cx alerts get <alert-id> -o json
 ```
 
+### Debug an alert or find duplicates
+
+Read [`references/alert-debugging.md`](references/alert-debugging.md) to diagnose **why** an alert triggered, resolved or did not trigger, whether it is still firing, why alert results differ from Log Explorer or a metric query, how missing data affected it, or whether duplicate alerts paged the user. It covers threshold evaluation (`forOverPct`, `missingValues`), Lucene differences between alerts and Log Explorer, the `cx_alert_evaluation` and `cx_alert_evaluation_status` metrics, and finding duplicate alerts. When you use it, only report and suggest: do not run any `cx` command that changes state (alerts, suppression rules, routers, connectors or case actions such as acknowledge, resolve or mute), whether or not it asks for `--yes`, unless the user asks for that change and confirms the exact command.
+
 ### Disable a noisy alert (temporary mute)
 
 ```bash
@@ -297,6 +301,7 @@ To read the numbers yourself, run the same command with `-o json`. Give the user
 
 ### Reference Files
 
+- **[`references/alert-debugging.md`](references/alert-debugging.md)** - Diagnosing alert behavior: metric threshold evaluation, Lucene differences between alerts and Log Explorer, the `cx_alert_evaluation*` metrics, `system/alerts.history`, and finding duplicate or overlapping alert definitions
 - **[`references/alert-schemas.md`](references/alert-schemas.md)** - Complete JSON schema reference for all 12 alert types: field names, enum values (condition types, time windows, filter operations), common sub-objects (logs filter, tracing filter, routing labels, `caseSettings`, alert-mode notification groups, activity schedules), and important gotchas
 - **[`references/dataprime-reference.md`](references/dataprime-reference.md)** - DataPrime query language reference for log-based and span-based alert conditions (filter syntax, operators, severity values)
 - **[`references/logs-querying.md`](references/logs-querying.md)** - Log data model, field discovery, and query patterns for building log alert conditions

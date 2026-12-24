@@ -2,7 +2,7 @@
 name: cx-olly
 description: This skill should be used when the user asks to "chat with AI", "ask Olly", "ask the agent", "send message to AI", "continue a chat", "follow up on chat", "list chats", "find a chat ID", "show chat history", "rename a chat", "delete a chat", "share a chat", "stop a running Olly answer", "cancel a running answer", "which models does Olly support", "list Olly models", "schedule an Olly prompt", "Olly scheduled task", "run Olly every day", "watch a dashboard with Olly", "list scheduled tasks", "pause a scheduled task", "run a scheduled task now", "scheduled task run history", "get artifact", "download artifact", "list artifacts", "retrieve generated content", "AI-generated charts", "AI analysis", "conversational observability", "natural language query", "Olly rules", "list Olly rules", "add a rule for Olly", "team rules", "custom instructions for Olly", "Olly skills", "upload a skill to Olly", "upload a SKILL.md to Olly", or wants to interact with the Coralogix Observability Agent (Olly) using the cx CLI.
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 # Olly Observability Agent Skill
@@ -15,14 +15,14 @@ Use this skill to interact with Coralogix's Observability Agent (Olly) via the `
 
 | Command | Purpose | Key flags |
 |---|---|---|
-| `cx olly ask "message"` | Send a message to the Observability Agent | `--chat-id`, `--model`, `--timeout`, `--file`, `--agent-to-agent-mode` |
+| `cx olly ask "message"` | Send a message to the Observability Agent | `--chat-id`, `--model`, `--reasoning-effort`, `--timeout`, `--file`, `--agent-to-agent-mode` |
 | `cx olly chats list` | List chats, most recently active first | `--type`, `--metadata`, `--limit`, `--offset` |
 | `cx olly chats get <chat-id>` | Show a chat with its messages | - |
 | `cx olly chats rename <chat-id> <title>` | Change the title | `--yes` |
 | `cx olly chats delete <chat-id>` | Delete the chat and everything in it | `--yes` |
 | `cx olly chats share <chat-id>` | Change who can see the chat | `--with`, `--entity-id`, `--yes` |
 | `cx olly chats stop <chat-id> <interaction-id>` | Stop an answer that is still running | - |
-| `cx olly models` | List the model IDs `ask --model` accepts | - |
+| `cx olly models` | List the model aliases to pass to `--model` | - |
 | `cx olly artifacts list` | List generated artifacts, newest first | `--chat-id`, `--type`, `--start`/`--end` (creation time), `--limit`, `--offset` |
 | `cx olly artifacts get <id>` | Get artifact content by ID | - |
 | `cx olly scheduled-tasks list` | List your scheduled tasks | `--kind`, `--shared`, `--dashboard` |
@@ -81,12 +81,18 @@ Use `--chat-id` to continue a conversation and maintain context from previous me
 
 ### Model selection
 
-The default is `gpt-5.2`. The available models differ by region and change over time, so list them instead of guessing:
+Leave `--model` out to use Olly's default, unless the user asks for a specific model, provider or tier.
+
+Prefer a model alias over a real model name. An alias, such as `gpt-balanced`, `claude-deep` or `gemini-rapid`, keeps working when the model behind it is upgraded. The aliases differ by region, so list them and pass the `name` exactly as returned:
 
 ```bash
 cx olly models
-cx olly ask "Explain this error" --model <model-id> --agent-to-agent-mode
+cx olly ask "Explain this error" --model claude-deep --agent-to-agent-mode
 ```
+
+- If the user names a real model that is the `served_model` of an alias, pass the alias. Otherwise pass the real model name.
+- If `ask`, `scheduled-tasks create` or `scheduled-tasks update` fails because the model is not available, retry once with the alias the error suggests (for example, "Use 'gpt-balanced' instead"). If the error suggests none, use the closest alias from `cx olly models`. For `ask`, reuse the `--chat-id` from the error if it has one. Tell the user which model you used.
+- Leave `--reasoning-effort` out to use the model's default. Set it only if the user asks for a specific effort, to one of the model's `reasoning_efforts` in `cx olly models`; an effort the model does not support falls back to the default.
 
 ### Timeout
 
@@ -253,15 +259,15 @@ cx olly scheduled-tasks get <task-id> -o json
 
 Before you create a task, ask the user where and when to notify them unless they already said: users rarely mention it, and a task with no `notification` notifies no one. If they want Olly to open a case instead, ask in the same question how to pick the case priority (P1 to P5) unless they already said; do not make up the rules. Before you confirm a task that opens cases, tell the user that the whole organization will be able to read the task, its run history and its run chats, and that every run that finds an issue opens a new case.
 
-A plain task needs only flags. `--model` takes a model ID from `cx olly models`.
+A plain task needs only flags. `--model` is required and takes an alias from `cx olly models`; use `gpt-balanced` unless the user asks for another.
 
 ```bash
 # Every day, first run in one hour
 cx olly scheduled-tasks create --title "Daily errors" --prompt "Summarize new errors in the last 24h" \
-    --model <model-id> --start-at now+1h --every 1d --yes
+    --model <alias> --start-at now+1h --every 1d --yes
 # Once, tomorrow
 cx olly scheduled-tasks create --title "Deploy check" --prompt "Did the 09:00 deploy raise errors?" \
-    --model <model-id> --start-at now+1d --yes
+    --model <alias> --start-at now+1d --yes
 ```
 
 - `--start-at` is `now+<duration>` (`now+1h`, `now+3d`) or an ISO-8601 time with a timezone. It must be in the future and at most one month ahead.
@@ -273,7 +279,7 @@ A task with a notification, a dashboard to watch, sharing, or more than one fixe
 ### Change a task
 
 ```bash
-cx olly scheduled-tasks update <task-id> --title "Daily error summary" --model <model-id> --reasoning-effort high --yes
+cx olly scheduled-tasks update <task-id> --title "Daily error summary" --model <alias> --reasoning-effort high --yes
 cx olly scheduled-tasks update <task-id> --from-file changes.json --yes   # e.g. {"notification": null}
 cx olly scheduled-tasks set-schedule <task-id> --start-at now+1h --every 6h --yes
 cx olly scheduled-tasks disable <task-id> --yes   # `enable` takes the same form
@@ -346,7 +352,7 @@ cx olly artifacts list -o json | jq '.[] | {id, type, chat_title, created_at}'
 
 ```bash
 cx olly ask "Perform root cause analysis for the outage on 2024-01-15" \
-  --model claude-sonnet-4-5 \
+  --model claude-deep \
   --timeout 1800 \
   --agent-to-agent-mode
 ```
@@ -355,7 +361,7 @@ cx olly ask "Perform root cause analysis for the outage on 2024-01-15" \
 
 - **Async by default** - run `cx olly ask` as a background process and poll it for completion; only run inline (blocking) for short questions you expect Olly to answer quickly
 - **Chat IDs enable context** - save the Chat ID from responses to continue conversations; `cx olly chats list` finds one you lost
-- **Do not guess model IDs** - run `cx olly models`
+- **Leave `--model` out by default** - when the user wants a specific model, pass its alias from `cx olly models`
 - **Use `-o json` for scripting** - pipe to `jq` for filtering and extraction
 - **Artifact IDs are in response text** - look for markdown links like `[Chart](https://...artifact_view/<id>)`
 - **Single-profile only** - `cx olly` does not support multi-profile queries

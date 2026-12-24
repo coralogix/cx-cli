@@ -5,7 +5,7 @@
 ```json
 {
   "title": "Checkout dashboard watch", "prompt": "Check the checkout dashboard for anomalies",
-  "model_choice": "<model-id>", "reasoning_effort": "medium", "next_run_at": "<ISO-8601 time>",
+  "model_choice": "<alias>", "reasoning_effort": "medium", "next_run_at": "<ISO-8601 time>",
   "interval_seconds": 86400, "enabled": true, "kind": "watch_dashboard",
   "metadata": {"dashboard_url": "https://<team>.app.coralogix.com/#/dashboards/<id>"},
   "notification": {"type": "on_condition", "condition": "error rate above 5%", "delivery": "notification_center", "connector_ids": ["<connector-id>"]},

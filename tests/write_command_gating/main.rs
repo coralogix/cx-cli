@@ -15,6 +15,7 @@ fn cx_agent(args: &[&str]) -> (bool, String) {
     let mut cmd = Command::cargo_bin("cx").expect("cx binary should build");
     cmd.env("CX_HOME", temp_home());
     cmd.env("CX_AGENT_MODE", "1");
+    cmd.env("CX_EXPERIMENTAL", "agent-context");
     cmd.env_remove("CLAUDECODE");
     cmd.env_remove("CLAUDE_CODE");
     cmd.args(["--api-key", "fake", "--region", "us1"]);
@@ -379,6 +380,46 @@ fn views_folders_delete() {
 #[test]
 fn slos_delete() {
     assert_gated(&["slos", "delete", "nonexistent"], "slos delete");
+}
+
+#[test]
+fn context_writes() {
+    let writes: [&[&str]; 4] = [
+        &[
+            "memories",
+            "create",
+            "--title",
+            "T",
+            "--summary",
+            "S",
+            "--team-wide",
+            "--body-file",
+            "-",
+        ],
+        &[
+            "instructions",
+            "update",
+            "x",
+            "--expected-revision",
+            "1",
+            "--title",
+            "T",
+        ],
+        &["memories", "delete", "x", "--expected-revision", "1"],
+        &[
+            "instructions",
+            "revert",
+            "x",
+            "--to-revision",
+            "1",
+            "--expected-revision",
+            "2",
+        ],
+    ];
+    for args in writes {
+        let full: Vec<&str> = ["context"].iter().chain(args).copied().collect();
+        assert_gated(&full, &full.join(" "));
+    }
 }
 
 #[test]

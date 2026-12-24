@@ -27,6 +27,7 @@ const WRITE_VERBS: &[&str] = &[
     "reorder",
     "replace",
     "resolve",
+    "revert",
     "run",
     "set",
     "set-active",
@@ -48,8 +49,53 @@ const WRITE_VERBS: &[&str] = &[
     "update",
 ];
 
+/// Writes whose last word is not in `WRITE_VERBS`, by full command path. They
+/// add content (a comment, a chat message) or send a real test message through
+/// a customer's integration. The same last word can be a read elsewhere:
+/// `tco test` only evaluates policies.
+const WRITE_COMMANDS: &[&[&str]] = &[
+    &["cases", "comment"],
+    &["integrations", "contextual-data", "test"],
+    &["integrations", "test"],
+    &["notifications", "test", "connector"],
+    &["notifications", "test", "destination"],
+    &["notifications", "test", "preset"],
+    &["olly", "ask"],
+    &["webhooks", "test"],
+];
+
 pub fn is_write_verb(name: &str) -> bool {
     WRITE_VERBS.binary_search(&name).is_ok()
+}
+
+/// Top-level commands that only manage this machine. Read-only mode allows
+/// them, whatever their last word is (`profiles delete`).
+const LOCAL_COMMANDS: &[&str] = &[
+    "cleanup",
+    "completions",
+    "docs",
+    "init",
+    "profiles",
+    "skills",
+];
+
+/// Whether read-only mode lets the command at `path` run.
+pub fn is_read_only_command<S: AsRef<str>>(path: &[S]) -> bool {
+    path.first()
+        .is_some_and(|top| LOCAL_COMMANDS.contains(&top.as_ref()))
+        || !is_write_command(path)
+}
+
+/// Whether the command at `path` (for example `["alerts", "delete"]`) changes
+/// something.
+pub fn is_write_command<S: AsRef<str>>(path: &[S]) -> bool {
+    let Some(leaf) = path.last() else {
+        return false;
+    };
+    is_write_verb(leaf.as_ref())
+        || WRITE_COMMANDS
+            .iter()
+            .any(|command| command.iter().copied().eq(path.iter().map(AsRef::as_ref)))
 }
 
 pub fn get_leaf_subcommand_name(matches: &clap::ArgMatches) -> Option<String> {
@@ -80,8 +126,7 @@ pub fn get_subcommand_path(matches: &clap::ArgMatches) -> Vec<String> {
 /// terminal, in logs and in an agent's session. `None` for a single profile
 /// or for a read command.
 pub fn multi_profile_write_notice(command_path: &[String], profiles: &[String]) -> Option<String> {
-    let leaf = command_path.last()?;
-    if profiles.len() < 2 || !is_write_verb(leaf) {
+    if profiles.len() < 2 || !is_write_command(command_path) {
         return None;
     }
     Some(format!(
@@ -99,9 +144,9 @@ pub fn env_is_truthy(var: &str) -> bool {
         .unwrap_or(false)
 }
 
-pub fn enforce_read_only(verb: &str) -> Result<()> {
+pub fn enforce_read_only<S: AsRef<str>>(command_path: &[S]) -> Result<()> {
     enforce_read_only_with_reason(
-        verb,
+        command_path,
         "--read-only flag, CX_READ_ONLY env var, global or per-profile \
          read_only config, or an administrator policy",
     )
@@ -109,8 +154,15 @@ pub fn enforce_read_only(verb: &str) -> Result<()> {
 
 /// Block a write command and explain the specific setting that enabled
 /// read-only mode.
-pub fn enforce_read_only_with_reason(verb: &str, reason: &str) -> Result<()> {
-    if is_write_verb(verb) {
+pub fn enforce_read_only_with_reason<S: AsRef<str>>(
+    command_path: &[S],
+    reason: &str,
+) -> Result<()> {
+    if let Some(verb) = command_path
+        .last()
+        .filter(|_| !is_read_only_command(command_path))
+    {
+        let verb = verb.as_ref();
         bail!("Write operation '{verb}' is blocked in read-only mode: {reason}.");
     }
     Ok(())
@@ -452,8 +504,30 @@ mod tests {
     }
 
     #[test]
+    fn write_commands_are_matched_by_their_full_path() {
+        for path in WRITE_COMMANDS {
+            assert!(is_write_command(path), "{path:?} is a write");
+            assert!(
+                !is_write_verb(path[path.len() - 1]),
+                "{path:?} is already covered by WRITE_VERBS"
+            );
+        }
+        let reads: &[&[&str]] = &[
+            &["tco", "test"],
+            &["notifications", "test", "routing-condition"],
+            &["notifications", "test", "template-render"],
+            &["cases", "get"],
+            &["comment"],
+            &[],
+        ];
+        for path in reads {
+            assert!(!is_write_command(path), "{path:?} is a read");
+        }
+    }
+
+    #[test]
     fn test_enforce_read_only_blocks_write_verb() {
-        let err = enforce_read_only("delete").unwrap_err();
+        let err = enforce_read_only(&["alerts", "delete"]).unwrap_err();
         assert!(
             err.to_string().contains("read-only mode"),
             "expected read-only error, got: {err}"
@@ -462,9 +536,9 @@ mod tests {
 
     #[test]
     fn test_enforce_read_only_allows_read_verb() {
-        assert!(enforce_read_only("list").is_ok());
-        assert!(enforce_read_only("get").is_ok());
-        assert!(enforce_read_only("query").is_ok());
+        assert!(enforce_read_only(&["alerts", "list"]).is_ok());
+        assert!(enforce_read_only(&["alerts", "get"]).is_ok());
+        assert!(enforce_read_only(&["metrics", "query"]).is_ok());
     }
 
     #[test]

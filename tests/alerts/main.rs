@@ -159,7 +159,8 @@ async fn enable_alert() {
                 "alertDefProperties": {
                     "name": "Test",
                     "enabled": false,
-                    "priority": "ALERT_DEF_PRIORITY_P5"
+                    "priority": "ALERT_DEF_PRIORITY_P5",
+                    "evaluationSchedule": { "periodic": { "evaluationPeriodMinutes": 15 } }
                 }
             }
         })))
@@ -174,7 +175,8 @@ async fn enable_alert() {
             "alertDefProperties": {
                 "name": "Test",
                 "enabled": true,
-                "priority": "ALERT_DEF_PRIORITY_P5_OR_UNSPECIFIED"
+                "priority": "ALERT_DEF_PRIORITY_P5_OR_UNSPECIFIED",
+                "evaluationSchedule": { "periodic": { "evaluationPeriodMinutes": 15 } }
             }
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
@@ -220,7 +222,8 @@ async fn disable_alert() {
                 "id": "alert-001",
                 "alertDefProperties": {
                     "name": "Test",
-                    "enabled": true
+                    "enabled": true,
+                    "evaluationSchedule": { "periodic": { "evaluationPeriodMinutes": 15 } }
                 }
             }
         })))
@@ -234,7 +237,8 @@ async fn disable_alert() {
             "id": "alert-001",
             "alertDefProperties": {
                 "name": "Test",
-                "enabled": false
+                "enabled": false,
+                "evaluationSchedule": { "periodic": { "evaluationPeriodMinutes": 15 } }
             }
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))

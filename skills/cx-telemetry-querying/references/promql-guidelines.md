@@ -182,8 +182,15 @@ Run as range query with `--step 1d --start now-6d --end now`. (Starting from 6 d
 
 ## Performance & Safety Guidelines
 
+- **Never combine many queries into one.** Do not join more than three sub-queries with `or`. All of them run at the same time, so such a query is very heavy and can time out or be rejected. Run one query per label (or per metric, or per service), one after another.
+  - The rule holds even when the user asks for a single query. Tell the user that one joined query is too heavy, and that you run the queries one by one instead.
+  - The rule holds for saved queries too. In a dashboard, give each sub-query its own entry in the widget's `queryDefinitions`, and keep a widget to a few queries, because every query runs on each load and refresh. For a per-label count, ask the user which labels they need instead of adding one query per label. In an alert, make one alert per PromQL query.
+  - To count the distinct values of each label, run `cx metrics query 'count(count by (<label>) (<metric>{<label>!=""}))'` for one label at a time. It counts the series that report now; say so when you report it. For a time window, run `cx metrics query 'count(count by (<label>) (last_over_time(<metric>{<label>!=""}[<window>])))'`, for example with `1d` for the last day.
+  - If one query of such a series ends with a timeout, a 429 or a 5xx (for example "HTTP request timed out" or "API request failed (429)"), stop the series: do not retry it, even when the error says to retry, and do not send the rest. Report what you have and name the labels that are missing.
+  - An empty result in such a series means that label has no values in that time. Do not retry it.
+  - Joining two or three sub-queries that give one result is fine, for example a default of zero: `sum(rate(http_errors_total[5m])) or vector(0)`.
 - Prefer **short windows** for `rate()` (e.g., 1–5m) unless data is bursty or sparse.
-- Avoid unbounded fan-out (e.g., joining massive label sets).
+- Avoid binary operations (`/`, `*`, `and`, `unless`) between two very large sets of series.
 - Keep **cardinality** under control; aggregate early (`sum by (...)`) when only totals are needed.
 - Use `clamp_max`/`clamp_min` to tame outliers when needed.
 - For histograms, **always** aggregate buckets (`sum by (le, ...)`) before `histogram_quantile`.

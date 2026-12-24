@@ -17,6 +17,69 @@ use crate::execution::{fan_out, report_errors_and_collect_successes, ExecutionTa
 use crate::render;
 use crate::time::parse_timestamp;
 
+// ── Join guard ────────────────────────────────────────────────────────────────
+
+/// The most `or` joins a query can have before cx refuses to send it.
+const MAX_JOINS: usize = 10;
+
+/// Counts the `or` operators of `expr`. Skips strings, `#` comments and the
+/// `{...}` label filters, where an `or` is one read and not a sub-query.
+fn count_joins(expr: &str) -> usize {
+    let mut code = String::new();
+    let mut in_braces = false;
+    let mut chars = expr.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' | '\'' | '`' => {
+                while let Some(d) = chars.next() {
+                    if d == c {
+                        break;
+                    }
+                    if d == '\\' && c != '`' {
+                        chars.next();
+                    }
+                }
+                code.push(' ');
+            }
+            '#' => {
+                chars.by_ref().find(|&d| d == '\n');
+                code.push(' ');
+            }
+            '{' => in_braces = true,
+            '}' => in_braces = false,
+            _ if in_braces => {}
+            c => code.push(c),
+        }
+    }
+    code.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | ':' | '.')))
+        .filter(|w| w.eq_ignore_ascii_case("or"))
+        .count()
+}
+
+/// Refuses a query that joins many sub-queries with `or`: they all run at
+/// the same time, so the query is very heavy. The agent error does not
+/// mention `--yes`, so an agent does not take it as permission.
+pub fn refuse_many_joins(expr: &str, yes: bool, agent_mode: bool) -> Result<()> {
+    let joins = count_joins(expr);
+    if yes || joins <= MAX_JOINS {
+        return Ok(());
+    }
+    let skip = if agent_mode {
+        ""
+    } else {
+        "\nPass --yes to send it anyway."
+    };
+    bail!(
+        "This query joins {} sub-queries with `or`. They all run at the same time, so the \
+         query is very heavy and can time out or be rejected. The query was not sent.\n\
+         Run one query per label (or per metric), one after another. If one of them times out \
+         or gets a 429 or 5xx error, stop and do not send the rest. \
+         To count the distinct values of one label, run: \
+         cx metrics query 'count(count by (<label>) (<metric>{{<label>!=\"\"}}))'{skip}",
+        joins + 1
+    );
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn format_labels(metric: &std::collections::HashMap<String, String>) -> String {

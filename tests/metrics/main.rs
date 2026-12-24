@@ -246,3 +246,34 @@ async fn get_labels_for_metric() {
         .await
         .expect("run_get_labels should succeed");
 }
+
+// ── Queries that join many sub-queries ───────────────────────────────────────
+
+/// Through the real binary, so the check in `main.rs` is covered for both
+/// commands and for `-o visualize`, which skips the normal handlers.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_or_joins_are_refused_before_any_request() {
+    let server = MockServer::start().await;
+    let home = std::env::temp_dir().join(format!("cx_metrics_joins_{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let expr = (0..40)
+        .map(|i| format!("count(count by (l{i}) (http_requests_total))"))
+        .collect::<Vec<_>>()
+        .join("\nor ");
+    for command in ["query", "query-range"] {
+        for output in ["json", "visualize"] {
+            let out = assert_cmd::Command::cargo_bin("cx")
+                .unwrap()
+                .env("CX_HOME", &home)
+                .env("CX_AGENT_MODE", "1")
+                .args(["metrics", command, &expr, "-o", output])
+                .args(["--api-key", "fake", "--region", &server.uri()])
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success(), "{command} -o {output}");
+            assert!(stderr.contains("The query was not sent"), "{stderr}");
+        }
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}

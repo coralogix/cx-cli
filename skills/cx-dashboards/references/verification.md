@@ -40,7 +40,9 @@ Pick `<step>` proportional to `$RANGE`: `1m` for 1–6h, `5m` for 24h, `1h` for 
 
 A query **passes** when the CLI returns a 200 response and either has data or an empty-but-well-formed result. **Fails** include unknown metric names, parse errors, non-200 responses, or `cx` error output.
 
-On failure: consult the `cx-metrics-query` skill for PromQL help, re-search for the real metric name with `cx metrics search`, re-list labels with `cx metrics get-labels`, and fix the query in the draft JSON. Budget ≤5 retry attempts per query.
+On failure: consult [`promql-guidelines.md`](promql-guidelines.md) for PromQL help, re-search for the real metric name with `cx metrics search`, re-list labels with `cx metrics get-labels`, and fix the query in the draft JSON. Budget ≤5 retry attempts per query.
+
+A timeout, a 429 or a 5xx is not a broken query. Do not re-run it and do not run the rest: stop the verification and tell the user which queries were not checked.
 
 ---
 

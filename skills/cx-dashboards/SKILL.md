@@ -248,11 +248,9 @@ The two languages are verified against different windows:
 - **PromQL**: map `relativeTimeFrame` to a `$RANGE` token (e.g. `48h` for `172800s`), substitute `${__range}` with `[$RANGE]` (and `${__rate_interval}` / `${__interval}` with `[5m]`) for the CLI call, then restore the variables in the JSON before Phase 6. Range vectors are window-sensitive, so the check has to match what the dashboard will evaluate.
 - **DataPrime**: verify against a fixed short window (`now-15m` → `now`, `--limit 1`). The goal is syntax / field / pipeline validation, not data-presence on the dashboard's window — a short window is faster and a cleaner fail signal.
 
-**Verify all queries in one command.** Put the queries in a file or a loop and run them in a single tool call, printing each widget's title before its result. Re-run only the queries that failed. One call per query costs a model round trip each.
+**Verify all queries in one command.** Put the queries in a file or a loop and run them in a single tool call, printing each widget's title before its result. Re-run only the queries that failed because they were wrong. On a timeout, a 429 or a 5xx, stop: do not re-run it or send the rest, and tell the user which queries were not checked. One call per query costs a model round trip each.
 
 Full procedure (CLI invocations, `$RANGE` mapping table, retry budget, failure modes): [`references/verification.md`](references/verification.md).
-
-If a query can't be made to pass within the retry budget, surface it to the user with the CLI error verbatim - don't ship a broken widget.
 
 ---
 
@@ -261,6 +259,7 @@ If a query can't be made to pass within the retry budget, surface it to the user
 Run this checklist against the final JSON. Fix and re-check if any item fails before Phase 7.
 
 ### Query syntax (dashboard-specific)
+- [ ] No widget query joins more than three sub-queries with `or`, even when the user asks for one query: such a query is very heavy and can time out or be rejected. Give each sub-query its own `queryDefinitions` entry and keep a widget to a few queries, because every query runs on each load and refresh. For a per-label count, ask the user which labels they need. A default of zero (`... or vector(0)`) is fine.
 - [ ] PromQL range vectors use `[${__range}]` in single-value widgets (gauge, pieChart, dynamic table or stat) and `[${__rate_interval}]` / `[${__interval}]` in `lineChart` widgets, where `[${__range}]` flattens the line into an average over the whole dashboard range. Never `[$__range]` (missing braces), never `[5m]` (unless the panel is intentionally a sliding window). Table: [`references/query-syntax.md`](references/query-syntax.md) §1.
 - [ ] `promqlQueryType` is `PROM_QL_QUERY_TYPE_INSTANT` for single-value widgets (gauge, pieChart, dynamic table or stat). Omitted for `lineChart`.
 - [ ] DataPrime log queries use `$d.<field>` / `$l.applicationname` / unquoted severity enums (full rules: [`references/dataprime-reference.md`](references/dataprime-reference.md)).

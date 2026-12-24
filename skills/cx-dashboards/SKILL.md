@@ -261,6 +261,7 @@ If a query can't be made to pass within the retry budget, surface it to the user
 Run this checklist against the final JSON. Fix and re-check if any item fails before Phase 7.
 
 ### Query syntax (dashboard-specific)
+- [ ] No widget query joins many sub-queries with `or`, even when the user asks for one query. They all run at the same time on every load and refresh, so such a query is very heavy and can time out or be rejected. Give each sub-query its own entry in the widget's `queryDefinitions` (one per label for a per-label count), or its own widget. A default of zero (`... or vector(0)`) is fine.
 - [ ] PromQL range vectors use `[${__range}]` in single-value widgets (gauge, pieChart, dynamic table or stat) and `[${__rate_interval}]` / `[${__interval}]` in `lineChart` widgets, where `[${__range}]` flattens the line into an average over the whole dashboard range. Never `[$__range]` (missing braces), never `[5m]` (unless the panel is intentionally a sliding window). Table: [`references/query-syntax.md`](references/query-syntax.md) §1.
 - [ ] `promqlQueryType` is `PROM_QL_QUERY_TYPE_INSTANT` for single-value widgets (gauge, pieChart, dynamic table or stat). Omitted for `lineChart`.
 - [ ] DataPrime log queries use `$d.<field>` / `$l.applicationname` / unquoted severity enums (full rules: [`references/dataprime-reference.md`](references/dataprime-reference.md)).

@@ -182,11 +182,13 @@ Run as range query with `--step 1d --start now-6d --end now`. (Starting from 6 d
 
 ## Performance & Safety Guidelines
 
-- **Never combine many queries into one.** Do not join many sub-queries with `or`, in a query you run or in one you save in a dashboard or an alert. All of them run at the same time on storage that many teams share, so one such query can make other queries fail. Run one query per label (or per metric, or per service), one after another.
-  - The rule holds even when the user asks for a single query. Say why.
+- **Never combine many queries into one.** Do not join many sub-queries with `or`. All of them run at the same time, so such a query is very heavy and can time out or be rejected. Run one query per label (or per metric, or per service), one after another.
+  - The rule holds even when the user asks for a single query. Tell the user that one joined query is too heavy, and that you run the queries one by one instead.
+  - The rule holds for saved queries too. In a dashboard, give each sub-query its own entry in the widget's `queryDefinitions`, or its own widget. In an alert, make one alert per condition.
   - To count the distinct values of each label, run `count(count by (<label>) (<metric>{<label>!=""}))` for one label at a time.
-  - If one of them ends with a timeout, a 429 or a 5xx, stop: do not retry it and do not send the rest. Report what you have.
-  - Two or three that make one answer are fine: `sum(rate(http_errors_total[5m])) or vector(0)`.
+  - If one query of such a series ends with a timeout, a 429 or a 5xx (for example "HTTP request timed out" or "API request failed (429)"), stop the series: do not retry it, even when the error says to retry, and do not send the rest. Report what you have and name the labels that are missing.
+  - An empty result in such a series means that label has no values now. Do not retry it.
+  - Joining two or three sub-queries that give one result is fine, for example a default of zero: `sum(rate(http_errors_total[5m])) or vector(0)`.
 - Prefer **short windows** for `rate()` (e.g., 1–5m) unless data is bursty or sparse.
 - Avoid unbounded fan-out (e.g., joining massive label sets).
 - Keep **cardinality** under control; aggregate early (`sum by (...)`) when only totals are needed.

@@ -1359,6 +1359,7 @@ async fn code_agents_summary_reads_at_the_window_end_and_renders() {
             "2025-11-01T00:00:00Z",
             "2025-11-02T00:00:00Z",
             5,
+            true,
             output,
         )
         .await
@@ -1375,7 +1376,7 @@ async fn code_agents_summary_rejects_a_bad_window_before_any_call() {
         ("2025-01-01T00:00:00Z", "2025-11-01T00:00:00Z", 10),
         ("2025-11-01T00:00:00Z", "2025-11-02T00:00:00Z", 201),
     ] {
-        run_code_agents_summary(&targets, first, last, top, OutputFormat::Json)
+        run_code_agents_summary(&targets, first, last, top, true, OutputFormat::Json)
             .await
             .expect_err("a bad window must fail");
     }
@@ -1396,6 +1397,7 @@ async fn code_agents_summary_fails_when_nothing_is_readable() {
         "2025-11-01T00:00:00Z",
         "2025-11-02T00:00:00Z",
         5,
+        true,
         OutputFormat::Json,
     )
     .await

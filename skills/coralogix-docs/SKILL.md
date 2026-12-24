@@ -93,9 +93,9 @@ User: "How do I view spans in Explore?"
 
 ### `cx docs fetch`
 
-- Pass the **suffix** from **`cx docs search`** (e.g. `user-guides/data_exploration/spans`, or `user-guides/data_exploration/spans/explore-spans#step-1-open-explore`). It returns the whole page. Full URLs are rejected.
+- Pass the **suffix** from **`cx docs search`** (e.g. `user-guides/data_exploration/spans`, or `user-guides/data_exploration/spans/explore-spans#step-1-open-explore`). It returns the whole page.
 - **`cx docs fetch` one page at a time** — pick the best match first.
-- Links inside a fetched page are full URLs. Drop the `https://coralogix.com/docs/` prefix to fetch one.
+- To follow a `https://coralogix.com/docs/` link inside a fetched page, pass it to **`cx docs fetch`** as is.
 
 ## Troubleshooting
 

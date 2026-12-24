@@ -1307,8 +1307,8 @@ Examples:
 Example:
   cx docs fetch user-guides/data_exploration/spans")]
     Fetch {
-        /// Path suffix from `cx docs search`, with or without a section's #anchor (not
-        /// a full URL). Returns the whole page.
+        /// Path suffix from `cx docs search`, with or without a section's #anchor, or a
+        /// full https://coralogix.com/docs/ link. Returns the whole page.
         suffix: String,
     },
 }

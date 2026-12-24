@@ -605,12 +605,14 @@ fn docs_fetch_known_page_as_text_and_toon() {
         "expected the page heading: {text}"
     );
 
-    let toon = harness::run_ok_nonempty(&["docs", "fetch", suffix, "-o", "toon"]);
+    // A full docs link, as found inside fetched pages, works too.
+    let link = format!("https://coralogix.com/docs/{suffix}");
+    let toon = harness::run_ok_nonempty(&["docs", "fetch", &link, "-o", "toon"]);
     assert!(String::from_utf8_lossy(&toon).contains("Explore spans"));
 
-    // A full URL is not a suffix.
+    // Any other URL is rejected.
     let output = harness::cx()
-        .args(["docs", "fetch", "https://coralogix.com/docs/x"])
+        .args(["docs", "fetch", "https://example.com/docs/x"])
         .output()
         .expect("cx must run");
     assert!(!output.status.success());

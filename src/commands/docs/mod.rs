@@ -83,13 +83,21 @@ pub fn docs_suffix(url: &str) -> String {
     path.trim_start_matches('/').to_string()
 }
 
-/// Validate and normalize a docs path suffix from `cx docs search`.
+/// Validate and normalize a docs path suffix from `cx docs search`, or a full
+/// docs link such as one inside a fetched page.
 ///
 /// Strips a leading `/` or `docs/`, a trailing `/`, and any `#fragment` or
 /// `?query` (agents often paste heading links).
 pub fn normalize_suffix(value: &str) -> Result<String> {
+    let value = value
+        .strip_prefix(DOCS_BASE_URL)
+        .and_then(|path| path.strip_prefix('/'))
+        .unwrap_or(value);
     if value.starts_with("http://") || value.starts_with("https://") {
-        bail!("expected a path suffix from `cx docs search` (e.g. user-guides/foo)");
+        bail!(
+            "expected a path suffix from `cx docs search` (e.g. user-guides/foo) \
+             or a {DOCS_BASE_URL}/ link"
+        );
     }
     let mut suffix = value.trim();
     if let Some(idx) = suffix.find(['#', '?']) {
@@ -339,8 +347,19 @@ mod tests {
     }
 
     #[test]
-    fn normalize_suffix_rejects_url() {
-        assert!(normalize_suffix("https://coralogix.com/docs/foo").is_err());
+    fn normalize_suffix_accepts_docs_links_only() {
+        assert_eq!(
+            normalize_suffix("https://coralogix.com/docs/user-guides/logs.md#x").unwrap(),
+            "user-guides/logs.md"
+        );
+        for url in [
+            "https://example.com/docs/user-guides/logs",
+            "https://coralogix.com/blog/logs",
+            "https://coralogix.com.example.com/docs/logs",
+            "https://coralogix.com/docs/https://example.com/logs",
+        ] {
+            assert!(normalize_suffix(url).is_err(), "{url}");
+        }
     }
 
     #[test]

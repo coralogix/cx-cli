@@ -473,7 +473,8 @@ show the normal first-use approval prompt.
 | `read_only` | `false` | Enable client-side read-only mode for all `cx` invocations (equivalent to always passing `--read-only`) |
 | `strict_fields_validation` | `false` | Reject `cx logs`, `cx spans`, and `cx dataprime query` queries that reference fields missing from the schema (equivalent to always passing `--strict-fields-validation`; `--no-strict-fields-validation` overrides it). Off, such queries run and print a `compileWarning` on stderr |
 | `no_console_link` | `false` | Suppress "View in Coralogix" console links globally (equivalent to always passing `--no-console-link`) |
-| `auto_update_skills` | `true` | After a cx upgrade, refresh the global cx agent skills in the background, pinned to the new version. Only for global cx skills that are older than the new version (installed with `cx skills install --global`, an older cx, or `npx` directly), and only when `npx` is on `PATH`. `CX_NO_SKILLS_AUTO_UPDATE=1` also turns it off. |
+| `auto_update_skills` | `true` | After a cx upgrade, refresh the global cx agent skills in the background, pinned to the new version. Only for global cx skills that are older than the new version (installed with `cx skills install --global`, an older cx, or `npx` directly), and only when `npx` is on `PATH`. While an experimental feature is on, also retries its skills when their global install did not finish. `CX_NO_SKILLS_AUTO_UPDATE=1` also turns it off. |
+| `experimental` | `[]` | Names of experimental features to turn on. These features may change or be removed. While a feature is off, its commands are hidden and do not run, and `cx` does not install its agent skills. Unknown names are ignored. `CX_EXPERIMENTAL` adds names to this list (comma-separated). |
 | `allow_risky_commands` | `true` | Allow write operations under risky commands (`iam`, `archive`). Written when you create your first profile; never prompted. |
 | `olly_enabled` | `true` | Enable the Olly AI assistant (every `cx olly` command). Written when you create your first profile; never prompted. Use `cx profiles add --disable-olly` to create it switched off. |
 
@@ -637,6 +638,7 @@ only controls where new profiles store credentials:
 | `CX_CREDENTIAL_STORAGE=file` | Setup default only: forces new profiles created by `cx init` or `cx profiles add` to store credentials in the profile file. Useful for headless CI and coding agents that must not access an OS credential store. |
 | `CX_HTTP_TIMEOUT` | HTTP request deadline in seconds (equivalent to `--http-timeout`) |
 | `CX_READ_ONLY` | `read_only` in global config (accepts `1`, `true`, `yes`, `on`) |
+| `CX_EXPERIMENTAL` | Adds to `experimental` in global config (comma-separated feature names) |
 | `CX_NO_CONSOLE_LINK` | `no_console_link` in global config (accepts `1`, `true`, `yes`, `on`) |
 | `CX_HOME` | Parent directory for cx configuration (`$CX_HOME/.cx`) |
 
@@ -693,6 +695,11 @@ When a write operation is attempted in read-only mode, `cx` exits with an error:
 Error: Write operation 'create' is blocked in read-only mode
 (--read-only flag, CX_READ_ONLY env var, global or per-profile read_only config, or an administrator policy).
 ```
+
+This also covers commands that add content or send a real test message:
+`cx cases comment`, `cx olly ask`, `cx webhooks test`, `cx integrations test`,
+`cx integrations contextual-data test`, and
+`cx notifications test connector|destination|preset`.
 
 Local commands (`profiles`, `cleanup`, `completions`) are exempt from read-only enforcement - they manage local configuration and never touch the Coralogix API.
 

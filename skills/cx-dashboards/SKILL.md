@@ -10,7 +10,7 @@ description: >
   or observability dashboard for a service, app, or pipeline, including requests
   to set, change, or remove per-series colors.
 metadata:
-  version: "0.2.4"
+  version: "0.2.5"
 ---
 
 # Create Coralogix Dashboard
@@ -175,6 +175,7 @@ Write a markdown plan before JSON generation:
 | Breakdown across ≤8 categories from a metrics query | `pieChart` |
 | Change over time from a metrics query (rate, latency, count per bucket) | `lineChart` |
 | Top-N tables and listings, from any query (PromQL `topk` included) | `dynamic` with a `table` visualization (never legacy `dataTable`) |
+| Several metrics side by side per entity (memory, CPU and restarts per pod) | one `dynamic` table with a `metrics` query per value, joined on the shared label. See *Joined table* in [`references/widget-templates.md`](references/widget-templates.md) |
 | Query over logs, spans or DataPrime | `dynamic`, visualization per the shape table |
 
 Don't use other widget types unless the user asks.
@@ -275,14 +276,14 @@ Run this checklist against the final JSON. Fix and re-check if any item fails be
 - [ ] Every gauge has numeric `min` and `max`, and `min < max`.
 - [ ] Success-rate gauges use `thresholdType: "THRESHOLD_TYPE_ABSOLUTE"` with green at high values; error and DLQ count stats use red at high values.
 - [ ] A `gauge` shows a value with a known range (percent, capacity). A total or count with no upper bound, from any query, is a `dynamic` widget with a `stat` visualization.
-- [ ] Every ranked table query sets its order: PromQL wrapped in `sort_desc(...)`, DataPrime ending in `orderby ... desc`.
+- [ ] Every ranked table sets its order: PromQL wrapped in `sort_desc(...)`, DataPrime ending in `orderby ... desc`, a joined table with `settings.columnSort`.
 - [ ] Every table column that shows a raw label or field name (`cx_alert_def_name`, `value`) carries a `columnDisplayName` rule, and the table lists only the columns the reader needs.
 - [ ] Top-level `filters` holds the slicing dimensions the user asked for, and nothing else.
-- [ ] Every latency, size, percent or currency widget sets `unit`, and its title carries no unit.
+- [ ] Every latency, size, percent or currency widget sets `unit` (a table sets it per column, with a `units` rule), and its title carries no unit.
 - [ ] Every grouped PromQL chart sets `seriesNameTemplate`; every query in a multi-query chart has a `name`.
 - [ ] Every `stat` query returns one column, the one in `valueFields`.
 - [ ] All IDs are freshly generated UUIDs, unique within the document.
-- [ ] Every `queryDisplaySettings[].queryId` equals the `id` of a `queryDefinitions[]` entry in the same widget. `cx dashboards check` accepts a mismatch, and the widget then renders empty.
+- [ ] Every `queryDisplaySettings[].queryId` equals the `id` of a `queryDefinitions[]` entry in the same widget, and a table with two or more metrics queries names each value column `<query-id>_value`, never `value`. `cx dashboards check` accepts a mismatch, and the widget or column then renders empty.
 - [ ] New `colorOverrides` entries correspond to explicitly requested series colors. Existing entries outside the requested edits are preserved.
 
 ### Content

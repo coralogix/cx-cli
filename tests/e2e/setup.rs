@@ -109,8 +109,20 @@ fn setup_run_names() {
 
     // start with a name
     let first = harness::unique_name("setup-run");
-    let started =
-        harness::run_write_json(&["setup", "start", SETUP_TYPE, "--name", &first, "-o", "json"]);
+    let output = harness::run_raw(&[
+        "setup", "start", SETUP_TYPE, "--name", &first, "-o", "json", "--yes",
+    ]);
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains("unknown field `name`") {
+            eprintln!(
+                "[e2e] skipping setup_run_names: the setup service in this region has no run names yet"
+            );
+            return;
+        }
+        panic!("cx setup start {SETUP_TYPE} --name failed: {stderr}");
+    }
+    let started: Value = serde_json::from_slice(&output.stdout).expect("start prints JSON");
     let run = started["integration_id"]
         .as_str()
         .expect("start returns the run's integration_id")

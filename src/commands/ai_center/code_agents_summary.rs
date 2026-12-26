@@ -266,6 +266,10 @@ fn queries(first: NaiveDate, last: NaiveDate, now: DateTime<Utc>) -> Vec<(String
         ),
         ("copilot_active", format!("{} > 0", copilot(COPILOT_ACTIVITY))),
         ("copilot_sessions", copilot("cli_session_count")),
+        (
+            "copilot_org_sessions",
+            format!("sum(sum_over_time(last_over_time(github_copilot_org_cli_session_count[1d])[{window}:1d]))"),
+        ),
         ("copilot_net", billing("net")),
         ("copilot_gross", billing("gross")),
     ];
@@ -546,6 +550,40 @@ fn people(data: &Reads, top: usize) -> Value {
     })
 }
 
+/// Each agent's total, with the usage that has no email and so is no person's.
+fn sessions(data: &Reads, failed: &[&str]) -> Value {
+    let api_users = by_person(data.get("claude_api_users"), "user_email");
+    let values = |name: &str| data.get(name).iter().map(|(_, value)| *value);
+    let fill = data
+        .get("claude_otel_sessions")
+        .iter()
+        .filter(|(metric, _)| !api_users.contains_key(&label(metric, "user_email")))
+        .map(|(_, value)| *value);
+    let claude: Vec<f64> = values("claude_api_sessions")
+        .chain(values("claude_api_chats"))
+        .chain(fill)
+        .collect();
+    let any_failed = |names: &[&str]| failed.iter().any(|f| names.contains(f));
+    let count = |reads: &[&str], rows: Vec<f64>| {
+        (!any_failed(reads) && !rows.is_empty()).then(|| whole(rows.iter().sum()))
+    };
+    let claude_reads = [
+        "claude_api_users",
+        "claude_api_sessions",
+        "claude_api_chats",
+        "claude_otel_sessions",
+    ];
+    let others = ["cursor_sessions", "codex_sessions", "copilot_org_sessions"];
+    let [cursor, codex, copilot] = others.map(|name| count(&[name], values(name).collect()));
+    let per_agent = [count(&claude_reads, claude), cursor, codex, copilot];
+    let known: Vec<i64> = per_agent.iter().flatten().copied().collect();
+    let complete = !any_failed(&claude_reads) && !any_failed(&others);
+    json!({
+        "per_agent": BTreeMap::from_iter(AGENTS.into_iter().zip(per_agent)),
+        "total": (complete && !known.is_empty()).then(|| known.iter().sum::<i64>()),
+    })
+}
+
 fn cost(data: &Reads, failed: &[&str]) -> Value {
     let read = |name: &str, amount_type: Option<&str>| amount(data.get(name), amount_type);
     let actual = [
@@ -810,9 +848,9 @@ where
         eprintln!("{}", format!("A summary read failed: {error}").yellow());
     }
 
-    let people_failed = failed
-        .iter()
-        .any(|name| !COST_READS.contains(name) && !is_model_read(name));
+    let people_failed = failed.iter().any(|name| {
+        !COST_READS.contains(name) && !is_model_read(name) && *name != "copilot_org_sessions"
+    });
     let models_failed = failed
         .iter()
         .any(|name| is_model_read(name) || *name == "claude_api_users");
@@ -824,6 +862,7 @@ where
             "days": (last - first).num_days() + 1,
         },
         "people": (!people_failed).then(|| people(&data, top)),
+        "sessions": sessions(&data, &failed),
         "cost_usd": cost(&data, &failed),
     });
     if include_models {
@@ -928,7 +967,10 @@ mod tests {
                 ],
             ),
             // Ann is reported by the API, so her telemetry must not be added again.
-            ("count by (user_email, session_id)", emails(7.0, &OTEL)),
+            (
+                "count by (user_email, session_id)",
+                emails(7.0, &[OTEL[0], OTEL[1], ""]),
+            ),
             (COST, emails(1.0, &[OTEL[0], OTEL[1], ""])),
             ("claude_code_token_usage_tokens_total", emails(1.0, &OTEL)),
             ("claude_code_session_count_total", emails(1.0, &OTEL)),
@@ -975,6 +1017,7 @@ mod tests {
                 "github_copilot_user_(cli_session_count)",
                 vec![sample(json!({ "user_login": "hub" }), 6.0)],
             ),
+            ("github_copilot_org_cli_session_count", total(8.0)),
             ("billing_net_amount", total(40.0)),
             ("billing_gross_amount", total(41.0)),
         ]
@@ -1085,6 +1128,42 @@ mod tests {
                 }
             ])
         );
+    }
+
+    #[tokio::test]
+    async fn sessions_per_agent_include_usage_with_no_email() {
+        // Claude: API 3 + chats 2 + telemetry of otel 7 and of the row with no email 7.
+        assert_eq!(
+            Fake::default().summary(10).await["sessions"],
+            json!({
+                "per_agent": { CLAUDE: 19, CURSOR: 4, CODEX: 2, COPILOT: 8 },
+                "total": 33,
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn sessions_of_an_agent_with_no_data_are_null_not_zero() {
+        let fake = Fake {
+            empty: Some("github_copilot_org_cli_session_count"),
+            ..Fake::default()
+        };
+        let sessions = fake.summary(10).await["sessions"].take();
+        assert_eq!(sessions["per_agent"][COPILOT], Value::Null);
+        assert_eq!(sessions["total"], 25);
+    }
+
+    #[tokio::test]
+    async fn a_failed_sessions_read_gives_no_total_and_keeps_people() {
+        let fake = Fake {
+            failing: Some("github_copilot_org_cli_session_count"),
+            ..Fake::default()
+        };
+        let result = fake.summary(10).await;
+        assert_eq!(result["sessions"]["per_agent"][COPILOT], Value::Null);
+        assert_eq!(result["sessions"]["per_agent"][CODEX], 2);
+        assert_eq!(result["sessions"]["total"], Value::Null);
+        assert_eq!(result["people"]["people"], 6);
     }
 
     #[tokio::test]

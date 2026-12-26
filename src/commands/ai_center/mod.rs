@@ -1465,12 +1465,13 @@ fn render_summary_text(all: &[Value], include_profile: bool) {
                 agent.to_string(),
                 cell(val, &format!("/people/people_per_agent/{agent}/active")),
                 cell(val, &format!("/people/people_per_agent/{agent}/listed")),
+                cell(val, &format!("/sessions/per_agent/{agent}")),
                 cell(val, &format!("/cost_usd/actual_billed/{agent}")),
             ]);
         }
     }
     render::render_table(
-        &["Agent", "Active", "Listed", "Billed USD"],
+        &["Agent", "Active", "Listed", "Sessions", "Billed USD"],
         rows,
         include_profile,
     );

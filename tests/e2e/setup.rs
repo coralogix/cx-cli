@@ -70,6 +70,8 @@ fn setup_lifecycle() {
         "started",
         "--details",
         details,
+        "--feedback",
+        "e2e lifecycle",
         "-o",
         "json",
     ]);

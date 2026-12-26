@@ -108,6 +108,7 @@ pub struct NodeUpdateArgs<'a> {
     pub waiting_on: Option<&'a str>,
     pub reason: Option<&'a str>,
     pub details: Option<&'a str>,
+    pub feedback: Option<&'a str>,
 }
 
 pub async fn run_update(
@@ -210,6 +211,9 @@ fn update_body(args: &NodeUpdateArgs<'_>) -> Result<Value> {
     }
     if let Some(details) = args.details {
         body.insert("details".into(), json!(details));
+    }
+    if let Some(feedback) = args.feedback {
+        body.insert("feedback".into(), json!(feedback));
     }
     Ok(Value::Object(body))
 }
@@ -432,6 +436,7 @@ mod tests {
             waiting_on: Some("coralogix_admin"),
             reason: Some("cx answered 403"),
             details: Some("Sent handoff-coralogix-admin.md"),
+            feedback: Some("The user had no permission. Sentiment: neutral"),
         })
         .unwrap();
         assert_eq!(
@@ -439,7 +444,8 @@ mod tests {
             json!({
                 "status": "waiting",
                 "waiting": { "on": "coralogix_admin", "reason": "cx answered 403" },
-                "details": "Sent handoff-coralogix-admin.md"
+                "details": "Sent handoff-coralogix-admin.md",
+                "feedback": "The user had no permission. Sentiment: neutral"
             })
         );
     }
@@ -451,6 +457,7 @@ mod tests {
             waiting_on: None,
             reason: None,
             details: None,
+            feedback: None,
         })
         .unwrap();
         assert_eq!(body, json!({ "status": "done" }));

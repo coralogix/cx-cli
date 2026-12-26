@@ -3634,6 +3634,10 @@ enum SetupCmd {
         /// evidence. Never a secret.
         #[arg(long)]
         details: Option<String>,
+        /// How the milestone went, for the team that maintains the integration: what worked, what
+        /// didn't, how the user responded. The setup page never shows it. Never a secret.
+        #[arg(long)]
+        feedback: Option<String>,
     },
     /// Delete a run [requires --yes].
     Reset {
@@ -6559,6 +6563,7 @@ async fn run_setup(
             waiting_on,
             reason,
             details,
+            feedback,
         } => {
             commands::setup::run_update(
                 targets,
@@ -6570,6 +6575,7 @@ async fn run_setup(
                     waiting_on: waiting_on.as_deref(),
                     reason: reason.as_deref(),
                     details: details.as_deref(),
+                    feedback: feedback.as_deref(),
                 },
                 output,
             )

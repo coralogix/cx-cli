@@ -138,9 +138,8 @@ The data is spread over metrics, logs, spans and a custom dataset. Which ones ex
 Run `cx ai-center code-agents integrations -o json` at Start here, step 2. It returns every integrated product with its integration types, marked in AI Center or detected from the last 10 days of metrics, for example `{"product": "CLAUDE_CODE", "integration_types": ["NATIVE_OTLP", "VENDOR_ANALYTICS_API"]}`.
 
 - It can leave out an integration whose data exists (a hook has been seen missing): when the question needs an integration the result does not list, check that integration's own metrics directly (the reference names them) before saying it is not connected. A product it covers that is missing from `integrations`, and whose own metrics are empty too, is not connected.
-- Pairs under `unverified` could not be checked (the references call them integrations that could not be verified); treat them as unknown, not absent. If the command fails, run all the probes in detect-integrations.md; a probe that fails is an integration that could not be verified.
-- It does not check the span-only integrations or Gemini CLI: run those probes from detect-integrations.md with `cx spans` and `cx metrics query`.
-- It never returns Kiro or the ChatGPT products: run their reference's probe. If it lists Codex's `CORALOGIX_TRANSCRIPT_COLLECTOR`, do not rely on it (codex.md).
+- Pairs under `unverified` could not be checked (the references call them integrations that could not be verified); treat them as unknown, not absent. If the command fails, check each product's own metrics (its reference names them); a check that fails is an integration that could not be verified.
+- It never returns Kiro, Gemini CLI or the ChatGPT products: run their reference's probe. GitHub Copilot can also send spans only: check them as github-copilot.md says. If it lists Codex's `CORALOGIX_TRANSCRIPT_COLLECTOR`, do not rely on it (codex.md).
 
 ### Cross-agent summary
 

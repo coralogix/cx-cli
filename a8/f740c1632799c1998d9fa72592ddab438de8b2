@@ -1,0 +1,49 @@
+src/commands/deployments/event.rs
+  s_f6099cace17b53::t_485cdfa7831ae4 2-618,620,622
+  s_f6099cace17b53::t_1b84179d4bd4e3 1,619,621,623-634
+tests/deployments/main.rs
+  s_f6099cace17b53::t_fc14a66b1034a9 1-912
+  s_f6099cace17b53::t_399c17a4601b16 913-950
+CLAUDE.md
+  s_f6099cace17b53::t_1c63801225159c 77,223
+docs/quickstart.md
+  s_f6099cace17b53::t_f695ff44017a36 292
+skills/cx-observability-setup/SKILL.md
+  s_f6099cace17b53::t_fda3bc767fed02 15,148-161
+src/commands/deployments/api.rs
+  s_f6099cace17b53::t_c51574be856ffc 1-109
+src/commands/deployments/mod.rs
+  s_f6099cace17b53::t_b202a7c5466c91 1-95
+src/commands/mod.rs
+  s_f6099cace17b53::t_7d83510615ddfa 19
+src/main.rs
+  s_f6099cace17b53::t_f2956ba6ddf580 254,854-866,1563-1611,6918-6958,7185-7208,7558
+src/safety.rs
+  s_f6099cace17b53::t_693ddda7ca004f 62
+tests/deployments/golden/finished_all_fields.json
+  s_f6099cace17b53::t_5b14678c04a388 1-46
+tests/deployments/golden/finished_gitlab_env.json
+  s_f6099cace17b53::t_02ca66f38b9b6b 1-30
+tests/e2e.rs
+  s_f6099cace17b53::t_ab5678758643cd 51-52
+tests/e2e/deployments/mod.rs
+  s_f6099cace17b53::t_f62f7140c5748a 1-49
+tests/schema/main.rs
+  s_f6099cace17b53::t_21e9543730ec90 16,33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a8f740c1632799c1998d9fa72592ddab438de8b2",
+  "prompts": {},
+  "sessions": {
+    "s_f6099cace17b53": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9c48074e-3f77-4ccb-9962-60c635e51606",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "oded-dd <oded@coralogix.com>"
+    }
+  }
+}

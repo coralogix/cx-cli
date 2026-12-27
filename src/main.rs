@@ -3974,14 +3974,18 @@ Examples:
     /// Show the team's insights from the last daily run (read only).
     #[command(after_help = "\
 With `-o json` the API's JSON is printed as returned; the default table is a short form.
-State marks `hidden` insights and `not fired` ones: rules that did not fire at the last run
-(with `--dashboard` they come back only when the org changed that rule's threshold, flagged
-`filteredByThreshold: true`).
+You get only the insights that the web app shows. `--include-all` also returns `hidden`
+insights and `not fired` ones (rules that did not fire at the last run, flagged
+`filteredByThreshold: true`). The State column marks them.
+Each insight returns at most `--limit` output items (server default: 5). When the list is cut,
+`output.itemsTotal` gives the full count, and the table shows `items=5 of 616`.
+With `--application`, `--subsystem` or `--server`, insights with no matching item are left out.
 
 Examples:
   cx ai-center insights --area code-agents -o json
   cx ai-center insights --dashboard cursor --tab cost -o json
-  cx ai-center insights --dashboard code-agents-overview
+  cx ai-center insights --dashboard code-agents-overview --include-all
+  cx ai-center insights --area ai-app-drilldown --application prod --subsystem advisor --limit 20
   cx ai-center insights --area compliance -o json",
         group(ArgGroup::new("insights_target").required(true).multiple(true).args(["area", "dashboard"]))
     )]
@@ -4012,6 +4016,21 @@ Tabs are set on code-agents-overview, cursor, codex, claude-products and copilot
 other dashboards have none, so --tab returns nothing there"
         )]
         tab: Option<commands::ai_center::insights::InsightTab>,
+        /// Also return hidden insights and rules that did not fire. Not with --tab.
+        #[arg(long, conflicts_with = "tab")]
+        include_all: bool,
+        /// Only output items of this application (--area ai-app-drilldown only).
+        #[arg(long)]
+        application: Option<String>,
+        /// Only output items of this subsystem (--area ai-app-drilldown only).
+        #[arg(long)]
+        subsystem: Option<String>,
+        /// Only output items of this MCP server (--area ai-apps only).
+        #[arg(long)]
+        server: Option<String>,
+        /// The most output items per insight, 1-1000 (server default: 5).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=1000))]
+        limit: Option<u32>,
     },
 }
 
@@ -8748,9 +8767,23 @@ async fn main() -> Result<()> {
                     area,
                     dashboard,
                     tab,
+                    include_all,
+                    application,
+                    subsystem,
+                    server,
+                    limit,
                 } => {
-                    commands::ai_center::run_insights(&targets, area, dashboard, tab, output)
-                        .await?;
+                    let filters = commands::ai_center::insights::InsightFilters {
+                        include_all,
+                        application,
+                        subsystem,
+                        server,
+                        limit,
+                    };
+                    commands::ai_center::run_insights(
+                        &targets, area, dashboard, tab, &filters, output,
+                    )
+                    .await?;
                 }
             },
             Commands::Iam { cmd } => match cmd {

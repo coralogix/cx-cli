@@ -108,6 +108,71 @@ pub(super) fn api_enum<T: ValueEnum>(prefix: &str, value: &T) -> String {
     )
 }
 
+/// The optional query flags after `--area`, `--dashboard` and `--tab`.
+#[derive(Debug, Clone, Default)]
+pub struct InsightFilters {
+    pub include_all: bool,
+    pub application: Option<String>,
+    pub subsystem: Option<String>,
+    pub server: Option<String>,
+    pub limit: Option<u32>,
+}
+
+impl InsightFilters {
+    /// Refuse a filter on an area that does not take it, as the server does.
+    pub fn check(&self, area: InsightArea) -> std::result::Result<(), String> {
+        let only_for = [
+            (
+                "--application",
+                &self.application,
+                InsightArea::AiAppDrilldown,
+            ),
+            ("--subsystem", &self.subsystem, InsightArea::AiAppDrilldown),
+            ("--server", &self.server, InsightArea::AiApps),
+        ];
+        for (flag, value, flag_area) in only_for {
+            if value.is_some() && area != flag_area {
+                return Err(format!(
+                    "{flag} is only for --area {}",
+                    flag_name(&flag_area)
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The GET's query parameters. Old servers ignore the ones they do not know.
+pub(super) fn query_params(
+    dashboard: Option<InsightDashboard>,
+    tab: Option<InsightTab>,
+    filters: &InsightFilters,
+) -> Vec<(&'static str, String)> {
+    let mut params = Vec::new();
+    if let Some(dashboard) = dashboard {
+        params.push(("dashboard", api_enum("INSIGHT_DASHBOARD_", &dashboard)));
+    }
+    if let Some(tab) = tab {
+        params.push(("tab", api_enum("INSIGHT_TAB_", &tab)));
+    }
+    if filters.include_all {
+        params.push(("includeAll", "true".to_string()));
+    }
+    for (key, value) in [
+        ("application", &filters.application),
+        ("subsystem", &filters.subsystem),
+        ("server", &filters.server),
+    ] {
+        if let Some(value) = value {
+            params.push((key, value.clone()));
+        }
+    }
+    if let Some(limit) = filters.limit {
+        params.push(("limit", limit.to_string()));
+    }
+    params
+}
+
 /// From the insights subResources in the server's networking config.
 pub(super) fn permission(area: InsightArea) -> &'static str {
     match area {
@@ -120,16 +185,25 @@ pub(super) fn permission(area: InsightArea) -> &'static str {
 }
 
 /// Compact `k=v` rendering of an insight's output fields for the text table, arrays as
-/// their length; `-o json` has the full output.
+/// their length (`items=5 of 616` when `itemsTotal` says the list was cut); `-o json`
+/// has the full output.
 pub fn output_summary(output: &Value) -> String {
+    let items_total = output["itemsTotal"]
+        .as_u64()
+        .filter(|_| output["items"].is_array());
     output
         .as_object()
-        .map(|m| {
-            m.iter()
-                .map(|(k, v)| match v {
-                    Value::String(s) => format!("{k}={s}"),
-                    Value::Array(a) => format!("{k}={}", a.len()),
-                    other => format!("{k}={other}"),
+        .map(|fields| {
+            fields
+                .iter()
+                .filter(|(key, _)| !(items_total.is_some() && *key == "itemsTotal"))
+                .map(|(key, value)| match (value, items_total) {
+                    (Value::String(text), _) => format!("{key}={text}"),
+                    (Value::Array(array), Some(total)) if key == "items" => {
+                        format!("{key}={} of {total}", array.len())
+                    }
+                    (Value::Array(array), _) => format!("{key}={}", array.len()),
+                    (other, _) => format!("{key}={other}"),
                 })
                 .collect::<Vec<_>>()
                 .join(", ")
@@ -252,6 +326,66 @@ mod tests {
         );
         let long = output_summary(&json!({ "note": "x".repeat(500) }));
         assert_eq!(long.chars().count(), 120);
+    }
+
+    #[test]
+    fn output_summary_shows_the_items_cut() {
+        assert_eq!(
+            output_summary(&json!({ "items": [{}, {}], "itemsTotal": 616, "total": 9 })),
+            "items=2 of 616, total=9"
+        );
+        assert_eq!(
+            output_summary(&json!({ "itemsTotal": 616 })),
+            "itemsTotal=616"
+        );
+    }
+
+    #[test]
+    fn query_params_from_flags() {
+        assert!(query_params(None, None, &InsightFilters::default()).is_empty());
+        let filters = InsightFilters {
+            include_all: true,
+            application: Some("prod".to_string()),
+            subsystem: Some("advisor".to_string()),
+            server: None,
+            limit: Some(20),
+        };
+        assert_eq!(
+            query_params(Some(InsightDashboard::AiAppsApplication), None, &filters),
+            [
+                (
+                    "dashboard",
+                    "INSIGHT_DASHBOARD_AI_APPS_APPLICATION".to_string()
+                ),
+                ("includeAll", "true".to_string()),
+                ("application", "prod".to_string()),
+                ("subsystem", "advisor".to_string()),
+                ("limit", "20".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn filters_only_on_their_area() {
+        let server = InsightFilters {
+            server: Some("github".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(server.check(InsightArea::AiApps), Ok(()));
+        assert_eq!(
+            server.check(InsightArea::CodeAgents),
+            Err("--server is only for --area ai-apps".to_string())
+        );
+        let subsystem = InsightFilters {
+            subsystem: Some("advisor".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(subsystem.check(InsightArea::AiAppDrilldown), Ok(()));
+        assert_eq!(
+            subsystem.check(InsightArea::AiApps),
+            Err("--subsystem is only for --area ai-app-drilldown".to_string())
+        );
+        assert_eq!(InsightFilters::default().check(InsightArea::AiSpm), Ok(()));
     }
 
     #[test]

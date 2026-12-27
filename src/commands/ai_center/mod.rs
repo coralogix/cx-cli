@@ -21,7 +21,7 @@ use crate::error::CxError;
 use crate::execution::{fan_out, report_errors_and_collect_successes, ExecutionTarget};
 use crate::render;
 use api::AiCenterApi;
-use insights::{InsightArea, InsightDashboard, InsightTab};
+use insights::{InsightArea, InsightDashboard, InsightFilters, InsightTab};
 
 // ── Shared helpers ──────────────────────────────────────────────────
 
@@ -786,15 +786,17 @@ pub async fn run_insights(
     area: Option<InsightArea>,
     dashboard: Option<InsightDashboard>,
     tab: Option<InsightTab>,
+    filters: &InsightFilters,
     output: OutputFormat,
 ) -> Result<()> {
     let area = insights::resolve_area(area, dashboard).map_err(CxError::InvalidArgument)?;
+    filters.check(area).map_err(CxError::InvalidArgument)?;
     eprintln!("{}", "Fetching AI Center insights...".dimmed());
     let include_profile = targets.len() > 1;
 
     let per_profile = fan_out(targets, |t| async move {
         let api = AiCenterApi::new(&t.client);
-        Ok(api.get_insights(area, dashboard, tab).await?)
+        Ok(api.get_insights(area, dashboard, tab, filters).await?)
     })
     .await;
 

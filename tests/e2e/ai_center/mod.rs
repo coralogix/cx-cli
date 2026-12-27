@@ -147,6 +147,44 @@ fn ai_center_insights() {
         stderr.contains("dashboard cursor is in area code-agents, not ai-apps"),
         "{stderr}"
     );
+    let v = harness::run_ok_json(&[
+        "ai-center",
+        "insights",
+        "--area",
+        "code-agents",
+        "--include-all",
+        "-o",
+        "json",
+    ]);
+    harness::assert_object_with_keys(&v, &["insights", "computedAt"]);
+    // Shape only: a server without item filters ignores them and the limit.
+    let v = harness::run_ok_json(&[
+        "ai-center",
+        "insights",
+        "--area",
+        "ai-app-drilldown",
+        "--application",
+        "cx-cli-e2e",
+        "--subsystem",
+        "cx-cli-e2e",
+        "--limit",
+        "2",
+        "-o",
+        "json",
+    ]);
+    harness::assert_object_with_keys(&v, &["insights", "computedAt"]);
+    let stderr = harness::run_fail(&[
+        "ai-center",
+        "insights",
+        "--area",
+        "code-agents",
+        "--server",
+        "github",
+    ]);
+    assert!(
+        stderr.contains("--server is only for --area ai-apps"),
+        "{stderr}"
+    );
 }
 
 // ── Write lifecycles (writable e2e team) ─────────────────────────────────────

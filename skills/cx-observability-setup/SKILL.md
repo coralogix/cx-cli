@@ -12,6 +12,7 @@ description: >
   "notification preset", "test notification", "webhook actions",
   "manage Fleet configuration groups", "manage configuration overlays",
   "configure Fleet collectors", "update a collector configuration group",
+  "send a deployment event", "deployment marker from CI", "report a deploy",
   or wants to set up, configure, or manage the observability stack for a service or team.
 metadata:
   version: "0.1.0"
@@ -143,6 +144,20 @@ List responses are paginated. The JSON/TOON response includes a `next_page_token
 Create, update, and archive are writes that require explicit approval from the user for the specific resource and operation. Do not pass `--yes` based on your own assessment that a change is safe; wait for the user's approval, then pass `--yes` to proceed non-interactively. Archive removes a resource from default lists; retrieve archived resources with `--include-archived`. An active overlay must be deactivated before it can be archived.
 
 All commands support `-o json` for structured output and `-p <profile>` for profile selection.
+
+### Deployment Events
+
+Send a CD event from a CI job or CD system. It lands in `ops.cd_events` and drives deployment markers and Olly Deployments.
+
+| Command | Purpose |
+|---|---|
+| `cx deployments event --phase finished --status success --send-key-file <file>` | Send a finished deployment |
+| `cx deployments event ... --dry-run` | Print the JSON body, send nothing |
+
+- In GitHub Actions, GitLab CI and Azure Pipelines the revision, repository, pipeline and run come from the CI environment; service and environment come from `OTEL_SERVICE_NAME` / `OTEL_RESOURCE_ATTRIBUTES`. Flags win.
+- The key file needs an API key with `ops-events:AppendData` (a Send-Your-Data key), not the profile's query key. The host is `ingress.<domain>`, from `--region`, the profile, or `--ingress-url`.
+- `--phase started`, the systems `argo_rollouts`, `flux`, `other`, and the release, rollout, artifact, target, system-name and message flags need `--experimental-fields`. Do not pass it unless the user confirms the new ops-events gateway runs in their region.
+- Sending is a write: ask the user before sending. Use `--dry-run` to show the event first.
 
 ---
 

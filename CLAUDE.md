@@ -74,6 +74,7 @@ Cost & Storage:
 Integrations:
   integrations       Manage integrations, extensions, and contextual data
   setup              Guided setup of an integration, with progress the web app shows
+  deployments        Send deployment (CD) events from CI or a CD system
 
 Access:
   iam (risky)        Manage API keys, roles, scopes, users, groups, and IP access
@@ -219,6 +220,7 @@ Which CLI commands have user-facing skills in `skills/`:
 | `cx notifications` | `cx-observability-setup` | Covered |
 | `cx integrations` | `cx-observability-setup` | Covered |
 | `cx setup` | `cx-setup` | Covered |
+| `cx deployments` | `cx-observability-setup` | Covered (§ Deployment Events) |
 | `cx configuration-groups` | `cx-observability-setup` | Covered |
 | `cx configuration-overlays` | `cx-observability-setup` | Covered |
 | `cx schema` | `cx-telemetry-querying` | Covered (via gateway) |

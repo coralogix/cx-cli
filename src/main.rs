@@ -251,6 +251,7 @@ const ROOT_HELP: &str = "\
 \x1b[1m\x1b[4mIntegrations:\x1b[0m
   \x1b[1mintegrations\x1b[0m       Manage integrations, extensions, and contextual data
   \x1b[1msetup\x1b[0m              Guided setup of an integration, with progress the web app shows
+  \x1b[1mdeployments\x1b[0m        Send deployment (CD) events from CI or a CD system
 
 \x1b[1m\x1b[4mAccess:\x1b[0m
   \x1b[1miam\x1b[0m (risky)        Manage API keys, roles, scopes, users, groups, and IP access
@@ -848,6 +849,19 @@ Examples:
     Setup {
         #[command(subcommand)]
         cmd: SetupCmd,
+    },
+
+    /// Send deployment (CD) events to Coralogix from CI or a CD system.
+    ///
+    /// Events land in the ops.cd_events dataset and drive deployment markers
+    /// and Olly Deployments.
+    #[command(after_help = "\
+Examples:
+  cx deployments event --phase finished --status success --service payments-api --environment production --revision $GITHUB_SHA --send-key-file ~/.cx/send.key
+  cx deployments event --phase finished --status failure --system argocd --pipeline deploy-production --dry-run")]
+    Deployments {
+        #[command(subcommand)]
+        cmd: DeploymentsCmd,
     },
 
     /// Manage outgoing webhooks and automation actions.
@@ -1544,6 +1558,55 @@ impl ProfileLabelsCmd {
             ),
         }
     }
+}
+
+#[derive(Subcommand)]
+enum DeploymentsCmd {
+    /// Send one CD event to the ops-events gateway on the ingress host.
+    ///
+    /// Flags win over the environment. Without flags, the service and
+    /// environment come from OTEL_SERVICE_NAME / OTEL_RESOURCE_ATTRIBUTES, and
+    /// the revision, repository, pipeline and run from GitHub Actions
+    /// (GITHUB_*), GitLab CI (CI_*) or Azure Pipelines (BUILD_*). Values are
+    /// checked locally with the gateway's rules before sending.
+    ///
+    /// Flags marked [experimental field], the systems argo_rollouts, flux and
+    /// other, and --phase started (status RUNNING) need --experimental-fields:
+    /// send them only when the new ops-events gateway runs in your region.
+    ///
+    /// The key in --send-key-file needs the ops-events:AppendData permission;
+    /// the profile's own key is not used. The ingress host comes from
+    /// --ingress-url, else --region, else the profile's region.
+    #[command(after_help = "\
+Examples:
+  cx deployments event --phase finished --status success --service payments-api \\
+    --environment production --revision abc123 --system argocd --pipeline deploy-production \\
+    --send-key-file ~/.cx/send.key
+  cx deployments event --phase started --experimental-fields --release-id payments-2026.12.26-1 \\
+    --step 1 --total-steps 4 --weight 25 --strategy canary --send-key-file ~/.cx/send.key
+  cx deployments event --phase finished --status failure --message 'health check failed' \\
+    --experimental-fields --dry-run")]
+    Event(DeploymentEventCli),
+}
+
+#[derive(clap::Args)]
+struct DeploymentEventCli {
+    #[command(flatten)]
+    event: commands::deployments::event::EventArgs,
+
+    /// File with an API key that has ops-events:AppendData (for example from
+    /// `cx iam api-keys ensure --preset SendData --value-file <path>`).
+    #[arg(long, env = "CX_SEND_KEY_FILE")]
+    send_key_file: Option<PathBuf>,
+
+    /// Ingress base URL, such as https://ingress.eu2.coralogix.com. Needed for
+    /// a domain without an `api.` host (BYOC, private link).
+    #[arg(long)]
+    ingress_url: Option<String>,
+
+    /// Print the JSON body and send nothing.
+    #[arg(long)]
+    dry_run: bool,
 }
 
 #[derive(Subcommand)]
@@ -6852,6 +6915,47 @@ mod managed_profile_migration_tests {
     }
 }
 
+/// The ingress base URL for `cx deployments event`: from --region / CX_REGION,
+/// else from the one selected profile's region. The profile's key is not read.
+fn deployments_ingress_url(
+    cli: &Cli,
+    matches: &clap::ArgMatches,
+    global_cfg: &config::Config,
+) -> Result<String> {
+    let profile_from_cli = matches.value_source("profile") == Some(ValueSource::CommandLine);
+    let region_from_cli = matches.value_source("region") == Some(ValueSource::CommandLine);
+    let region = match cli.region.as_deref() {
+        Some(region) if region_from_cli || !profile_from_cli => region.parse::<config::Region>()?,
+        _ => {
+            if cli.profile.len() > 1 || !cli.label.is_empty() {
+                bail!(
+                    "cx deployments event sends to one team: pass a single --profile, or --region"
+                );
+            }
+            let name = cli
+                .profile
+                .first()
+                .cloned()
+                .unwrap_or_else(|| global_cfg.default_profile.clone());
+            let profile = config::load_profile(&name).map_err(|e| {
+                anyhow::anyhow!(
+                    "cannot read profile '{name}' for its region ({e}). Pass --region <region> \
+                     or --ingress-url <url>"
+                )
+            })?;
+            if profile.read_only {
+                bail!(
+                    "Write operation 'event' is blocked in read-only mode: read_only = true in profile '{name}'."
+                );
+            }
+            profile.region
+        }
+    };
+    Ok(commands::deployments::api::ingress_endpoint(
+        region.api_endpoint(),
+    )?)
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     // Handle shell completions before any stdout output.
@@ -7075,6 +7179,30 @@ async fn main() -> Result<()> {
             ProfilesCmd::Labels { cmd } => cmd.run(),
         };
         update_check::maybe_print_notice(OutputFormat::Text);
+        return result;
+    }
+
+    // Deployment events authenticate with a send key, not the profile's key:
+    // only the profile's region is read.
+    if let Commands::Deployments {
+        cmd: DeploymentsCmd::Event(ref event_cli),
+    } = cli.command
+    {
+        let output = explicit_output.unwrap_or(global_cfg_early.default_output_format);
+        let ingress_url = match (&event_cli.ingress_url, event_cli.dry_run) {
+            (Some(url), _) => Some(url.clone()),
+            (None, true) => None,
+            (None, false) => Some(deployments_ingress_url(&cli, &matches, &global_cfg_early)?),
+        };
+        let result = commands::deployments::run_event(commands::deployments::RunOptions {
+            event: &event_cli.event,
+            dry_run: event_cli.dry_run,
+            ingress_url: ingress_url.as_deref(),
+            send_key_file: event_cli.send_key_file.as_deref(),
+            output,
+        })
+        .await;
+        update_check::maybe_print_notice(output);
         return result;
     }
 
@@ -7427,6 +7555,7 @@ async fn main() -> Result<()> {
             Commands::Schema => unreachable!("handled above"),
             Commands::Completions { .. } => unreachable!("handled above"),
             Commands::Docs { .. } => unreachable!("handled above"),
+            Commands::Deployments { .. } => unreachable!("handled above"),
 
             Commands::Dataprime { cmd } => match cmd {
                 DataprimeCmd::List { .. } | DataprimeCmd::Show { .. } => {

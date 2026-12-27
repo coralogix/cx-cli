@@ -8,7 +8,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use clap::ValueEnum;
 use coralogix_cli::commands::ai_center::api::AiCenterApi;
 use coralogix_cli::commands::ai_center::code_agents::list_integrations;
-use coralogix_cli::commands::ai_center::insights::{InsightArea, InsightDashboard, InsightTab};
+use coralogix_cli::commands::ai_center::insights::{
+    InsightArea, InsightDashboard, InsightFilters, InsightTab,
+};
 use coralogix_cli::commands::ai_center::{
     api_name, check_evaluation_target, check_policy_target, run_add_policy, run_applications_get,
     run_applications_list, run_code_agents_integrations, run_code_agents_summary, run_coverage,
@@ -792,14 +794,26 @@ async fn insights_area_is_one_get_passed_through() {
 
     let targets = vec![common::test_target("test-profile", &server.uri())];
     let got = AiCenterApi::new(&targets[0].client)
-        .get_insights(InsightArea::Compliance, None, None)
+        .get_insights(
+            InsightArea::Compliance,
+            None,
+            None,
+            &InsightFilters::default(),
+        )
         .await
         .expect("insights should succeed");
     assert_eq!(got, body);
     for output in [OutputFormat::Json, OutputFormat::Toon, OutputFormat::Text] {
-        run_insights(&targets, Some(InsightArea::Compliance), None, None, output)
-            .await
-            .expect("insights should succeed");
+        run_insights(
+            &targets,
+            Some(InsightArea::Compliance),
+            None,
+            None,
+            &InsightFilters::default(),
+            output,
+        )
+        .await
+        .expect("insights should succeed");
     }
 }
 
@@ -829,13 +843,19 @@ async fn insights_sends_dashboard_and_tab() {
             Some(InsightArea::CodeAgents),
             Some(InsightDashboard::Cursor),
             Some(InsightTab::Cost),
+            &InsightFilters::default(),
             output,
         )
         .await
         .expect("insights should succeed");
     }
     let got = AiCenterApi::new(&targets[0].client)
-        .get_insights(InsightArea::CodeAgents, Some(InsightDashboard::Kiro), None)
+        .get_insights(
+            InsightArea::CodeAgents,
+            Some(InsightDashboard::Kiro),
+            None,
+            &InsightFilters::default(),
+        )
         .await
         .expect("a never-computed dashboard should succeed");
     assert_eq!(got, json!({}));
@@ -844,6 +864,7 @@ async fn insights_sends_dashboard_and_tab() {
         Some(InsightArea::CodeAgents),
         Some(InsightDashboard::Kiro),
         None,
+        &InsightFilters::default(),
         OutputFormat::Text,
     )
     .await
@@ -869,7 +890,12 @@ async fn insights_surfaces_api_errors() {
 
     let targets = vec![common::test_target("test-profile", &server.uri())];
     let err = AiCenterApi::new(&targets[0].client)
-        .get_insights(InsightArea::AiApps, Some(InsightDashboard::Cursor), None)
+        .get_insights(
+            InsightArea::AiApps,
+            Some(InsightDashboard::Cursor),
+            None,
+            &InsightFilters::default(),
+        )
         .await
         .expect_err("HTTP 400 must fail");
     assert!(
@@ -881,6 +907,7 @@ async fn insights_surfaces_api_errors() {
         Some(InsightArea::AiSpm),
         None,
         None,
+        &InsightFilters::default(),
         OutputFormat::Json,
     )
     .await
@@ -905,6 +932,7 @@ async fn insights_derives_or_checks_the_area() {
         None,
         Some(InsightDashboard::Cursor),
         None,
+        &InsightFilters::default(),
         OutputFormat::Json,
     )
     .await
@@ -914,6 +942,7 @@ async fn insights_derives_or_checks_the_area() {
         Some(InsightArea::AiApps),
         Some(InsightDashboard::Cursor),
         None,
+        &InsightFilters::default(),
         OutputFormat::Json,
     )
     .await
@@ -1402,4 +1431,59 @@ async fn code_agents_summary_fails_when_nothing_is_readable() {
     )
     .await
     .expect_err("a bad key must not look like empty data");
+}
+
+#[tokio::test]
+async fn insights_sends_filters_and_refuses_them_on_another_area() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{INSIGHTS}/ai-app-drilldown")))
+        .and(query_param("includeAll", "true"))
+        .and(query_param("application", "prod"))
+        .and(query_param("subsystem", "advisor"))
+        .and(query_param("limit", "20"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "insights": [{
+                "ruleId": "app.topErrors",
+                "output": { "items": [{ "application": "prod" }], "itemsTotal": 616 }
+            }]
+        })))
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    let targets = vec![common::test_target("test-profile", &server.uri())];
+    let filters = InsightFilters {
+        include_all: true,
+        application: Some("prod".to_string()),
+        subsystem: Some("advisor".to_string()),
+        server: None,
+        limit: Some(20),
+    };
+    for output in [OutputFormat::Json, OutputFormat::Text] {
+        run_insights(
+            &targets,
+            Some(InsightArea::AiAppDrilldown),
+            None,
+            None,
+            &filters,
+            output,
+        )
+        .await
+        .expect("insights should succeed");
+    }
+    let err = run_insights(
+        &targets,
+        Some(InsightArea::CodeAgents),
+        None,
+        None,
+        &filters,
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("--application on another area must be refused before the request");
+    assert!(
+        format!("{err:#}").contains("--application is only for --area ai-app-drilldown"),
+        "{err:#}"
+    );
 }

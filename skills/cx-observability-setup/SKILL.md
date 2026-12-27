@@ -124,7 +124,7 @@ Use these commands to manage collector configurations and overlays in Fleet Mana
 | Command | Purpose |
 |---|---|
 | `cx configuration-groups list` | List configuration groups; use `--include-archived`, `--page-size`, and `--page-token` as needed |
-| `cx configuration-groups get <id>` | Get the latest group family and its remote configurations |
+| `cx configuration-groups get <id>` | Get the latest group family, its remote configurations, agent status counts, and upgrade progress |
 | `cx configuration-groups create --from-file <file>` | Create a group with a raw Collector configuration or preset family |
 | `cx configuration-groups update <id> --update-mask <fields> --from-file <file>` | Update only the listed group fields |
 | `cx configuration-groups archive <id>` | Archive a group |
@@ -135,6 +135,26 @@ Use these commands to manage collector configurations and overlays in Fleet Mana
 | `cx configuration-overlays archive <id>` | Archive an overlay |
 
 **Update masks are required.** The API applies only fields named by `--update-mask`. A field named in the mask but omitted from the JSON body may be cleared or reset to its default, so include every intended value in the body. For example, `--update-mask description` should be paired with a body like `{"description":"Updated description"}`.
+
+**Check whether agents applied a configuration.** `family.agentStatusCounts` counts agents by the last apply status they reported: `applied`, `applying`, `failed`, and `unmanaged` (they match but do not accept remote configuration). Values are strings, and only agents that reported in the last 6 minutes count. `get` and `list` return it while the family is active; when it is absent, the latest family is inactive, but an older family can still be active, so do not report it as zero agents.
+
+```bash
+cx configuration-groups list -o json | jq '.groups[] | {name, counts: .family.agentStatusCounts}'
+```
+
+**Upgrade collectors with `family.upgrade`.** Set `{"simple": {}}` to offer the family's Collector version to all matching agents at once, or `{"batched": {"stepPercent": 25}}` to go in batches; a failed agent blocks the next batch. A raw family also needs `raw.collectorVersion`. Track progress with `family.rollout` from `get` (not `list`), because `agentStatusCounts` leaves out agents that wait for a batch. Mask `family.upgrade` with no `upgrade` in the body to turn upgrades off.
+
+```bash
+echo '{"family":{"upgrade":{"batched":{"stepPercent":25}}}}' | cx configuration-groups update <id> --update-mask family.upgrade
+```
+
+**Choose a preset's agents with `family.preset.agentSelectorOverride`.** It is a flat map of agent attributes that replaces the generated selector on every remote configuration of the preset; an agent must match all of them. A `service.version` set there stays fixed, so agents can stop matching after a `chartVersion` change or an upgrade. `cx.agent.type` is rejected for `CHART_NAME_OTEL_INTEGRATION`. An empty map restores the generated selector.
+
+```bash
+echo '{"family":{"preset":{"agentSelectorOverride":{"cx.cluster.name":"production-eu2"}}}}' | cx configuration-groups update <id> --update-mask family.preset.agentSelectorOverride
+```
+
+`--update-mask family.preset` replaces the whole preset and clears an `agentSelectorOverride` that the body omits. To change one preset field, mask only that field, such as `family.preset.chartVersion`.
 
 **Keep changes inactive unless activation is requested.** New groups and overlays default to inactive. Activating a group family can deliver its Collector configuration to matching agents. Activating an overlay requires at least one target and can change the configuration delivered to those agents. Use a non-production profile for lifecycle testing.
 

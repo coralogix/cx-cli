@@ -175,6 +175,88 @@ fn configuration_groups_lifecycle() {
     );
 }
 
+/// The group is inactive, so its selector never picks an agent of the test team.
+#[test]
+#[ignore]
+fn configuration_groups_preset_selector_and_upgrade() {
+    if harness::require_write_creds("configuration_groups_preset_selector_and_upgrade").is_none() {
+        return;
+    }
+
+    let name = harness::unique_name("cfg-preset");
+    let body = json!({
+        "name": name,
+        "family": {
+            "active": false,
+            "preset": {
+                "chartName": "CHART_NAME_OTEL_INTEGRATION",
+                "chartVersion": "0.0.289",
+                "observabilityFeatures": "{\"logs\":{\"enabled\":true}}",
+                "metadata": {"ClusterName": name, "KubernetesRunningOn": "openshift"},
+                "agentSelectorOverride": {"cx.cluster.name": name}
+            },
+            "upgrade": {"batched": {"stepPercent": 25}}
+        }
+    });
+    let file = harness::JsonFile::new("cfg-preset", &body);
+    let created = harness::run_write_json(&[
+        "configuration-groups",
+        "create",
+        "--from-file",
+        file.path(),
+        "-o",
+        "json",
+    ]);
+    let id = harness::id_from_response(&created)
+        .unwrap_or_else(|| panic!("configuration group create returned no id: {created}"));
+    let _cleanup = harness::Cleanup::new(&["configuration-groups", "archive", &id]);
+
+    let get = || harness::run_ok_json(&["configuration-groups", "get", &id, "-o", "json"]);
+    let selector = "/family/preset/agentSelectorOverride";
+    let got = get();
+    assert_eq!(
+        got.pointer(selector),
+        Some(&json!({"cx.cluster.name": name}))
+    );
+    assert_eq!(
+        got.pointer("/family/upgrade/batched/stepPercent"),
+        Some(&json!(25))
+    );
+    let text = harness::run_ok_nonempty(&["configuration-groups", "get", &id]);
+    let text = String::from_utf8_lossy(&text);
+    assert!(
+        text.contains(&format!("cx.cluster.name={name}")),
+        "summary should show the selector override: {text}"
+    );
+
+    // Clear the override; the upgrade is not in the mask, so it stays.
+    let update = harness::JsonFile::new(
+        "cfg-preset-update",
+        &json!({"family": {"preset": {"agentSelectorOverride": {}}}}),
+    );
+    harness::run_write_json(&[
+        "configuration-groups",
+        "update",
+        &id,
+        "--update-mask",
+        "family.preset.agentSelectorOverride",
+        "--from-file",
+        update.path(),
+        "-o",
+        "json",
+    ]);
+    let got = get();
+    assert!(got
+        .pointer(selector)
+        .and_then(serde_json::Value::as_object)
+        .map(serde_json::Map::is_empty)
+        .unwrap_or(true));
+    assert_eq!(
+        got.pointer("/family/upgrade/batched/stepPercent"),
+        Some(&json!(25))
+    );
+}
+
 #[test]
 #[ignore]
 fn configuration_overlays_list() {

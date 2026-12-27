@@ -297,7 +297,10 @@ async fn many_or_joins_follow_yes_and_agent_mode() {
         .join(" or ");
     let run = |agent: bool, yes: bool| {
         let mut cmd = assert_cmd::Command::cargo_bin("cx").unwrap();
-        cmd.env_clear().env("CX_HOME", &home);
+        cmd.env("CX_HOME", &home);
+        for var in coralogix_cli::safety::AGENT_ENV_VARS {
+            cmd.env_remove(var);
+        }
         if agent {
             cmd.env("CX_AGENT_MODE", "1");
         }

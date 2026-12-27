@@ -142,7 +142,7 @@ Use these commands to manage collector configurations and overlays in Fleet Mana
 cx configuration-groups list -o json | jq '.groups[] | {name, counts: .family.agentStatusCounts}'
 ```
 
-**Upgrade collectors with `family.upgrade`.** Set `{"simple": {}}` to offer the family's Collector version to all matching agents at once, or `{"batched": {"stepPercent": 25}}` to go in batches; a failed agent blocks the next batch. A raw family also needs `raw.collectorVersion`. Track progress with `family.rollout` from `get` (not `list`), because `agentStatusCounts` leaves out agents that wait for a batch. Mask `family.upgrade` with no `upgrade` in the body to turn upgrades off.
+**Upgrade collectors with `family.upgrade`.** Set `{"simple": {}}` to offer the family's Collector version to all matching agents at once, or `{"batched": {"stepPercent": 25}}` to go in batches; a failed agent blocks the next batch. A raw family also needs `raw.collectorVersion`. Track progress with `family.rollout` from `get` (not `list`), because `agentStatusCounts` leaves out agents that wait for a batch. Mask `family.upgrade` with no `upgrade` in the body to turn upgrades off. A raw family with a `collectorVersion` then needs that same `service.version` in every agent selector, or the update is rejected.
 
 ```bash
 echo '{"family":{"upgrade":{"batched":{"stepPercent":25}}}}' | cx configuration-groups update <id> --update-mask family.upgrade

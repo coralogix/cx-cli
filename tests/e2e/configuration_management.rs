@@ -178,8 +178,8 @@ fn configuration_groups_lifecycle() {
 /// The group is inactive, so its selector never picks an agent of the test team.
 #[test]
 #[ignore]
-fn configuration_groups_preset_selector_and_upgrade() {
-    if harness::require_write_creds("configuration_groups_preset_selector_and_upgrade").is_none() {
+fn configuration_groups_preset_selector_override() {
+    if harness::require_write_creds("configuration_groups_preset_selector_override").is_none() {
         return;
     }
 
@@ -194,8 +194,7 @@ fn configuration_groups_preset_selector_and_upgrade() {
                 "observabilityFeatures": "{\"logs\":{\"enabled\":true}}",
                 "metadata": {"ClusterName": name, "KubernetesRunningOn": "openshift"},
                 "agentSelectorOverride": {"cx.cluster.name": name}
-            },
-            "upgrade": {"batched": {"stepPercent": 25}}
+            }
         }
     });
     let file = harness::JsonFile::new("cfg-preset", &body);
@@ -218,10 +217,6 @@ fn configuration_groups_preset_selector_and_upgrade() {
         got.pointer(selector),
         Some(&json!({"cx.cluster.name": name}))
     );
-    assert_eq!(
-        got.pointer("/family/upgrade/batched/stepPercent"),
-        Some(&json!(25))
-    );
     let text = harness::run_ok_nonempty(&["configuration-groups", "get", &id]);
     let text = String::from_utf8_lossy(&text);
     assert!(
@@ -229,7 +224,6 @@ fn configuration_groups_preset_selector_and_upgrade() {
         "summary should show the selector override: {text}"
     );
 
-    // Clear the override; the upgrade is not in the mask, so it stays.
     let update = harness::JsonFile::new(
         "cfg-preset-update",
         &json!({"family": {"preset": {"agentSelectorOverride": {}}}}),
@@ -251,10 +245,67 @@ fn configuration_groups_preset_selector_and_upgrade() {
         .and_then(serde_json::Value::as_object)
         .map(serde_json::Map::is_empty)
         .unwrap_or(true));
+}
+
+/// The group is inactive, so no agent is offered the upgrade.
+#[test]
+#[ignore]
+fn configuration_groups_upgrade() {
+    if harness::require_write_creds("configuration_groups_upgrade").is_none() {
+        return;
+    }
+
+    let name = harness::unique_name("cfg-upgrade");
+    // The API takes an upgrade only to a version with a published Collector package.
+    let body = json!({
+        "name": name,
+        "family": {
+            "active": false,
+            "raw": {
+                "collectorVersion": "0.161.0",
+                "remoteConfigurations": [{
+                    "name": "manual-test",
+                    "rawConfiguration": RAW_CONFIGURATION,
+                    "agentSelector": {"attributes": {"cx.cluster.name": name, "service.version": "0.161.0"}}
+                }]
+            },
+            "upgrade": {"batched": {"stepPercent": 25}}
+        }
+    });
+    let file = harness::JsonFile::new("cfg-upgrade", &body);
+    let created = harness::run_write_json(&[
+        "configuration-groups",
+        "create",
+        "--from-file",
+        file.path(),
+        "-o",
+        "json",
+    ]);
+    let id = harness::id_from_response(&created)
+        .unwrap_or_else(|| panic!("configuration group create returned no id: {created}"));
+    let _cleanup = harness::Cleanup::new(&["configuration-groups", "archive", &id]);
+
+    let get = || harness::run_ok_json(&["configuration-groups", "get", &id, "-o", "json"]);
     assert_eq!(
-        got.pointer("/family/upgrade/batched/stepPercent"),
+        get().pointer("/family/upgrade/batched/stepPercent"),
         Some(&json!(25))
     );
+
+    let off = harness::JsonFile::new("cfg-upgrade-off", &json!({"family": {}}));
+    harness::run_write_json(&[
+        "configuration-groups",
+        "update",
+        &id,
+        "--update-mask",
+        "family.upgrade",
+        "--from-file",
+        off.path(),
+        "-o",
+        "json",
+    ]);
+    assert!(get()
+        .pointer("/family/upgrade")
+        .is_none_or(serde_json::Value::is_null));
 }
 
 #[test]

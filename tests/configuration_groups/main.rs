@@ -212,6 +212,7 @@ fn cx_text(server_uri: &str, args: &[&str]) -> String {
         .unwrap()
         .env("HOME", &home)
         .env("USERPROFILE", &home)
+        .env("CX_HOME", &home)
         .env("NO_COLOR", "1")
         .env_remove("CX_API_KEY")
         .env_remove("CX_REGION")

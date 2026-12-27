@@ -32,6 +32,8 @@ mod cases;
 mod configuration_management;
 #[path = "e2e/connectors.rs"]
 mod connectors;
+#[path = "e2e/context/mod.rs"]
+mod context;
 #[path = "e2e/contextual_data.rs"]
 mod contextual_data;
 #[path = "e2e/custom_enrichments.rs"]
@@ -94,6 +96,8 @@ mod scopes;
 mod search_fields;
 #[path = "e2e/service_catalog.rs"]
 mod service_catalog;
+#[path = "e2e/setup.rs"]
+mod setup;
 #[path = "e2e/slos.rs"]
 mod slos;
 #[path = "e2e/spans/mod.rs"]

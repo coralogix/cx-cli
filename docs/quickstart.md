@@ -288,6 +288,7 @@ Commands are grouped by domain. Run `cx --help` for the full organized listing, 
 | Command | Purpose |
 |---|---|
 | `cx integrations` | Manage integrations, extensions, and contextual data |
+| `cx setup` | Guided setup of an integration, with progress the web app shows |
 
 **Access**
 

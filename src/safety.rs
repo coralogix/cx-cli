@@ -20,13 +20,17 @@ const WRITE_VERBS: &[&str] = &[
     "disable",
     "enable",
     "ensure",
+    "flow",
     "mute",
+    "name",
     "overwrite",
     "remove",
     "rename",
     "reorder",
     "replace",
+    "reset",
     "resolve",
+    "revert",
     "run",
     "set",
     "set-active",
@@ -38,6 +42,7 @@ const WRITE_VERBS: &[&str] = &[
     "set-status",
     "settings-update",
     "share",
+    "start",
     "stop",
     "unacknowledge",
     "unarchive",
@@ -458,6 +463,7 @@ mod tests {
             "run",
             "set-schedule",
             "share",
+            "name",
         ];
         for verb in verbs {
             assert!(

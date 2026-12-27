@@ -85,6 +85,7 @@ pub async fn fetch_if_stale() {
     state.skills_installed_for = latest_state.skills_installed_for;
     state.skills_unknown_noticed_for = latest_state.skills_unknown_noticed_for;
     state.skills_agents = latest_state.skills_agents;
+    state.experimental_skills_pending = latest_state.experimental_skills_pending;
     state.skills_refresh_attempted_for = latest_state.skills_refresh_attempted_for;
     state.skills_refresh_attempted_at = latest_state.skills_refresh_attempted_at;
     let _ = state.save();
@@ -379,6 +380,9 @@ fn refresh_decision(
 /// run the install.
 fn skills_status_with_refresh(state: &VersionCheckCache, current: &str) -> SkillsStatus {
     let status = skills_status(state, current);
+    // Retried without a notice: the published skills are not old.
+    let only_pending = !state.experimental_skills_pending.is_empty()
+        && published_skills_are_current(state, current);
     let decision = refresh_decision(
         &status,
         auto_refresh_allowed,
@@ -388,11 +392,19 @@ fn skills_status_with_refresh(state: &VersionCheckCache, current: &str) -> Skill
         Utc::now(),
     );
     match decision {
+        RefreshDecision::Start if crate::commands::skills::global_install_is_running() => {
+            SkillsStatus::Current
+        }
         RefreshDecision::Start if spawn_skills_refresh() => {
             crate::version_cache::record_skills_refresh_attempt(current);
-            SkillsStatus::Refreshing
+            if only_pending {
+                SkillsStatus::Current
+            } else {
+                SkillsStatus::Refreshing
+            }
         }
         RefreshDecision::InProgress => SkillsStatus::Current,
+        _ if only_pending => SkillsStatus::Current,
         _ => without_repeat_unknown_notice(
             status,
             state.skills_unknown_noticed_for.as_deref(),
@@ -457,12 +469,63 @@ fn spawn_skills_refresh() -> bool {
 }
 
 fn skills_status(state: &VersionCheckCache, current: &str) -> SkillsStatus {
+    let experimental = !crate::experimental::skills(&crate::experimental::enabled()).is_empty();
+    // A refresh does not update experimental skills whose features are off.
+    let lock = if experimental {
+        crate::commands::skills::global_lock_cx_skills
+    } else {
+        crate::commands::skills::global_lock_published_skills
+    };
+    let status = recorded_skills_status(state, current, lock);
+    let pending = experimental && !state.experimental_skills_pending.is_empty();
+    with_pending_skills(
+        status,
+        pending,
+        state.skills_installed_for.as_deref(),
+        current,
+    )
+}
+
+/// Whether the installed skills match `current`, apart from experimental ones.
+pub fn published_skills_are_current(state: &VersionCheckCache, current: &str) -> bool {
+    let lock = crate::commands::skills::global_lock_published_skills;
+    recorded_skills_status(state, current, lock) == SkillsStatus::Current
+}
+
+/// Whether an installed experimental skill is older than `current`.
+pub fn experimental_skills_are_stale(current: &str) -> bool {
+    let lock = crate::commands::skills::global_lock_experimental_skills;
+    skills_status_with(None, current, binary_built_at(), lock) == SkillsStatus::Unknown
+}
+
+fn recorded_skills_status(
+    state: &VersionCheckCache,
+    current: &str,
+    read_lock: fn() -> Option<LockedCxSkills>,
+) -> SkillsStatus {
     skills_status_with(
         state.skills_installed_for.as_deref(),
         current,
         binary_built_at(),
-        crate::commands::skills::global_lock_cx_skills,
+        read_lock,
     )
+}
+
+/// Experimental skills that failed to install make current skills `Unknown`,
+/// so the refresh retries them. Not with skills from a newer cx: the retry
+/// would install older ones.
+fn with_pending_skills(
+    status: SkillsStatus,
+    pending: bool,
+    installed_for: Option<&str>,
+    current: &str,
+) -> SkillsStatus {
+    let newer = installed_for.is_some_and(|v| is_newer(v, current));
+    if status == SkillsStatus::Current && pending && !newer {
+        SkillsStatus::Unknown
+    } else {
+        status
+    }
 }
 
 /// When this binary was built (set by `build.rs`).
@@ -762,6 +825,23 @@ mod tests {
                 lock_at("2026-10-02T08:00:00Z")
             }),
             SkillsStatus::Current
+        );
+    }
+
+    #[test]
+    fn pending_experimental_skills_are_refreshed() {
+        let status = |status, pending, installed_for| {
+            with_pending_skills(status, pending, installed_for, "0.1.30")
+        };
+        let current = || SkillsStatus::Current;
+        let unknown = SkillsStatus::Unknown;
+        assert_eq!(status(current(), true, Some("0.1.30")), unknown);
+        assert_eq!(status(current(), true, None), unknown);
+        assert_eq!(status(current(), false, Some("0.1.30")), current());
+        assert_eq!(status(current(), true, Some("0.1.31")), current());
+        assert_eq!(
+            status(SkillsStatus::Outdated, true, Some("0.1.29")),
+            SkillsStatus::Outdated
         );
     }
 

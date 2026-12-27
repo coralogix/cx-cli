@@ -94,6 +94,7 @@ jobs:
           CX_E2E_ALLOW_WRITES: "1"
           CX_E2E_RUN_ID: ${{ github.run_id }}${{ github.run_attempt }}
           CX_E2E_SKIP_OLLY: ${{ vars.CX_E2E_SKIP_OLLY || '' }}
+          CX_E2E_SKIP_CONTEXT: ${{ vars.CX_E2E_SKIP_CONTEXT || '' }}
         # Tests are independent (unique names, own cleanup), so they run in
         # parallel. The sweeper is excluded here because it already ran.
         run: cargo test --locked --test e2e -- --ignored --test-threads=4 --skip sweep_stale_e2e_resources

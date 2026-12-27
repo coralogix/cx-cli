@@ -125,7 +125,7 @@ Use these commands to manage collector configurations and overlays in Fleet Mana
 |---|---|
 | `cx configuration-groups list` | List configuration groups; use `--include-archived`, `--page-size`, and `--page-token` as needed |
 | `cx configuration-groups get <id>` | Get the latest group family, its remote configurations, agent status counts, and upgrade progress |
-| `cx configuration-groups create --from-file <file>` | Create a group with a raw Collector configuration or preset family |
+| `cx configuration-groups create --from-file <file>` | Create a group with a raw Collector configuration or preset family, optionally with an upgrade or an agent selector override |
 | `cx configuration-groups update <id> --update-mask <fields> --from-file <file>` | Update only the listed group fields |
 | `cx configuration-groups archive <id>` | Archive a group |
 | `cx configuration-overlays list` | List configuration overlays, including optional archived and page filters |
@@ -135,6 +135,52 @@ Use these commands to manage collector configurations and overlays in Fleet Mana
 | `cx configuration-overlays archive <id>` | Archive an overlay |
 
 **Update masks are required.** The API applies only fields named by `--update-mask`. A field named in the mask but omitted from the JSON body may be cleared or reset to its default, so include every intended value in the body. For example, `--update-mask description` should be paired with a body like `{"description":"Updated description"}`.
+
+**Create a group with exactly one of `family.preset` or `family.raw`.** The group cannot switch between them later. With a preset, Coralogix generates the Collector configurations from a template. `observabilityFeatures` is a JSON object encoded as a string, and `CHART_NAME_OTEL_INTEGRATION` (Kubernetes) needs `ClusterName` in `metadata`. `agentSelectorOverride` and `upgrade` are optional; both are explained below.
+
+```json
+{
+  "name": "production-kubernetes",
+  "family": {
+    "active": false,
+    "preset": {
+      "chartName": "CHART_NAME_OTEL_INTEGRATION",
+      "chartVersion": "0.0.289",
+      "observabilityFeatures": "{\"logs\":{\"enabled\":true}}",
+      "metadata": { "ClusterName": "production-eu2", "KubernetesRunningOn": "openshift" },
+      "agentSelectorOverride": { "cx.cluster.name": "production-eu2" }
+    }
+  }
+}
+```
+
+With `raw`, you write each Collector configuration and its `agentSelector.attributes`. When `collectorVersion` is set and there is no `upgrade`, every selector needs `service.version` with that same version.
+
+```json
+{
+  "name": "production-hosts",
+  "family": {
+    "active": false,
+    "raw": {
+      "collectorVersion": "0.161.0",
+      "remoteConfigurations": [
+        {
+          "name": "agent",
+          "rawConfiguration": "receivers:\n  otlp:\n    protocols:\n      grpc: {}\nexporters:\n  debug: {}\nservice:\n  pipelines:\n    traces:\n      receivers: [otlp]\n      exporters: [debug]\n",
+          "agentSelector": { "attributes": { "cx.agent.type": "agent" } }
+        }
+      ]
+    },
+    "upgrade": { "batched": { "stepPercent": 25 } }
+  }
+}
+```
+
+```bash
+cx configuration-groups create --from-file group.json
+```
+
+To start from an existing group, read it with `cx configuration-groups get <id> -o json` and keep only the settings. Drop IDs, `version`, hashes, timestamps, `agentStatusCounts`, `rollout`, and a preset's `collectorVersion` and `remoteConfigurations`: the API sets those.
 
 **Check whether agents applied a configuration.** `family.agentStatusCounts` counts agents by the last apply status they reported: `applied`, `applying`, `failed`, and `unmanaged` (they match but do not accept remote configuration). Values are strings, and only agents that reported in the last 6 minutes count. `get` and `list` return it while the family is active; when it is absent, the latest family is inactive, but an older family can still be active, so do not report it as zero agents.
 

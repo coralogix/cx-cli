@@ -3977,8 +3977,9 @@ With `-o json` the API's JSON is printed as returned; the default table is a sho
 You get only the insights that the web app shows. `--include-all` also returns `hidden`
 insights and `not fired` ones (rules that did not fire at the last run, flagged
 `filteredByThreshold: true`). The State column marks them.
-Each insight returns at most `--limit` output items (server default: 5). When the list is cut,
-`output.itemsTotal` gives the full count, and the table shows `items=5 of 616`.
+Each insight returns at most `--limit` output items (default: 5), biggest first. Lists inside an
+item are cut too. A cut list has its full count in `<name>Total` (`output.itemsTotal`), and the
+table shows `items=5 of 616`. With a filter, `output` has only the matching items.
 With `--application`, `--subsystem` or `--server`, insights with no matching item are left out.
 
 Examples:
@@ -4028,9 +4029,9 @@ other dashboards have none, so --tab returns nothing there"
         /// Only output items of this MCP server (--area ai-apps only).
         #[arg(long)]
         server: Option<String>,
-        /// The most output items per insight, 1-1000 (server default: 5).
-        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=1000))]
-        limit: Option<u32>,
+        /// The most entries per list in each insight, 1-1000.
+        #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u32).range(1..=1000))]
+        limit: u32,
     },
 }
 
@@ -8778,7 +8779,7 @@ async fn main() -> Result<()> {
                         application,
                         subsystem,
                         server,
-                        limit,
+                        limit: Some(limit),
                     };
                     commands::ai_center::run_insights(
                         &targets, area, dashboard, tab, &filters, output,

@@ -148,7 +148,7 @@ cx configuration-groups list -o json | jq '.groups[] | {name, counts: .family.ag
 echo '{"family":{"upgrade":{"batched":{"stepPercent":25}}}}' | cx configuration-groups update <id> --update-mask family.upgrade
 ```
 
-**Choose a preset's agents with `family.preset.agentSelectorOverride`.** It is a flat map of agent attributes that replaces the generated selector on every remote configuration of the preset; an agent must match all of them. A `service.version` set there stays fixed, so agents can stop matching after a `chartVersion` change or an upgrade. `cx.agent.type` is rejected for `CHART_NAME_OTEL_INTEGRATION`. An empty map restores the generated selector.
+**Choose a preset's agents with `family.preset.agentSelectorOverride`.** It is a flat map of agent attributes that replaces the generated selector on every remote configuration of the preset; an agent must match all of them. A `service.version` set there stays fixed, so agents can stop matching after a `chartVersion` change or an upgrade. `CHART_NAME_OTEL_INTEGRATION` keeps its own `cx.agent.type` on each remote configuration and rejects one in the override. An empty map restores the generated selector.
 
 ```bash
 echo '{"family":{"preset":{"agentSelectorOverride":{"cx.cluster.name":"production-eu2"}}}}' | cx configuration-groups update <id> --update-mask family.preset.agentSelectorOverride

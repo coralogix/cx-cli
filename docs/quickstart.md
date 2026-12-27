@@ -271,7 +271,7 @@ Commands are grouped by domain. Run `cx --help` for the full organized listing, 
 
 | Command | Purpose |
 |---|---|
-| `cx configuration-groups` | Manage Fleet Manager configuration groups, including their collector families, agent selectors, collector upgrades, and agent status |
+| `cx configuration-groups` | Manage Fleet Manager configuration groups, including their collector families and agent selectors |
 | `cx configuration-overlays` | Manage Fleet Manager collector configuration overlays, targets, and schedules |
 
 **Cost & Storage**

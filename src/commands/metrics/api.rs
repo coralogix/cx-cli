@@ -35,11 +35,23 @@ pub struct MetricInstantSample {
     pub value: [Value; 2],
 }
 
+/// The type of the PromQL expression decides the shape: a range selector such
+/// as `up[5m]` returns the raw samples of each series (`resultType: matrix`).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    untagged,
+    expecting = "expected a vector or matrix result from the instant query"
+)]
+pub enum PromQueryInstantResult {
+    Vector(Vec<MetricInstantSample>),
+    Matrix(Vec<MetricRangeSeries>),
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PromQueryInstantData {
     #[serde(rename = "resultType")]
     pub result_type: String,
-    pub result: Vec<MetricInstantSample>,
+    pub result: PromQueryInstantResult,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

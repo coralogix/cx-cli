@@ -143,6 +143,25 @@ async fn metrics_query_draws_one_value_as_stat() {
 }
 
 #[tokio::test]
+async fn metrics_query_of_a_range_vector_says_why_it_is_not_drawn() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/metrics/api/v1/query"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status": "success",
+            "data": {"resultType": "matrix", "result": [
+                {"metric": {}, "values": [[1_797_411_600, "16"]]}
+            ]}
+        })))
+        .mount(&server)
+        .await;
+    let home = home_for(&server.uri(), "");
+    let (ok, _, err) = run(&home, &["metrics", "query", "up[5m]", "-o", "visualize"]);
+    assert!(!ok);
+    assert!(err.contains("returns a range vector"), "{err}");
+}
+
+#[tokio::test]
 async fn metrics_query_range_draws_lines() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

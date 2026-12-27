@@ -124,8 +124,8 @@ Use these commands to manage collector configurations and overlays in Fleet Mana
 | Command | Purpose |
 |---|---|
 | `cx configuration-groups list` | List configuration groups; use `--include-archived`, `--page-size`, and `--page-token` as needed |
-| `cx configuration-groups get <id>` | Get the latest group family, its remote configurations, agent status counts, and upgrade progress |
-| `cx configuration-groups create --from-file <file>` | Create a group with a raw Collector configuration or preset family, optionally with an upgrade or an agent selector override |
+| `cx configuration-groups get <id>` | Get the latest group family and its remote configurations |
+| `cx configuration-groups create --from-file <file>` | Create a group with a raw Collector configuration or preset family |
 | `cx configuration-groups update <id> --update-mask <fields> --from-file <file>` | Update only the listed group fields |
 | `cx configuration-groups archive <id>` | Archive a group |
 | `cx configuration-overlays list` | List configuration overlays, including optional archived and page filters |

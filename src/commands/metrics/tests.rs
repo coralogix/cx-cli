@@ -460,6 +460,17 @@ fn count_joins_counts_or_outside_filters_strings_and_comments() {
 }
 
 #[test]
+fn an_or_right_after_a_label_filter_is_counted() {
+    let expr = (0..40)
+        .map(|i| format!("metric_{i}{{}}"))
+        .collect::<Vec<_>>()
+        .join("or ");
+    assert_eq!(count_joins(&expr), 39);
+    assert!(refuse_many_joins(&expr, false, true).is_err());
+    assert_eq!(count_joins("a{}or{}b"), 1);
+}
+
+#[test]
 fn refuse_many_joins_only_above_the_limit() {
     assert!(refuse_many_joins("sum(rate(e[5m])) or vector(0)", false, true).is_ok());
     assert!(refuse_many_joins(&or_branches(MAX_JOINS + 1), false, true).is_ok());

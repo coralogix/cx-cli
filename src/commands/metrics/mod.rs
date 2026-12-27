@@ -45,8 +45,10 @@ fn count_joins(expr: &str) -> usize {
                 chars.by_ref().find(|&d| d == '\n');
                 code.push(' ');
             }
-            '{' => in_braces = true,
-            '}' => in_braces = false,
+            '{' | '}' => {
+                in_braces = c == '{';
+                code.push(' ');
+            }
             _ if in_braces => {}
             c => code.push(c),
         }

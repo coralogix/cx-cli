@@ -8,7 +8,9 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::insights::{api_enum, flag_name, permission, InsightArea, InsightDashboard, InsightTab};
+use super::insights::{
+    flag_name, permission, query_params, InsightArea, InsightDashboard, InsightFilters, InsightTab,
+};
 use crate::api_client::CxClient;
 use crate::error::{CxError, Result};
 
@@ -146,15 +148,10 @@ impl<'a> AiCenterApi<'a> {
         area: InsightArea,
         dashboard: Option<InsightDashboard>,
         tab: Option<InsightTab>,
+        filters: &InsightFilters,
     ) -> Result<Value> {
         let path = format!("{INSIGHTS_BASE}/{}", flag_name(&area));
-        let mut params = Vec::new();
-        if let Some(d) = dashboard {
-            params.push(("dashboard", api_enum("INSIGHT_DASHBOARD_", &d)));
-        }
-        if let Some(t) = tab {
-            params.push(("tab", api_enum("INSIGHT_TAB_", &t)));
-        }
+        let params = query_params(dashboard, tab, filters);
         let params: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
         self.client.get(&path, &params).await.map_err(|e| match e {
             CxError::Permission(msg) => CxError::Permission(format!(

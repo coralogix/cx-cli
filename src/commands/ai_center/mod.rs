@@ -790,7 +790,9 @@ pub async fn run_insights(
     output: OutputFormat,
 ) -> Result<()> {
     let area = insights::resolve_area(area, dashboard).map_err(CxError::InvalidArgument)?;
-    filters.check(area).map_err(CxError::InvalidArgument)?;
+    filters
+        .check(area, dashboard)
+        .map_err(CxError::InvalidArgument)?;
     eprintln!("{}", "Fetching AI Center insights...".dimmed());
     let include_profile = targets.len() > 1;
 

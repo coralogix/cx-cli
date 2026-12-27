@@ -119,8 +119,12 @@ pub struct InsightFilters {
 }
 
 impl InsightFilters {
-    /// Refuse a filter on an area that does not take it, as the server does.
-    pub fn check(&self, area: InsightArea) -> std::result::Result<(), String> {
+    /// Refuse what the server answers with a 400.
+    pub fn check(
+        &self,
+        area: InsightArea,
+        dashboard: Option<InsightDashboard>,
+    ) -> std::result::Result<(), String> {
         let only_for = [
             (
                 "--application",
@@ -131,12 +135,19 @@ impl InsightFilters {
             ("--server", &self.server, InsightArea::AiApps),
         ];
         for (flag, value, flag_area) in only_for {
-            if value.is_some() && area != flag_area {
+            let Some(value) = value else { continue };
+            if area != flag_area {
                 return Err(format!(
                     "{flag} is only for --area {}",
                     flag_name(&flag_area)
                 ));
             }
+            if value.is_empty() {
+                return Err(format!("{flag} must not be empty"));
+            }
+        }
+        if self.server.is_some() && dashboard == Some(InsightDashboard::AiAppsOverview) {
+            return Err("--server is not for --dashboard ai-apps-overview".to_string());
         }
         Ok(())
     }
@@ -371,21 +382,48 @@ mod tests {
             server: Some("github".to_string()),
             ..Default::default()
         };
-        assert_eq!(server.check(InsightArea::AiApps), Ok(()));
+        assert_eq!(server.check(InsightArea::AiApps, None), Ok(()));
         assert_eq!(
-            server.check(InsightArea::CodeAgents),
+            server.check(InsightArea::CodeAgents, None),
             Err("--server is only for --area ai-apps".to_string())
         );
         let subsystem = InsightFilters {
             subsystem: Some("advisor".to_string()),
             ..Default::default()
         };
-        assert_eq!(subsystem.check(InsightArea::AiAppDrilldown), Ok(()));
+        assert_eq!(subsystem.check(InsightArea::AiAppDrilldown, None), Ok(()));
         assert_eq!(
-            subsystem.check(InsightArea::AiApps),
+            subsystem.check(InsightArea::AiApps, None),
             Err("--subsystem is only for --area ai-app-drilldown".to_string())
         );
-        assert_eq!(InsightFilters::default().check(InsightArea::AiSpm), Ok(()));
+        assert_eq!(
+            InsightFilters::default().check(InsightArea::AiSpm, None),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn filters_refuse_empty_values_and_server_on_the_apps_overview() {
+        let empty = InsightFilters {
+            application: Some(String::new()),
+            ..Default::default()
+        };
+        assert_eq!(
+            empty.check(InsightArea::AiAppDrilldown, None),
+            Err("--application must not be empty".to_string())
+        );
+        let server = InsightFilters {
+            server: Some("github".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            server.check(InsightArea::AiApps, Some(InsightDashboard::AiAppsOverview)),
+            Err("--server is not for --dashboard ai-apps-overview".to_string())
+        );
+        assert_eq!(
+            server.check(InsightArea::AiApps, Some(InsightDashboard::McpServer)),
+            Ok(())
+        );
     }
 
     #[test]

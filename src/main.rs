@@ -3977,8 +3977,8 @@ With `-o json` the API's JSON is printed as returned; the default table is a sho
 You get only the insights that the web app shows. `--include-all` also returns `hidden`
 insights and `not fired` ones (rules that did not fire at the last run, flagged
 `filteredByThreshold: true`). The State column marks them.
-Each insight returns at most `--limit` output items (default: 5), biggest first. Lists inside an
-item are cut too. A cut list has its full count in `<name>Total` (`output.itemsTotal`), and the
+Each insight returns at most `--limit` output items, biggest first: 5 in the table, all with
+`-o json` or `-o toon` unless you give `--limit`. Lists inside an item are cut too. A cut list has its full count in `<name>Total` (`output.itemsTotal`), and the
 table shows `items=5 of 616`. With a filter, `output` has only the matching items.
 With `--application`, `--subsystem` or `--server`, insights with no matching item are left out.
 
@@ -4029,9 +4029,9 @@ other dashboards have none, so --tab returns nothing there"
         /// Only output items of this MCP server (--area ai-apps only).
         #[arg(long)]
         server: Option<String>,
-        /// The most entries per list in each insight, 1-1000.
-        #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u32).range(1..=1000))]
-        limit: u32,
+        /// The most entries per list in each insight, 1-1000 (default: 5 in the table, all with -o json or toon).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=1000))]
+        limit: Option<u32>,
     },
 }
 
@@ -8779,7 +8779,8 @@ async fn main() -> Result<()> {
                         application,
                         subsystem,
                         server,
-                        limit: Some(limit),
+                        // Scripts read -o json, so it gets full lists unless --limit is given.
+                        limit: limit.or((output == OutputFormat::Text).then_some(5)),
                     };
                     commands::ai_center::run_insights(
                         &targets, area, dashboard, tab, &filters, output,
@@ -10375,5 +10376,36 @@ mod cli_definition_tests {
             panic!("expected cases create");
         };
         assert_eq!(labels, ["routing.team=payments"]);
+    }
+}
+
+#[cfg(test)]
+mod ai_center_insights_flag_tests {
+    use clap::Parser;
+
+    use super::{AiCenterCmd, Cli, Commands};
+
+    #[test]
+    fn insights_limit_has_no_parse_default_and_include_all_conflicts_with_tab() {
+        let cli = Cli::try_parse_from(["cx", "ai-center", "insights", "--area", "code-agents"])
+            .expect("insights parses");
+        let Commands::AiCenter {
+            cmd: AiCenterCmd::Insights { limit, .. },
+        } = cli.command
+        else {
+            panic!("expected ai-center insights");
+        };
+        assert_eq!(limit, None);
+        let both = [
+            "cx",
+            "ai-center",
+            "insights",
+            "--area",
+            "code-agents",
+            "--tab",
+            "cost",
+            "--include-all",
+        ];
+        assert!(Cli::try_parse_from(both).is_err());
     }
 }

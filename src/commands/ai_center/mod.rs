@@ -17,6 +17,7 @@ use serde_json::Value;
 use toon_format::encode_default as toon_encode;
 
 use crate::config::OutputFormat;
+use crate::error::CxError;
 use crate::execution::{fan_out, report_errors_and_collect_successes, ExecutionTarget};
 use crate::render;
 use api::AiCenterApi;
@@ -782,11 +783,12 @@ pub async fn run_model_pricing_set(
 
 pub async fn run_insights(
     targets: &[Arc<ExecutionTarget>],
-    area: InsightArea,
+    area: Option<InsightArea>,
     dashboard: Option<InsightDashboard>,
     tab: Option<InsightTab>,
     output: OutputFormat,
 ) -> Result<()> {
+    let area = insights::resolve_area(area, dashboard).map_err(CxError::InvalidArgument)?;
     eprintln!("{}", "Fetching AI Center insights...".dimmed());
     let include_profile = targets.len() > 1;
 

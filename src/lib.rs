@@ -8,6 +8,7 @@ pub mod config;
 pub mod console_url;
 pub mod error;
 pub mod execution;
+pub mod experimental;
 pub mod identity;
 pub mod install_method;
 pub mod keyring_store;

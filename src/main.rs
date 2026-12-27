@@ -1574,9 +1574,11 @@ enum DeploymentsCmd {
     /// other, and --phase started (status RUNNING) need --experimental-fields:
     /// send them only when the new ops-events gateway runs in your region.
     ///
-    /// The key in --send-key-file needs the ops-events:AppendData permission;
-    /// the profile's own key is not used. The ingress host comes from
-    /// --ingress-url, else --region, else the profile's region.
+    /// The key in --send-key-file needs the OpsEvents preset
+    /// (ops-events:AppendData); the profile's own key is not used. The ingress
+    /// host comes from --ingress-url, else --region, else the profile's region.
+    /// On gov and IBM domains, pass --ingress-url until their ops-events
+    /// ingress host is confirmed.
     #[command(after_help = "\
 Examples:
   cx deployments event --phase finished --status success --service payments-api \\
@@ -1594,13 +1596,16 @@ struct DeploymentEventCli {
     #[command(flatten)]
     event: commands::deployments::event::EventArgs,
 
-    /// File with an API key that has ops-events:AppendData (for example from
-    /// `cx iam api-keys ensure --preset SendData --value-file <path>`).
+    /// File with a Send-Your-Data key with the OpsEvents preset
+    /// (ops-events:AppendData), for example from
+    /// `cx iam api-keys ensure --preset OpsEvents --value-file <path>`.
+    /// Keys with other presets get 403.
     #[arg(long, env = "CX_SEND_KEY_FILE")]
     send_key_file: Option<PathBuf>,
 
     /// Ingress base URL, such as https://ingress.eu2.coralogix.com. Needed for
-    /// a domain without an `api.` host (BYOC, private link).
+    /// a domain without an `api.` host (BYOC, private link). On gov and IBM
+    /// domains pass it too until their ops-events ingress host is confirmed.
     #[arg(long)]
     ingress_url: Option<String>,
 

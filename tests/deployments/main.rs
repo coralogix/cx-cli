@@ -948,3 +948,32 @@ async fn binary_sends_to_ingress_url_with_the_key_file() {
     assert_eq!(resp["id"], "evt-1");
     assert!(!stderr.contains("bin-send-key"), "key leaked: {stderr}");
 }
+
+// ── send-key hint and gov/IBM note ──────────────────────────────────
+
+#[test]
+fn missing_key_hint_points_to_the_ops_events_preset() {
+    let mut flags = event_flags();
+    flags.extend(["--ingress-url", "http://127.0.0.1:9"]);
+    let out = cx().args(&flags).output().expect("cx runs");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("cx iam api-keys ensure --preset OpsEvents --value-file <path>"),
+        "stderr: {stderr}"
+    );
+    assert!(!stderr.contains("SendData"), "stderr: {stderr}");
+}
+
+#[test]
+fn help_points_to_the_ops_events_preset_and_gov_ibm_ingress_url() {
+    let out = cx()
+        .args(["deployments", "event", "--help"])
+        .output()
+        .expect("cx runs");
+    assert!(out.status.success());
+    let help = String::from_utf8_lossy(&out.stdout);
+    assert!(help.contains("--preset OpsEvents"), "help: {help}");
+    assert!(!help.contains("SendData"), "help: {help}");
+    assert!(help.contains("gov and IBM"), "help: {help}");
+}

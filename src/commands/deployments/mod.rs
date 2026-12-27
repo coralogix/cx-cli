@@ -18,6 +18,11 @@ use crate::error::CxError;
 use api::OpsEventsApi;
 use event::{build_body, EventArgs};
 
+/// How to get a key the ops-events ingress accepts. A SendData key gets 403.
+pub const SEND_KEY_HINT: &str = "a file with a Send-Your-Data key with the OpsEvents preset \
+     (ops-events:AppendData), for example from \
+     `cx iam api-keys ensure --preset OpsEvents --value-file <path>`";
+
 /// Reads the send key from `path`, without the surrounding whitespace. The
 /// key itself never appears in an error.
 pub fn read_send_key(path: &Path) -> Result<String> {
@@ -38,8 +43,8 @@ pub async fn send(ingress_url: &str, send_key: &str, body: &Value) -> Result<Str
         .await
         .map_err(|e| match e {
             CxError::Permission(_) | CxError::Auth(_) => anyhow!(
-                "{e}\nThe ops-events gateway needs an API key with the \
-                 ops-events:AppendData permission (Send-Your-Data / api_key_v2 key) in --send-key-file."
+                "{e}\nThe ops-events gateway needs a Send-Your-Data key with the OpsEvents \
+                 preset (ops-events:AppendData) in --send-key-file; a SendData key gets 403."
             ),
             other => anyhow!("the ops-events gateway rejected the event: {other}"),
         })?;
@@ -68,9 +73,8 @@ pub async fn run_event(opts: RunOptions<'_>) -> Result<()> {
     }
     let key_file = opts.send_key_file.ok_or_else(|| {
         anyhow!(
-            "--send-key-file is required to send: a file with an API key that has the \
-             ops-events:AppendData permission (for example from `cx iam api-keys ensure \
-             --preset SendData --value-file <path>`). Use --dry-run to only print the event."
+            "--send-key-file is required to send: {SEND_KEY_HINT}. Use --dry-run to only \
+             print the event."
         )
     })?;
     let ingress_url = opts

@@ -155,7 +155,7 @@ Send a CD event from a CI job or CD system. It lands in `ops.cd_events` and driv
 | `cx deployments event ... --dry-run` | Print the JSON body, send nothing |
 
 - In GitHub Actions, GitLab CI and Azure Pipelines the revision, repository, pipeline and run come from the CI environment; service and environment come from `OTEL_SERVICE_NAME` / `OTEL_RESOURCE_ATTRIBUTES`. Flags win.
-- The key file needs an API key with `ops-events:AppendData` (a Send-Your-Data key), not the profile's query key. The host is `ingress.<domain>`, from `--region`, the profile, or `--ingress-url`.
+- The key file needs a Send-Your-Data key with the **OpsEvents** preset (`ops-events:AppendData`), not the profile's query key; a `SendData` key gets 403. Create one with `cx iam api-keys ensure --name <name> --preset OpsEvents --value-file <path>`. The host is `ingress.<domain>`, from `--region`, the profile, or `--ingress-url`. On gov and IBM domains pass `--ingress-url` until their ops-events ingress host is confirmed.
 - `--phase started`, the systems `argo_rollouts`, `flux`, `other`, and the release, rollout, artifact, target, system-name and message flags need `--experimental-fields`. Do not pass it unless the user confirms the new ops-events gateway runs in their region.
 - Sending is a write: ask the user before sending. Use `--dry-run` to show the event first.
 

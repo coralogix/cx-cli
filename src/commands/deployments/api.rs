@@ -23,7 +23,9 @@ pub struct CreateOpsEventResponse {
 /// `api.gov1.coralogixgov.us` -> `ingress.gov1.coralogixgov.us`, and for IBM
 /// Cloud Logs `<id>.api.<region>.logs.cloud.ibm.com` ->
 /// `<id>.ingress.<region>.logs.cloud.ibm.com`. The ingress host skips the
-/// team's IP access list, like every send-your-data endpoint. A host without
+/// team's IP access list, like every send-your-data endpoint. The gov and IBM
+/// hosts follow the same pattern but are not confirmed for ops-events yet, so
+/// the help tells those users to pass `--ingress-url`. A host without
 /// an `api` label (BYOC, private link) needs `--ingress-url`.
 pub fn ingress_endpoint(api_endpoint: &str) -> std::result::Result<String, IngressError> {
     let trimmed = api_endpoint.trim().trim_end_matches('/');

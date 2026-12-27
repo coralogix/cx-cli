@@ -513,9 +513,9 @@ fn product_analytics_settings_update() {
 }
 
 #[test]
-fn olly_routines_writes() {
+fn olly_automations_writes() {
     let tasks = |args: &[&str]| {
-        let mut all = vec!["olly", "routines"];
+        let mut all = vec!["olly", "automations"];
         all.extend_from_slice(args);
         assert_gated(&all, &all.join(" "));
     };

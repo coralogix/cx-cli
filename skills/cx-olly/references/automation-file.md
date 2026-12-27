@@ -1,6 +1,6 @@
-# Routine file
+# Automation file
 
-`cx olly routines create --from-file task.json --yes` (`-` reads stdin) sends the file as the API's create body:
+`cx olly automations create --from-file task.json --yes` (`-` reads stdin) sends the file as the API's create body:
 
 ```json
 {

@@ -36,20 +36,52 @@ pub fn read_send_key(path: &Path) -> Result<String> {
 }
 
 /// Sends `body` to `ingress_url` with `send_key`, returns the event id.
-pub async fn send(ingress_url: &str, send_key: &str, body: &Value) -> Result<String> {
-    let client = CxClient::new(ingress_url, send_key)?;
+pub async fn send(
+    ingress_url: &str,
+    send_key: &str,
+    body: &Value,
+    timeout: Option<std::time::Duration>,
+) -> Result<String> {
+    // No retries: the POST has no idempotency key, so a retry could store
+    // the event twice.
+    let client = CxClient::with_timeout(ingress_url, send_key, timeout)?;
     let resp = OpsEventsApi::new(&client)
         .create(body)
         .await
         .map_err(|e| match e {
-            CxError::Permission(_) | CxError::Auth(_) => anyhow!(
-                "{e}\nThe ops-events gateway needs a Send-Your-Data key with the OpsEvents \
-                 preset (ops-events:AppendData) in --send-key-file; a SendData key gets 403."
+            // The generic advice (`cx profiles add`) is wrong here: this
+            // command does not use the profile's key.
+            CxError::Auth(_) => anyhow!(
+                "the ops-events gateway refused the key in --send-key-file (401). It needs \
+                 {SEND_KEY_HINT}; a SendData key gets 403."
+            ),
+            CxError::Permission(_) => anyhow!(
+                "the ops-events gateway denied the key in --send-key-file (403). It needs \
+                 {SEND_KEY_HINT}; a SendData key gets 403."
             ),
             other => anyhow!("the ops-events gateway rejected the event: {other}"),
         })?;
     resp.id
         .ok_or_else(|| anyhow!("the ops-events gateway returned no event id"))
+}
+
+/// A warning when `ingress_url` sends the key in cleartext.
+pub fn cleartext_warning(ingress_url: &str) -> Option<String> {
+    let url = url::Url::parse(ingress_url).ok()?;
+    if url.scheme() != "http" {
+        return None;
+    }
+    let loopback = match url.host()? {
+        url::Host::Domain(host) => host.eq_ignore_ascii_case("localhost"),
+        url::Host::Ipv4(ip) => ip.is_loopback(),
+        url::Host::Ipv6(ip) => ip.is_loopback(),
+    };
+    (!loopback).then(|| {
+        format!(
+            "warning: --ingress-url {ingress_url} uses http://: the send key goes over the \
+             network in cleartext. Use https://."
+        )
+    })
 }
 
 /// What `cx deployments event` needs besides the event flags.
@@ -60,6 +92,8 @@ pub struct RunOptions<'a> {
     pub ingress_url: Option<&'a str>,
     pub send_key_file: Option<&'a Path>,
     pub output: OutputFormat,
+    /// Deadline for the HTTP request (global --http-timeout).
+    pub http_timeout: Option<std::time::Duration>,
 }
 
 /// Builds, checks and sends (or with `dry_run`, prints) one CD event.
@@ -81,11 +115,14 @@ pub async fn run_event(opts: RunOptions<'_>) -> Result<()> {
         .ingress_url
         .ok_or_else(|| anyhow!("no ingress URL: pass --ingress-url or --region"))?;
     let key = read_send_key(key_file)?;
+    if let Some(warning) = cleartext_warning(ingress_url) {
+        eprintln!("{}", warning.yellow());
+    }
     eprintln!(
         "{}",
         format!("Sending deployment event to {ingress_url}...").dimmed()
     );
-    let id = send(ingress_url, &key, &body).await?;
+    let id = send(ingress_url, &key, &body, opts.http_timeout).await?;
     let row = json!({ "id": id });
     match opts.output {
         OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&row)?),

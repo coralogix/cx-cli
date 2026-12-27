@@ -7205,6 +7205,7 @@ async fn main() -> Result<()> {
             ingress_url: ingress_url.as_deref(),
             send_key_file: event_cli.send_key_file.as_deref(),
             output,
+            http_timeout: cli.http_timeout.map(std::time::Duration::from_secs),
         })
         .await;
         update_check::maybe_print_notice(output);

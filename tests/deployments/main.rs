@@ -14,7 +14,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use coralogix_cli::commands::deployments::api::ingress_endpoint;
 use coralogix_cli::commands::deployments::event::{build_body, EventArgs};
-use coralogix_cli::commands::deployments::{read_send_key, send};
+use coralogix_cli::commands::deployments::{cleartext_warning, read_send_key, send};
 use coralogix_cli::config::Region;
 
 // ── helpers ─────────────────────────────────────────────────────────
@@ -758,7 +758,7 @@ async fn send_posts_body_with_send_key_and_returns_id() {
         .mount(&server)
         .await;
 
-    let id = send(&server.uri(), "test-send-key", &body)
+    let id = send(&server.uri(), "test-send-key", &body, None)
         .await
         .expect("send succeeds");
     assert_eq!(id, "550e8400-e29b-41d4-a716-446655440000");
@@ -778,7 +778,7 @@ async fn gateway_400_surfaces_the_field_path() {
         .mount(&server)
         .await;
 
-    let err = send(&server.uri(), "k", &json!({}))
+    let err = send(&server.uri(), "k", &json!({}), None)
         .await
         .expect_err("400 is an error");
     let text = format!("{err:#}");
@@ -796,7 +796,7 @@ async fn gateway_403_names_the_permission() {
         .mount(&server)
         .await;
 
-    let err = send(&server.uri(), "k", &json!({}))
+    let err = send(&server.uri(), "k", &json!({}), None)
         .await
         .expect_err("403 is an error");
     let text = format!("{err:#}");
@@ -976,4 +976,68 @@ fn help_points_to_the_ops_events_preset_and_gov_ibm_ingress_url() {
     assert!(help.contains("--preset OpsEvents"), "help: {help}");
     assert!(!help.contains("SendData"), "help: {help}");
     assert!(help.contains("gov and IBM"), "help: {help}");
+}
+
+// ── timeout, auth hint, cleartext warning ───────────────────────────
+
+#[tokio::test]
+async fn hanging_gateway_times_out() {
+    install_crypto();
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/ops-events"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "id": "late" }))
+                .set_delay(std::time::Duration::from_secs(10)),
+        )
+        .mount(&server)
+        .await;
+
+    let started = std::time::Instant::now();
+    let err = send(
+        &server.uri(),
+        "k",
+        &json!({}),
+        Some(std::time::Duration::from_millis(300)),
+    )
+    .await
+    .expect_err("a hanging gateway times out");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    let text = format!("{err:#}");
+    assert!(text.contains("timed out"), "{text}");
+}
+
+#[tokio::test]
+async fn auth_failures_give_the_send_key_hint_not_profile_advice() {
+    install_crypto();
+    for status in [401, 403] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/ops-events"))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+        let err = send(&server.uri(), "k", &json!({}), None)
+            .await
+            .expect_err("auth failure is an error");
+        let text = format!("{err:#}");
+        assert!(text.contains("OpsEvents"), "{status}: {text}");
+        assert!(text.contains("--send-key-file"), "{status}: {text}");
+        assert!(!text.contains("cx profiles add"), "{status}: {text}");
+    }
+}
+
+#[test]
+fn plain_http_to_a_remote_host_warns() {
+    let warning = cleartext_warning("http://ingress.example.com").expect("warns");
+    assert!(warning.contains("cleartext"), "{warning}");
+    for quiet in [
+        "https://ingress.eu2.coralogix.com",
+        "http://127.0.0.1:8080",
+        "http://localhost:9",
+        "http://[::1]:8080",
+    ] {
+        assert!(cleartext_warning(quiet).is_none(), "{quiet}");
+    }
 }

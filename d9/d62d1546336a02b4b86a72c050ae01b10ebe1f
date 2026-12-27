@@ -1,0 +1,27 @@
+skills/cx-observability-setup/SKILL.md
+  s_f6099cace17b53::t_9e57a24b7a38f4 158
+src/commands/deployments/api.rs
+  s_f6099cace17b53::t_80939d31946acb 26-28
+src/commands/deployments/mod.rs
+  s_f6099cace17b53::t_999d1fa46b1cc1 21-25,46-47,76-77
+src/main.rs
+  s_f6099cace17b53::t_490ececf882011 1577-1581,1599-1602,1607-1608
+tests/deployments/main.rs
+  s_f6099cace17b53::t_d7e73a9ede9961 951-979
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d9d62d1546336a02b4b86a72c050ae01b10ebe1f",
+  "prompts": {},
+  "sessions": {
+    "s_f6099cace17b53": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9c48074e-3f77-4ccb-9962-60c635e51606",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "oded-dd <oded@coralogix.com>"
+    }
+  }
+}

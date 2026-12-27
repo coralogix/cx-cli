@@ -277,3 +277,56 @@ async fn many_or_joins_are_refused_before_any_request() {
     }
     assert!(server.received_requests().await.unwrap().is_empty());
 }
+
+/// `--yes` sends the query anyway; the agent error leaves `--yes` out and
+/// the error for a person names it.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_or_joins_follow_yes_and_agent_mode() {
+    let server = MockServer::start().await;
+    Mock::given(path("/metrics/api/v1/query"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"status": "success", "data": {"resultType": "vector", "result": []}}),
+        ))
+        .mount(&server)
+        .await;
+    let home = std::env::temp_dir().join(format!("cx_metrics_yes_{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let expr = (0..40)
+        .map(|i| format!("m{i}"))
+        .collect::<Vec<_>>()
+        .join(" or ");
+    let run = |agent: bool, yes: bool| {
+        let mut cmd = assert_cmd::Command::cargo_bin("cx").unwrap();
+        cmd.env_clear().env("CX_HOME", &home);
+        if agent {
+            cmd.env("CX_AGENT_MODE", "1");
+        }
+        cmd.args(["metrics", "query", &expr, "-o", "json"]).args([
+            "--api-key",
+            "fake",
+            "--region",
+            &server.uri(),
+        ]);
+        if yes {
+            cmd.arg("--yes");
+        }
+        cmd.output().unwrap()
+    };
+    let agent = run(true, false);
+    let agent_err = String::from_utf8_lossy(&agent.stderr);
+    assert!(
+        agent_err.contains("The query was not sent") && !agent_err.contains("--yes"),
+        "{agent_err}"
+    );
+    let person = run(false, false);
+    let person_err = String::from_utf8_lossy(&person.stderr);
+    assert!(person_err.contains("Pass --yes"), "{person_err}");
+    assert!(server.received_requests().await.unwrap().is_empty());
+    let sent = run(true, true);
+    assert!(
+        sent.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sent.stderr)
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}

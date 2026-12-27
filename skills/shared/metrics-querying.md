@@ -143,7 +143,7 @@ If a query returns no results or an error:
 
 Maximum 5 retry attempts per query, each with a concrete improvement.
 
-These retries fix a wrong query. They do not apply to a timeout, a 429 or a 5xx in a series of queries (see "Never combine many queries into one" in promql-guidelines.md).
+These retries fix a wrong query. They do not apply to a timeout, a 429, a 5xx or an empty result in a series of queries (see "Never combine many queries into one" in promql-guidelines.md).
 
 ### 6. Pattern Recognition & Root Cause Analysis
 

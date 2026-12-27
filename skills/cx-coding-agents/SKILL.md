@@ -48,7 +48,7 @@ Load the agent reference first, then the shared query-language files it depends 
 
 ## Safety
 
-All query commands (`cx metrics`, `cx logs`, `cx spans`, `cx dataprime`) are read-only. They never modify data and can be run freely without `--yes`.
+All query commands (`cx metrics`, `cx logs`, `cx spans`, `cx dataprime`) are read-only. They never modify data and run without `--yes`, except a `cx metrics` query that joins more than 10 sub-queries with `or`, which cx refuses.
 
 ---
 

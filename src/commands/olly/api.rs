@@ -32,21 +32,6 @@ impl InputContentBlock {
     }
 }
 
-/// When an automation runs. Neither interval makes it a one-off.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct TaskSchedule {
-    /// Null only on a paused one-off with no run left.
-    pub next_run_at: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub interval_seconds: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub interval_months: Option<u32>,
-    pub enabled: bool,
-    /// A one-off task's extra run times. The API clears them when omitted.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub future_runs: Vec<String>,
-}
-
 /// The body of the automation `shared` endpoint. The API
 /// requires `entity_ids` for `specific_entities` and rejects them otherwise.
 fn shared_options_body(shared_type: &str, entity_ids: &[String]) -> Value {
@@ -237,7 +222,7 @@ pub struct ArtifactListFilters {
 }
 
 /// An automation, as far as the CLI reads it. Commands print the API's
-/// full JSON; this is for the text view and for writing a schedule back.
+/// full JSON; this is for the text view.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Automation {
     pub id: String,
@@ -248,11 +233,7 @@ pub struct Automation {
     pub model_choice: Option<String>,
     pub reasoning_effort: Option<String>,
     pub kind: Option<String>,
-    pub interval_seconds: Option<u64>,
-    pub interval_months: Option<u32>,
-    pub next_run_at: Option<String>,
-    #[serde(default)]
-    pub future_runs: Vec<String>,
+    pub trigger: TaskTrigger,
     pub last_run_at: Option<String>,
     pub enabled: bool,
     pub notification: Option<TaskNotification>,
@@ -262,17 +243,19 @@ pub struct Automation {
     pub is_owner: Option<bool>,
 }
 
-impl Automation {
-    /// The schedule the task has now, to write back with one field changed.
-    pub fn schedule(&self) -> TaskSchedule {
-        TaskSchedule {
-            next_run_at: self.next_run_at.clone(),
-            interval_seconds: self.interval_seconds,
-            interval_months: self.interval_months,
-            enabled: self.enabled,
-            future_runs: self.future_runs.clone(),
-        }
-    }
+/// What starts an automation. Only a `scheduled` trigger has the schedule
+/// fields; neither interval makes it a one-off.
+#[derive(Debug, Clone, Deserialize)]
+pub struct TaskTrigger {
+    #[serde(rename = "type")]
+    pub trigger_type: String,
+    /// Null on a one-off with no run left.
+    pub next_run_at: Option<String>,
+    pub interval_seconds: Option<u64>,
+    pub interval_months: Option<u32>,
+    /// A one-off task's extra run times.
+    #[serde(default)]
+    pub future_runs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -597,15 +580,16 @@ impl OllyApi {
             .await
     }
 
-    /// Replace the whole schedule. There is no endpoint for `enabled` alone.
-    pub async fn set_automation_schedule(
+    /// Replace the whole trigger. There is no endpoint for `enabled` alone.
+    pub async fn set_automation_trigger(
         &self,
         task_id: &str,
-        schedule: &TaskSchedule,
+        trigger: &Value,
+        enabled: bool,
     ) -> Result<Value> {
-        let path = format!("{AUTOMATIONS_BASE}/{task_id}/schedule");
+        let path = format!("{AUTOMATIONS_BASE}/{task_id}/trigger");
         self.client
-            .put(&path, &serde_json::to_value(schedule)?)
+            .put(&path, &json!({"trigger": trigger, "enabled": enabled}))
             .await
     }
 
@@ -786,10 +770,14 @@ mod tests {
             "prompt": "Summarize new errors",
             "model_choice": "gpt-5.2",
             "reasoning_effort": "medium",
-            "interval_seconds": 86400,
-            "interval_months": null,
-            "next_run_at": "2026-11-26T09:00:00Z",
-            "future_runs": [],
+            "trigger": {
+                "type": "scheduled",
+                "next_run_at": "2026-11-26T09:00:00Z",
+                "interval_seconds": 86400,
+                "interval_months": null,
+                "future_runs": [],
+                "schedule_type": "recurring"
+            },
             "last_run_at": "2026-11-25T09:00:03Z",
             "enabled": true,
             "notification": {
@@ -808,8 +796,7 @@ mod tests {
             "owner": {"entity_id": "user-1", "email": "owner@example.com"},
             "is_owner": true,
             "created_at": "2026-11-19T08:00:00Z",
-            "updated_at": "2026-11-19T08:00:00Z",
-            "automation_type": "recurring"
+            "updated_at": "2026-11-19T08:00:00Z"
         })
     }
 
@@ -817,8 +804,9 @@ mod tests {
     fn deserialize_automation() {
         let task: Automation = serde_json::from_value(automation_json()).unwrap();
         assert_eq!(task.id, "task-1");
-        assert_eq!(task.interval_seconds, Some(86400));
-        assert_eq!(task.interval_months, None);
+        assert_eq!(task.trigger.trigger_type, "scheduled");
+        assert_eq!(task.trigger.interval_seconds, Some(86400));
+        assert_eq!(task.trigger.interval_months, None);
         assert_eq!(task.kind.as_deref(), Some("watch_dashboard"));
         let notification = task.notification.as_ref().unwrap();
         assert_eq!(notification.notification_type, "on_condition");
@@ -861,9 +849,12 @@ mod tests {
             "id": "task-2",
             "title": "Once",
             "prompt": "Check the deploy",
-            "interval_seconds": null,
-            "interval_months": null,
-            "next_run_at": null,
+            "trigger": {
+                "type": "scheduled",
+                "next_run_at": null,
+                "interval_seconds": null,
+                "interval_months": null
+            },
             "last_run_at": null,
             "enabled": false,
             "notification": null,
@@ -872,41 +863,20 @@ mod tests {
         .unwrap();
         assert!(!task.enabled);
         assert!(task.notification.is_none());
-        assert!(task.next_run_at.is_none());
+        assert!(task.trigger.next_run_at.is_none());
     }
 
     #[test]
-    fn schedule_keeps_the_task_cadence_and_omits_the_unset_interval() {
-        let task: Automation = serde_json::from_value(automation_json()).unwrap();
-        let mut schedule = task.schedule();
-        schedule.enabled = false;
-        assert_eq!(
-            serde_json::to_value(&schedule).unwrap(),
-            json!({
-                "next_run_at": "2026-11-26T09:00:00Z",
-                "interval_seconds": 86400,
-                "enabled": false
-            })
-        );
-    }
-
-    #[test]
-    fn schedule_keeps_the_future_runs_of_a_one_off_task() {
+    fn deserialize_automation_with_an_event_trigger() {
         let task: Automation = serde_json::from_value(json!({
             "id": "task-3",
-            "next_run_at": "2026-12-03T09:00:00Z",
-            "future_runs": ["2026-12-04T09:00:00Z"],
+            "trigger": {"type": "dpxl_query", "query": "source logs | limit 1"},
             "enabled": true
         }))
         .unwrap();
-        assert_eq!(
-            serde_json::to_value(task.schedule()).unwrap(),
-            json!({
-                "next_run_at": "2026-12-03T09:00:00Z",
-                "enabled": true,
-                "future_runs": ["2026-12-04T09:00:00Z"]
-            })
-        );
+        assert_eq!(task.trigger.trigger_type, "dpxl_query");
+        assert!(task.trigger.next_run_at.is_none());
+        assert!(task.trigger.future_runs.is_empty());
     }
 
     #[test]

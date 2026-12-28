@@ -82,6 +82,8 @@ pub async fn run_ask(
     let target = &targets[0];
     let api = OllyApi::from_client(target.client.clone());
 
+    // First, because it needs no network.
+    let attachments = files::resolve_attachments(files)?;
     // Before the chat is created, so that a bad repository or file leaves no empty chat.
     let repositories = repositories::unique_repositories(repositories)?;
     let mut data_sources = Vec::new();
@@ -91,7 +93,7 @@ pub async fn run_ask(
             repositories::github_data_source(&api, target.cfg.auth_kind, &repositories).await?,
         );
     }
-    let user_file_ids = upload_files(&api, target.cfg.auth_kind, files).await?;
+    let user_file_ids = upload_files(&api, target.cfg.auth_kind, &attachments).await?;
 
     // Create a new chat if no chat_id provided
     let is_new_chat = chat_id.is_none();
@@ -181,25 +183,24 @@ fn is_rejected(error: &CxError) -> bool {
     }
 }
 
-/// Check the files and upload them. Returns the IDs to attach to the message.
+/// Check the files against Olly's limits and upload them. Returns their IDs.
 async fn upload_files(
     api: &OllyApi,
     auth_kind: AuthKind,
-    paths: &[PathBuf],
+    attachments: &[files::Attachment],
 ) -> Result<Vec<String>> {
-    if paths.is_empty() {
+    if attachments.is_empty() {
         return Ok(Vec::new());
     }
 
-    let attachments = files::resolve_attachments(paths)?;
     let options = api
         .upload_options()
         .await
         .map_err(|e| attachments_refused(e, auth_kind))?;
-    files::check_limits(&attachments, &options)?;
+    files::check_limits(attachments, &options)?;
 
     let mut user_file_ids = Vec::with_capacity(attachments.len());
-    for file in &attachments {
+    for file in attachments {
         eprintln!("{}", format!("Uploading {}...", file.file_name).dimmed());
         let failed = || format!("Failed to upload {}", file.path.display());
         // Read first, so a file that vanished is not registered with Olly.

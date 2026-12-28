@@ -203,6 +203,22 @@ async fn unreachable_repositories_are_named_before_any_chat() {
 }
 
 #[tokio::test]
+async fn unreadable_file_fails_before_the_repository_lookup() {
+    for repo in ["acme/checkout", "acme/chekout"] {
+        let server = MockServer::start().await;
+        let sources = json!([github_source(false)]);
+        mount_data_sources(&server, ResponseTemplate::new(200).set_body_json(sources)).await;
+        mount_repositories(&server).await;
+
+        let output = run(&server, &["--file", "/no/such/eror.png", "--repo", repo]);
+        assert!(!output.status.success());
+        let stderr = stderr(&output);
+        assert!(stderr.contains("Cannot read file"), "{stderr}");
+        assert!(requested_paths(&server).await.is_empty());
+    }
+}
+
+#[tokio::test]
 async fn invalid_repositories_fail_before_any_request() {
     let six: Vec<String> = (0..6).map(|i| format!("--repo=acme/repo-{i}")).collect();
     let six: Vec<&str> = six.iter().map(String::as_str).collect();

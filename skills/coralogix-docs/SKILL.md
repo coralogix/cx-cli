@@ -38,7 +38,7 @@ cx docs search "API keys" -o json
 cx docs fetch user-guides/data_exploration/spans
 ```
 
-Each hit has a `rank`, the page's `title`, up to two matching `sections` (`title` and `anchor`), the `suffix` to fetch and a `description`.
+Each hit has a `rank`, the page's `title`, up to two matching `sections` (`title` and `anchor`), the `suffix` to fetch and, when the page has one, a `description`.
 
 ## When to use these commands
 
@@ -84,15 +84,12 @@ User: "My metric alert resolves too early, because the data arrives late. What c
 
 ### `cx docs search`
 
-- Search with **2–4 keywords**, not full sentences.
-- Whole words match, ignoring case: no stemming, no typo tolerance, no synonyms. Spell names out: `OpenTelemetry`, not `OTel`.
-- API reference pages (`api-reference/`) rank last unless the query has an API word such as `api`, `endpoint` or `curl`.
-- When the first hits don't fit, search again in other words, or increase `--limit`.
-- Results use **path suffixes** under `/docs/` (not full URLs) — pass them directly to **`cx docs fetch`**.
+- Whole words match, ignoring case: no stemming, no typo tolerance, no synonyms. `k8s` and `Kubernetes` find different pages.
+- API reference pages (`api-reference/`) rank last unless the query has an API word such as `api`, `endpoint` or `curl` (`API key` does not count).
+- When the first hits don't fit, search again in other words (such as the short or long form of a name), or increase `--limit`.
 
 ### `cx docs fetch`
 
-- Pass the **suffix** from **`cx docs search`** (e.g. `user-guides/data_exploration/spans`).
 - **`cx docs fetch` one page at a time** — pick the best match first.
 - To follow a `https://coralogix.com/docs/` link inside a fetched page, pass it to **`cx docs fetch`** as is.
 
@@ -100,7 +97,7 @@ User: "My metric alert resolves too early, because the data arrives late. What c
 
 | Problem | Action |
 |---------|--------|
-| **No search matches** | None of the words are in the docs. Check the spelling, spell out acronyms, or use another word for the same thing. |
+| **No search matches** | None of the words are in the docs. Check the spelling, or use another word for the same thing. |
 | **Fetched page is too narrow** | Search for the parent topic or run a second search with related terms. |
 | **User wants their actual data** | Switch to `cx logs`, `cx spans`, `cx metrics`, or alerts — docs describe the product, not tenant contents. |
 

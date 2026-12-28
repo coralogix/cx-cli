@@ -11,9 +11,11 @@
     default.toml           # Default profile
     prod.toml              # Named profile
     staging.toml           # Named profile
+  cache/
+    docs/                  # Docs search index (about 14 MB), safe to delete
 ```
 
-`cx init` writes both for you. `config.toml` holds the settings that apply to
+`cx init` writes the settings and a profile for you. `config.toml` holds the settings that apply to
 every profile, including [`allow_risky_commands`](#global-config-cxconfigtoml)
 and [`olly_enabled`](#global-config-cxconfigtoml), which are on by default. You
 can edit them there at any time. Each file under `profiles/` is one connection to

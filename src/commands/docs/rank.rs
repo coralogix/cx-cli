@@ -5,8 +5,8 @@
 //! to two sections to show per page. Equal scores keep file order, so everything
 //! here is kept in `Vec`s in file order.
 //!
-//! Float sums and whitespace follow Python's rules, so that a Python version of
-//! this search prints the same lines. The fixture in `tests/data/docs/` pins them.
+//! Float sums and whitespace follow Python's rules. The fixture in
+//! `tests/data/docs/` pins the exact output.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;

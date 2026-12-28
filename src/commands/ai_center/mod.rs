@@ -240,26 +240,20 @@ pub async fn run_applications_get(
     .await;
 
     let mut all: Vec<Value> = Vec::new();
-    for (profile, mut val) in report_errors_and_collect_successes(per_profile)? {
+    for (profile, val) in report_errors_and_collect_successes(per_profile)? {
+        let mut val = unwrap_one(&val).clone();
         if include_profile {
             render::tag_get_result(&mut val, &profile);
         }
         // A single application deep-links to its drilldown page, keyed by the
         // `application` + `subsystem` query params (there is no path-param
         // route for one application in the console). Fall back to the catalog
-        // page if the response omits `application`. The API wraps the payload
-        // as `{"aiApplication": {...}}`, so the fields live one level below
-        // the top of `val`, not at its root.
-        let app_obj = val.get("aiApplication");
-        let application = app_obj
-            .and_then(|v| v.get("application"))
+        // page if the response omits `application`.
+        let application = val
+            .get("application")
             .and_then(Value::as_str)
             .map(str::to_string);
-        let subsystem = app_obj
-            .and_then(|v| v.get("subsystem"))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        let subsystem = col(&val, "subsystem").to_string();
         crate::execution::emit_console_link_for_profile(
             targets,
             &profile,
@@ -270,6 +264,10 @@ pub async fn run_applications_get(
         )
         .await;
         all.push(val);
+    }
+    // A list, like `applications list`, even for one application.
+    if output == OutputFormat::Json {
+        return render::render_json(&all);
     }
     emit_objects(&all, include_profile, output, "AI application not found.")
 }
@@ -584,7 +582,12 @@ pub async fn run_evaluations_get(
     .await;
 
     let mut all: Vec<Value> = Vec::new();
-    for (profile, mut val) in report_errors_and_collect_successes(per_profile)? {
+    for (profile, val) in report_errors_and_collect_successes(per_profile)? {
+        // The same shape as `evaluations list`.
+        let mut val = serde_json::json!({
+            "prebuilt_evaluations": [unwrap_one(&val)],
+            "custom_evaluations": [],
+        });
         if include_profile {
             render::tag_get_result(&mut val, &profile);
         }

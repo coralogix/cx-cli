@@ -2675,6 +2675,41 @@ async fn ai_center_applications_get_prints_console_link() {
 }
 
 #[tokio::test]
+async fn ai_center_get_by_id_returns_the_list_shape() {
+    let server = MockServer::start().await;
+    let app = json!({ "id": "app-1", "application": "checkout", "subsystem": "payments" });
+    let evaluation = json!({ "id": "ev-1", "application": "checkout", "config": { "pii": {} } });
+    for (route, body) in [
+        ("applications", json!({ "aiApplication": app })),
+        ("evaluations", json!({ "aiEvaluation": evaluation })),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/mgmt/openapi/5/ai/{route}/v3/x")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+    }
+
+    let home = temp_home();
+    write_profile(&home, "mock", &server.uri(), None);
+    write_config(&home, "mock");
+
+    let get = |kind: &str| -> serde_json::Value {
+        let output = cx(&home)
+            .args(["-p", "mock", "ai-center", kind, "get", "x", "-o", "json"])
+            .output()
+            .expect("failed to run cx");
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice(&output.stdout).expect("stdout should be JSON")
+    };
+    assert_eq!(get("applications"), json!([app]));
+    assert_eq!(
+        get("evaluations"),
+        json!({ "prebuilt_evaluations": [evaluation], "custom_evaluations": [] })
+    );
+}
+
+#[tokio::test]
 async fn ai_center_applications_get_falls_back_to_catalog_without_application_field() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

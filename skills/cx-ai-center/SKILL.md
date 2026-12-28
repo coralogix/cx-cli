@@ -104,11 +104,11 @@ A UUID is only used internally to call a by-id or write command: resolve it your
 |---------|---------|
 | `cx ai-center applications list` | AI app inventory and `guardrailsIntegrated` (guarded) status |
 | `cx ai-center applications list --evaluation-type <TYPE>` | Only the apps that use those prebuilt types (repeatable; `--help` lists the values, `CUSTOM_EVALUATION` is not one) |
-| `cx ai-center applications get <application-id>` | One app by UUID; take the `id` of the `applications list` item matching the target `applicationName` and `subsystemName`, never an ID from logs or spans |
+| `cx ai-center applications get <application-id>` | One app by UUID, as a list of one; take the `id` of the `applications list` item matching the target `applicationName` and `subsystemName`, never an ID from logs or spans |
 | `cx ai-center evaluations list` | All prebuilt evaluations and the whole custom library, as `{prebuilt_evaluations: [...], custom_evaluations: [...]}` with `-o json` (text output prints two tables) |
 | `cx ai-center evaluations list --application <app> --subsystem <sub>` | That app's configured evaluations and linked policies with their enabled state (pass both) |
 | `cx ai-center evaluations list --evaluation-type <TYPE>` | One type, as the API enum (e.g. `PII`): a prebuilt type returns no custom policies, `CUSTOM_EVALUATION` returns only custom ones |
-| `cx ai-center evaluations get <evaluation-id>` | One **prebuilt** evaluation by UUID; a custom policy has no by-id fetch, so list it and match by `id` in `custom_evaluations` |
+| `cx ai-center evaluations get <evaluation-id>` | One **prebuilt** evaluation by UUID, in the same shape as `evaluations list`; a custom policy has no by-id fetch, so list it and match by `id` in `custom_evaluations` |
 | `cx ai-center coverage` | How many apps use each prebuilt evaluation type, as `{"counts": {<TYPE>: <app count>}}`; custom evaluations are not counted. To list the apps behind a count, use `applications list --evaluation-type <TYPE>` |
 | `cx ai-center model-pricing get` | The team's custom model pricing, as `{ "pricing": { "id", "companyId", "prices": { … } } }` (`prices` is empty when none are set) |
 | `cx ai-center insights --area <area>` | AI Center insights (see Insights) |

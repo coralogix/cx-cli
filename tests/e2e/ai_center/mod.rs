@@ -54,7 +54,7 @@ fn ai_center_applications_get() {
         return;
     };
     let v = harness::run_ok_json(&["ai-center", "applications", "get", &app.id, "-o", "json"]);
-    harness::assert_get_response(&v, &["id", "application", "subsystem"]);
+    harness::assert_get_response(&v[0], &["id", "application", "subsystem"]);
     harness::run_ok_nonempty(&["ai-center", "applications", "get", &app.id]);
     harness::run_fail(&[
         "ai-center",
@@ -618,7 +618,7 @@ struct App {
 }
 
 fn evaluation_of(v: &Value) -> Value {
-    v.get("aiEvaluation").cloned().unwrap_or_else(|| v.clone())
+    v["prebuilt_evaluations"][0].clone()
 }
 
 /// `config` oneof key -> the `--evaluation-type` enum the list filter takes.

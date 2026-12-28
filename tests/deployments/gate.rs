@@ -413,8 +413,9 @@ fn gate_cmd(api: &str, ingress: &str, dir: &Path, summary: &str) -> Command {
     let query_key = write(dir, "query.key", "query-key-value\n");
     let send_key = write(dir, "send.key", "send-key-value\n");
     let mut cmd = Command::cargo_bin("cx").expect("binary");
-    cmd.env("HOME", dir)
-        .env("CX_CONFIG_DIR", dir)
+    // CX_HOME keeps the CLI off the real ~/.cx and the OS keyring (a
+    // keyring call can block on a CI runner).
+    cmd.env("CX_HOME", dir)
         .env("GITHUB_STEP_SUMMARY", summary)
         .env_remove("CX_API_KEY")
         .env_remove("CX_REGION")
@@ -599,7 +600,7 @@ fn the_gate_needs_dry_run_in_slice_0() {
     let dir = tempdir();
     Command::cargo_bin("cx")
         .expect("binary")
-        .env("HOME", dir.path())
+        .env("CX_HOME", dir.path())
         .args([
             "deployments",
             "gate",
@@ -619,7 +620,7 @@ fn the_command_judges_a_fixture_input_offline() {
     let input = write(dir.path(), "input.json", &case["input"].to_string());
     let out = Command::cargo_bin("cx")
         .expect("binary")
-        .env("HOME", dir.path())
+        .env("CX_HOME", dir.path())
         .env_remove("GITHUB_STEP_SUMMARY")
         .args([
             "deployments",

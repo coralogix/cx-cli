@@ -1,0 +1,19 @@
+tests/deployments/gate.rs
+  s_da28efaf3a58bd::t_fb3b73bf559f97 416-418,603,623
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4e391901874957d3353d620b5509e9e3609c2ecf",
+  "prompts": {},
+  "sessions": {
+    "s_da28efaf3a58bd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3778f767-ae74-49a7-8841-d781e90df27a",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "oded-dd <oded@coralogix.com>"
+    }
+  }
+}

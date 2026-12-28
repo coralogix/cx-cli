@@ -1086,8 +1086,8 @@ Examples:
   cx olly chats list
   cx olly chats get <chat-id>
   cx olly models
-  cx olly scheduled-tasks list
-  cx olly scheduled-tasks runs <task-id>
+  cx olly automations list
+  cx olly automations runs <task-id>
   cx olly artifacts list --chat-id <chat-id>
   cx olly artifacts get <artifact-id>
   cx olly rules list
@@ -1751,20 +1751,20 @@ Examples:
         agent_to_agent_mode: bool,
     },
 
-    /// Manage scheduled tasks: prompts Olly runs on a schedule.
+    /// Manage automations: prompts Olly runs on a schedule.
     #[command(after_help = "\
-Scheduled tasks need a personal API key or a logged-in profile. Team API keys
+Automations need a personal API key or a logged-in profile. Team API keys
 are not supported.
 
 Examples:
-  cx olly scheduled-tasks list
-  cx olly scheduled-tasks create --title \"Daily errors\" --prompt \"Summarize new errors\" \\
+  cx olly automations list
+  cx olly automations create --title \"Daily errors\" --prompt \"Summarize new errors\" \\
       --model <alias> --start-at now+1h --every 1d --yes
-  cx olly scheduled-tasks run <task-id> --yes
-  cx olly scheduled-tasks runs <task-id>")]
-    ScheduledTasks {
+  cx olly automations run <task-id> --yes
+  cx olly automations runs <task-id>")]
+    Automations {
         #[command(subcommand)]
-        cmd: OllyScheduledTasksCmd,
+        cmd: OllyAutomationsCmd,
     },
 
     /// Check on interactions (one question and its answer).
@@ -1823,7 +1823,7 @@ Examples:
   cx olly chats list
   cx olly chats list --type ai_connector --limit 10
   cx olly chats list --limit 50 --offset 50
-  cx olly chats list --metadata '{\"scheduled_task_id\":\"<id>\"}' -o json")]
+  cx olly chats list --metadata '{\"automation_id\":\"<id>\"}' -o json")]
     List {
         /// Only chats of this type. Chats created by `cx olly ask` are `ai_connector`.
         #[arg(long = "type", value_parser = [
@@ -2125,14 +2125,14 @@ Examples:
 const REASONING_EFFORTS: [&str; 6] = ["none", "minimal", "low", "medium", "high", "xhigh"];
 
 #[derive(Subcommand)]
-enum OllyScheduledTasksCmd {
-    /// List your scheduled tasks.
+enum OllyAutomationsCmd {
+    /// List your automations.
     #[command(after_help = "\
 Examples:
-  cx olly scheduled-tasks list
-  cx olly scheduled-tasks list --kind watch_dashboard
-  cx olly scheduled-tasks list --shared
-  cx olly scheduled-tasks list --dashboard <dashboard-id> -o json")]
+  cx olly automations list
+  cx olly automations list --kind watch_dashboard
+  cx olly automations list --shared
+  cx olly automations list --dashboard <dashboard-id> -o json")]
     List {
         /// Only tasks of this kind. Cannot be combined with --dashboard.
         #[arg(long, value_parser = ["standard", "watch_dashboard"], conflicts_with = "dashboard")]
@@ -2147,20 +2147,20 @@ Examples:
         dashboard: Option<String>,
     },
 
-    /// Show one scheduled task.
+    /// Show one automation.
     #[command(after_help = "\
 You can see a task when you own it or it is shared with you.
 
 Examples:
-  cx olly scheduled-tasks get <task-id>
-  cx olly scheduled-tasks get <task-id> -o json > task.json")]
+  cx olly automations get <task-id>
+  cx olly automations get <task-id> -o json > task.json")]
     Get {
-        /// Task ID (from `cx olly scheduled-tasks list`).
+        /// Task ID (from `cx olly automations list`).
         #[arg(value_parser = commands::olly::parse_id)]
         task_id: String,
     },
 
-    /// Create a scheduled task from flags or from a JSON file [requires --yes].
+    /// Create an automation from flags or from a JSON file [requires --yes].
     #[command(after_help = "\
 Flags cover a plain task. Use --from-file for a notification, a dashboard
 watch, sharing or more than one fixed run time (`future_runs`): the file is
@@ -2206,12 +2206,12 @@ A key the API does not read (a typo, for example) fails the command before
 any request.
 
 Examples:
-  cx olly scheduled-tasks create --title \"Daily errors\" --prompt \"Summarize new errors\" \\
+  cx olly automations create --title \"Daily errors\" --prompt \"Summarize new errors\" \\
       --model <alias> --start-at now+1h --every 1d --yes
-  cx olly scheduled-tasks create --title \"Deploy check\" --prompt \"Did the deploy raise errors?\" \\
+  cx olly automations create --title \"Deploy check\" --prompt \"Did the deploy raise errors?\" \\
       --model <alias> --start-at now+1d --yes
-  cx olly scheduled-tasks create --from-file task.json --yes
-  cat task.json | cx olly scheduled-tasks create --from-file - --yes")]
+  cx olly automations create --from-file task.json --yes
+  cat task.json | cx olly automations create --from-file - --yes")]
     Create {
         /// Path to a JSON file with the task (`-` reads stdin). Cannot be
         /// combined with the other flags.
@@ -2269,9 +2269,9 @@ Example file:
   }
 
 Examples:
-  cx olly scheduled-tasks update <task-id> --title \"Daily error summary\" --yes
-  cx olly scheduled-tasks update <task-id> --model <alias> --reasoning-effort high --yes
-  cx olly scheduled-tasks update <task-id> --from-file changes.json --yes")]
+  cx olly automations update <task-id> --title \"Daily error summary\" --yes
+  cx olly automations update <task-id> --model <alias> --reasoning-effort high --yes
+  cx olly automations update <task-id> --from-file changes.json --yes")]
     Update {
         /// Task ID.
         #[arg(value_parser = commands::olly::parse_id)]
@@ -2310,9 +2310,9 @@ task is turned on, as the API does; run `disable` afterwards to keep it
 paused.
 
 Examples:
-  cx olly scheduled-tasks set-schedule <task-id> --start-at now+1h --every 6h --yes
-  cx olly scheduled-tasks set-schedule <task-id> --start-at now+1d --monthly --yes
-  cx olly scheduled-tasks set-schedule <task-id> --start-at now+2d --yes")]
+  cx olly automations set-schedule <task-id> --start-at now+1h --every 6h --yes
+  cx olly automations set-schedule <task-id> --start-at now+1d --monthly --yes
+  cx olly automations set-schedule <task-id> --start-at now+2d --yes")]
     SetSchedule {
         /// Task ID.
         #[arg(value_parser = commands::olly::parse_id)]
@@ -2342,7 +2342,7 @@ run time left cannot be enabled; give it a new time with `set-schedule`, which
 also enables it.
 
 Examples:
-  cx olly scheduled-tasks enable <task-id> --yes")]
+  cx olly automations enable <task-id> --yes")]
     Enable {
         /// Task ID.
         #[arg(value_parser = commands::olly::parse_id)]
@@ -2354,7 +2354,7 @@ Examples:
 The task keeps its schedule, including a one-off task's `future_runs`.
 
 Examples:
-  cx olly scheduled-tasks disable <task-id> --yes")]
+  cx olly automations disable <task-id> --yes")]
     Disable {
         /// Task ID.
         #[arg(value_parser = commands::olly::parse_id)]
@@ -2367,9 +2367,9 @@ An entity ID is a user's `user_id` from `cx iam users search` (300 per page;
 add --page-token 300, 600 and so on for more), not a team group's ID.
 
 Examples:
-  cx olly scheduled-tasks share <task-id> --with org --yes
-  cx olly scheduled-tasks share <task-id> --with private --yes
-  cx olly scheduled-tasks share <task-id> --with entities --entity-id <id> --entity-id <id> --yes")]
+  cx olly automations share <task-id> --with org --yes
+  cx olly automations share <task-id> --with private --yes
+  cx olly automations share <task-id> --with entities --entity-id <id> --entity-id <id> --yes")]
     Share {
         /// Task ID.
         #[arg(value_parser = commands::olly::parse_id)]
@@ -2386,12 +2386,12 @@ Examples:
         entity_id: Vec<String>,
     },
 
-    /// Delete a scheduled task [requires --yes].
+    /// Delete an automation [requires --yes].
     #[command(after_help = "\
 Only the task's owner can delete it.
 
 Examples:
-  cx olly scheduled-tasks delete <task-id> --yes")]
+  cx olly automations delete <task-id> --yes")]
     Delete {
         /// Task ID.
         #[arg(value_parser = commands::olly::parse_id)]
@@ -2404,8 +2404,8 @@ The run starts in the background and sends the task's notifications like a
 scheduled run. Follow it with `runs`, which shows its status and chat ID.
 
 Examples:
-  cx olly scheduled-tasks run <task-id> --yes
-  cx olly scheduled-tasks runs <task-id>")]
+  cx olly automations run <task-id> --yes
+  cx olly automations runs <task-id>")]
     Run {
         /// Task ID.
         #[arg(value_parser = commands::olly::parse_id)]
@@ -2418,8 +2418,8 @@ Each run has a status (pending, running, succeeded, failed, stopped), and a
 failed run has an error reason. Read a run's answer with its chat ID.
 
 Examples:
-  cx olly scheduled-tasks runs <task-id>
-  cx olly scheduled-tasks runs <task-id> -o json
+  cx olly automations runs <task-id>
+  cx olly automations runs <task-id> -o json
   cx olly chats get <chat-id>
   cx olly ask \"Summarize this run\" --chat-id <chat-id>")]
     Runs {
@@ -4042,14 +4042,19 @@ Examples:
     /// Show the team's insights from the last daily run (read only).
     #[command(after_help = "\
 With `-o json` the API's JSON is printed as returned; the default table is a short form.
-State marks `hidden` insights and `not fired` ones: rules that did not fire at the last run
-(with `--dashboard` they come back only when the org changed that rule's threshold, flagged
-`filteredByThreshold: true`).
+You get only the insights that the web app shows. `--include-all` also returns `hidden`
+insights and `not fired` ones (rules that did not fire at the last run, flagged
+`filteredByThreshold: true`). The State column marks them.
+Each insight returns at most `--limit` output items, biggest first: 5 in the table, all with
+`-o json` or `-o toon` unless you give `--limit`. Lists inside an item are cut too. A cut list has its full count in `<name>Total` (`output.itemsTotal`), and the
+table shows `items=5 of 616`. With a filter, `output` has only the matching items.
+With `--application`, `--subsystem` or `--server`, insights with no matching item are left out.
 
 Examples:
   cx ai-center insights --area code-agents -o json
   cx ai-center insights --dashboard cursor --tab cost -o json
-  cx ai-center insights --dashboard code-agents-overview
+  cx ai-center insights --dashboard code-agents-overview --include-all
+  cx ai-center insights --area ai-app-drilldown --application prod --subsystem advisor --limit 20
   cx ai-center insights --area compliance -o json",
         group(ArgGroup::new("insights_target").required(true).multiple(true).args(["area", "dashboard"]))
     )]
@@ -4080,6 +4085,21 @@ Tabs are set on code-agents-overview, cursor, codex, claude-products and copilot
 other dashboards have none, so --tab returns nothing there"
         )]
         tab: Option<commands::ai_center::insights::InsightTab>,
+        /// Also return hidden insights and rules that did not fire. Not with --tab.
+        #[arg(long, conflicts_with = "tab")]
+        include_all: bool,
+        /// Only output items of this application (--area ai-app-drilldown only).
+        #[arg(long)]
+        application: Option<String>,
+        /// Only output items of this subsystem (--area ai-app-drilldown only).
+        #[arg(long)]
+        subsystem: Option<String>,
+        /// Only output items of this MCP server (--area ai-apps only).
+        #[arg(long)]
+        server: Option<String>,
+        /// The most entries per list in each insight, 1-1000 (default: 5 in the table, all with -o json or toon).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=1000))]
+        limit: Option<u32>,
     },
 }
 
@@ -8883,9 +8903,24 @@ async fn main() -> Result<()> {
                     area,
                     dashboard,
                     tab,
+                    include_all,
+                    application,
+                    subsystem,
+                    server,
+                    limit,
                 } => {
-                    commands::ai_center::run_insights(&targets, area, dashboard, tab, output)
-                        .await?;
+                    let filters = commands::ai_center::insights::InsightFilters {
+                        include_all,
+                        application,
+                        subsystem,
+                        server,
+                        // Scripts read -o json, so it gets full lists unless --limit is given.
+                        limit: limit.or((output == OutputFormat::Text).then_some(5)),
+                    };
+                    commands::ai_center::run_insights(
+                        &targets, area, dashboard, tab, &filters, output,
+                    )
+                    .await?;
                 }
             },
             Commands::Iam { cmd } => match cmd {
@@ -9833,8 +9868,8 @@ async fn main() -> Result<()> {
                     )
                     .await?;
                 }
-                OllyCmd::ScheduledTasks { cmd } => match cmd {
-                    OllyScheduledTasksCmd::List {
+                OllyCmd::Automations { cmd } => match cmd {
+                    OllyAutomationsCmd::List {
                         kind,
                         shared,
                         dashboard,
@@ -9848,7 +9883,7 @@ async fn main() -> Result<()> {
                         )
                         .await?;
                     }
-                    OllyScheduledTasksCmd::Get { task_id } => {
+                    OllyAutomationsCmd::Get { task_id } => {
                         commands::olly::run_tasks_get(
                             &targets,
                             &task_id,
@@ -9858,7 +9893,7 @@ async fn main() -> Result<()> {
                         )
                         .await?;
                     }
-                    OllyScheduledTasksCmd::Create {
+                    OllyAutomationsCmd::Create {
                         from_file,
                         title,
                         prompt,
@@ -9887,7 +9922,7 @@ async fn main() -> Result<()> {
                         )
                         .await?;
                     }
-                    OllyScheduledTasksCmd::Update {
+                    OllyAutomationsCmd::Update {
                         task_id,
                         from_file,
                         title,
@@ -9910,14 +9945,14 @@ async fn main() -> Result<()> {
                         )
                         .await?;
                     }
-                    OllyScheduledTasksCmd::SetSchedule {
+                    OllyAutomationsCmd::SetSchedule {
                         task_id,
                         start_at,
                         every,
                         monthly,
                     } => {
                         confirm_destructive(
-                            &format!("Replace the schedule of scheduled task '{task_id}'?"),
+                            &format!("Replace the schedule of automation '{task_id}'?"),
                             yes,
                             agent_mode,
                         )?;
@@ -9933,25 +9968,25 @@ async fn main() -> Result<()> {
                         )
                         .await?;
                     }
-                    OllyScheduledTasksCmd::Enable { task_id } => {
+                    OllyAutomationsCmd::Enable { task_id } => {
                         confirm_destructive(
-                            &format!("Enable scheduled task '{task_id}'?"),
+                            &format!("Enable automation '{task_id}'?"),
                             yes,
                             agent_mode,
                         )?;
                         commands::olly::run_tasks_set_enabled(&targets, &task_id, true, output)
                             .await?;
                     }
-                    OllyScheduledTasksCmd::Disable { task_id } => {
+                    OllyAutomationsCmd::Disable { task_id } => {
                         confirm_destructive(
-                            &format!("Disable scheduled task '{task_id}'?"),
+                            &format!("Disable automation '{task_id}'?"),
                             yes,
                             agent_mode,
                         )?;
                         commands::olly::run_tasks_set_enabled(&targets, &task_id, false, output)
                             .await?;
                     }
-                    OllyScheduledTasksCmd::Share {
+                    OllyAutomationsCmd::Share {
                         task_id,
                         with,
                         entity_id,
@@ -9960,7 +9995,7 @@ async fn main() -> Result<()> {
                             bail!("--entity-id is only allowed with `--with entities`.");
                         }
                         confirm_destructive(
-                            &format!("Share scheduled task '{task_id}' with: {with}?"),
+                            &format!("Share automation '{task_id}' with: {with}?"),
                             yes,
                             agent_mode,
                         )?;
@@ -9969,18 +10004,18 @@ async fn main() -> Result<()> {
                         )
                         .await?;
                     }
-                    OllyScheduledTasksCmd::Delete { task_id } => {
+                    OllyAutomationsCmd::Delete { task_id } => {
                         confirm_destructive(
-                            &format!("Delete scheduled task '{task_id}'?"),
+                            &format!("Delete automation '{task_id}'?"),
                             yes,
                             agent_mode,
                         )?;
                         commands::olly::run_tasks_delete(&targets, &task_id).await?;
                     }
-                    OllyScheduledTasksCmd::Run { task_id } => {
+                    OllyAutomationsCmd::Run { task_id } => {
                         confirm_destructive(
                             &format!(
-                                "Run scheduled task '{task_id}' now? It sends the task's \
+                                "Run automation '{task_id}' now? It sends the task's \
                                  notifications like a scheduled run."
                             ),
                             yes,
@@ -9994,7 +10029,7 @@ async fn main() -> Result<()> {
                         )
                         .await?;
                     }
-                    OllyScheduledTasksCmd::Runs { task_id } => {
+                    OllyAutomationsCmd::Runs { task_id } => {
                         commands::olly::run_tasks_runs(&targets, &task_id, output).await?;
                     }
                 },
@@ -10476,5 +10511,36 @@ mod cli_definition_tests {
             panic!("expected cases create");
         };
         assert_eq!(labels, ["routing.team=payments"]);
+    }
+}
+
+#[cfg(test)]
+mod ai_center_insights_flag_tests {
+    use clap::Parser;
+
+    use super::{AiCenterCmd, Cli, Commands};
+
+    #[test]
+    fn insights_limit_has_no_parse_default_and_include_all_conflicts_with_tab() {
+        let cli = Cli::try_parse_from(["cx", "ai-center", "insights", "--area", "code-agents"])
+            .expect("insights parses");
+        let Commands::AiCenter {
+            cmd: AiCenterCmd::Insights { limit, .. },
+        } = cli.command
+        else {
+            panic!("expected ai-center insights");
+        };
+        assert_eq!(limit, None);
+        let both = [
+            "cx",
+            "ai-center",
+            "insights",
+            "--area",
+            "code-agents",
+            "--tab",
+            "cost",
+            "--include-all",
+        ];
+        assert!(Cli::try_parse_from(both).is_err());
     }
 }

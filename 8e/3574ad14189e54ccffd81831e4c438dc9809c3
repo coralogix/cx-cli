@@ -1,0 +1,32 @@
+src/commands/deployments/gate.rs
+  s_da28efaf3a58bd::t_2286558ed172a0 1-765,768-769,771-774
+  s_da28efaf3a58bd::t_9bc98968528d56 766-767,770,775-866
+src/commands/deployments/judge.rs
+  s_da28efaf3a58bd::t_d51c235197ee54 1-409
+CLAUDE.md
+  s_da28efaf3a58bd::t_be4598e99ee18e 223
+skills/cx-observability-setup/SKILL.md
+  s_da28efaf3a58bd::t_13e9671e59daeb 162-169
+src/commands/deployments/event.rs
+  s_da28efaf3a58bd::t_9ae34836143c1d 235,239,244-246,255,347-350
+src/commands/deployments/mod.rs
+  s_da28efaf3a58bd::t_8ff597959d9d3c 6-7
+src/main.rs
+  s_da28efaf3a58bd::t_675d951545ed88 1592-1618,7010-7021,7029,7045,7300-7338
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8e3574ad14189e54ccffd81831e4c438dc9809c3",
+  "prompts": {},
+  "sessions": {
+    "s_da28efaf3a58bd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3778f767-ae74-49a7-8841-d781e90df27a",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "oded-dd <oded@coralogix.com>"
+    }
+  }
+}

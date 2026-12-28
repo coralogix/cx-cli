@@ -161,7 +161,7 @@ Send a CD event from a CI job or CD system. It lands in `ops.cd_events` and driv
 
 #### Shadow gate after a deploy
 
-`cx deployments gate --dry-run --service <s> --environment <e> --new-version <v> --query-key-file <file>` judges the new version against the previous one (judge v1: error rate, p95, throughput from span metrics; one-sided Mann-Whitney U at 98 % plus effect floors) and prints `pass`, `fail` ("Olly would have blocked: ...") or `inconclusive`.
+`cx deployments gate --dry-run --service <s> --environment <e> --new-version <v> --query-key-file <file>` judges the new version against the previous one (judge v1: error rate, p95, throughput from span metrics; one-sided Mann-Whitney U at 98 % plus effect floors) and prints `pass`, `warn` (significant but below the floor; does not fail), `fail` ("Olly would have blocked: ...") or `inconclusive`. Any metric without data makes it `inconclusive` (it names the metrics), never `pass`.
 
 - Dry run only: it never blocks and exits 0 for every result. A query API failure is `inconclusive`, never `pass`. Say "dry run, never blocks" when you report it.
 - `--query-key-file`: a team key that may query metrics. `--send-key-file` (OpsEvents preset) also sends one ops customEvent with `gate.result` and `dryRun = true`; ask before sending.

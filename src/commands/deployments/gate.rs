@@ -345,14 +345,29 @@ pub fn headline(report: &GateReport) -> String {
             format!("Olly would have blocked: {}", failed.join("; "))
         }
         (Overall::Pass, _) => "Olly would pass: no check failed (judge v1)".into(),
+        (Overall::Warn, Some(j)) => {
+            let warned: Vec<String> = j
+                .checks
+                .iter()
+                .filter(|c| c.result == MetricResult::Warn)
+                .map(change)
+                .collect();
+            format!(
+                "Olly would pass, with a warning: {} (below the floor, judge v1)",
+                warned.join("; ")
+            )
+        }
         (_, Some(j)) => {
-            let no_data = j
+            let missing: Vec<&str> = j
                 .checks
                 .iter()
                 .filter(|c| c.result == MetricResult::NoData)
-                .count();
+                .map(|c| c.metric.label())
+                .collect();
             format!(
-                "Olly could not check: not enough data ({no_data} of {} checks have no data)",
+                "Olly could not check: no data for {} ({} of {} checks)",
+                missing.join(", "),
+                missing.len(),
                 j.checks.len()
             )
         }
@@ -436,6 +451,15 @@ fn contract_result(result: MetricResult) -> &'static str {
     }
 }
 
+/// The overall in the contract's words (see [`contract_result`]).
+fn contract_overall(overall: Overall) -> &'static str {
+    match overall {
+        Overall::Pass | Overall::Warn => "pass",
+        Overall::Fail => "fail",
+        Overall::Inconclusive => "inconclusive",
+    }
+}
+
 fn number_text(v: Option<f64>) -> Value {
     v.map_or(Value::Null, |v| Value::String(format!("{v}")))
 }
@@ -451,7 +475,7 @@ pub fn event_body(
 ) -> Value {
     let verdict = match report.overall {
         Overall::Fail => "would have blocked",
-        Overall::Pass => "would pass",
+        Overall::Pass | Overall::Warn => "would pass",
         Overall::Inconclusive => "could not check",
     };
     let line = headline(report);
@@ -480,7 +504,10 @@ pub fn event_body(
     }
     let ci = ci_context(env);
     let mut gate = Map::new();
-    gate.insert("result".into(), json!(report.overall.as_str()));
+    // The shared contract has pass / fail / inconclusive: a warn does not
+    // fail. `outcome` keeps the judge v1 overall.
+    gate.insert("result".into(), json!(contract_overall(report.overall)));
+    gate.insert("outcome".into(), json!(report.overall.as_str()));
     gate.insert("dryRun".into(), json!(true));
     gate.insert("name".into(), json!("olly-shadow-gate"));
     gate.insert("source".into(), json!("cx-cli"));

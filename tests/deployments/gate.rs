@@ -150,6 +150,24 @@ fn the_fixture_set_covers_each_outcome() {
         "warn"
     );
     assert_eq!(case("fail-beats-no-data")["expected"]["overall"], "fail");
+    assert_eq!(
+        case("effect-floor-error-rate")["expected"]["overall"],
+        "warn"
+    );
+}
+
+/// Strict missing-data rule (28.12): one metric without data is enough to
+/// make the check inconclusive; honest incomplete, never a false pass.
+#[test]
+fn one_metric_without_data_is_inconclusive_never_pass() {
+    let case = case("one-metric-no-data");
+    assert_eq!(case["expected"]["overall"], "inconclusive");
+    let report = fixture_report("one-metric-no-data");
+    assert_eq!(report.overall, Overall::Inconclusive);
+    assert_eq!(
+        headline(&report),
+        "Olly could not check: no data for p95 (1 of 3 checks)"
+    );
 }
 
 // ── PromQL reads ────────────────────────────────────────────────────
@@ -292,6 +310,22 @@ fn a_pass_reads_would_pass() {
         headline(&report),
         "Olly would pass: no check failed (judge v1)"
     );
+}
+
+#[test]
+fn a_warn_reads_would_pass_and_names_the_warning() {
+    let report = fixture_report("effect-floor-error-rate");
+    assert_eq!(report.overall, Overall::Warn);
+    assert!(
+        headline(&report).starts_with("Olly would pass, with a warning: error rate "),
+        "{}",
+        headline(&report)
+    );
+    let body = event_body(&report, &|_| None, at(0));
+    let gate = &body["opsEvent"]["attributes"]["additional"]["gate"];
+    // The shared contract has pass / fail / inconclusive: a warn does not fail.
+    assert_eq!(gate["result"], "pass");
+    assert_eq!(gate["outcome"], "warn");
 }
 
 #[test]

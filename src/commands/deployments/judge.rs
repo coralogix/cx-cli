@@ -145,6 +145,9 @@ impl MetricResult {
 #[serde(rename_all = "snake_case")]
 pub enum Overall {
     Pass,
+    /// Significant but below the effect floor somewhere, nothing failed, no
+    /// gap: shown, not failing.
+    Warn,
     Fail,
     Inconclusive,
 }
@@ -153,6 +156,7 @@ impl Overall {
     pub fn as_str(self) -> &'static str {
         match self {
             Overall::Pass => "pass",
+            Overall::Warn => "warn",
             Overall::Fail => "fail",
             Overall::Inconclusive => "inconclusive",
         }
@@ -247,14 +251,15 @@ pub fn judge(input: &JudgeInput, rules: &Rules) -> Judgement {
             }
         })
         .collect();
-    let no_data = checks
-        .iter()
-        .filter(|c| c.result == MetricResult::NoData)
-        .count();
-    let overall = if checks.iter().any(|c| c.result == MetricResult::Fail) {
+    // Strict missing-data rule (28.12): any fail fails; else any metric
+    // without data makes the check inconclusive, never a pass.
+    let any = |result: MetricResult| checks.iter().any(|c| c.result == result);
+    let overall = if any(MetricResult::Fail) {
         Overall::Fail
-    } else if 2 * no_data >= checks.len() {
+    } else if checks.is_empty() || any(MetricResult::NoData) {
         Overall::Inconclusive
+    } else if any(MetricResult::Warn) {
+        Overall::Warn
     } else {
         Overall::Pass
     };

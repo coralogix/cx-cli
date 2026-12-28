@@ -33,8 +33,8 @@
     "significant": "p < 1 - confidence",
     "floors": "on the means: errorRate delta >= minDeltaPp AND relative >= minRelative; p95 delta >= minDeltaMs AND relative >= minRelative; throughput relative <= maxRelative (inclusive)",
     "result": "significant and beyond the floor -> fail; significant only -> warn; else pass",
-    "overall": "any fail -> fail; noData >= 50 % of metrics -> inconclusive; else pass",
-    "combine": "levels healthy < incomplete < degraded < block < rollback; deterministic pass -> healthy, fail -> degraded, inconclusive -> incomplete; final = max(deterministic, olly)"
+    "overall": "any fail -> fail; else any noData -> inconclusive; else any warn -> warn; else pass",
+    "combine": "levels healthy < incomplete < degraded < block < rollback; deterministic pass and warn -> healthy (warn shown, not failing), fail -> degraded, inconclusive -> incomplete; final = max(deterministic, olly)"
   },
   "mannWhitneyU": [
     {
@@ -229,7 +229,7 @@
     },
     {
       "name": "effect-floor-error-rate",
-      "note": "significant but +0.2 pp: warn, not fail (AC-GB14-2)",
+      "note": "significant but +0.2 pp: warn, not fail (AC-GB14-2); overall warn",
       "input": {
         "baseline": {
           "requests": 36196,
@@ -283,7 +283,7 @@
           "p95": 0.6686370169981464,
           "throughput": 0.5848723580444019
         },
-        "overall": "pass"
+        "overall": "warn"
       }
     },
     {
@@ -402,7 +402,7 @@
           "p95": 7.261900494662358e-11,
           "throughput": 0.06117646292237071
         },
-        "overall": "pass"
+        "overall": "warn"
       }
     },
     {
@@ -523,7 +523,7 @@
           "p95": 0.08007035564491516,
           "throughput": 4.9593143094740006e-11
         },
-        "overall": "pass"
+        "overall": "warn"
       }
     },
     {
@@ -583,7 +583,7 @@
           "p95": 0.3286723871369818,
           "throughput": 0.9999999999863444
         },
-        "overall": "pass"
+        "overall": "warn"
       }
     },
     {
@@ -689,7 +689,7 @@
     },
     {
       "name": "one-metric-no-data",
-      "note": "p95 has 5 minutes: p95 no data, 1 of 3 < 50 %: pass",
+      "note": "p95 has 5 minutes: p95 no data, others pass: inconclusive (any no data)",
       "input": {
         "baseline": {
           "requests": 35799,
@@ -770,12 +770,12 @@
           "errorRate": 0.8124947759657791,
           "throughput": 0.8372367066104239
         },
-        "overall": "pass"
+        "overall": "inconclusive"
       }
     },
     {
       "name": "two-metrics-no-data",
-      "note": "2 of 3 metrics no data (>= 50 %): inconclusive",
+      "note": "2 of 3 metrics no data: inconclusive",
       "input": {
         "baseline": {
           "requests": 36079,
@@ -1215,6 +1215,36 @@
     },
     {
       "deterministic": "pass",
+      "olly": "rollback",
+      "final": "rollback"
+    },
+    {
+      "deterministic": "warn",
+      "olly": null,
+      "final": "healthy"
+    },
+    {
+      "deterministic": "warn",
+      "olly": "healthy",
+      "final": "healthy"
+    },
+    {
+      "deterministic": "warn",
+      "olly": "incomplete",
+      "final": "incomplete"
+    },
+    {
+      "deterministic": "warn",
+      "olly": "degraded",
+      "final": "degraded"
+    },
+    {
+      "deterministic": "warn",
+      "olly": "block",
+      "final": "block"
+    },
+    {
+      "deterministic": "warn",
       "olly": "rollback",
       "final": "rollback"
     },

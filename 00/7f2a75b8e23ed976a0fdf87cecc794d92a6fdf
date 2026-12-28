@@ -1,0 +1,26 @@
+tests/deployments/gate.rs
+  s_da28efaf3a58bd::t_36de3a26d64361 1-534,536-537,539-543,545,549-550,552-554,556,559-560
+  s_da28efaf3a58bd::t_0b3ccf77ef3551 535,538,544,546-548,551,555,557-558,561-645
+tests/deployments/golden/judge-v1-fixtures.json
+  s_da28efaf3a58bd::t_4c7c1ac78a233b 1-1340
+tests/deployments/golden/judge-v1-reference.py
+  s_da28efaf3a58bd::t_9feb1287c51a6c 1-223
+tests/deployments/main.rs
+  s_da28efaf3a58bd::t_2c50f31efe18dd 5-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "007f2a75b8e23ed976a0fdf87cecc794d92a6fdf",
+  "prompts": {},
+  "sessions": {
+    "s_da28efaf3a58bd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3778f767-ae74-49a7-8841-d781e90df27a",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "oded-dd <oded@coralogix.com>"
+    }
+  }
+}

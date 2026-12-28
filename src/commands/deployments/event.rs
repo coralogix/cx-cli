@@ -232,18 +232,18 @@ pub enum EventError {
 
 /// The CI system the environment comes from, and what it tells us.
 #[derive(Debug, Default)]
-struct CiContext {
+pub(crate) struct CiContext {
     system: Option<CdSystem>,
     /// `VCS_SYSTEM_*` name, and whether it is a new (gated) value.
     vcs_system: Option<(&'static str, bool)>,
-    revision: Option<String>,
+    pub(crate) revision: Option<String>,
     repo_name: Option<String>,
     repo_url: Option<String>,
     ref_name: Option<String>,
     ref_type: Option<&'static str>,
-    pipeline: Option<String>,
-    run_id: Option<String>,
-    run_url: Option<String>,
+    pub(crate) pipeline: Option<String>,
+    pub(crate) run_id: Option<String>,
+    pub(crate) run_url: Option<String>,
 }
 
 fn non_empty(env: &dyn Fn(&str) -> Option<String>, key: &str) -> Option<String> {
@@ -252,7 +252,7 @@ fn non_empty(env: &dyn Fn(&str) -> Option<String>, key: &str) -> Option<String> 
         .filter(|v| !v.is_empty())
 }
 
-fn ci_context(env: &dyn Fn(&str) -> Option<String>) -> CiContext {
+pub(crate) fn ci_context(env: &dyn Fn(&str) -> Option<String>) -> CiContext {
     let get = |key: &str| non_empty(env, key);
     if let Some(sha) = get("GITHUB_SHA") {
         let server = get("GITHUB_SERVER_URL").unwrap_or_else(|| "https://github.com".into());
@@ -344,7 +344,10 @@ fn ci_context(env: &dyn Fn(&str) -> Option<String>) -> CiContext {
 }
 
 /// `key` from `OTEL_RESOURCE_ATTRIBUTES` (`k=v,k=v`, values percent-encoded).
-fn resource_attribute(env: &dyn Fn(&str) -> Option<String>, key: &str) -> Option<String> {
+pub(crate) fn resource_attribute(
+    env: &dyn Fn(&str) -> Option<String>,
+    key: &str,
+) -> Option<String> {
     let attrs = env("OTEL_RESOURCE_ATTRIBUTES")?;
     attrs.split(',').find_map(|pair| {
         let (k, v) = pair.split_once('=')?;

@@ -220,7 +220,7 @@ Which CLI commands have user-facing skills in `skills/`:
 | `cx notifications` | `cx-observability-setup` | Covered |
 | `cx integrations` | `cx-observability-setup` | Covered |
 | `cx setup` | `cx-setup` | Covered |
-| `cx deployments` | `cx-observability-setup` | Covered (§ Deployment Events) |
+| `cx deployments` | `cx-observability-setup` | Covered (§ Deployment Events, shadow gate) |
 | `cx configuration-groups` | `cx-observability-setup` | Covered |
 | `cx configuration-overlays` | `cx-observability-setup` | Covered |
 | `cx schema` | `cx-telemetry-querying` | Covered (via gateway) |

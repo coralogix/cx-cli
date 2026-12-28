@@ -3,6 +3,8 @@
 
 pub mod api;
 pub mod event;
+pub mod gate;
+pub mod judge;
 
 use std::path::Path;
 

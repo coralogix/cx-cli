@@ -1589,6 +1589,33 @@ Examples:
   cx deployments event --phase finished --status failure --message 'health check failed' \\
     --experimental-fields --dry-run")]
     Event(DeploymentEventCli),
+
+    /// Shadow gate after a deploy: judge the new version (judge v1) and
+    /// report what Olly would decide. Dry run only: it never blocks.
+    ///
+    /// Reads 1-minute span metrics (calls_total, duration_ms_bucket) of the
+    /// new and the baseline version from the PromQL API with the key in
+    /// --query-key-file, runs the deterministic checks (error rate, p95,
+    /// throughput: one-sided Mann-Whitney U at 98 % plus effect floors), and
+    /// writes "Olly would have blocked: ..." to $GITHUB_STEP_SUMMARY when it
+    /// is set. With --send-key-file it sends one ops customEvent with
+    /// gate.result (pass, fail or inconclusive) and dryRun = true.
+    ///
+    /// Exits 0 for every result. When the query API fails the result is
+    /// inconclusive, never pass.
+    #[command(after_help = "\
+Examples:
+  cx deployments gate --dry-run --service payments-api --environment production \\
+    --new-version 2.4.1 --deployed-at now --max-wait 15m \\
+    --query-key-file ~/.cx/query.key --send-key-file ~/.cx/send.key --region eu2
+  cx deployments gate --dry-run --service s --environment e --input fixture-input.json")]
+    Gate(DeploymentGateCli),
+}
+
+#[derive(clap::Args)]
+struct DeploymentGateCli {
+    #[command(flatten)]
+    gate: commands::deployments::gate::GateArgs,
 }
 
 #[derive(clap::Args)]
@@ -6981,15 +7008,25 @@ fn deployments_ingress_url(
     matches: &clap::ArgMatches,
     global_cfg: &config::Config,
 ) -> Result<String> {
+    Ok(commands::deployments::api::ingress_endpoint(
+        &deployments_api_url(cli, matches, global_cfg)?,
+    )?)
+}
+
+/// The API base URL of the one team a deployments command talks to: from
+/// --region / CX_REGION, else from the one selected profile's region.
+fn deployments_api_url(
+    cli: &Cli,
+    matches: &clap::ArgMatches,
+    global_cfg: &config::Config,
+) -> Result<String> {
     let profile_from_cli = matches.value_source("profile") == Some(ValueSource::CommandLine);
     let region_from_cli = matches.value_source("region") == Some(ValueSource::CommandLine);
     let region = match cli.region.as_deref() {
         Some(region) if region_from_cli || !profile_from_cli => region.parse::<config::Region>()?,
         _ => {
             if cli.profile.len() > 1 || !cli.label.is_empty() {
-                bail!(
-                    "cx deployments event sends to one team: pass a single --profile, or --region"
-                );
+                bail!("cx deployments sends to one team: pass a single --profile, or --region");
             }
             let name = cli
                 .profile
@@ -7005,9 +7042,7 @@ fn deployments_ingress_url(
             profile.region
         }
     };
-    Ok(commands::deployments::api::ingress_endpoint(
-        region.api_endpoint(),
-    )?)
+    Ok(region.api_endpoint().to_string())
 }
 
 #[tokio::main]
@@ -7258,6 +7293,45 @@ async fn main() -> Result<()> {
             http_timeout: cli.http_timeout.map(std::time::Duration::from_secs),
         })
         .await;
+        update_check::maybe_print_notice(output);
+        return result;
+    }
+
+    // The gate reads with --query-key-file and sends with --send-key-file;
+    // the profile is used only for its region.
+    if let Commands::Deployments {
+        cmd: DeploymentsCmd::Gate(ref gate_cli),
+    } = cli.command
+    {
+        let output = explicit_output.unwrap_or(global_cfg_early.default_output_format);
+        let api_url = match (&gate_cli.gate.api_url, &gate_cli.gate.input) {
+            (Some(url), _) => Some(url.clone()),
+            (None, Some(_)) => None,
+            (None, None) => match deployments_api_url(&cli, &matches, &global_cfg_early) {
+                Ok(url) => Some(url),
+                Err(e) => {
+                    eprintln!("warning: {e:#}");
+                    None
+                }
+            },
+        };
+        // A read-only profile keeps the gate from sending its event, as for
+        // `cx deployments event`; the check itself still runs.
+        let send_blocked = gate_cli
+            .gate
+            .send_key_file
+            .as_ref()
+            .and_then(|_| enforce_deployments_profile_read_only(&cli, &global_cfg_early).err())
+            .map(|e| e.to_string());
+        let result =
+            commands::deployments::gate::run_gate(commands::deployments::gate::GateOptions {
+                args: &gate_cli.gate,
+                api_url,
+                send_blocked,
+                output,
+                http_timeout: cli.http_timeout.map(std::time::Duration::from_secs),
+            })
+            .await;
         update_check::maybe_print_notice(output);
         return result;
     }

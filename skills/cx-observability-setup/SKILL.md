@@ -159,6 +159,14 @@ Send a CD event from a CI job or CD system. It lands in `ops.cd_events` and driv
 - `--phase started`, the systems `argo_rollouts`, `flux`, `other`, and the release, rollout, artifact, target, system-name and message flags need `--experimental-fields`. Do not pass it unless the user confirms the new ops-events gateway runs in their region.
 - Sending is a write: ask the user before sending. Use `--dry-run` to show the event first.
 
+#### Shadow gate after a deploy
+
+`cx deployments gate --dry-run --service <s> --environment <e> --new-version <v> --query-key-file <file>` judges the new version against the previous one (judge v1: error rate, p95, throughput from span metrics; one-sided Mann-Whitney U at 98 % plus effect floors) and prints `pass`, `fail` ("Olly would have blocked: ...") or `inconclusive`.
+
+- Dry run only: it never blocks and exits 0 for every result. A query API failure is `inconclusive`, never `pass`. Say "dry run, never blocks" when you report it.
+- `--query-key-file`: a team key that may query metrics. `--send-key-file` (OpsEvents preset) also sends one ops customEvent with `gate.result` and `dryRun = true`; ask before sending.
+- In GitHub Actions it appends the result table to `$GITHUB_STEP_SUMMARY`. Use `--max-wait 15m` right after a deploy so 10 minutes of the new version exist; `--input <file>` judges a judge-v1 fixture input offline.
+
 ---
 
 ## New Service Setup Workflow

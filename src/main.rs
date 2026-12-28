@@ -1552,19 +1552,17 @@ enum DocsCmd {
     #[command(after_help = "\
 One line per hit:
   N. Page title › Section (#anchor) · Section (#anchor) — suffix — page description
-A hit's sections (up to two) are where to start reading: `cx docs fetch` the
-suffix, which returns the whole page, and read under those headings
-(`suffix#anchor` is also accepted). A section with no title shows as (#anchor).
+The sections (up to two) are the ones that match best. `cx docs fetch` the
+suffix to read the whole page.
 
-Plain-words questions work, and so do keywords. Whole words match, ignoring
-case and punctuation: no stemming, no typo tolerance, no synonyms. Common
-words are ignored.
+2-4 keywords work better than a full sentence. Whole words match, ignoring
+case: no stemming, no typo tolerance, no synonyms.
 
 Examples:
   cx docs search \"explore spans\"
-  cx docs search \"how do I send alert notifications to Slack?\" --limit 10")]
+  cx docs search \"Slack alert notifications\" --limit 10")]
     Search {
-        /// Search text: a question in plain words, or keywords.
+        /// Search text: 2–4 keywords.
         query: String,
 
         /// Maximum number of results (1–20).

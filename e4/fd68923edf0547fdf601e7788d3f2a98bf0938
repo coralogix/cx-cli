@@ -1,0 +1,35 @@
+skills/cx-observability-setup/SKILL.md
+  s_27cf6011102c41::t_b8ec9d6803585c 164
+src/commands/deployments/gate.rs
+  s_da28efaf3a58bd::t_82ba30913a713d 348-359,361,365-366,368-370,454-462,478,507-510
+src/commands/deployments/judge.rs
+  s_da28efaf3a58bd::t_1755f262653eba 148-150,159,254-257,259,261-262
+tests/deployments/gate.rs
+  s_da28efaf3a58bd::t_f877a3905bd0f6 153-170,315-330
+tests/deployments/golden/judge-v1-fixtures.json
+  s_da28efaf3a58bd::t_0226cfc0ab3316 36-37,232,286,405,526,586,692,773,778,1221-1250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e4fd68923edf0547fdf601e7788d3f2a98bf0938",
+  "prompts": {},
+  "sessions": {
+    "s_27cf6011102c41": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ba9649e1-74d5-4fe6-8a2d-80ac70e95d71",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "oded-dd <oded@coralogix.com>"
+    },
+    "s_da28efaf3a58bd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3778f767-ae74-49a7-8841-d781e90df27a",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "oded-dd <oded@coralogix.com>"
+    }
+  }
+}

@@ -606,3 +606,33 @@ pub async fn run_event_stats(targets: &[Arc<ExecutionTarget>], output: OutputFor
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn enabling_an_alert_sends_its_evaluation_schedule_back() {
+        // The API replaces the alert as a whole: a property left out of the replace is removed.
+        let alert = json!({
+            "alertDef": {
+                "id": "abc-123",
+                "alertDefProperties": {
+                    "name": "Errors",
+                    "enabled": false,
+                    "analyticsThreshold": { "timeframeMinutes": 10 },
+                    "evaluationSchedule": { "periodic": { "evaluationPeriodMinutes": 15 } }
+                }
+            }
+        });
+
+        let body = replace_body_with_enabled(alert, "abc-123", true).unwrap();
+
+        assert_eq!(
+            body["alertDefProperties"]["evaluationSchedule"],
+            json!({ "periodic": { "evaluationPeriodMinutes": 15 } })
+        );
+        assert_eq!(body["alertDefProperties"]["enabled"], json!(true));
+    }
+}

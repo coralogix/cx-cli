@@ -210,3 +210,6 @@ context instructions search
 context instructions list
 context instructions get
 context instructions revisions
+setup list
+setup get
+setup open

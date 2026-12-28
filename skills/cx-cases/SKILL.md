@@ -278,16 +278,20 @@ a recurrence reopens the resolved case rather than forking a new one — so a ca
 a non-null `lastReactivatedAt` is a repeat, which is usually the more interesting
 signal than the current occurrence.
 
-### Cases opened by an Olly scheduled task
+### Cases opened by an Olly automation
 
 A case whose generic indicator has `indicatorType == "OLLY_SCHEDULED_TASK"` was
-opened by an **Olly scheduled task**: a recurring Olly run that loads the
+opened by an **Olly automation**: a recurring Olly run that loads the
 `/case-management` skill. It opens cases unattended, so nobody confirmed it.
 
-- **The task is named in the case.** The indicator's `metadata.olly_scheduled_task`
-  holds `scheduled_task_id`, `scheduled_task_title` and, when known,
-  `scheduled_task_owner` (the owner's email). Ask the owner about the task, not the
-  last person who touched the case.
+- **The task is named in the case.** The indicator's `metadata.olly_automation`
+  holds `automation_id`, `automation_title` and, when known, `automation_owner` (the
+  owner's email). The same values are also under the old name,
+  `metadata.olly_scheduled_task` with `scheduled_task_id`, `scheduled_task_title`
+  and `scheduled_task_owner`: cases opened before automations were renamed from
+  scheduled tasks have only the old key, and newer cases will stop carrying it.
+  So read whichever key the case has, and match either one when you filter. Ask
+  the owner about the task, not the last person who touched the case.
 - **Only team-shared tasks open cases.** Olly refuses to create a case from a private
   task, and a task that loads `/case-management` is shared with the whole team
   automatically. So the task, its prompt and its run chats are visible to the
@@ -297,9 +301,10 @@ opened by an **Olly scheduled task**: a recurring Olly run that loads the
   a second one.
 - **Scheduled runs only create.** Every other change — comment, assign, resolve,
   link — comes from a person, so a case like this is yours to drive once it exists.
-- **The CLI cannot manage scheduled tasks.** There is no `cx` command to list,
-  pause or edit them; send the user to Olly for that. To find every case a task
-  opened, see
+- **`cx olly automations` manages the automation.** `cx olly automations get <automation-id>`
+  shows its prompt and owner, and `runs <automation-id>` its runs; only the owner can
+  pause or edit it. The `cx-olly` skill covers these commands. To find every case
+  an automation opened, see
   [Generic indicators](references/case-analytics.md#generic-indicators--non-alert-sources).
 
 ## Bulk Operations

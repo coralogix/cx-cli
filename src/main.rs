@@ -782,14 +782,9 @@ Create uses the complete JSON request body. Update changes only fields listed
 in `--update-mask`; a masked field omitted from the body may be cleared or reset.
 `archive` is irreversible; `get` and `list` can include archived groups.
 
-Family fields:
-  family.agentStatusCounts             Agents by apply status while the family is active (read-only)
-  family.upgrade                       Upgrade agents: {\"simple\":{}} or {\"batched\":{\"stepPercent\":25}}
-  family.rollout                       Upgrade progress, returned by `get` (read-only)
-  family.preset.agentSelectorOverride  Agent attributes that replace a preset's generated selector
-
-`--update-mask family.preset` clears an agentSelectorOverride that the body omits.
-To change one preset field, mask only that field, such as family.preset.chartVersion.")]
+Family fields: `agentStatusCounts` (read-only), `upgrade`, `rollout` (read-only, from
+`get`), and `preset.agentSelectorOverride`. Masking the whole `family.preset` clears
+an agentSelectorOverride that the body omits.")]
     ConfigurationGroups {
         #[command(subcommand)]
         cmd: ConfigurationGroupsCmd,

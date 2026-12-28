@@ -227,7 +227,7 @@ fn cx_text(server_uri: &str, args: &[&str]) -> String {
 }
 
 #[tokio::test]
-async fn text_output_shows_agent_counts_and_selector_override() {
+async fn text_output_shows_the_new_family_fields() {
     let server = MockServer::start().await;
     let mut group = preset_group();
     group["id"] = json!("group-1");
@@ -251,10 +251,9 @@ async fn text_output_shows_agent_counts_and_selector_override() {
     .await
     .unwrap();
     for want in [
-        "Agents: 46 applied, 3 applying, 1 failed\n",
-        "Upgrade: batched, 25% per batch\n",
-        "Agent selector override: cx.cluster.name=eu2\n",
         "\"agentStatusCounts\"",
+        "\"agentSelectorOverride\"",
+        "\"stepPercent\"",
     ] {
         assert!(get.contains(want), "get has no {want:?}: {get}");
     }

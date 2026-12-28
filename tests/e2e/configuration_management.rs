@@ -217,12 +217,6 @@ fn configuration_groups_preset_selector_override() {
         got.pointer(selector),
         Some(&json!({"cx.cluster.name": name}))
     );
-    let text = harness::run_ok_nonempty(&["configuration-groups", "get", &id]);
-    let text = String::from_utf8_lossy(&text);
-    assert!(
-        text.contains(&format!("cx.cluster.name={name}")),
-        "summary should show the selector override: {text}"
-    );
 
     let update = harness::JsonFile::new(
         "cfg-preset-update",

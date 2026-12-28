@@ -53,86 +53,22 @@ fn group_row(group: &Value, profile: &str) -> Vec<String> {
     ]
 }
 
-/// One-line agent counts of the family, or "-" when the API returned none
-/// (an inactive family has none). Unmanaged agents show only when there are any.
+/// Agent counts of the family for the list table, or "-" when the API returned
+/// none (an inactive family has none). Zero counts other than `applied` are left out.
 fn agent_counts_text(group: &Value) -> String {
     let Some(counts) = group
         .pointer("/family/agentStatusCounts")
-        .and_then(Value::as_object)
+        .filter(|counts| counts.is_object())
     else {
         return "-".to_string();
     };
-    counts_text(counts, &["applied", "applying", "failed", "unmanaged"])
-}
-
-/// Render `counts` in the order of `keys`: the first key always, the others
-/// only when they are not zero.
-fn counts_text(counts: &Map<String, Value>, keys: &[&str]) -> String {
-    keys.iter()
-        .enumerate()
-        .filter_map(|(index, key)| {
-            let count = field_text(counts.get(*key));
-            let count = if count.is_empty() {
-                "0"
-            } else {
-                count.as_str()
-            };
-            (index == 0 || count != "0").then(|| format!("{count} {}", count_label(key)))
-        })
+    ["applied", "applying", "failed", "unmanaged"]
+        .iter()
+        .map(|status| (status, field_text(counts.get(status))))
+        .filter(|(status, count)| **status == "applied" || !matches!(count.as_str(), "" | "0"))
+        .map(|(status, count)| format!("{count} {status}"))
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-fn count_label(key: &str) -> &str {
-    match key {
-        "inProgress" => "in progress",
-        key => key,
-    }
-}
-
-/// Summary lines (label, value) shown above the JSON of `get`. A line is left
-/// out when the API returned nothing for it.
-fn summary_lines(group: &Value) -> Vec<(&'static str, String)> {
-    let mut lines = vec![
-        ("Name", field_text(group.get("name"))),
-        ("ID", field_text(group.get("id"))),
-        ("Active", field_text(group.pointer("/family/active"))),
-    ];
-    if group.pointer("/family/agentStatusCounts").is_some() {
-        lines.push(("Agents", agent_counts_text(group)));
-    }
-    if let Some(upgrade) = group.pointer("/family/upgrade").and_then(Value::as_object) {
-        let mode = match upgrade.get("batched") {
-            Some(batched) => format!(
-                "batched, {}% per batch",
-                field_text(batched.get("stepPercent"))
-            ),
-            None => upgrade.keys().next().cloned().unwrap_or_default(),
-        };
-        lines.push(("Upgrade", mode));
-    }
-    if let Some(rollout) = group.pointer("/family/rollout").and_then(Value::as_object) {
-        let mut text = counts_text(rollout, &["succeeded", "inProgress", "pending", "failed"]);
-        let total = field_text(rollout.get("estimatedTotalAgents"));
-        if !total.is_empty() {
-            text.push_str(&format!(" (of about {total})"));
-        }
-        lines.push(("Rollout", text));
-    }
-    if let Some(selector) = group
-        .pointer("/family/preset/agentSelectorOverride")
-        .and_then(Value::as_object)
-        .filter(|selector| !selector.is_empty())
-    {
-        let text = selector
-            .iter()
-            .map(|(key, value)| format!("{key}={}", field_text(Some(value))))
-            .collect::<Vec<_>>()
-            .join(", ");
-        lines.push(("Agent selector override", text));
-    }
-    lines.retain(|(_, value)| !value.is_empty());
-    lines
 }
 
 fn tag_profile(group: &mut Value, include_profile: bool, profile: &str) {
@@ -306,11 +242,7 @@ pub async fn run_get(
             &results,
             include_profile,
             "Configuration group not found.",
-            Some(&|group| {
-                for (label, value) in summary_lines(group) {
-                    println!("{}: {value}", label.bold());
-                }
-            }),
+            None::<&dyn Fn(&Value)>,
         )?,
     }
     Ok(())
@@ -429,8 +361,7 @@ pub async fn run_archive(targets: &[Arc<ExecutionTarget>], id: &str) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::{
-        agent_counts_text, group_row, next_page_command, summary_lines,
-        validate_page_token_for_profiles,
+        agent_counts_text, group_row, next_page_command, validate_page_token_for_profiles,
     };
     use serde_json::json;
 
@@ -461,61 +392,6 @@ mod tests {
         );
         assert_eq!(agent_counts_text(&json!({})), "-");
         assert_eq!(group_row(&json!({"id": "g"}), "p").last().unwrap(), "-");
-    }
-
-    #[test]
-    fn summary_shows_upgrade_rollout_counts_and_selector_override() {
-        let group = json!({
-            "id": "group-1",
-            "name": "Production",
-            "family": {
-                "active": true,
-                "agentStatusCounts": {"applying": "0", "failed": "0", "applied": "48", "unmanaged": "0"},
-                "upgrade": {"batched": {"stepPercent": 25}},
-                "rollout": {"estimatedTotalAgents": "100", "pending": "40", "inProgress": "10", "succeeded": "48", "failed": "2"},
-                "preset": {"agentSelectorOverride": {"cx.cluster.name": "eu2", "team": "a"}}
-            }
-        });
-        let expected = [
-            ("Name", "Production"),
-            ("ID", "group-1"),
-            ("Active", "true"),
-            ("Agents", "48 applied"),
-            ("Upgrade", "batched, 25% per batch"),
-            (
-                "Rollout",
-                "48 succeeded, 10 in progress, 40 pending, 2 failed (of about 100)",
-            ),
-            ("Agent selector override", "cx.cluster.name=eu2, team=a"),
-        ];
-        assert_eq!(
-            summary_lines(&group),
-            expected.map(|(label, value)| (label, value.to_string()))
-        );
-    }
-
-    #[test]
-    fn summary_leaves_out_what_the_api_did_not_set() {
-        // The API returns an empty map when a preset has no override.
-        let group = json!({
-            "id": "group-1",
-            "name": "Production",
-            "family": {
-                "active": false,
-                "upgrade": {"simple": {}},
-                "preset": {"agentSelectorOverride": {}}
-            }
-        });
-        let labels: Vec<_> = summary_lines(&group).into_iter().collect();
-        assert_eq!(
-            labels,
-            [
-                ("Name", "Production".to_string()),
-                ("ID", "group-1".to_string()),
-                ("Active", "false".to_string()),
-                ("Upgrade", "simple".to_string()),
-            ]
-        );
     }
 
     #[test]

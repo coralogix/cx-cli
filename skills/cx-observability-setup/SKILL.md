@@ -136,71 +136,15 @@ Use these commands to manage collector configurations and overlays in Fleet Mana
 
 **Update masks are required.** The API applies only fields named by `--update-mask`. A field named in the mask but omitted from the JSON body may be cleared or reset to its default, so include every intended value in the body. For example, `--update-mask description` should be paired with a body like `{"description":"Updated description"}`.
 
-**Create a group with exactly one of `family.preset` or `family.raw`.** The group cannot switch between them later. With a preset, Coralogix generates the Collector configurations from a template. `observabilityFeatures` is a JSON object encoded as a string, and `CHART_NAME_OTEL_INTEGRATION` (Kubernetes) needs `ClusterName` in `metadata`. `agentSelectorOverride` and `upgrade` are optional; both are explained below.
+**Agent status, upgrades, and agent selection.** These `family` fields go in the JSON body of `create` and `update`, except the read-only ones:
 
-```json
-{
-  "name": "production-kubernetes",
-  "family": {
-    "active": false,
-    "preset": {
-      "chartName": "CHART_NAME_OTEL_INTEGRATION",
-      "chartVersion": "0.0.289",
-      "observabilityFeatures": "{\"logs\":{\"enabled\":true}}",
-      "metadata": { "ClusterName": "production-eu2", "KubernetesRunningOn": "openshift" },
-      "agentSelectorOverride": { "cx.cluster.name": "production-eu2" }
-    }
-  }
-}
-```
-
-With `raw`, you write each Collector configuration and its `agentSelector.attributes`. When `collectorVersion` is set and there is no `upgrade`, every selector needs `service.version` with that same version.
-
-```json
-{
-  "name": "production-hosts",
-  "family": {
-    "active": false,
-    "raw": {
-      "collectorVersion": "0.161.0",
-      "remoteConfigurations": [
-        {
-          "name": "agent",
-          "rawConfiguration": "receivers:\n  otlp:\n    protocols:\n      grpc: {}\nexporters:\n  debug: {}\nservice:\n  pipelines:\n    traces:\n      receivers: [otlp]\n      exporters: [debug]\n",
-          "agentSelector": { "attributes": { "cx.agent.type": "agent" } }
-        }
-      ]
-    },
-    "upgrade": { "batched": { "stepPercent": 25 } }
-  }
-}
-```
-
-```bash
-cx configuration-groups create --from-file group.json
-```
-
-To start from an existing group, read it with `cx configuration-groups get <id> -o json` and keep only the settings. Drop IDs, `version`, hashes, timestamps, `agentStatusCounts`, `rollout`, and a preset's `collectorVersion` and `remoteConfigurations`: the API sets those.
-
-**Check whether agents applied a configuration.** `family.agentStatusCounts` counts agents by the last apply status they reported: `applied`, `applying`, `failed`, and `unmanaged` (they match but do not accept remote configuration). Values are strings, and only agents that reported in the last 6 minutes count. `get` and `list` return it while the family is active; when it is absent, the latest family is inactive, but an older family can still be active, so do not report it as zero agents.
-
-```bash
-cx configuration-groups list -o json | jq '.groups[] | {name, counts: .family.agentStatusCounts}'
-```
-
-**Upgrade collectors with `family.upgrade`.** Set `{"simple": {}}` to offer the family's Collector version to all matching agents at once, or `{"batched": {"stepPercent": 25}}` to go in batches; a failed agent blocks the next batch. A raw family also needs `raw.collectorVersion`. Track progress with `family.rollout` from `get` (not `list`), because `agentStatusCounts` leaves out agents that wait for a batch. Mask `family.upgrade` with no `upgrade` in the body to turn upgrades off. A raw family with a `collectorVersion` then needs that same `service.version` in every agent selector, or the update is rejected.
-
-```bash
-echo '{"family":{"upgrade":{"batched":{"stepPercent":25}}}}' | cx configuration-groups update <id> --update-mask family.upgrade
-```
-
-**Choose a preset's agents with `family.preset.agentSelectorOverride`.** It is a flat map of agent attributes that replaces the generated selector on every remote configuration of the preset; an agent must match all of them. A `service.version` set there stays fixed, so agents can stop matching after a `chartVersion` change or an upgrade. `CHART_NAME_OTEL_INTEGRATION` keeps its own `cx.agent.type` on each remote configuration and rejects one in the override. An empty map restores the generated selector.
+- `agentStatusCounts` (read-only): how many agents applied, are applying, or failed the configuration. It is absent while the family is inactive, which does not mean zero agents.
+- `upgrade`: upgrades matching agents to the family's Collector version, with `{"simple": {}}` or `{"batched": {"stepPercent": 25}}`. Follow it with the read-only `rollout`, which only `get` returns.
+- `preset.agentSelectorOverride`: agent attributes that replace the generated selector of a preset. `{}` restores the generated one. `--update-mask family.preset` clears an override that the body omits, so mask only the field you change.
 
 ```bash
 echo '{"family":{"preset":{"agentSelectorOverride":{"cx.cluster.name":"production-eu2"}}}}' | cx configuration-groups update <id> --update-mask family.preset.agentSelectorOverride
 ```
-
-`--update-mask family.preset` replaces the whole preset and clears an `agentSelectorOverride` that the body omits. To change one preset field, mask only that field, such as `family.preset.chartVersion`.
 
 **Keep changes inactive unless activation is requested.** New groups and overlays default to inactive. Activating a group family can deliver its Collector configuration to matching agents. Activating an overlay requires at least one target and can change the configuration delivered to those agents. Use a non-production profile for lifecycle testing.
 

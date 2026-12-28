@@ -2,6 +2,8 @@
 //! experimental-fields gate, local validation, the ingress endpoint, and the
 //! HTTP layer against a mock gateway. No real network.
 
+mod gate;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 

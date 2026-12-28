@@ -66,8 +66,6 @@ regex = "1"
 # URL building
 url = "2"
 
-# Fuzzy string matching (docs search)
-
 # TOON format - agent-optimised, token-efficient serialisation
 toon-format = { version = "0.4.5", default-features = false }
 

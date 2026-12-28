@@ -1,13 +1,12 @@
-//! Docs search ranking: the HEA-79 shared contract.
+//! Docs search ranking.
 //!
-//! A port of the docs team's scorer (`scripts/eval_docs_search.py` in
-//! `coralogix/documentation`, method `combined`) plus the sections shown per hit
-//! (BM25, top two) and the hit line. MCP `search_docs` (cx-olly `apps/ws-ai-mcp`) implements the same
-//! contract and must print byte-identical lines, so change both together.
+//! TF-IDF over the page index (`docs-index.json`) and over the section index
+//! (`search/search_index.json`), merged by reciprocal rank fusion. BM25 picks up
+//! to two sections to show per page. Equal scores keep file order, so everything
+//! here is kept in `Vec`s in file order.
 //!
-//! Ranking: TF-IDF over the page index (`docs-index.json`) and over the section
-//! index (`search/search_index.json`), merged by reciprocal rank fusion. Equal
-//! scores keep file order, so everything here is kept in `Vec`s in file order.
+//! Float sums and whitespace follow Python's rules, so that a Python version of
+//! this search prints the same lines. The fixture in `tests/data/docs/` pins them.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -286,7 +285,7 @@ fn text(value: Option<&str>) -> Option<&str> {
     value.filter(|v| !v.trim_matches(py_space).is_empty())
 }
 
-/// `https://coralogix.com/docs/a/b/` or `/docs/a/b.md` -> `a/b` (the scorer's `path_of`).
+/// `https://coralogix.com/docs/a/b/` or `/docs/a/b.md` -> `a/b`.
 pub fn path_of(url: &str) -> String {
     let mut path = url.trim_matches(py_space);
     // ^https?://[^/]+
@@ -365,8 +364,7 @@ fn tokens(text: &str, mut f: impl FnMut(&str)) {
 }
 
 /// Python's built-in `sum` over floats, which is compensated (Neumaier) since
-/// Python 3.12. MCP `search_docs` sums with it, so near-equal scores order the
-/// same on both sides.
+/// Python 3.12, so near-equal scores order the same as in Python.
 #[derive(Default)]
 struct PySum {
     total: f64,
@@ -395,7 +393,7 @@ impl PySum {
 
 const NO_SLOT: u32 = u32::MAX;
 
-/// The scorer's `TfIdf`: sublinear term frequency, smoothed idf, L2-normalized.
+/// TF-IDF with sublinear term frequency and smoothed idf, L2-normalized.
 struct TfIdf {
     vocab: HashMap<String, u32>,
     idf: Vec<f64>,
@@ -522,7 +520,7 @@ impl TfIdf {
     }
 }
 
-/// The first `RRF_DEPTH` distinct pages of a ranking (the scorer's `search_ranked`).
+/// The first `RRF_DEPTH` distinct pages of a ranking.
 fn top_pages<'a>(ranking: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     let mut pages = Vec::new();
     for page in ranking {
@@ -576,12 +574,11 @@ mod tests {
         "/tests/data/docs/fixture-expected.txt"
     ));
 
-    /// The shared fixture: BM25 ties and reordering, dropped introductions, empty
+    /// The fixture covers BM25 ties and reordering, dropped introductions, empty
     /// titles, a repeated query word, an unlisted page, `api_last` (and "API key",
-    /// which does not count as an API word), and no match. MCP `search_docs` runs
-    /// the same file.
+    /// which does not count as an API word), and no match.
     #[test]
-    fn fixture_matches_shared_expected_output() {
+    fn fixture_matches_expected_output() {
         let data: Value = serde_json::from_str(FIXTURE).unwrap();
         let pages = data["page_index"]["pages"].as_array().unwrap();
         let sections = data["section_index"]["docs"].as_array().unwrap();
@@ -602,7 +599,7 @@ mod tests {
     }
 
     #[test]
-    fn path_of_matches_the_scorer() {
+    fn path_of_strips_host_docs_prefix_and_extension() {
         for (url, want) in [
             ("https://coralogix.com/docs/a/b/", "a/b"),
             ("/docs/a/b.md", "a/b"),

@@ -1,0 +1,19 @@
+src/safety.rs
+  s_da28efaf3a58bd::t_e6c01f41c5404d 63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "92c0cb8a20d1a6dc052740b0d2f5fc7c9755966c",
+  "prompts": {},
+  "sessions": {
+    "s_da28efaf3a58bd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3778f767-ae74-49a7-8841-d781e90df27a",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "oded-dd <oded@coralogix.com>"
+    }
+  }
+}

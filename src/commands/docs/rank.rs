@@ -58,12 +58,12 @@ pub struct HitSection {
 }
 
 impl Hit {
-    /// `{rank}. {title} › {S1} (#{a1}) · {S2} (#{a2}) — {suffix} — {description}`,
+    /// `{rank}. {title} > {S1} (#{a1}) | {S2} (#{a2}) — {suffix} — {description}`,
     /// leaving out the sections and the description when there are none.
     pub fn line(&self) -> String {
         let mut out = format!("{}. {}", self.rank, self.title);
         for (i, section) in self.sections.iter().enumerate() {
-            out.push_str(if i == 0 { " › " } else { " · " });
+            out.push_str(if i == 0 { " > " } else { " | " });
             if let Some(title) = &section.title {
                 out.push_str(title);
                 out.push(' ');

@@ -1551,7 +1551,7 @@ enum DocsCmd {
     /// Search official Coralogix docs: page titles, descriptions and section text.
     #[command(after_help = "\
 One line per hit:
-  N. Page title — suffix — page description
+  N. Page title — suffix [— page description]
 `cx docs fetch` the suffix to read the whole page.
 
 2-4 keywords work better than a full sentence. Whole words match, ignoring

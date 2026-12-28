@@ -38,7 +38,7 @@ cx docs search "API keys" -o json
 cx docs fetch user-guides/data_exploration/spans
 ```
 
-Each hit has a `rank`, the page's `title`, the `suffix` to fetch and, when the page has one, a `description`.
+Each hit has a `rank`, the page's `title`, the `suffix` to fetch and, when the page has one, a `description`. The best match is first. A page can match on its body text, so your keywords may be missing from its title and description.
 
 ## When to use these commands
 

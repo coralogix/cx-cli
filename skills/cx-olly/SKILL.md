@@ -15,7 +15,7 @@ Use this skill to interact with Coralogix's Observability Agent (Olly) via the `
 
 | Command | Purpose | Key flags |
 |---|---|---|
-| `cx olly ask "message"` | Send a message to the Observability Agent | `--chat-id`, `--model`, `--reasoning-effort`, `--timeout`, `--file`, `--agent-to-agent-mode` |
+| `cx olly ask "message"` | Send a message to the Observability Agent | `--chat-id`, `--model`, `--reasoning-effort`, `--timeout`, `--file`, `--repo`, `--agent-to-agent-mode` |
 | `cx olly chats list` | List chats, most recently active first | `--type`, `--metadata`, `--limit`, `--offset` |
 | `cx olly chats get <chat-id>` | Show a chat with its messages | - |
 | `cx olly chats rename <chat-id> <title>` | Change the title | `--yes` |
@@ -114,6 +114,10 @@ cx olly ask "What is wrong in this screenshot?" --file error.png --file requests
 - Each file upload has its own 60 second limit. `--http-timeout` does not change it.
 - If a file is rejected, nothing is sent and no chat is created: fix the file and run the command again.
 - **API keys:** if the error says Olly refused the API key for file attachments, the region does not accept API keys for attachments yet. Tell the user to use a logged-in profile (`cx profiles add --oauth`).
+
+### Attaching GitHub repositories
+
+When the question needs the source code behind the telemetry, such as finding the code that logs an error, add `--repo acme/checkout` (repeat it for up to 5). Take `org/repo` from the git remote, spelled exactly as on GitHub. It applies to one message, so pass it again on follow-ups. The user must have connected that GitHub organization on the Olly AI Connectors page, and the profile must be logged in or use a personal API key, not a team key. If a repository is rejected, nothing is sent and no chat is created. If the error says the chat supports a single GitHub repository, retry with one `--repo` and that chat's `--chat-id`.
 
 ### Agent-to-agent mode
 

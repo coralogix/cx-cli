@@ -655,6 +655,68 @@ async fn label_scan_warns_about_a_profile_that_does_not_load() {
 }
 
 #[tokio::test]
+async fn label_runs_the_other_profiles_when_one_has_no_api_key() {
+    let server = MockServer::start().await;
+    alerts_mock(&server, "key-a", 1).await;
+
+    let home = temp_home();
+    write_profile(
+        &home,
+        "team-a",
+        "key-a",
+        &server.uri(),
+        r#"labels = ["prod"]"#,
+    );
+    fs::write(
+        home.join(".cx/profiles/team-b.toml"),
+        "auth = \"api_key\"\ncredential_storage = \"file\"\nregion = \"eu1\"\nlabels = [\"prod\"]\n",
+    )
+    .unwrap();
+    write_config(&home, "team-a");
+
+    let output = cx(&home)
+        .args(["--label", "prod", "alerts", "list", "-o", "json"])
+        .output()
+        .expect("failed to run cx");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "stderr: {stderr}");
+    assert!(
+        stderr.contains("error from profile 'team-b': No API key found for profile 'team-b'."),
+        "stderr: {stderr}"
+    );
+    assert!(!stderr.contains("Configuration error"), "stderr: {stderr}");
+}
+
+#[test]
+fn label_fails_when_no_profile_has_an_api_key() {
+    let home = temp_home();
+    fs::create_dir_all(home.join(".cx/profiles")).unwrap();
+    for name in ["team-a", "team-b"] {
+        fs::write(
+            home.join(".cx/profiles").join(format!("{name}.toml")),
+            "auth = \"api_key\"\ncredential_storage = \"file\"\nregion = \"eu1\"\nlabels = [\"prod\"]\n",
+        )
+        .unwrap();
+    }
+    write_config(&home, "team-a");
+
+    let output = cx(&home)
+        .args(["--label", "prod", "alerts", "list"])
+        .output()
+        .expect("failed to run cx");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "stderr: {stderr}");
+    assert!(
+        stderr.contains("error from profile 'team-b': No API key found for profile 'team-b'."),
+        "stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("Configuration error: No API key found for profile 'team-a'."),
+        "stderr: {stderr}"
+    );
+}
+
+#[tokio::test]
 async fn label_that_matches_nothing_next_to_one_that_does_is_warned_about() {
     let server = MockServer::start().await;
     alerts_mock(&server, "key-a", 1).await;

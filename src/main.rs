@@ -6733,6 +6733,46 @@ fn check_visualize(command: &Commands, visualize: bool) -> Result<()> {
     }
 }
 
+/// Resolve the profiles that a `--label` selected. A profile that cannot be
+/// resolved, for example one without an API key, is reported on stderr and
+/// skipped, so the other profiles still run (docs/multi-profile.md). Fails
+/// with the first error only when no profile resolves.
+async fn resolve_label_profiles(
+    profiles: &[String],
+    api_key_override: Option<&str>,
+    region_override: Option<&str>,
+    credential_hint: config::SandboxCredentialHint,
+) -> Result<Vec<config::ResolvedConfig>> {
+    let mut configs = Vec::with_capacity(profiles.len());
+    let mut errors = Vec::new();
+    for name in profiles {
+        match config::resolve_all_with_credential_hint(
+            std::slice::from_ref(name),
+            api_key_override,
+            region_override,
+            credential_hint,
+        )
+        .await
+        {
+            Ok(resolved) => configs.extend(resolved),
+            Err(error) => errors.push((name, error)),
+        }
+    }
+    let mut errors = errors.into_iter();
+    let first_error = if configs.is_empty() {
+        errors.next().map(|(_, error)| error)
+    } else {
+        None
+    };
+    for (name, error) in errors {
+        eprintln!("error from profile '{name}': {error:#}");
+    }
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(configs),
+    }
+}
+
 /// Runs a command that `check_visualize` accepted, drawing its result.
 async fn run_visualize(
     targets: &[std::sync::Arc<coralogix_cli::execution::ExecutionTarget>],
@@ -7382,14 +7422,24 @@ async fn main() -> Result<()> {
     } else {
         config::SandboxCredentialHint::DefaultProfile
     };
-    let configs = match config::resolve_all_with_credential_hint(
-        &execution_profiles,
-        effective_api_key,
-        effective_region,
-        sandbox_credential_hint,
-    )
-    .await
-    {
+    let resolved = if wanted_labels.is_empty() {
+        config::resolve_all_with_credential_hint(
+            &execution_profiles,
+            effective_api_key,
+            effective_region,
+            sandbox_credential_hint,
+        )
+        .await
+    } else {
+        resolve_label_profiles(
+            &execution_profiles,
+            effective_api_key,
+            effective_region,
+            sandbox_credential_hint,
+        )
+        .await
+    };
+    let configs = match resolved {
         Ok(configs) => configs,
         Err(error) => {
             // First-run guidance: when nothing is configured at all (no profile

@@ -1041,3 +1041,114 @@ fn plain_http_to_a_remote_host_warns() {
         assert!(cleartext_warning(quiet).is_none(), "{quiet}");
     }
 }
+
+// ── per-profile read-only ───────────────────────────────────────────
+
+/// A CX_HOME with a `locked` profile that has `read_only = true`. With
+/// `default`, `locked` is also the default profile. Returns the home and the
+/// profile file path.
+fn read_only_home(default: bool) -> (std::path::PathBuf, std::path::PathBuf) {
+    let home = temp_dir();
+    let profiles = home.join(".cx").join("profiles");
+    std::fs::create_dir_all(&profiles).expect("profiles dir");
+    let profile = profiles.join("locked.toml");
+    std::fs::write(&profile, "region = \"eu2\"\nread_only = true\n").expect("write profile");
+    if default {
+        std::fs::write(
+            home.join(".cx").join("config.toml"),
+            "default_profile = \"locked\"\n",
+        )
+        .expect("write config");
+    }
+    (home, profile)
+}
+
+/// Run `cx deployments event` with a send key and `extra` args, and assert
+/// the per-profile read-only error. The `.invalid` region host cannot
+/// resolve, so a missed check fails on DNS, never on a real gateway.
+fn assert_blocked(
+    home: &std::path::Path,
+    profile: &std::path::Path,
+    envs: &[(&str, &str)],
+    extra: &[&str],
+) {
+    let key = key_file("ro-send-key\n");
+    let mut flags: Vec<String> = event_flags().into_iter().map(String::from).collect();
+    flags.extend(extra.iter().map(|s| s.to_string()));
+    flags.extend([
+        "--send-key-file".into(),
+        key.display().to_string(),
+        "--http-timeout".into(),
+        "2".into(),
+    ]);
+    let mut cmd = cx();
+    cmd.env("CX_HOME", home);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    let out = cmd.args(&flags).output().expect("cx runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{extra:?} {envs:?} sent: {stderr}");
+    assert!(
+        stderr.contains("read-only mode"),
+        "{extra:?} {envs:?}: {stderr}"
+    );
+    assert!(
+        stderr.contains(&profile.display().to_string()),
+        "{extra:?} {envs:?}: {stderr}"
+    );
+}
+
+const UNRESOLVABLE_REGION: &str = "https://api.cx-read-only-test.invalid";
+
+#[test]
+fn read_only_profile_blocks_event_with_region_flag() {
+    let (home, profile) = read_only_home(false);
+    assert_blocked(
+        &home,
+        &profile,
+        &[],
+        &["-p", "locked", "--region", UNRESOLVABLE_REGION],
+    );
+}
+
+#[test]
+fn read_only_profile_blocks_event_with_cx_region_env() {
+    let (home, profile) = read_only_home(false);
+    assert_blocked(
+        &home,
+        &profile,
+        &[("CX_PROFILE", "locked"), ("CX_REGION", UNRESOLVABLE_REGION)],
+        &[],
+    );
+}
+
+#[test]
+fn default_read_only_profile_blocks_event_with_cx_region_env() {
+    let (home, profile) = read_only_home(true);
+    assert_blocked(&home, &profile, &[("CX_REGION", UNRESOLVABLE_REGION)], &[]);
+}
+
+#[tokio::test]
+async fn read_only_profile_blocks_event_with_ingress_url() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "evt-ro" })))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let uri = server.uri();
+    tokio::task::spawn_blocking(move || {
+        let (home, profile) = read_only_home(false);
+        assert_blocked(
+            &home,
+            &profile,
+            &[],
+            &["-p", "locked", "--ingress-url", &uri],
+        );
+        let (home, profile) = read_only_home(true);
+        assert_blocked(&home, &profile, &[], &["--ingress-url", &uri]);
+    })
+    .await
+    .expect("join");
+}

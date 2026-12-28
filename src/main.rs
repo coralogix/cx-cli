@@ -6940,6 +6940,40 @@ mod managed_profile_migration_tests {
     }
 }
 
+/// Block `cx deployments event` when a selected profile (or the default
+/// profile, with none selected) has `read_only = true`, however the ingress
+/// URL is chosen. A profile that does not load does not block, as for other
+/// writes.
+fn enforce_deployments_profile_read_only(cli: &Cli, global_cfg: &config::Config) -> Result<()> {
+    let labels = config::parse_given_label_args(&cli.label)?;
+    let mut names = config::select_profile_names(&cli.profile, &labels)?;
+    if names.is_empty() {
+        names.push(global_cfg.default_profile.clone());
+    }
+    let blocked: Vec<String> = names
+        .iter()
+        .filter(|name| {
+            config::load_profile(name)
+                .map(|profile| profile.read_only)
+                .unwrap_or(false)
+        })
+        .map(|name| {
+            let path = config::profile_file(name)
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|_| format!("~/.cx/profiles/{name}.toml"));
+            format!("{name} ({path})")
+        })
+        .collect();
+    if !blocked.is_empty() {
+        bail!(
+            "Write operation 'event' is blocked in read-only mode: read_only = true in profile TOML for profile{}: {}.",
+            if blocked.len() == 1 { "" } else { "s" },
+            blocked.join(", "),
+        );
+    }
+    Ok(())
+}
+
 /// The ingress base URL for `cx deployments event`: from --region / CX_REGION,
 /// else from the one selected profile's region. The profile's key is not read.
 fn deployments_ingress_url(
@@ -6968,11 +7002,6 @@ fn deployments_ingress_url(
                      or --ingress-url <url>"
                 )
             })?;
-            if profile.read_only {
-                bail!(
-                    "Write operation 'event' is blocked in read-only mode: read_only = true in profile '{name}'."
-                );
-            }
             profile.region
         }
     };
@@ -7213,6 +7242,7 @@ async fn main() -> Result<()> {
         cmd: DeploymentsCmd::Event(ref event_cli),
     } = cli.command
     {
+        enforce_deployments_profile_read_only(&cli, &global_cfg_early)?;
         let output = explicit_output.unwrap_or(global_cfg_early.default_output_format);
         let ingress_url = match (&event_cli.ingress_url, event_cli.dry_run) {
             (Some(url), _) => Some(url.clone()),

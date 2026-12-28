@@ -552,7 +552,7 @@ fn docs_search_then_fetch_first_hit() {
     let v = harness::run_ok_json(&["docs", "search", "alerts", "--limit", "3", "-o", "json"]);
     harness::assert_nonempty_array_of_objects_with_keys(
         &v,
-        &["rank", "title", "suffix", "sections", "description"],
+        &["rank", "title", "suffix", "description"],
     );
     let hits = v.as_array().unwrap();
     assert!(
@@ -571,10 +571,7 @@ fn docs_search_then_fetch_first_hit() {
     );
 
     // Fetch takes the suffix with a section's `#anchor` too, and returns the whole page.
-    let mut suffix = hits[0]["suffix"].as_str().unwrap().to_string();
-    if let Some(anchor) = hits[0]["sections"][0]["anchor"].as_str() {
-        suffix = format!("{suffix}#{anchor}");
-    }
+    let suffix = format!("{}#overview", hits[0]["suffix"].as_str().unwrap());
     let page = harness::run_ok_json(&["docs", "fetch", &suffix, "-o", "json"]);
     harness::assert_object_with_keys(&page, &["suffix", "body"]);
     assert!(

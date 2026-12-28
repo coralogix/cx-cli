@@ -38,7 +38,7 @@ cx docs search "API keys" -o json
 cx docs fetch user-guides/data_exploration/spans
 ```
 
-Each hit has a `rank`, the page's `title`, up to two matching `sections` (`title` and `anchor`), the `suffix` to fetch and, when the page has one, a `description`.
+Each hit has a `rank`, the page's `title`, the `suffix` to fetch and, when the page has one, a `description`.
 
 ## When to use these commands
 

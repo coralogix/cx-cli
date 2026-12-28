@@ -1551,9 +1551,8 @@ enum DocsCmd {
     /// Search official Coralogix docs: page titles, descriptions and section text.
     #[command(after_help = "\
 One line per hit:
-  N. Page title > Section (#anchor) | Section (#anchor) — suffix — page description
-The sections (up to two) are the ones that match best. `cx docs fetch` the
-suffix to read the whole page.
+  N. Page title — suffix — page description
+`cx docs fetch` the suffix to read the whole page.
 
 2-4 keywords work better than a full sentence. Whole words match, ignoring
 case: no stemming, no typo tolerance, no synonyms.
@@ -1575,8 +1574,8 @@ Examples:
 Example:
   cx docs fetch user-guides/data_exploration/spans")]
     Fetch {
-        /// Path suffix from `cx docs search`, with or without a section's #anchor, or a
-        /// full https://coralogix.com/docs/ link. Returns the whole page.
+        /// Path suffix from `cx docs search`, or a full https://coralogix.com/docs/ link.
+        /// A #anchor is ignored. Returns the whole page.
         suffix: String,
     },
 }

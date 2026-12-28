@@ -1562,7 +1562,7 @@ Examples:
   cx docs search \"explore spans\"
   cx docs search \"Slack alert notifications\" --limit 10")]
     Search {
-        /// Search text: 2–4 keywords.
+        /// Search text: 2-4 keywords.
         query: String,
 
         /// Maximum number of results (1–20).

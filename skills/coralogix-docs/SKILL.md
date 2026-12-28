@@ -73,11 +73,11 @@ Use **`cx docs search`** + **`cx docs fetch`** when the user wants:
 4. Answer from the fetched content. Fetch additional pages only when needed.
 
 ```
-User: "How do I show spans in the Coralogix website?"
+User: "My metric alert resolves too early, because the data arrives late. What can I do?"
 
-1. cx docs search "explore spans"
-2. cx docs fetch user-guides/data_exploration/spans
-3. Summarize: Explore → spans dataset → Spans/Traces/Flows tabs → drilldown
+1. cx docs search "metric alert delay"
+2. cx docs fetch user-guides/alerting/custom-evaluation-delay
+3. Answer: raise the alert's custom evaluation delay
 ```
 
 ## Tips

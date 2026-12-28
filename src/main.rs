@@ -7470,6 +7470,22 @@ async fn main() -> Result<()> {
             std::process::exit(1);
         }
     };
+    // A `--label` run skips the profiles that did not resolve. Drop them from
+    // the profile lists too, so a follow-up hint names a profile that ran.
+    let skipped: Vec<String> = if wanted_labels.is_empty() {
+        Vec::new()
+    } else {
+        execution_profiles
+            .iter()
+            .filter(|name| !configs.iter().any(|cfg| &cfg.profile_name == *name))
+            .cloned()
+            .collect()
+    };
+    execution_profiles.retain(|name| !skipped.contains(name));
+    let selected_profiles: Vec<String> = selected_profiles
+        .into_iter()
+        .filter(|name| !skipped.contains(name))
+        .collect();
 
     let targets = build_targets(
         configs,

@@ -1249,6 +1249,41 @@ async fn run_starts_a_run_and_points_at_runs() {
 }
 
 #[tokio::test]
+async fn run_with_a_label_points_at_the_profile_that_ran() {
+    let (server, home) = server_with_home().await;
+    mount_my_task(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/api/v2/olly/automations/task-1/manual-run"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let profiles = home.join(".cx").join("profiles");
+    let default = fs::read_to_string(profiles.join("default.toml")).unwrap();
+    fs::write(
+        profiles.join("default.toml"),
+        format!("{default}labels = [\"prod\"]\n"),
+    )
+    .unwrap();
+    // Listed before `default`, and has no API key, so it is skipped.
+    fs::write(
+        profiles.join("a-no-key.toml"),
+        "auth = \"api_key\"\ncredential_storage = \"file\"\nregion = \"eu1\"\nlabels = [\"prod\"]\n",
+    )
+    .unwrap();
+
+    let text = stdout_of(&mut tasks_cmd(
+        &home,
+        &["run", "task-1", "--yes", "--label", "prod"],
+    ));
+    assert!(
+        text.trim_end()
+            .ends_with("cx olly automations runs task-1 -p default"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
 async fn runs_prints_the_history_as_a_table_and_as_json() {
     let (server, home) = server_with_home().await;
     let runs = json!([

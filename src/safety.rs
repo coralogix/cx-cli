@@ -60,6 +60,7 @@ const WRITE_VERBS: &[&str] = &[
 const WRITE_COMMANDS: &[&[&str]] = &[
     &["cases", "comment"],
     &["deployments", "event"],
+    &["deployments", "gate"],
     &["integrations", "contextual-data", "test"],
     &["integrations", "test"],
     &["notifications", "test", "connector"],

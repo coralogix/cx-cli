@@ -173,11 +173,19 @@ fn parse(bytes: &[u8], list: &str, key: &str) -> Option<Vec<Value>> {
     valid.then_some(entries)
 }
 
-/// A cached file's entries and age, or `None` when it is missing or does not
-/// parse. The age is `None` when the file is dated in the future.
+/// A cached file's entries and age, or `None` when it is missing or unusable.
+/// The age is `None` when the file is dated in the future.
+///
+/// The cache holds the site's files as downloaded, so it has no version of its
+/// own: `parse` checks for exactly what this version of cx reads. A file that
+/// fails (truncated, corrupt, another layout) is deleted.
 fn read_cached(dir: &Path, index: &IndexFile) -> Option<(Vec<Value>, Option<Duration>)> {
     let path = dir.join(index.file);
-    let entries = parse(&std::fs::read(&path).ok()?, index.list, index.key)?;
+    let bytes = std::fs::read(&path).ok()?;
+    let Some(entries) = parse(&bytes, index.list, index.key) else {
+        let _ = std::fs::remove_file(&path);
+        return None;
+    };
     let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
     Some((entries, SystemTime::now().duration_since(modified).ok()))
 }
@@ -586,6 +594,16 @@ mod tests {
         assert_eq!(first_url(&pages), "https://coralogix.com/docs/b/");
         assert!(warning.is_none());
         assert_eq!(cached_files(&dir), (PAGES_V2.into(), SECTIONS_V2.into()));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn corrupt_cache_file_is_deleted_when_the_download_fails() {
+        let dir = cache_dir("{not json", SECTIONS_V1, MINUTE);
+        let server = serve(ResponseTemplate::new(503), ok(SECTIONS_V2), 1).await;
+        assert!(load_indexes(Some(&dir), &server.uri()).await.is_err());
+        assert!(!dir.join(PAGE_INDEX.file).exists());
+        assert!(dir.join(SECTION_INDEX.file).exists());
         std::fs::remove_dir_all(dir).ok();
     }
 

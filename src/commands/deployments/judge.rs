@@ -346,7 +346,8 @@ pub fn erfc(x: f64) -> f64 {
             term *= -x2 / k;
             let add = term / (2.0 * k + 1.0);
             sum += add;
-            if add.abs() < 1e-17 * sum.abs() {
+            // `<=` ends the loop at x = 0 (add = sum = 0); the cap bounds it.
+            if add.abs() <= 1e-17 * sum.abs() || k >= 200.0 {
                 break;
             }
         }

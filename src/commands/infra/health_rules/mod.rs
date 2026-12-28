@@ -5,12 +5,16 @@ use std::sync::Arc;
 
 use anyhow::{bail, Result};
 use colored::Colorize;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use toon_format::encode_default as toon_encode;
 
 use super::api::{InfraApi, ResourceTypeMapping};
 use crate::config::OutputFormat;
 use crate::execution::{fan_out, report_errors_and_collect_successes, ExecutionTarget};
+use crate::paged_list::{
+    self, field_text, render_paged_list, render_write_results, tag_profile,
+    validate_page_token_for_profiles, Page, PagedList,
+};
 use crate::render;
 use api::HealthRulesApi;
 
@@ -47,14 +51,6 @@ fn removed_fields_notice(removed: &[String]) -> Option<String> {
         "Removed read-only fields from the file before sending (the server sets them): {}",
         removed.join(", ")
     ))
-}
-
-fn field_text(value: Option<&Value>) -> String {
-    match value {
-        Some(Value::String(value)) => value.clone(),
-        Some(Value::Null) | None => String::new(),
-        Some(value) => value.to_string(),
-    }
 }
 
 /// Which rules or policies to keep.
@@ -196,61 +192,36 @@ fn unit_text(value: Option<&Value>) -> String {
     }
 }
 
-fn tag_profile(value: &mut Value, include_profile: bool, profile: &str) {
-    if include_profile {
-        if let Value::Object(object) = value {
-            object.insert("profile".to_string(), Value::String(profile.to_string()));
-        }
-    }
-}
-
 fn next_page_command(
     profile: &str,
     selector: &ResourceTypeSelector,
     page_size: Option<u16>,
     page_token: &str,
 ) -> String {
-    fn quote(value: &str) -> String {
-        format!("'{}'", value.replace('\'', "'\\''"))
-    }
-
-    let mut args = vec![
-        "cx".to_string(),
-        "--profile".to_string(),
-        quote(profile),
-        "infra".to_string(),
-        "health-rules".to_string(),
-        "list".to_string(),
-    ];
+    let quote = paged_list::shell_quote;
+    let mut options = Vec::new();
     match selector {
         ResourceTypeSelector::All => {}
         ResourceTypeSelector::Exact(resource_type) => {
-            args.extend(["--resource-type".to_string(), quote(resource_type)]);
+            options.extend(["--resource-type".to_string(), quote(resource_type)]);
         }
         ResourceTypeSelector::CategoryType {
             category,
             type_name,
         } => {
-            args.extend(["--category".to_string(), quote(category)]);
+            options.extend(["--category".to_string(), quote(category)]);
             if let Some(type_name) = type_name {
-                args.extend(["--type".to_string(), quote(type_name)]);
+                options.extend(["--type".to_string(), quote(type_name)]);
             }
         }
     }
-    if let Some(page_size) = page_size {
-        args.extend(["--page-size".to_string(), page_size.to_string()]);
-    }
-    args.extend(["--page-token".to_string(), quote(page_token)]);
-    args.join(" ")
-}
-
-fn validate_page_token_for_profiles(profile_count: usize, page_token: Option<&str>) -> Result<()> {
-    if profile_count > 1 && page_token.is_some() {
-        bail!(
-            "`--page-token` is profile-specific. Continue with a separate `--profile <name>` command for each profile's token."
-        );
-    }
-    Ok(())
+    paged_list::next_page_command(
+        profile,
+        &["infra", "health-rules", "list"],
+        options,
+        page_size,
+        page_token,
+    )
 }
 
 /// `cx infra health-rules list` - one page of the team's health rules.
@@ -278,68 +249,27 @@ pub async fn run_list(
     })
     .await;
 
-    let mut all_json = Vec::new();
-    let mut all_rows = Vec::new();
-    let mut next_page_tokens = Map::new();
-    for (profile, response) in report_errors_and_collect_successes(per_profile)? {
-        if let Some(token) = response.next_page_token.filter(|token| !token.is_empty()) {
-            next_page_tokens.insert(profile.clone(), Value::String(token));
-        }
-        for mut rule in response.rules {
-            tag_profile(&mut rule, include_profile, &profile);
-            all_rows.push(rule_row(&rule, &profile));
-            all_json.push(rule);
-        }
-    }
-
-    if !next_page_tokens.is_empty() {
-        eprintln!(
-            "{}",
-            "More health rules are available. Continue separately for each profile, reusing the same filter and --page-size options; next-page tokens are included in JSON and TOON output."
-                .yellow()
-        );
-    }
-
-    match output {
-        OutputFormat::Json | OutputFormat::Toon => {
-            let mut response = json!({ "rules": all_json });
-            if !next_page_tokens.is_empty() {
-                response["next_page_tokens"] = Value::Object(next_page_tokens);
-            }
-            if output == OutputFormat::Json {
-                render::render_json_auto(&[response])?;
-            } else {
-                let toon = toon_encode(&response)
-                    .map_err(|error| anyhow::anyhow!("TOON encoding failed: {error}"))?;
-                println!("{toon}");
-            }
-        }
-        OutputFormat::Text => {
-            if all_rows.is_empty() {
-                render::print_no_results("No health rules found.");
-                return Ok(());
-            }
-            render::render_table(
-                &["ID", "Name", "Resource type", "Enabled", "Policies"],
-                all_rows,
-                include_profile,
-            );
-            for (profile, token) in next_page_tokens {
-                let token = token
-                    .as_str()
-                    .expect("next-page tokens are stored as strings");
-                eprintln!(
-                    "{}",
-                    format!(
-                        "Next page for profile '{profile}': {}",
-                        next_page_command(&profile, selector, page_size, token)
-                    )
-                    .dimmed()
-                );
-            }
-        }
-    }
-    Ok(())
+    let pages = report_errors_and_collect_successes(per_profile)?
+        .into_iter()
+        .map(|(profile, response)| Page {
+            profile,
+            items: response.rules,
+            next_page_token: response.next_page_token,
+        })
+        .collect();
+    render_paged_list(
+        &PagedList {
+            key: "rules",
+            noun: "health rules",
+            repeated_options: "filter and --page-size",
+            headers: &["ID", "Name", "Resource type", "Enabled", "Policies"],
+        },
+        pages,
+        include_profile,
+        output,
+        rule_row,
+        |profile, token| next_page_command(profile, selector, page_size, token),
+    )
 }
 
 /// `cx infra health-rules get <id>` - one health rule.
@@ -456,7 +386,13 @@ pub async fn run_create(
         }
     })
     .await;
-    collect_write_results(per_profile, targets.len() > 1, output, "Created")
+    render_write_results(
+        per_profile,
+        targets.len() > 1,
+        output,
+        "Created",
+        "health rule",
+    )
 }
 
 /// `cx infra health-rules update <id>` - change the fields `update_mask`
@@ -542,33 +478,7 @@ async fn patch_rule(
         }
     })
     .await;
-    collect_write_results(per_profile, targets.len() > 1, output, verb)
-}
-
-fn collect_write_results(
-    per_profile: Vec<(String, Result<Value>)>,
-    include_profile: bool,
-    output: OutputFormat,
-    verb: &str,
-) -> Result<()> {
-    let mut results = Vec::new();
-    for (profile, mut rule) in report_errors_and_collect_successes(per_profile)? {
-        let name = rule.get("name").and_then(Value::as_str);
-        let id = rule.get("id").and_then(Value::as_str);
-        render::print_created(verb, "health rule", name, id, &profile);
-        tag_profile(&mut rule, include_profile, &profile);
-        results.push(rule);
-    }
-    match output {
-        OutputFormat::Json => render::render_json_auto(&results)?,
-        OutputFormat::Toon => {
-            let toon = toon_encode(&results)
-                .map_err(|error| anyhow::anyhow!("TOON encoding failed: {error}"))?;
-            println!("{toon}");
-        }
-        OutputFormat::Text => {}
-    }
-    Ok(())
+    render_write_results(per_profile, targets.len() > 1, output, verb, "health rule")
 }
 
 /// `cx infra health-rules delete <id>` - delete a rule.
@@ -655,14 +565,6 @@ mod tests {
             next_page_command("default", &ResourceTypeSelector::All, None, "t"),
             "cx --profile 'default' infra health-rules list --page-token 't'"
         );
-    }
-
-    #[test]
-    fn page_token_is_rejected_for_multi_profile_lists() {
-        let error = validate_page_token_for_profiles(2, Some("profile-a-token")).unwrap_err();
-        assert!(error.to_string().contains("profile-specific"));
-        assert!(validate_page_token_for_profiles(1, Some("token")).is_ok());
-        assert!(validate_page_token_for_profiles(2, None).is_ok());
     }
 
     #[test]

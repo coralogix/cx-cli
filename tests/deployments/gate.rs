@@ -678,3 +678,151 @@ fn the_command_judges_a_fixture_input_offline() {
         case["expected"]["metrics"]["errorRate"]
     );
 }
+
+// ── --deadline (SLO-G1, stability risk R3) ──────────────────────────
+
+/// Mounts range responses that read as a regression on the new version.
+async fn mount_regression(api: &MockServer, delay: std::time::Duration) {
+    Mock::given(method("GET"))
+        .and(path("/metrics/api/v1/query_range"))
+        .respond_with(move |req: &Request| {
+            let q = query_of(req);
+            let new = q.contains("service_version=\"13\"");
+            let body = if q.starts_with("histogram_quantile") {
+                range_body(30, "290")
+            } else if q.contains("STATUS_CODE_ERROR") {
+                if new {
+                    range_body(14, "24")
+                } else {
+                    range_body(30, "0")
+                }
+            } else {
+                range_body(30, "120")
+            };
+            ResponseTemplate::new(200)
+                .set_body_json(body)
+                .set_delay(delay)
+        })
+        .mount(api)
+        .await;
+}
+
+#[tokio::test]
+async fn a_backend_slower_than_the_deadline_is_inconclusive_within_the_deadline() {
+    let api = MockServer::start().await;
+    let ingress = MockServer::start().await;
+    // Each query takes longer than the whole deadline.
+    mount_regression(&api, std::time::Duration::from_secs(20)).await;
+    Mock::given(method("POST"))
+        .and(path("/v1/ops-events"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":"ev-3"})))
+        .expect(1)
+        .mount(&ingress)
+        .await;
+    let dir = tempdir();
+    let summary = dir.path().join("summary.md");
+    let started = std::time::Instant::now();
+    let out = gate_cmd(
+        &api.uri(),
+        &ingress.uri(),
+        dir.path(),
+        &summary.display().to_string(),
+    )
+    .args(["--deadline", "2s"])
+    .timeout(std::time::Duration::from_secs(30))
+    .assert()
+    .success();
+    // Deadline 2 s plus a margin for process start on a loaded CI runner,
+    // far below one 20 s query (four queries without the deadline).
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(10),
+        "took {elapsed:?}, deadline 2s"
+    );
+    let stdout: Value = serde_json::from_slice(&out.get_output().stdout).expect("json");
+    assert_eq!(stdout["result"], "inconclusive");
+    let line = stdout["summary"].as_str().expect("summary");
+    assert!(line.contains("deadline reached"), "{line}");
+    assert!(
+        !line.contains("would pass") && !line.contains("blocked"),
+        "{line}"
+    );
+    let md = std::fs::read_to_string(&summary).expect("summary");
+    assert!(md.contains("deadline reached"), "{md}");
+
+    let sent = &ingress.received_requests().await.expect("requests")[0];
+    let body: Value = serde_json::from_slice(&sent.body).expect("event json");
+    let gate = &body["opsEvent"]["attributes"]["additional"]["gate"];
+    assert_eq!(gate["result"], "inconclusive");
+    assert_eq!(gate["outcome"], "inconclusive");
+    assert!(
+        gate["reason"]
+            .as_str()
+            .expect("reason")
+            .contains("deadline reached"),
+        "{gate}"
+    );
+    assert_eq!(gate["checks"], json!({}));
+}
+
+#[tokio::test]
+async fn a_fast_backend_is_not_affected_by_the_deadline() {
+    let api = MockServer::start().await;
+    let ingress = MockServer::start().await;
+    mount_regression(&api, std::time::Duration::ZERO).await;
+    Mock::given(method("POST"))
+        .and(path("/v1/ops-events"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":"ev-4"})))
+        .expect(1)
+        .mount(&ingress)
+        .await;
+    let dir = tempdir();
+    let summary = dir.path().join("summary.md");
+    let out = gate_cmd(
+        &api.uri(),
+        &ingress.uri(),
+        dir.path(),
+        &summary.display().to_string(),
+    )
+    .args(["--deadline", "30s"])
+    .assert()
+    .success();
+    let stdout: Value = serde_json::from_slice(&out.get_output().stdout).expect("json");
+    assert_eq!(stdout["result"], "fail");
+    assert_eq!(stdout["eventId"], "ev-4");
+    assert!(!stdout["summary"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("deadline"));
+}
+
+#[test]
+fn the_deadline_flag_defaults_to_120s_and_takes_a_duration() {
+    let dir = tempdir();
+    let help = Command::cargo_bin("cx")
+        .expect("binary")
+        .env("CX_HOME", dir.path())
+        .args(["deployments", "gate", "--help"])
+        .assert()
+        .success();
+    let text = String::from_utf8_lossy(&help.get_output().stdout).into_owned();
+    assert!(text.contains("--deadline <DEADLINE>"), "{text}");
+    assert!(text.contains("[default: 120s]"), "{text}");
+
+    Command::cargo_bin("cx")
+        .expect("binary")
+        .env("CX_HOME", dir.path())
+        .args([
+            "deployments",
+            "gate",
+            "--dry-run",
+            "--service",
+            "s",
+            "--environment",
+            "e",
+            "--deadline",
+            "soon",
+        ])
+        .assert()
+        .failure();
+}

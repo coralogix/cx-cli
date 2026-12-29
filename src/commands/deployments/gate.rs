@@ -35,6 +35,8 @@ const BASELINE_MINUTES: i64 = 60;
 /// The old version still takes this many requests in the new window: concurrent
 /// (judge v1 window rules).
 const CONCURRENT_MIN_REQUESTS: f64 = 100.0;
+/// Most of the deadline kept for sending the gate event after the queries.
+const EVENT_RESERVE: StdDuration = StdDuration::from_secs(10);
 
 /// The flags of `cx deployments gate`.
 #[derive(Debug, Clone, clap::Args)]
@@ -73,6 +75,10 @@ pub struct GateArgs {
     /// Minutes of the new version wanted before judging (judge v1 needs 10 samples).
     #[arg(long, default_value = "10m", value_parser = humantime::parse_duration)]
     pub min_window: StdDuration,
+    /// Longest run after the wait (queries and the event). At the deadline the
+    /// gate stops the queries and reports inconclusive, never pass or fail.
+    #[arg(long, default_value = "120s", value_parser = humantime::parse_duration)]
+    pub deadline: StdDuration,
     /// File with a team API key that may query metrics (DataQuerying).
     #[arg(long, env = "CX_QUERY_KEY_FILE")]
     pub query_key_file: Option<PathBuf>,
@@ -685,7 +691,27 @@ fn ingress_for(args: &GateArgs, api_url: Option<&str>) -> Option<String> {
         .or_else(|| super::api::ingress_endpoint(api_url?).ok())
 }
 
-async fn evaluate(opts: &GateOptions<'_>, env: &dyn Fn(&str) -> Option<String>) -> GateReport {
+/// The end of the deadline kept for the event: a quarter of the deadline, at
+/// most [`EVENT_RESERVE`]. The queries stop this long before the deadline.
+fn event_reserve(deadline: StdDuration) -> StdDuration {
+    EVENT_RESERVE.min(deadline / 4)
+}
+
+/// The problem of a gate stopped by `--deadline`.
+fn deadline_problem(deadline: StdDuration) -> String {
+    format!(
+        "deadline reached after {} (--deadline): the queries were stopped",
+        humantime::format_duration(deadline)
+    )
+}
+
+/// Evaluates the gate. `deadline_at` starts at the call and restarts after
+/// the wait for metrics; the queries stop before it.
+async fn evaluate(
+    opts: &GateOptions<'_>,
+    env: &dyn Fn(&str) -> Option<String>,
+    deadline_at: &mut tokio::time::Instant,
+) -> GateReport {
     let args = opts.args;
     let service = non_empty(args.service.clone())
         .or_else(|| non_empty(env("OTEL_SERVICE_NAME")))
@@ -757,6 +783,7 @@ async fn evaluate(opts: &GateOptions<'_>, env: &dyn Fn(&str) -> Option<String>) 
             .dimmed()
         );
         tokio::time::sleep(wait).await;
+        *deadline_at = tokio::time::Instant::now() + args.deadline;
     }
     let windows = plan_windows(
         deployed_at,
@@ -777,9 +804,17 @@ async fn evaluate(opts: &GateOptions<'_>, env: &dyn Fn(&str) -> Option<String>) 
         environment: &environment,
         new_version: &new_version,
     };
-    match check(&client, &target, args.baseline_version.as_deref(), windows).await {
-        Ok(report) => report,
-        Err(e) => fail(format!("the Coralogix query API failed: {e:#}")),
+    let query_deadline = *deadline_at - event_reserve(args.deadline);
+    match tokio::time::timeout_at(
+        query_deadline,
+        check(&client, &target, args.baseline_version.as_deref(), windows),
+    )
+    .await
+    {
+        Ok(Ok(report)) => report,
+        Ok(Err(e)) => fail(format!("the Coralogix query API failed: {e:#}")),
+        // Dropping the check future cancels the in-flight requests.
+        Err(_) => fail(deadline_problem(args.deadline)),
     }
 }
 
@@ -797,7 +832,8 @@ fn append_summary(path: &Path, text: &str) -> Result<()> {
 /// Runs the gate. Returns `Ok` for every result: the dry run never blocks.
 pub async fn run_gate(opts: GateOptions<'_>) -> Result<()> {
     let env = |key: &str| std::env::var(key).ok();
-    let report = evaluate(&opts, &env).await;
+    let mut deadline_at = tokio::time::Instant::now() + opts.args.deadline;
+    let report = evaluate(&opts, &env, &mut deadline_at).await;
     let line = headline(&report);
 
     if let Some(path) = non_empty(env("GITHUB_STEP_SUMMARY")) {
@@ -826,13 +862,17 @@ pub async fn run_gate(opts: GateOptions<'_>) -> Result<()> {
                 read_send_key(key_file),
             ) {
                 (Some(url), Ok(key)) => {
-                    send(
-                        &url,
-                        &key,
-                        &body,
-                        opts.http_timeout.or(Some(StdDuration::from_secs(30))),
+                    let left = deadline_at.saturating_duration_since(tokio::time::Instant::now());
+                    let http_timeout = opts
+                        .http_timeout
+                        .unwrap_or(StdDuration::from_secs(30))
+                        .min(left);
+                    tokio::time::timeout_at(
+                        deadline_at,
+                        send(&url, &key, &body, Some(http_timeout)),
                     )
                     .await
+                    .unwrap_or_else(|_| Err(anyhow!("deadline reached (--deadline)")))
                 }
                 (None, _) => Err(anyhow!("no ingress URL: pass --ingress-url or --region")),
                 (_, Err(e)) => Err(e),

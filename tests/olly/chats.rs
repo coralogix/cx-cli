@@ -79,7 +79,7 @@ async fn chats_list_sends_filters_and_paging_and_prints_a_table() {
         .and(query_param("limit", "10"))
         .and(query_param("skip", "20"))
         .and(query_param("chat_type", "scheduled"))
-        .and(query_param("metadata", r#"{"scheduled_task_id":"task-1"}"#))
+        .and(query_param("metadata", r#"{"automation_id":"task-1"}"#))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(json!([chat_row("chat-1", "Daily report")])),
         )
@@ -97,7 +97,7 @@ async fn chats_list_sends_filters_and_paging_and_prints_a_table() {
             "--type",
             "scheduled",
             "--metadata",
-            r#"{"scheduled_task_id":"task-1"}"#,
+            r#"{"automation_id":"task-1"}"#,
             "--limit",
             "10",
             "--offset",

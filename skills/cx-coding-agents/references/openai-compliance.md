@@ -31,7 +31,7 @@ Every metric also has `workspace_id`, `date` and `organization`.
 | `openai_compliance_library_bytes_by_user` | per user | `user_id` | Library bytes per owner, no trash split |
 | `openai_compliance_recordings_total` | per user | `user_id`, `duration_bucket` | Recordings |
 | `openai_compliance_memories_users_total` | per user, value 1 | `user_id`, `context_count_bucket` | Users with memories (presence; the larger bucket wins) |
-| `openai_compliance_automations_total` | per user | `user_id`, `is_enabled`, `schedule_freq` | Scheduled tasks |
+| `openai_compliance_automations_total` | per user | `user_id`, `is_enabled`, `schedule_freq` | Automations |
 | `openai_compliance_remote_control_devices_by_user` | per user | `user_id`, `device_key_protection_class`, `is_deleted` | Remote-control devices per owner, no model or last seen |
 | `openai_compliance_remote_control_clients_total` | snapshot, no owner | `device_type`, `platform`, `os_version`, `last_seen_country`, `last_seen_bucket`, `device_key_algorithm`, `device_key_protection_class`, `is_deleted` | Remote-control devices |
 | `openai_compliance_remote_control_environments_total` | snapshot, no owner or host | `kind`, `os`, `arch`, `client_name`, `originator`, `terminal`, `connection_status`, `busy`, `last_seen_bucket` | Remote-control machines |

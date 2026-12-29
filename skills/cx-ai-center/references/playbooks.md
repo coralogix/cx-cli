@@ -74,7 +74,7 @@ When a question names an app or agent, resolve the exact (`applicationName`, `su
 | Which apps lack guardrails? | The application list, apps whose guarded status (`guardrailsIntegrated`) is false |
 | Which policies are configured for app X? | The app's configured evaluations from configuration |
 | Which region or agent is the most active? | GenAI filter, no app filter, `groupby $l.applicationName, $l.subsystemName aggregate count() as spans`, order by spans |
-| Average time to response for one app in the last 24 hours | GenAI plus guardrails filter, scoped to the pair, `aggregate avg($m.duration)` over a 24-hour window (time to response in data-model.md) |
+| Average time to response for one app in the last 24 hours | The per-trace query of query-library.md (Time to response), scoped to the pair, over a 24-hour window |
 | Which apps have the highest error rate? | GenAI plus guardrails filter, no app filter, errors and AI spans per app pair, then the error rate (data-model.md) |
 | How many interactions or conversations? | The app's own ID first (data-model.md), plus the trace count, labelled |
 | Are users frustrated in app X? | The sentiment method above, with the capped sample and the extraction query (query-library.md) |

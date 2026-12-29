@@ -1,6 +1,6 @@
 # AI Center query building
 
-How to put an AI Center query together from the building blocks, the capped sample for reading conversations, and recipes for the parts that are hard to get right: reading and extracting conversations, issue detection, tool names and tool calls, and agent chains. The filters, attribute types, metric definitions and exact expressions are in data-model.md; evaluation and guardrail tags and the issue definitions are in evaluations-and-guardrails.md; how to use the results is in playbooks.md.
+How to put an AI Center query together from the building blocks, the capped sample for reading conversations, and recipes for the parts that are hard to get right: reading and extracting conversations, issue detection, time to response, tool names and tool calls, and agent chains. The filters, attribute types, metric definitions and exact expressions are in data-model.md; evaluation and guardrail tags and the issue definitions are in evaluations-and-guardrails.md; how to use the results is in playbooks.md.
 
 ## Compose the query yourself
 
@@ -38,7 +38,7 @@ Step 1: get the capped distinct trace IDs (cheap, IDs only). Put the question's 
 ```dataprime
 source spans
 | filter $l.applicationName == '<APP>' && $l.subsystemName == '<SUB>'
-| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null) && tags['mcp.method.name']:string == null && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))
+| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null || tags['gen_ai.operation.name']:string != null) && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','claude-code-daemon','claude-platform','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName)) && !(tags['mcp.method.name']:string != null && tags['span.kind']:string == 'server')
 | filter tags['gen_ai.input.messages'] != null || tags['gen_ai.output.messages'] != null || tags['gen_ai.prompt.0.role'] != null
 | distinct $d.traceID
 | limit 100
@@ -55,7 +55,7 @@ A template: keep, drop or add lines as the question needs (drop the app filter f
 ```dataprime
 source spans
 | filter $l.applicationName == '<APP>' && $l.subsystemName == '<SUB>'
-| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null) && tags['mcp.method.name']:string == null && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))
+| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null || tags['gen_ai.operation.name']:string != null) && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','claude-code-daemon','claude-platform','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName)) && !(tags['mcp.method.name']:string != null && tags['span.kind']:string == 'server')
 | filter tags['gen_ai.input.messages'] != null   // spans that carry the conversation; no :string cast, so a structured value is kept
 | choose $m.timestamp as ts, toUnixTime($m.timestamp, 'milli') as ts_ms,
          $d.traceID as trace_id, $d.spanID as span_id,
@@ -77,7 +77,7 @@ For "the last 5 traces" and similar, use a **projection** (`choose` then `dedupe
 ```dataprime
 source spans
 | filter $l.applicationName == '<APP>' && $l.subsystemName == '<SUB>'
-| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null) && tags['mcp.method.name']:string == null && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))
+| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null || tags['gen_ai.operation.name']:string != null) && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','claude-code-daemon','claude-platform','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName)) && !(tags['mcp.method.name']:string != null && tags['span.kind']:string == 'server')
 | choose toUnixTime($m.timestamp, 'milli') as ts_ms, $d.traceID as trace_id, $d.spanID as span_id,
          $l.applicationName as application, $l.subsystemName as subsystem,
          tags['gen_ai.request.model']:string as model
@@ -156,6 +156,30 @@ The issue definitions are in evaluations-and-guardrails.md. Append these lines a
 - **Per evaluator:** one `count_if(<that evaluator's flag on that target>)` per eval type, custom slot (read its `name` and `category`) and guardrail policy, on **both** targets; each column is one evaluator row (evaluations-and-guardrails.md), and a class total is the sum of its columns. Write each as its own `count_if` column in one `aggregate`. Count every candidate instead of discovering keys: each built-in eval type, each per-policy guardrail key (`gen_ai.{target}.guardrails.{policy}.triggered` for every eval type name) and custom evaluation and guardrail slots 0 to 9, on both targets (for a one-class question, that class's types and every custom slot), then drop the evaluators that counted 0. Never build the key list from a sample span, `any_value` or a field search: they show only some keys. Attribute every guardrail trigger to its policy tag on its own target.
 - **Per user** (risky users): after the GenAI filter, create the `user` expression, `| filter user != null`, then per user sum one `count_if` per built-in Security eval type and target, and keep users above zero.
 
+## Time to response
+
+One row per trace first, then the average or percentile over the traces (definition in data-model.md):
+
+```dataprime
+source spans
+| create isAgent from tags['gen_ai.operation.name']:string == 'invoke_agent' && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','claude-code-daemon','claude-platform','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))
+| create isAi from !isAgent && $l.applicationName == '<APP>' && $l.subsystemName == '<SUB>' && ((tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null || tags['gen_ai.operation.name']:string != null || tags['otel.library.name']:string == 'cx_guardrails.client') && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','claude-code-daemon','claude-platform','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName)) && !(tags['mcp.method.name']:string != null && tags['span.kind']:string == 'server'))
+| filter isAi || isAgent
+| groupby $d.traceID aggregate
+    min(if(isAi, $m.timestamp, null)) as started,
+    max(if(isAgent, $d.duration, null)) as agentDuration,
+    min(if(isAi, $d.startTime, null)) as firstStart,
+    max(if(isAi, $d.endTime, null)) as lastEnd
+| filter firstStart != null
+| create ttr from if(agentDuration != null, agentDuration, lastEnd - firstStart)
+| aggregate count() as traces, avg(ttr) as avg_us, percentile(0.95, ttr) as p95_us
+```
+
+- **The app filter stays inside `isAi`**, never on a line of its own: the `invoke_agent` span is often written by the calling service under another app, and an app filter would drop it. For an org-wide figure remove the two app conditions.
+- **Per app:** add `collect(if(isAi, $l.applicationName.concat('|', $l.subsystemName), null), distinct = true) as apps` to the per-trace aggregate, then `| explode apps into app original preserve | filter app != null | groupby app aggregate avg(ttr) as avg_us`. A trace that spans several apps counts once for each.
+- **Over time:** `| groupby roundTime(started, <interval>ms) as Time aggregate ... | orderby Time`.
+- A trace with no agent span that stays open for hours counts its idle time and lifts the average. When the average is far above the median, give the median too.
+
 ## Tool names and tool calls
 
 The definitions (tool execution, requested tool calls, tool calls per trace, tool usage share) are in data-model.md. Executions are `execute_tool` spans and carry the tool in `gen_ai.tool.name`; group them by it for executions, errors, latency and the size of `gen_ai.tool.call.arguments` and `.result`. Size is in characters, `length(firstNonNull(<tag>, ''))`, never `byteLength`; tokens estimated at 4 characters per token are `round(characters / 4)`, per execution `round((arguments + result characters) / executions / 4)`. Requested tool calls live inside the LLM call's output messages, one `tool_call` part per call, so parse the parts. After the GenAI filter:
@@ -175,7 +199,7 @@ Each requested tool call is now one row with `part.type == 'tool_call'` and its 
 
 ## Agent chain
 
-Reconstruct one agent run in order, with the agent, workflow and tool chain and the messages. Read the whole trace (a whole-trace read, data-model.md: no GenAI or app filter; an agent's tool or agent span may carry only `gen_ai.operation.name`) in time order:
+Reconstruct one agent run in order, with the agent, workflow and tool chain and the messages. Read the whole trace (a whole-trace read, data-model.md: no GenAI or app filter) in time order:
 
 ```dataprime
 source spans

@@ -41,7 +41,7 @@ Guardrails act in real time through the `cx-guardrails` SDK: they check a prompt
 - Per-policy results: `gen_ai.{prompt|response}.guardrails.{policy}.triggered` (flag), with `{policy}` the lower-case eval type name (`pii`, `prompt_injection`, `toxicity`, `sql_read_only`, ...; never upper case), and `gen_ai.{prompt|response}.guardrails.custom.{n}.{name,category,triggered,score,threshold}` for custom guardrails (slots 0 to 9, typed as for custom evaluations). Filter on these for one specific guardrail. The generic `guardrails.triggered` carries no policy and no category.
 - **Security guardrails:** the guardrails of the Security eval types (`pii`, `prompt_injection`, `sql_read_only`, `sql_restricted_tables`, `sql_allowed_tables`; read each from its per-policy `triggered` key, never from the generic `guardrails.triggered`), and custom guardrails whose `category` is `security`.
 - Prebuilt guardrails: **Prompt Injection, PII, Toxicity**, plus **custom** guardrails.
-- Guardrail spans are AI spans: they count in the AI span count, the error rate, time to response, the issue rate and guardrail actions; use the GenAI plus guardrails filter for those (data-model.md).
+- Guardrail spans are AI spans: they count in the AI span count, the error rate, the start and end of their trace's time to response, the issue rate and guardrail actions; use the GenAI plus guardrails filter for those (data-model.md).
 - A **guardrail action** is a guardrail span with `guardrails.triggered` true (`is_guardrail_action` in data-model.md). **Guardrail action rate** = guardrail actions / AI spans, span-level, over the same filter and window.
 - A **guarded app** is an app with the Guardrails SDK integrated, read from configuration (`guardrailsIntegrated`), not from spans.
 

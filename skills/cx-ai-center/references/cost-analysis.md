@@ -24,7 +24,7 @@ Per-call cost covers priced LLM calls only. Run this query for the call count, m
 ```
 source spans
 | filter $l.applicationName == '<app>' && $l.subsystemName == '<sub>'
-| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null) && tags['mcp.method.name']:string == null && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName))
+| filter (tags['gen_ai.system']:string != null || tags['gen_ai.provider.name']:string != null || tags['gen_ai.operation.name']:string != null) && !(['cursor-agent','codex_cli_rs','codex_exec','codex-app-server','github-copilot','copilot-chat','gemini-cli','qwen-code','claude-code','claude-code-desktop','claude-code-daemon','claude-platform','openclaw','clawdbot','openclaw-gateway','opencode','goose','hermes-agent','mistral-vibe','augment-cosmos'].arrayContains($l.serviceName)) && !(tags['mcp.method.name']:string != null && tags['span.kind']:string == 'server')
 | create cost from firstNonNull(tags['gen_ai.prompt_price']:number,0) + firstNonNull(tags['gen_ai.response_price']:number,0) + firstNonNull(tags['gen_ai.read_cache_price']:number,0) + firstNonNull(tags['gen_ai.write_cache_price']:number,0)
 | filter cost > 0
 | aggregate count() as priced_calls, avg(cost) as mean, percentile(0.5, cost) as p50, percentile(0.95, cost) as p95, percentile(0.99, cost) as p99, max(cost) as max

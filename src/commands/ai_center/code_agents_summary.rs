@@ -92,6 +92,8 @@ fn split(query: &str, label: &str) -> Vec<String> {
 }
 
 const PERSON: &str = r#"service_account=~"|none""#;
+// AI Center no longer counts Cowork. `!=` keeps the series with no `product` label.
+const NOT_COWORK: &str = r#"product!="cowork""#;
 const COPILOT_ACTIVITY: &str =
     "cli_session_count|cli_prompt_tokens_sum|cli_output_tokens_sum|loc_added_sum";
 
@@ -129,19 +131,19 @@ fn queries(first: NaiveDate, last: NaiveDate, now: DateTime<Utc>) -> Vec<(String
         (
             "claude_api_users",
             format!(
-                r#"group by (user_email) (max_over_time({{__name__=~"anthropic_analytics_user_.+",{dated}}}[{since}]))"#
+                r#"group by (user_email) (max_over_time({{__name__=~"anthropic_analytics_user_.+",{NOT_COWORK},{dated}}}[{since}]))"#
             ),
         ),
         (
             "claude_api_active",
             format!(
-                r#"sum by (user_email) (max_over_time({{__name__=~"anthropic_analytics_user_(cost|tokens|sessions|chat_activity|commits|lines_added|lines_removed)",{dated}}}[{since}])) > 0"#
+                r#"sum by (user_email) (max_over_time({{__name__=~"anthropic_analytics_user_(cost|tokens|sessions|chat_activity|commits|lines_added|lines_removed)",{NOT_COWORK},{dated}}}[{since}])) > 0"#
             ),
         ),
         (
             "claude_api_sessions",
             format!(
-                r#"sum by (user_email) (max_over_time(anthropic_analytics_user_sessions{{product=~"claude_code|cowork",{dated}}}[{since}]))"#
+                r#"sum by (user_email) (max_over_time(anthropic_analytics_user_sessions{{product="claude_code",{dated}}}[{since}]))"#
             ),
         ),
         (
@@ -153,25 +155,25 @@ fn queries(first: NaiveDate, last: NaiveDate, now: DateTime<Utc>) -> Vec<(String
         (
             "claude_cost",
             format!(
-                "sum by (amount_type, date) (max_over_time(anthropic_analytics_cost{{{dated}}}[{since}]))"
+                "sum by (amount_type, date) (max_over_time(anthropic_analytics_cost{{{NOT_COWORK},{dated}}}[{since}]))"
             ),
         ),
         (
             "claude_model_tokens",
             format!(
-                "sum by (model) (max_over_time(anthropic_analytics_tokens{{{dated}}}[{since}]))"
+                "sum by (model) (max_over_time(anthropic_analytics_tokens{{{NOT_COWORK},{dated}}}[{since}]))"
             ),
         ),
         (
             "claude_model_cache_writes",
             format!(
-                "sum by (model) (max_over_time(anthropic_org_cache_creation{{{dated}}}[{since}]))"
+                "sum by (model) (max_over_time(anthropic_org_cache_creation{{{NOT_COWORK},{dated}}}[{since}]))"
             ),
         ),
         (
             "claude_model_cost",
             format!(
-                r#"sum by (model) (max_over_time(anthropic_analytics_cost{{amount_type="actual",{dated}}}[{since}]))"#
+                r#"sum by (model) (max_over_time(anthropic_analytics_cost{{amount_type="actual",{NOT_COWORK},{dated}}}[{since}]))"#
             ),
         ),
         (
@@ -1441,5 +1443,26 @@ mod tests {
         let window =
             Window::parse("2026-12-18T00:00:00Z", "2026-12-25T00:00:00Z", 10, now()).unwrap();
         assert_eq!(window.last.to_string(), "2026-12-20");
+    }
+
+    #[test]
+    fn no_claude_read_counts_cowork() {
+        let day = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let reads = queries(day, day, now());
+        let claude: Vec<&String> = reads
+            .iter()
+            .map(|(_, promql, _)| promql)
+            .filter(|promql| promql.contains("anthropic_"))
+            .collect();
+
+        assert_eq!(claude.len(), 8);
+        for promql in claude {
+            assert!(
+                promql.contains(NOT_COWORK)
+                    || promql.contains(r#"product="claude_code""#)
+                    || promql.contains(r#"product!~"claude_code|cowork|all""#),
+                "{promql}"
+            );
+        }
     }
 }

@@ -51,7 +51,7 @@ pub const CODE_AGENT_DETECTION_PROBES: &[DetectionProbe] = &[
         &[("CLAUDE_CODE", "CORALOGIX_HOOK")],
     ),
     probe(
-        r#"count(max_over_time(anthropic_analytics_tokens{product=~"claude_code|cowork"}[10d]))"#,
+        r#"count(max_over_time(anthropic_analytics_tokens{product=~"claude_code|code_review|cc_security_autopatch"}[10d]))"#,
         &[("CLAUDE_CODE", "VENDOR_ANALYTICS_API")],
     ),
     // Proves an Anthropic Admin key exists, not that Claude Code is in use.
@@ -68,7 +68,7 @@ pub const CODE_AGENT_DETECTION_PROBES: &[DetectionProbe] = &[
         ],
     ),
     probe(
-        r#"count(max_over_time(anthropic_analytics_tokens{product="chat"}[10d]))"#,
+        r#"count(max_over_time(anthropic_analytics_tokens{product!~"claude_code|code_review|cc_security_autopatch|cowork"}[10d]))"#,
         &[("CLAUDE_AI", "VENDOR_ANALYTICS_API")],
     ),
     // GITHUB_COPILOT:NATIVE_OTLP has no probe: it is marked as its spans arrive

@@ -134,6 +134,22 @@ fn configuration_groups_lifecycle() {
         list_contains_id("configuration-groups", "groups", &id, false),
         "configuration group list should contain {id}"
     );
+    // The API lists the newest groups first, so the first page has this one.
+    let list = harness::run_ok_nonempty(&["configuration-groups", "list", "--page-size", "256"]);
+    let list = String::from_utf8(list).expect("list text output should be UTF-8");
+    let last_column = |text: &str| {
+        list.lines()
+            .find(|line| line.contains(text))
+            .and_then(|line| line.split_whitespace().rfind(|cell| *cell != "|"))
+            .unwrap_or_else(|| panic!("list has no line with {text:?}: {list}"))
+            .to_string()
+    };
+    assert_eq!(last_column("Agents"), "Agents");
+    assert_eq!(last_column(&id), "-", "an inactive group has no counts");
+    eprintln!(
+        "[e2e] not covered: configuration-groups list non-zero agent counts - they need live \
+         agents that report to the test team"
+    );
     harness::run_ok_nonempty(&["configuration-groups", "get", &id]);
     harness::run_ok_nonempty(&["configuration-groups", "get", &id, "-o", "toon"]);
 

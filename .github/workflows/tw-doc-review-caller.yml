@@ -1,0 +1,23 @@
+name: TW doc review
+
+on:
+  pull_request:
+    paths:
+      - 'README.md'
+      - 'docs/*.md'
+      - 'docs/**/*.md'
+
+jobs:
+  tw-review:
+    uses: coralogix/documentation/.github/workflows/tw-doc-review.yml@master
+    # Only what the review needs: read the repo and post a PR review.
+    permissions:
+      contents: read
+      pull-requests: write
+    with:
+      doc_paths: 'README.md docs/*.md docs/**/*.md'
+      shadow: true
+    # Pass only the key the review uses. `secrets: inherit` would hand every
+    # secret in this repo to a workflow that lives in another repo.
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

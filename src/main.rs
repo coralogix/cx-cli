@@ -780,7 +780,11 @@ Examples:
 
 Create uses the complete JSON request body. Update changes only fields listed
 in `--update-mask`; a masked field omitted from the body may be cleared or reset.
-`archive` is irreversible; `get` and `list` can include archived groups.")]
+`archive` is irreversible; `get` and `list` can include archived groups.
+
+Family fields: `agentStatusCounts` (read-only), `upgrade`, `rollout` (read-only, from
+`get`), and `preset.agentSelectorOverride`. Masking the whole `family.preset` clears
+an agentSelectorOverride that the body omits.")]
     ConfigurationGroups {
         #[command(subcommand)]
         cmd: ConfigurationGroupsCmd,

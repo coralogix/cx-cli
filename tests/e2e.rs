@@ -96,6 +96,8 @@ mod scopes;
 mod search_fields;
 #[path = "e2e/service_catalog.rs"]
 mod service_catalog;
+#[path = "e2e/setup.rs"]
+mod setup;
 #[path = "e2e/slos.rs"]
 mod slos;
 #[path = "e2e/spans/mod.rs"]

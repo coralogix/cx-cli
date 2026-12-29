@@ -187,9 +187,9 @@ docs search
 docs fetch
 schema
 whoami
-olly scheduled-tasks list
-olly scheduled-tasks get
-olly scheduled-tasks runs
+olly automations list
+olly automations get
+olly automations runs
 olly interactions get
 olly artifacts list
 olly artifacts get
@@ -212,3 +212,6 @@ context instructions search
 context instructions list
 context instructions get
 context instructions revisions
+setup list
+setup get
+setup open

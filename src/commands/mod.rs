@@ -44,6 +44,7 @@ pub mod scopes;
 pub mod search_by_value;
 pub mod search_fields;
 pub mod service_catalog;
+pub mod setup;
 pub mod skills;
 pub mod slos;
 pub mod spans;

@@ -46,6 +46,44 @@ pub enum InsightDashboard {
     Kiro,
 }
 
+impl InsightDashboard {
+    /// The area whose GET serves this dashboard; as the server's area sets in
+    /// ws-ai-evaluation-configurations `insights.consts.ts`.
+    pub fn area(self) -> InsightArea {
+        use InsightDashboard::*;
+        match self {
+            AiAppsOverview | McpOverview | McpServer => InsightArea::AiApps,
+            AiAppsApplication => InsightArea::AiAppDrilldown,
+            CodeAgentsOverview | ClaudeCode | ClaudeProducts | CopilotCli | Cursor | Codex
+            | OpenaiAdmin | Chatgpt | Kiro => InsightArea::CodeAgents,
+            Aispm => InsightArea::AiSpm,
+            OpenaiCompliance | CodexCompliance | CursorCompliance | ChatgptCompliance => {
+                InsightArea::Compliance
+            }
+        }
+    }
+}
+
+/// The area to read: `--area`, else the area of `--dashboard`. A dashboard of another
+/// area is refused, as the server rejects it.
+pub fn resolve_area(
+    area: Option<InsightArea>,
+    dashboard: Option<InsightDashboard>,
+) -> std::result::Result<InsightArea, String> {
+    match (area, dashboard) {
+        (Some(area), Some(dashboard)) if dashboard.area() != area => Err(format!(
+            "dashboard {} is in area {}, not {}; drop --area or use --area {}",
+            flag_name(&dashboard),
+            flag_name(&dashboard.area()),
+            flag_name(&area),
+            flag_name(&dashboard.area()),
+        )),
+        (Some(area), _) => Ok(area),
+        (None, Some(dashboard)) => Ok(dashboard.area()),
+        (None, None) => Err("give --area or --dashboard".to_string()),
+    }
+}
+
 /// `InsightTab` without the `INSIGHT_TAB_` prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum InsightTab {
@@ -70,6 +108,82 @@ pub(super) fn api_enum<T: ValueEnum>(prefix: &str, value: &T) -> String {
     )
 }
 
+/// The optional query flags after `--area`, `--dashboard` and `--tab`.
+#[derive(Debug, Clone, Default)]
+pub struct InsightFilters {
+    pub include_all: bool,
+    pub application: Option<String>,
+    pub subsystem: Option<String>,
+    pub server: Option<String>,
+    pub limit: Option<u32>,
+}
+
+impl InsightFilters {
+    /// Refuse what the server answers with a 400.
+    pub fn check(
+        &self,
+        area: InsightArea,
+        dashboard: Option<InsightDashboard>,
+    ) -> std::result::Result<(), String> {
+        let only_for = [
+            (
+                "--application",
+                &self.application,
+                InsightArea::AiAppDrilldown,
+            ),
+            ("--subsystem", &self.subsystem, InsightArea::AiAppDrilldown),
+            ("--server", &self.server, InsightArea::AiApps),
+        ];
+        for (flag, value, flag_area) in only_for {
+            let Some(value) = value else { continue };
+            if area != flag_area {
+                return Err(format!(
+                    "{flag} is only for --area {}",
+                    flag_name(&flag_area)
+                ));
+            }
+            if value.is_empty() {
+                return Err(format!("{flag} must not be empty"));
+            }
+        }
+        if self.server.is_some() && dashboard == Some(InsightDashboard::AiAppsOverview) {
+            return Err("--server is not for --dashboard ai-apps-overview".to_string());
+        }
+        Ok(())
+    }
+}
+
+/// The GET's query parameters. Old servers ignore the ones they do not know.
+pub(super) fn query_params(
+    dashboard: Option<InsightDashboard>,
+    tab: Option<InsightTab>,
+    filters: &InsightFilters,
+) -> Vec<(&'static str, String)> {
+    let mut params = Vec::new();
+    if let Some(dashboard) = dashboard {
+        params.push(("dashboard", api_enum("INSIGHT_DASHBOARD_", &dashboard)));
+    }
+    if let Some(tab) = tab {
+        params.push(("tab", api_enum("INSIGHT_TAB_", &tab)));
+    }
+    if filters.include_all {
+        params.push(("includeAll", "true".to_string()));
+    }
+    for (key, value) in [
+        ("application", &filters.application),
+        ("subsystem", &filters.subsystem),
+        ("server", &filters.server),
+    ] {
+        if let Some(value) = value {
+            params.push((key, value.clone()));
+        }
+    }
+    if let Some(limit) = filters.limit {
+        params.push(("limit", limit.to_string()));
+    }
+    params
+}
+
 /// From the insights subResources in the server's networking config.
 pub(super) fn permission(area: InsightArea) -> &'static str {
     match area {
@@ -82,16 +196,25 @@ pub(super) fn permission(area: InsightArea) -> &'static str {
 }
 
 /// Compact `k=v` rendering of an insight's output fields for the text table, arrays as
-/// their length; `-o json` has the full output.
+/// their length (`items=5 of 616` when `itemsTotal` says the list was cut); `-o json`
+/// has the full output.
 pub fn output_summary(output: &Value) -> String {
+    let items_total = output["itemsTotal"]
+        .as_u64()
+        .filter(|_| output["items"].is_array());
     output
         .as_object()
-        .map(|m| {
-            m.iter()
-                .map(|(k, v)| match v {
-                    Value::String(s) => format!("{k}={s}"),
-                    Value::Array(a) => format!("{k}={}", a.len()),
-                    other => format!("{k}={other}"),
+        .map(|fields| {
+            fields
+                .iter()
+                .filter(|(key, _)| !(items_total.is_some() && *key == "itemsTotal"))
+                .map(|(key, value)| match (value, items_total) {
+                    (Value::String(text), _) => format!("{key}={text}"),
+                    (Value::Array(array), Some(total)) if key == "items" => {
+                        format!("{key}={} of {total}", array.len())
+                    }
+                    (Value::Array(array), _) => format!("{key}={}", array.len()),
+                    (other, _) => format!("{key}={other}"),
                 })
                 .collect::<Vec<_>>()
                 .join(", ")
@@ -169,6 +292,31 @@ mod tests {
     }
 
     #[test]
+    fn resolve_area_from_dashboard() {
+        assert_eq!(
+            resolve_area(None, Some(InsightDashboard::Cursor)),
+            Ok(InsightArea::CodeAgents)
+        );
+        assert_eq!(
+            resolve_area(Some(InsightArea::AiApps), Some(InsightDashboard::McpServer)),
+            Ok(InsightArea::AiApps)
+        );
+        assert_eq!(
+            resolve_area(Some(InsightArea::AiSpm), None),
+            Ok(InsightArea::AiSpm)
+        );
+    }
+
+    #[test]
+    fn resolve_area_refuses_another_areas_dashboard() {
+        assert_eq!(
+            resolve_area(Some(InsightArea::AiApps), Some(InsightDashboard::Cursor)),
+            Err("dashboard cursor is in area code-agents, not ai-apps; drop --area or use --area code-agents".to_string())
+        );
+        assert!(resolve_area(None, None).is_err());
+    }
+
+    #[test]
     fn permission_ticks_each_permission() {
         assert_eq!(
             permission(InsightArea::Compliance),
@@ -189,6 +337,93 @@ mod tests {
         );
         let long = output_summary(&json!({ "note": "x".repeat(500) }));
         assert_eq!(long.chars().count(), 120);
+    }
+
+    #[test]
+    fn output_summary_shows_the_items_cut() {
+        assert_eq!(
+            output_summary(&json!({ "items": [{}, {}], "itemsTotal": 616, "total": 9 })),
+            "items=2 of 616, total=9"
+        );
+        assert_eq!(
+            output_summary(&json!({ "itemsTotal": 616 })),
+            "itemsTotal=616"
+        );
+    }
+
+    #[test]
+    fn query_params_from_flags() {
+        assert!(query_params(None, None, &InsightFilters::default()).is_empty());
+        let filters = InsightFilters {
+            include_all: true,
+            application: Some("prod".to_string()),
+            subsystem: Some("advisor".to_string()),
+            server: None,
+            limit: Some(20),
+        };
+        assert_eq!(
+            query_params(Some(InsightDashboard::AiAppsApplication), None, &filters),
+            [
+                (
+                    "dashboard",
+                    "INSIGHT_DASHBOARD_AI_APPS_APPLICATION".to_string()
+                ),
+                ("includeAll", "true".to_string()),
+                ("application", "prod".to_string()),
+                ("subsystem", "advisor".to_string()),
+                ("limit", "20".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn filters_only_on_their_area() {
+        let server = InsightFilters {
+            server: Some("github".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(server.check(InsightArea::AiApps, None), Ok(()));
+        assert_eq!(
+            server.check(InsightArea::CodeAgents, None),
+            Err("--server is only for --area ai-apps".to_string())
+        );
+        let subsystem = InsightFilters {
+            subsystem: Some("advisor".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(subsystem.check(InsightArea::AiAppDrilldown, None), Ok(()));
+        assert_eq!(
+            subsystem.check(InsightArea::AiApps, None),
+            Err("--subsystem is only for --area ai-app-drilldown".to_string())
+        );
+        assert_eq!(
+            InsightFilters::default().check(InsightArea::AiSpm, None),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn filters_refuse_empty_values_and_server_on_the_apps_overview() {
+        let empty = InsightFilters {
+            application: Some(String::new()),
+            ..Default::default()
+        };
+        assert_eq!(
+            empty.check(InsightArea::AiAppDrilldown, None),
+            Err("--application must not be empty".to_string())
+        );
+        let server = InsightFilters {
+            server: Some("github".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            server.check(InsightArea::AiApps, Some(InsightDashboard::AiAppsOverview)),
+            Err("--server is not for --dashboard ai-apps-overview".to_string())
+        );
+        assert_eq!(
+            server.check(InsightArea::AiApps, Some(InsightDashboard::McpServer)),
+            Ok(())
+        );
     }
 
     #[test]

@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use colored::Colorize;
 use serde_json::{json, Map, Value};
 
-use super::api::{OllyApi, ScheduledTask, ScheduledTaskRun, TaskSchedule};
+use super::api::{Automation, AutomationRun, OllyApi, TaskSchedule};
 use super::single_api;
 use crate::config::OutputFormat;
 use crate::error::CxError;
@@ -64,7 +64,7 @@ const NESTED_FIELDS: [(&str, &[&str]); 3] = [
 ];
 /// What a task from `get -o json` has that no request reads. A create file
 /// may keep these, so that a saved task can be created again.
-const READ_ONLY_FIELDS: [&str; 8] = [
+const READ_ONLY_FIELDS: [&str; 9] = [
     "id",
     "team_id",
     "owner",
@@ -72,6 +72,8 @@ const READ_ONLY_FIELDS: [&str; 8] = [
     "last_run_at",
     "created_at",
     "updated_at",
+    "automation_type",
+    // Old name of automation_type, in files saved before the rename.
     "scheduled_task_type",
 ];
 
@@ -171,14 +173,14 @@ pub fn parse_id(input: &str) -> std::result::Result<String, String> {
     }
 }
 
-/// A scheduled task belongs to one user, so the commands take one profile and
+/// An automation belongs to one user, so the commands take one profile and
 /// refuse a team API key before any request. The API would answer that key
 /// with a 403 on every endpoint.
 fn tasks_api(targets: &[Arc<ExecutionTarget>]) -> Result<OllyApi> {
     let api = single_api(targets)?;
     if targets[0].cfg.api_key.starts_with(TEAM_KEY_PREFIX) {
         bail!(
-            "Scheduled tasks need a user identity, and this profile uses a team API key \
+            "Automations need a user identity, and this profile uses a team API key \
              ({TEAM_KEY_PREFIX}...).\n\
              Use a personal API key or a logged-in profile."
         );
@@ -325,7 +327,7 @@ fn explain_write(error: CxError) -> anyhow::Error {
             status: 409,
             message,
         } if is_duplicate(&message) => anyhow!(
-            "A scheduled task with this title already exists, or one already watches \
+            "An automation with this title already exists, or one already watches \
              this dashboard. (API: {message})"
         ),
         other => explain(other),
@@ -340,8 +342,8 @@ fn explain_create(error: CxError) -> anyhow::Error {
             status: 409,
             message,
         } if !is_duplicate(&message) => anyhow!(
-            "Scheduled task quota reached: {message}\n\
-             `cx olly scheduled-tasks list` shows your tasks."
+            "Automation quota reached: {message}\n\
+             `cx olly automations list` shows your tasks."
         ),
         other => explain_write(other),
     }
@@ -354,21 +356,21 @@ fn is_duplicate(message: &str) -> bool {
 
 /// Load a task before a write. Writes are owner-only and the API answers a
 /// non-owner with a bare 404, so this says whose task it is instead.
-async fn owned_task(api: &OllyApi, task_id: &str) -> Result<(Value, ScheduledTask)> {
-    let raw = api.get_scheduled_task(task_id).await.map_err(explain)?;
+async fn owned_task(api: &OllyApi, task_id: &str) -> Result<(Value, Automation)> {
+    let raw = api.get_automation(task_id).await.map_err(explain)?;
     let task = parse_task(&raw)?;
     ensure_owner(&task)?;
     Ok((raw, task))
 }
 
-fn ensure_owner(task: &ScheduledTask) -> Result<()> {
+fn ensure_owner(task: &Automation) -> Result<()> {
     if task.is_owner == Some(false) {
         let owner = task
             .owner
             .as_ref()
             .and_then(|owner| owner.email.as_ref().or(owner.entity_id.as_ref()));
         bail!(
-            "Scheduled task {} belongs to {}. Only the owner can change it.",
+            "Automation {} belongs to {}. Only the owner can change it.",
             task.id,
             owner.map_or("another user", String::as_str)
         );
@@ -405,7 +407,7 @@ fn interval_label(seconds: u64) -> String {
     }
 }
 
-fn parse_task(task: &Value) -> Result<ScheduledTask> {
+fn parse_task(task: &Value) -> Result<Automation> {
     Ok(serde_json::from_value(task.clone())?)
 }
 
@@ -428,9 +430,9 @@ pub async fn run_tasks_list(
     output: OutputFormat,
 ) -> Result<()> {
     let api = tasks_api(targets)?;
-    eprintln!("{}", "Fetching scheduled tasks...".dimmed());
+    eprintln!("{}", "Fetching automations...".dimmed());
     let tasks = api
-        .list_scheduled_tasks(kind, shared, dashboard_id)
+        .list_automations(kind, shared, dashboard_id)
         .await
         .map_err(explain)?;
 
@@ -439,7 +441,7 @@ pub async fn run_tasks_list(
         OutputFormat::Toon => render::render_toon(&tasks)?,
         OutputFormat::Text => {
             if tasks.is_empty() {
-                render::print_no_results("No scheduled tasks found.");
+                render::print_no_results("No automations found.");
                 return Ok(());
             }
             let rows = tasks
@@ -458,7 +460,7 @@ pub async fn run_tasks_list(
     Ok(())
 }
 
-fn task_row(task: &ScheduledTask) -> Vec<String> {
+fn task_row(task: &Automation) -> Vec<String> {
     let owner = task.owner.as_ref().and_then(|owner| {
         owner
             .email
@@ -489,8 +491,8 @@ pub async fn run_tasks_get(
     temp_dir: &str,
 ) -> Result<()> {
     let api = tasks_api(targets)?;
-    eprintln!("{}", "Fetching scheduled task...".dimmed());
-    let task = api.get_scheduled_task(task_id).await.map_err(explain)?;
+    eprintln!("{}", "Fetching automation...".dimmed());
+    let task = api.get_automation(task_id).await.map_err(explain)?;
 
     if matches!(output, OutputFormat::Json) {
         return render::render_json_auto(&[task]);
@@ -510,7 +512,7 @@ pub async fn run_tasks_get(
 }
 
 /// One task as text: a line per fact, then the prompt.
-fn format_task(task: &ScheduledTask) -> String {
+fn format_task(task: &Automation) -> String {
     let mut lines = vec![
         ("ID", task.id.clone()),
         ("Title", task.title.clone()),
@@ -601,12 +603,12 @@ pub async fn run_tasks_create(
                 &READ_ONLY_FIELDS,
             );
             reject_ignored_keys(&ignored, "")?;
-            confirm(&format!("Create scheduled task from '{path}'?"))?;
+            confirm(&format!("Create automation from '{path}'?"))?;
             body
         }
         (None, Some(schedule)) => {
             confirm(&format!(
-                "Create scheduled task '{}'?",
+                "Create automation '{}'?",
                 content.title.as_deref().unwrap_or_default()
             ))?;
             let mut body = serde_json::to_value(schedule.into_schedule(true)?)?;
@@ -619,17 +621,14 @@ pub async fn run_tasks_create(
         (None, None) => bail!("Pass --from-file, or --title, --prompt, --model and --start-at."),
     };
 
-    eprintln!("{}", "Creating scheduled task...".dimmed());
-    let created = api
-        .create_scheduled_task(&body)
-        .await
-        .map_err(explain_create)?;
+    eprintln!("{}", "Creating automation...".dimmed());
+    let created = api.create_automation(&body).await.map_err(explain_create)?;
     let task = parse_task(&created)?;
     let paused = if task.enabled { "" } else { DISABLED_NOTE };
     eprintln!(
         "{}",
         format!(
-            "Created scheduled task {} ({}). Next run: {}.{paused}",
+            "Created automation {} ({}). Next run: {}.{paused}",
             task.id,
             schedule_label(task.interval_seconds, task.interval_months),
             or_dash(&task.next_run_at)
@@ -667,13 +666,13 @@ pub async fn run_tasks_update(
         }
         None => Value::Object(content.into_body()),
     };
-    confirm(&format!("Update scheduled task '{task_id}'?"))?;
+    confirm(&format!("Update automation '{task_id}'?"))?;
     owned_task(&api, task_id).await?;
     let updated = api
-        .update_scheduled_task(task_id, &body)
+        .update_automation(task_id, &body)
         .await
         .map_err(explain_write)?;
-    eprintln!("{}", format!("Updated scheduled task {task_id}.").green());
+    eprintln!("{}", format!("Updated automation {task_id}.").green());
     print_written_task(updated, output)
 }
 
@@ -689,7 +688,7 @@ pub async fn run_tasks_set_schedule(
     let (_, current) = owned_task(&api, task_id).await?;
     let schedule = schedule.into_schedule(true)?;
     let updated = api
-        .set_scheduled_task_schedule(task_id, &schedule)
+        .set_automation_schedule(task_id, &schedule)
         .await
         .map_err(explain_write)?;
     let task = parse_task(&updated)?;
@@ -701,7 +700,7 @@ pub async fn run_tasks_set_schedule(
     eprintln!(
         "{}",
         format!(
-            "Scheduled task {task_id} now runs {}. Next run: {}.{enabled}",
+            "Automation {task_id} now runs {}. Next run: {}.{enabled}",
             schedule_label(task.interval_seconds, task.interval_months),
             or_dash(&task.next_run_at)
         )
@@ -724,7 +723,7 @@ pub async fn run_tasks_set_enabled(
     if task.enabled == enabled {
         eprintln!(
             "{}",
-            format!("Scheduled task {task_id} is already {state}.").yellow()
+            format!("Automation {task_id} is already {state}.").yellow()
         );
         return print_written_task(current, output);
     }
@@ -737,9 +736,9 @@ pub async fn run_tasks_set_enabled(
         .is_some_and(|time| time > Utc::now());
     if enabled && one_off && !run_ahead {
         bail!(
-            "Scheduled task {task_id} is a one-off with no run time left, so it cannot be \
+            "Automation {task_id} is a one-off with no run time left, so it cannot be \
              enabled. Give it a new time, which also enables it:\n  \
-             cx olly scheduled-tasks set-schedule {task_id} --start-at <time>"
+             cx olly automations set-schedule {task_id} --start-at <time>"
         );
     }
 
@@ -748,7 +747,7 @@ pub async fn run_tasks_set_enabled(
         ..task.schedule()
     };
     let updated = api
-        .set_scheduled_task_schedule(task_id, &schedule)
+        .set_automation_schedule(task_id, &schedule)
         .await
         .map_err(explain_write)?;
     let next_run = if enabled {
@@ -761,7 +760,7 @@ pub async fn run_tasks_set_enabled(
     };
     eprintln!(
         "{}",
-        format!("Scheduled task {task_id} is now {state}.{next_run}").green()
+        format!("Automation {task_id} is now {state}.{next_run}").green()
     );
     print_written_task(updated, output)
 }
@@ -778,12 +777,12 @@ pub async fn run_tasks_share(
     let api = tasks_api(targets)?;
     owned_task(&api, task_id).await?;
     let updated = api
-        .share_scheduled_task(task_id, api_shared_type(with)?, entity_ids)
+        .share_automation(task_id, api_shared_type(with)?, entity_ids)
         .await
         .map_err(explain_write)?;
     eprintln!(
         "{}",
-        format!("Scheduled task {task_id} is now shared with: {with}.").green()
+        format!("Automation {task_id} is now shared with: {with}.").green()
     );
     print_written_task(updated, output)
 }
@@ -792,10 +791,10 @@ pub async fn run_tasks_share(
 pub async fn run_tasks_delete(targets: &[Arc<ExecutionTarget>], task_id: &str) -> Result<()> {
     let api = tasks_api(targets)?;
     owned_task(&api, task_id).await?;
-    api.delete_scheduled_task(task_id)
+    api.delete_automation(task_id)
         .await
         .map_err(explain_write)?;
-    eprintln!("{}", format!("Deleted scheduled task {task_id}.").green());
+    eprintln!("{}", format!("Deleted automation {task_id}.").green());
     Ok(())
 }
 
@@ -810,11 +809,9 @@ pub async fn run_tasks_run(
 ) -> Result<()> {
     let api = tasks_api(targets)?;
     owned_task(&api, task_id).await?;
-    api.run_scheduled_task(task_id)
-        .await
-        .map_err(explain_write)?;
+    api.run_automation(task_id).await.map_err(explain_write)?;
     let profile = profile.map(|p| format!(" -p {p}")).unwrap_or_default();
-    let follow = format!("cx olly scheduled-tasks runs {task_id}{profile}");
+    let follow = format!("cx olly automations runs {task_id}{profile}");
     match output {
         OutputFormat::Json | OutputFormat::Toon => {
             let row = json!({"task_id": task_id, "status": "started", "follow_with": follow});
@@ -825,7 +822,7 @@ pub async fn run_tasks_run(
             }
         }
         OutputFormat::Text => {
-            println!("Started a run of scheduled task {task_id}.");
+            println!("Started a run of automation {task_id}.");
             println!("{}", "Follow it with:".dimmed());
             println!("  {follow}");
             Ok(())
@@ -841,10 +838,7 @@ pub async fn run_tasks_runs(
 ) -> Result<()> {
     let api = tasks_api(targets)?;
     eprintln!("{}", "Fetching runs...".dimmed());
-    let runs = api
-        .list_scheduled_task_runs(task_id)
-        .await
-        .map_err(explain)?;
+    let runs = api.list_automation_runs(task_id).await.map_err(explain)?;
 
     match output {
         OutputFormat::Json => render::render_json(&runs)?,
@@ -857,7 +851,7 @@ pub async fn run_tasks_runs(
             let rows = runs
                 .iter()
                 .map(|run| {
-                    let run: ScheduledTaskRun = serde_json::from_value(run.clone())?;
+                    let run: AutomationRun = serde_json::from_value(run.clone())?;
                     Ok(vec![
                         String::new(),
                         or_dash(&run.started_at).to_string(),
@@ -1046,10 +1040,11 @@ mod tests {
             status: 409,
             message: message.into(),
         };
-        let quota = "You can have at most 20 scheduled tasks. Delete an existing task before creating a new one.";
+        let quota =
+            "You can have at most 20 automations. Delete an existing task before creating a new one.";
         let text = explain_create(conflict(quota)).to_string();
         assert!(
-            text.starts_with(&format!("Scheduled task quota reached: {quota}")),
+            text.starts_with(&format!("Automation quota reached: {quota}")),
             "{text}"
         );
         assert!(!explain_write(conflict(quota)).to_string().contains("quota"));
@@ -1137,7 +1132,7 @@ mod tests {
     #[test]
     fn task_text_lists_the_facts_then_the_prompt() {
         colored::control::set_override(false);
-        let task: ScheduledTask = serde_json::from_value(json!({
+        let task: Automation = serde_json::from_value(json!({
             "id": "task-1",
             "title": "Daily errors",
             "prompt": "Summarize new errors",
@@ -1179,7 +1174,7 @@ mod tests {
     #[test]
     fn a_case_delivery_task_says_it_opens_a_case() {
         colored::control::set_override(false);
-        let task: ScheduledTask = serde_json::from_value(json!({
+        let task: Automation = serde_json::from_value(json!({
             "id": "task-1",
             "enabled": false,
             "notification": {

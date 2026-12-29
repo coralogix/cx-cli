@@ -31,9 +31,9 @@ pub use skills::{
 use api::{ArtifactListFilters, OllyApi, Scope};
 use artifact::{download_content, ArtifactContent};
 
-mod scheduled_tasks;
+mod automations;
 
-pub use scheduled_tasks::{
+pub use automations::{
     parse_every, parse_id, parse_start_at, run_tasks_create, run_tasks_delete, run_tasks_get,
     run_tasks_list, run_tasks_run, run_tasks_runs, run_tasks_set_enabled, run_tasks_set_schedule,
     run_tasks_share, run_tasks_update, ScheduleFlags, TaskContentFlags,

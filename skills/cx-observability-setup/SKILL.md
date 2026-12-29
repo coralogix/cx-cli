@@ -136,6 +136,16 @@ Use these commands to manage collector configurations and overlays in Fleet Mana
 
 **Update masks are required.** The API applies only fields named by `--update-mask`. A field named in the mask but omitted from the JSON body may be cleared or reset to its default, so include every intended value in the body. For example, `--update-mask description` should be paired with a body like `{"description":"Updated description"}`.
 
+**Agent status, upgrades, and agent selection.** These `family` fields go in the JSON body of `create` and `update`, except the read-only ones:
+
+- `agentStatusCounts` (read-only): how many agents applied, are applying, or failed the configuration. It is absent while the family is inactive, which does not mean zero agents.
+- `upgrade`: upgrades matching agents to the family's Collector version, with `{"simple": {}}` or `{"batched": {"stepPercent": 25}}`. Follow it with the read-only `rollout`, which only `get` returns.
+- `preset.agentSelectorOverride`: agent attributes that replace the generated selector of a preset. `{}` restores the generated one. `--update-mask family.preset` clears an override that the body omits, so mask only the field you change.
+
+```bash
+echo '{"family":{"preset":{"agentSelectorOverride":{"cx.cluster.name":"production-eu2"}}}}' | cx configuration-groups update <id> --update-mask family.preset.agentSelectorOverride
+```
+
 **Keep changes inactive unless activation is requested.** New groups and overlays default to inactive. Activating a group family can deliver its Collector configuration to matching agents. Activating an overlay requires at least one target and can change the configuration delivered to those agents. Use a non-production profile for lifecycle testing.
 
 List responses are paginated. The JSON/TOON response includes a `next_page_tokens` map keyed by profile. Continue each profile separately with its token, keeping the same `--include-archived` and `--page-size` options. Do not reuse one profile's token for another profile.

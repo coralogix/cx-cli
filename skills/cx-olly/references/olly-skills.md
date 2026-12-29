@@ -16,21 +16,18 @@ Personal skills are available in your own chats. Team skills are available to ev
 ### List and read skills
 
 ```bash
-# Find a skill: the table has the ID, name and enabled state, and no content
+# Find a skill: the table has the ID, name, enabled state, creation date and a shortened description
 cx olly skills list
 cx olly skills list --team
-
-# The same list with every field except the content
-cx olly skills list --team -o json
 
 # Read one skill with its full content
 cx olly skills get <skill-id>
 cx olly skills get <skill-id> --team
 ```
 
-`list` leaves the content out. `-o json` has `id`, `name`, `description`, `enabled`, `created_at`, `scope` and `manual`; team skills also have `updated_at`, `updated_by_display_name` and `extension_id`. The text table cuts long descriptions.
+`list` leaves the content out in every format. For the full description or `manual`, add `-o toon` or `-o json`: they have `id`, `name`, `description`, `enabled`, `created_at`, `scope` and `manual`; team skills also have `updated_at`, `updated_by_display_name` and `extension_id`.
 
-To read a skill, take its ID from `list` and run `get`. Use `list --include-content` (with `-o json` or `-o toon`; the table never shows the content) only when you need the content of every skill, for example for a backup, and send it to a file (`-o json > skills.json`): 30 full-size skills are about 1.2 MB. With `-o toon`, a list over the size limit (100 KiB by default) is written to a temp file, and the command prints `Written to: <path>`; the file is a JSON array.
+To read a skill, take its ID from `list` and run `get`. Use `list --include-content -o toon` only when you need the content of every skill, for example for a backup: 30 full-size skills are about 1.2 MB. A list over the size limit (100 KiB by default) is written to a temp file, and the command prints `Written to: <path>`; the file is a JSON array.
 
 ### Create and change skills
 

@@ -2026,7 +2026,7 @@ Examples:
   cx olly skills list
   cx olly skills list --team
   cx olly skills list -o json
-  cx olly skills list --team --include-content -o json > skills.json")]
+  cx olly skills list --team --include-content -o toon")]
     List {
         /// Add the full content of every skill (up to 40,960 characters each) to -o json and -o toon.
         #[arg(long)]

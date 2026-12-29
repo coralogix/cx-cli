@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context as _, Result};
 use clap::parser::ValueSource;
 use clap::{ArgGroup, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use clap_complete::aot::Shell;
@@ -2045,21 +2045,32 @@ team, can have 30 skills.
 Olly checks the content and rejects prompt injection and foul language (422).
 
 Examples:
+  cx olly skills create --skill-file SKILL.md --yes
+  cx olly skills create --skill-file SKILL.md --name \"Checkout runbook\" --team --yes
   cx olly skills create --name \"Checkout runbook\" --description \"Steps for checkout incidents\" --content-file runbook.md --yes
   cx olly skills create --name deploy-checks --description \"What to verify after a deploy\" --content-file deploy-checks.md --team --yes
   cat notes.md | cx olly skills create --name notes --description \"Team notes\" --content-file - --yes")]
     Create {
-        /// Skill name: 1-64 letters, digits, hyphens and spaces.
-        #[arg(long)]
-        name: String,
+        /// Skill name: 1-64 letters, digits, hyphens and spaces. Replaces the name in --skill-file.
+        #[arg(long, required_unless_present = "skill_file")]
+        name: Option<String>,
 
-        /// What the skill is for, 1-1,200 characters. Olly reads it to decide when to load the skill.
-        #[arg(long, value_name = "TEXT")]
-        description: String,
+        /// What the skill is for, 1-1,200 characters. Olly reads it to decide when to load the skill. Replaces the description in --skill-file.
+        #[arg(long, value_name = "TEXT", required_unless_present = "skill_file")]
+        description: Option<String>,
 
-        /// File with the skill content, up to 40,960 characters. Pass `-` to read stdin. No frontmatter block: use --name and --description.
+        /// File with the skill content, up to 40,960 characters. Pass `-` to read stdin. For a file with a frontmatter block, use --skill-file.
+        #[arg(
+            long,
+            value_name = "PATH",
+            required_unless_present = "skill_file",
+            conflicts_with = "skill_file"
+        )]
+        content_file: Option<String>,
+
+        /// An agent SKILL.md: the name and description come from its frontmatter, the content is the rest. Pass `-` to read stdin.
         #[arg(long, value_name = "PATH")]
-        content_file: String,
+        skill_file: Option<String>,
 
         /// Load the skill only when a message names it (`/<name>`), never by its description.
         #[arg(long)]
@@ -2068,16 +2079,18 @@ Examples:
 
     /// Change a skill's name, description, content or manual setting [requires --yes].
     #[command(
-        group(ArgGroup::new("field").required(true).multiple(true).args(["name", "description", "content_file", "manual"])),
+        group(ArgGroup::new("field").required(true).multiple(true).args(["name", "description", "content_file", "skill_file", "manual"])),
         after_help = "\
-Pass at least one of --name, --description, --content-file and --manual. The
-fields you leave out keep their value. A team skill managed by a Coralogix Extension can
+Pass at least one of --name, --description, --content-file, --skill-file and
+--manual. The fields you leave out keep their value. --skill-file also changes
+the name and description when its frontmatter has them. A team skill managed by a Coralogix Extension can
 only be enabled, disabled or deleted.
 
 Examples:
   cx olly skills update <skill-id> --description \"Steps for checkout and payment incidents\" --yes
   cx olly skills update <skill-id> --content-file deploy-checks.md --team --yes
   cat runbook.md | cx olly skills update <skill-id> --content-file - --yes
+  cx olly skills update <skill-id> --skill-file SKILL.md --yes
   cx olly skills update <skill-id> --manual true --yes"
     )]
     Update {
@@ -2093,9 +2106,13 @@ Examples:
         #[arg(long, value_name = "TEXT")]
         description: Option<String>,
 
-        /// File with the new content, up to 40,960 characters. Pass `-` to read stdin. No frontmatter block: use --name and --description.
-        #[arg(long, value_name = "PATH")]
+        /// File with the new content, up to 40,960 characters. Pass `-` to read stdin. For a file with a frontmatter block, use --skill-file.
+        #[arg(long, value_name = "PATH", conflicts_with = "skill_file")]
         content_file: Option<String>,
+
+        /// An agent SKILL.md with the new name, description and content. --name and --description replace the file's own. Pass `-` to read stdin.
+        #[arg(long, value_name = "PATH")]
+        skill_file: Option<String>,
 
         /// `true`: load the skill only when a message names it (`/<name>`). `false`: also by its description.
         #[arg(long)]
@@ -10284,13 +10301,21 @@ async fn main() -> Result<()> {
                             name,
                             description,
                             content_file,
+                            skill_file,
                             manual,
                         } => {
-                            let content = commands::olly::read_skill_content(&content_file)?;
-                            commands::olly::check_skill_fields(
-                                Some(&name),
-                                Some(&description),
-                                Some(&content),
+                            let input = commands::olly::skill_input(
+                                name,
+                                description,
+                                content_file.as_deref(),
+                                skill_file.as_deref(),
+                            )?;
+                            // Without --skill-file clap requires both flags.
+                            let name = input.name.context(
+                                "The frontmatter of --skill-file has no `name`. Pass --name.",
+                            )?;
+                            let description = input.description.context(
+                                "The frontmatter of --skill-file has no `description`. Pass --description.",
                             )?;
                             confirm_destructive(
                                 &format!("Create {kind} Olly skill '{name}'?"),
@@ -10300,7 +10325,7 @@ async fn main() -> Result<()> {
                             let fields = SkillFields {
                                 name: Some(&name),
                                 description: Some(&description),
-                                content: Some(&content),
+                                content: input.content.as_deref(),
                                 manual: manual.then_some(true),
                                 ..Default::default()
                             };
@@ -10312,16 +10337,14 @@ async fn main() -> Result<()> {
                             name,
                             description,
                             content_file,
+                            skill_file,
                             manual,
                         } => {
-                            let content = content_file
-                                .as_deref()
-                                .map(commands::olly::read_skill_content)
-                                .transpose()?;
-                            commands::olly::check_skill_fields(
-                                name.as_deref(),
-                                description.as_deref(),
-                                content.as_deref(),
+                            let input = commands::olly::skill_input(
+                                name,
+                                description,
+                                content_file.as_deref(),
+                                skill_file.as_deref(),
                             )?;
                             confirm_destructive(
                                 &format!("Update {kind} Olly skill '{skill_id}'?"),
@@ -10329,9 +10352,9 @@ async fn main() -> Result<()> {
                                 agent_mode,
                             )?;
                             let fields = SkillFields {
-                                name: name.as_deref(),
-                                description: description.as_deref(),
-                                content: content.as_deref(),
+                                name: input.name.as_deref(),
+                                description: input.description.as_deref(),
+                                content: input.content.as_deref(),
                                 manual,
                                 ..Default::default()
                             };

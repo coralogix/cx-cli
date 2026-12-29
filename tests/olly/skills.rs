@@ -242,6 +242,101 @@ async fn create_sends_manual_only_with_the_flag() {
 }
 
 #[tokio::test]
+async fn a_skill_file_fills_the_fields_and_the_flags_win() {
+    let (server, home) = server_with_profile().await;
+    let text = "---\nname: checkout\ndescription: Steps for checkout\nmetadata:\n  version: 1\n---\n\n# Body\n";
+    let row = skill_row(ID, "checkout", true);
+    for (verb, at, body) in [
+        (
+            "POST",
+            PERSONAL.to_string(),
+            json!({"name": "checkout", "description": "Steps for checkout", "content": "# Body\n"}),
+        ),
+        (
+            "POST",
+            TEAM.to_string(),
+            json!({"name": "Runbook", "description": "Mine", "content": "# Body\n"}),
+        ),
+        (
+            "PUT",
+            format!("{PERSONAL}/{ID}"),
+            json!({"name": "Runbook", "description": "Steps for checkout", "content": "# Body\n"}),
+        ),
+    ] {
+        Mock::given(method(verb))
+            .and(path(at))
+            .and(body_json(body))
+            .respond_with(ResponseTemplate::new(200).set_body_json(row.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let file = content_file(&home, text);
+
+    let output = cx(&home)
+        .args(["olly", "skills", "create", "--skill-file", &file, "--yes"])
+        .output()
+        .expect("cx must run");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("`metadata`"), "warns: {stderr}");
+
+    stdout_of(
+        cx(&home)
+            .args(["olly", "skills", "create", "--skill-file", "-", "--team"])
+            .args(["--name", "Runbook", "--description", "Mine", "--yes"])
+            .args(["-o", "json"])
+            .write_stdin(text),
+    );
+    stdout_of(
+        cx(&home)
+            .args(["olly", "skills", "update", ID, "--skill-file", &file])
+            .args(["--name", "Runbook", "--yes", "-o", "json"]),
+    );
+}
+
+#[tokio::test]
+async fn a_bad_skill_file_fails_before_any_request() {
+    let (_server, home) = no_request_server().await;
+    for (text, said) in [
+        ("# Only a body", "does not start with a frontmatter block"),
+        ("---\ndescription: d\n---\nBody", "Pass --name"),
+        ("---\nname: x\n---\nBody", "Pass --description"),
+        (
+            "---\nname: x\ndescription: d\nlicense: MIT\n---\nBody",
+            "fields Olly does not support: `license`",
+        ),
+        (
+            "---\nname: run_book\ndescription: d\n---\nBody",
+            "Pass --name or --description to replace",
+        ),
+        ("---\nname: x\ndescription: d\n---\n", "blank"),
+    ] {
+        let file = content_file(&home, text);
+        let stderr = stderr_of_failure(cx(&home).args([
+            "olly",
+            "skills",
+            "create",
+            "--skill-file",
+            &file,
+            "--yes",
+        ]));
+        assert!(stderr.contains(said), "{text:?}: {stderr}");
+    }
+
+    // The two kinds of file cannot be mixed, and one of them is required.
+    let file = content_file(&home, "x");
+    for args in [
+        &["--skill-file", &file, "--content-file", &file][..],
+        &["--name", "x", "--description", "d"],
+        &["--content-file", &file],
+    ] {
+        let stderr = stderr_of_failure(cx(&home).args(["olly", "skills", "create"]).args(args));
+        assert!(stderr.contains("Usage"), "{args:?}: {stderr}");
+    }
+}
+
+#[tokio::test]
 async fn update_enable_and_disable_send_only_their_own_fields() {
     let (server, home) = server_with_profile().await;
     let file = content_file(&home, "new content");

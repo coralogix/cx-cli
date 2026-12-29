@@ -47,6 +47,7 @@ cx olly skills get <skill-id> --team
 A team skill is an instruction set that every team member's Olly chats can load. The examples carry `--yes` because the command needs it in agent mode; it does not replace this check.
 
 ```bash
+cx olly skills create --skill-file SKILL.md --yes
 cx olly skills create --name "Checkout runbook" --description "Steps for checkout incidents" --content-file runbook.md --yes
 cx olly skills create --name deploy-checks --description "What to verify after a deploy" --content-file deploy-checks.md --team --yes
 cat notes.md | cx olly skills create --name notes --description "Team notes" --content-file - --yes
@@ -58,18 +59,12 @@ cx olly skills enable <skill-id> --team --yes
 cx olly skills delete <skill-id> --yes
 ```
 
-- `--content-file <path>` uploads the file's content unchanged. `--content-file -` reads it from stdin. A file or stdin that starts with a frontmatter block (a first line of `---`, closed by a later `---` line) is rejected before any request.
-- **Uploading an agent `SKILL.md`:** the content is the body only. Olly writes its own frontmatter from `--name` and `--description` when it loads the skill, so a frontmatter block in the content becomes part of the instructions. Take `--name` and `--description` from the file's frontmatter, and upload the file without the frontmatter block. This holds for `update --content-file` as well as `create`:
-
-  ```bash
-  awk 'NR==1 && /^---$/ {fm=1; next} fm && /^---$/ {fm=0; next} !fm' SKILL.md \
-    | cx olly skills create --name "<name>" --description "<description>" --content-file - --yes
-  ```
-
-  If the frontmatter `name` does not pass the name limit below (for example it has an underscore or a slash), do not change it silently: propose a valid name to the user (underscores to hyphens) and use the one they approve. If the frontmatter `description` is over 1,200 characters, ask the user for a shorter one.
-
-  An Olly skill is one text. Before the upload, check the body for links to local files (`references/*.md`, scripts). Olly cannot open them. If there are any, tell the user that only the body is uploaded, not the files it links to, and ask whether to inline the referenced text (the result must stay within 40,960 characters) or to upload it as it is.
-- `update` needs at least one of `--name`, `--description`, `--content-file` and `--manual`. Fields that are left out keep their value.
+- **`--skill-file <path>` uploads an agent `SKILL.md`.** The name and description come from the file's frontmatter, and the content is the text below it. `--name` and `--description` replace the file's own. This works for `create` and `update`, and `--skill-file -` reads stdin.
+  - The command fails before any request when the file has no frontmatter block, or when the frontmatter has a field other than `name`, `description` and `metadata` (for example `license` or `allowed-tools`). Olly has no place for these fields. `metadata` only gives a warning and is not uploaded.
+  - If the file's `name` breaks the name rules below (for example it has an underscore or a slash), propose a valid name to the user (underscores to hyphens) and pass the one they approve as `--name`. If the `description` is over 1,200 characters, ask the user for a shorter one and pass it as `--description`.
+  - An Olly skill is one text. Before the upload, check the body for links to local files (`references/*.md`, scripts). Olly cannot open them. If there are any, tell the user that only the body is uploaded, not the files it links to, and ask whether to inline the referenced text (the result must stay within 40,960 characters) or to upload it as it is.
+- **`--content-file <path>` uploads plain text unchanged**, with `--name` and `--description` as flags. `--content-file -` reads stdin. A text that starts with a frontmatter block is rejected before any request: use `--skill-file` for it.
+- `update` needs at least one of `--name`, `--description`, `--content-file`, `--skill-file` and `--manual`. Fields that are left out keep their value.
 - `create`, `update`, `enable`, `disable` and `delete` fail in agent mode without `--yes`. `--read-only` blocks all five.
 - In text mode, every write prints one status line with the skill's ID, for example `Created personal Olly skill 'Checkout runbook' (<id>).`. With `-o json`, every write except `delete` also prints the whole skill.
 

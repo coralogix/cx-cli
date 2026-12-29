@@ -2,6 +2,7 @@
 //! in Olly; they are not the cx agent skills that `cx skills install` puts on
 //! disk for a coding agent.
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::sync::Arc;
 
@@ -32,36 +33,143 @@ enum Write {
     Toggle,
 }
 
-/// The content of `--content-file`. `-` reads it from stdin. The content is
-/// sent as it is in the file, so the skill reads back exactly as written.
-pub fn read_skill_content(path: &str) -> Result<String> {
-    let content = if path == "-" {
+/// The text of `flag`'s file. `-` reads it from stdin.
+fn read_input(flag: &str, path: &str) -> Result<String> {
+    if path == "-" {
         let mut buf = String::new();
         std::io::stdin().read_to_string(&mut buf)?;
-        buf
-    } else {
-        std::fs::read_to_string(path)
-            .with_context(|| format!("Cannot read --content-file '{path}'"))?
-    };
-    if has_frontmatter(&content) {
+        return Ok(buf);
+    }
+    std::fs::read_to_string(path).with_context(|| format!("Cannot read {flag} '{path}'"))
+}
+
+/// The content of `--content-file`, sent as it is in the file, so the skill
+/// reads back exactly as written.
+fn read_skill_content(path: &str) -> Result<String> {
+    let content = read_input("--content-file", path)?;
+    if split_frontmatter(&content).is_some() {
         bail!(
-            "--content-file '{path}' starts with a frontmatter block. Olly writes the \
-             frontmatter from --name and --description, so upload the body only: \
-             remove the block and pass its name and description as flags."
+            "--content-file '{path}' starts with a frontmatter block. Pass the file with \
+             --skill-file to take the name and description from the block, or remove the \
+             block and pass them as --name and --description."
         );
     }
     Ok(content)
 }
 
-/// A first line of `---` with a later `---` line closing it.
-fn has_frontmatter(content: &str) -> bool {
-    let mut lines = content.lines().map(str::trim_end);
-    lines.next() == Some("---") && lines.any(|l| l == "---")
+/// The text fields of a skill, from the flags or from an agent `SKILL.md`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SkillInput {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub content: Option<String>,
+}
+
+/// The fields for `create` and `update`, checked against Olly's limits.
+/// `--name` and `--description` win over the frontmatter of `--skill-file`.
+pub fn skill_input(
+    name: Option<String>,
+    description: Option<String>,
+    content_file: Option<&str>,
+    skill_file: Option<&str>,
+) -> Result<SkillInput> {
+    let Some(path) = skill_file else {
+        let content = content_file.map(read_skill_content).transpose()?;
+        check_skill_fields(name.as_deref(), description.as_deref(), content.as_deref())?;
+        return Ok(SkillInput {
+            name,
+            description,
+            content,
+        });
+    };
+    let file = read_skill_file(path)?;
+    let input = SkillInput {
+        name: name.or(file.name),
+        description: description.or(file.description),
+        content: file.content,
+    };
+    check_skill_fields(
+        input.name.as_deref(),
+        input.description.as_deref(),
+        input.content.as_deref(),
+    )
+    .with_context(|| {
+        format!(
+            "Cannot use --skill-file '{path}'. Pass --name or --description to replace \
+             the file's own"
+        )
+    })?;
+    Ok(input)
+}
+
+/// Read `--skill-file`: the name and description come from the frontmatter and
+/// the content is the body. A frontmatter field Olly cannot store is an error,
+/// so nothing is dropped silently; `metadata` only warns.
+fn read_skill_file(path: &str) -> Result<SkillInput> {
+    let text = read_input("--skill-file", path)?;
+    let (file, has_metadata) =
+        parse_skill_file(&text).with_context(|| format!("Cannot use --skill-file '{path}'"))?;
+    if has_metadata {
+        eprintln!(
+            "{}",
+            "Warning: `metadata` in the frontmatter is not uploaded. Olly has no field for it."
+                .yellow()
+        );
+    }
+    Ok(file)
+}
+
+fn parse_skill_file(text: &str) -> Result<(SkillInput, bool)> {
+    let Some((block, body)) = split_frontmatter(text) else {
+        bail!(
+            "it does not start with a frontmatter block (`---` lines around `name` and \
+             `description`). For plain content use --content-file with --name and --description."
+        );
+    };
+    let mut fields: BTreeMap<String, serde_yaml::Value> =
+        serde_yaml::from_str(block).context("the frontmatter is not valid YAML")?;
+    let mut text_field = |key: &str| match fields.remove(key) {
+        None => Ok(None),
+        Some(serde_yaml::Value::String(value)) => Ok(Some(value.trim().to_string())),
+        Some(_) => bail!("`{key}` in the frontmatter is not text. Put it in quotes."),
+    };
+    let name = text_field("name")?;
+    let description = text_field("description")?;
+    let has_metadata = fields.remove("metadata").is_some();
+    if !fields.is_empty() {
+        let unsupported: Vec<String> = fields.keys().map(|key| format!("`{key}`")).collect();
+        bail!(
+            "the frontmatter has fields Olly does not support: {}. Only `name` and \
+             `description` are uploaded. Remove the others from the file.",
+            unsupported.join(", ")
+        );
+    }
+    let file = SkillInput {
+        name,
+        description,
+        content: Some(body.trim_start().to_string()),
+    };
+    Ok((file, has_metadata))
+}
+
+/// Split a text whose first line is `---`, closed by a later `---` line, into
+/// the block between the two lines and the text after them.
+fn split_frontmatter(text: &str) -> Option<(&str, &str)> {
+    let mut lines = text.split_inclusive('\n');
+    let start = lines.next().filter(|l| l.trim_end() == "---")?.len();
+    let mut end = start;
+    for line in lines {
+        if line.trim_end() == "---" {
+            return Some((&text[start..end], &text[end + line.len()..]));
+        }
+        end += line.len();
+    }
+    None
 }
 
 /// Check the fields against Olly's limits before any request, so a field that
 /// is too long fails here with its name and limit and not as a 422.
-pub fn check_skill_fields(
+fn check_skill_fields(
     name: Option<&str>,
     description: Option<&str>,
     content: Option<&str>,
@@ -483,11 +591,54 @@ mod tests {
 
     #[test]
     fn frontmatter_is_found_only_as_a_closed_block_at_the_top() {
-        assert!(has_frontmatter("---\nname: x\n---\nBody"));
-        assert!(has_frontmatter("---\r\nname: x\r\n---\r\nBody"));
-        assert!(!has_frontmatter("Body\n---\nmore"));
-        assert!(!has_frontmatter("---\nno closing line"));
-        assert!(!has_frontmatter("# Title\n\nBody"));
+        assert_eq!(
+            split_frontmatter("---\nname: x\n---\nBody\n---\nmore"),
+            Some(("name: x\n", "Body\n---\nmore"))
+        );
+        assert_eq!(
+            split_frontmatter("---\r\nname: x\r\n---\r\nBody"),
+            Some(("name: x\r\n", "Body"))
+        );
+        assert_eq!(split_frontmatter("---\n---"), Some(("", "")));
+        assert_eq!(split_frontmatter("Body\n---\nmore"), None);
+        assert_eq!(split_frontmatter("---\nno closing line"), None);
+        assert_eq!(split_frontmatter("# Title\n\nBody"), None);
+        assert_eq!(split_frontmatter(""), None);
+    }
+
+    #[test]
+    fn a_skill_file_gives_its_name_description_and_body() {
+        let (file, has_metadata) = parse_skill_file(
+            "---\nname: runbook\ndescription: >\n  Steps for\n  incidents\n---\n\n# Body\n",
+        )
+        .unwrap();
+        assert_eq!(
+            file,
+            SkillInput {
+                name: Some("runbook".into()),
+                description: Some("Steps for incidents".into()),
+                content: Some("# Body\n".into()),
+            }
+        );
+        assert!(!has_metadata);
+
+        let (file, has_metadata) =
+            parse_skill_file("---\nmetadata:\n  version: 1\n---\nBody").unwrap();
+        assert_eq!((file.name, file.description), (None, None));
+        assert!(has_metadata);
+    }
+
+    #[test]
+    fn a_skill_file_olly_cannot_store_in_full_is_rejected() {
+        let err = |text: &str| format!("{:#}", parse_skill_file(text).unwrap_err());
+        assert!(err("# Just a body").contains("frontmatter block"));
+        assert!(err("---\nname: [x\n---\nBody").contains("not valid YAML"));
+        assert!(err("---\nname: 123\n---\nBody").contains("`name` in the frontmatter is not text"));
+        let unsupported = err("---\nname: x\nlicense: MIT\nallowed-tools: Bash\n---\nBody");
+        assert!(
+            unsupported.contains("`allowed-tools`, `license`"),
+            "{unsupported}"
+        );
     }
 
     #[test]

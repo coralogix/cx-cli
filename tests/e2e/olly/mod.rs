@@ -801,6 +801,16 @@ fn skills_lifecycle(scope: &[&str]) {
     let manual = run_json(&["update", &id, "--manual", "true"], true);
     assert_eq!(manual["manual"], true, "{manual}");
 
+    std::fs::write(
+        &content_file.0,
+        "---\ndescription: From a skill file\n---\n\n# New body\n",
+    )
+    .expect("write the skill file");
+    let from_file = run_json(&["update", &id, "--skill-file", &file], true);
+    assert_eq!(from_file["name"], name, "{from_file}");
+    assert_eq!(from_file["description"], "From a skill file", "{from_file}");
+    assert_eq!(from_file["content"], "# New body\n", "{from_file}");
+
     harness::run_write_ok(&delete);
     cleanup.disarm();
     let list = run_json(&["list"], false);

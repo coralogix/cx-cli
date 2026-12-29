@@ -46,7 +46,7 @@ The GenAI plus guardrails filter:
 
 ### Which filter for which metric
 
-- **GenAI plus guardrails filter (AI spans):** the AI span count, errors and the error rate, time to response, guardrail actions, issues and the issue rate. Numerator and denominator always cover the same AI spans.
+- **GenAI plus guardrails filter (AI spans):** the AI span count, errors and the error rate, guardrail actions, issues and the issue rate; time to response uses it inside its per-trace query (query-library.md). Numerator and denominator always cover the same AI spans.
 - **GenAI filter (LLM spans):** security evaluation issues and the span total next to them (per day or per user), cost, tokens, models (any breakdown by model, latency by model included), tool calls, sessions and reading conversations. Guardrail spans carry no model, token, cost or tool fields, so these numbers do not change; the smaller filter scans less.
 - **Unique users:** either filter. Guardrail spans may carry the user, but their trace also holds the GenAI spans with it.
 

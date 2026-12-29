@@ -25,7 +25,7 @@ Two data sources: **telemetry** (GenAI spans, queried with `cx spans '<DataPrime
 
 ## Rules that always apply
 
-1. **Apply the GenAI filter on every query** ([data-model.md](references/data-model.md)), except a whole-trace read of one trace and MCP server calls (rule 12), the exceptions data-model.md lists. AI-span metrics (span counts, error rate, time to response, guardrail actions, issues) use the GenAI plus guardrails filter, because an AI span includes guardrail spans.
+1. **Apply the GenAI filter on every query** ([data-model.md](references/data-model.md)), except a whole-trace read of one trace and MCP server calls (rule 12), the exceptions data-model.md lists. AI-span metrics (span counts, error rate, guardrail actions, issues) use the GenAI plus guardrails filter, because an AI span includes guardrail spans. Time to response is per trace, never the average of span durations: use the query in [query-library.md](references/query-library.md) (Time to response).
 2. **For content questions read the conversations**, not only the verdict tags. For everything else compute from tags and aggregations.
 3. **150-trace read cap:** read at most 150 traces or conversations per question (100 by default) and report matched vs read ("312 interactions matched; I read 100"). Never sample an exact metric or a named target.
 4. **Scope before you scan:** indexed fields and a tight time window first; discover an unknown field with one cheap `cx search-fields "<name>" --dataset spans` call or a `limit 5` sample.

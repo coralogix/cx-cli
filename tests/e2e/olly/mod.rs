@@ -798,6 +798,8 @@ fn skills_lifecycle(scope: &[&str]) {
     assert_eq!(disabled["enabled"], false, "{disabled}");
     let enabled = run_json(&["enable", &id], true);
     assert_eq!(enabled["enabled"], true, "{enabled}");
+    let manual = run_json(&["update", &id, "--manual", "true"], true);
+    assert_eq!(manual["manual"], true, "{manual}");
 
     harness::run_write_ok(&delete);
     cleanup.disarm();

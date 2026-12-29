@@ -5,7 +5,7 @@ Loaded from the `cx-olly` skill. Read it in full before running any `cx olly ski
 An Olly skill is a named set of instructions with a description. Olly loads an enabled skill in a chat when its description fits the question. Two kinds never load that way:
 
 - A **disabled** skill (`enabled: false`) never loads.
-- A **manual** skill (`manual: true`) is left out of the list Olly chooses from. It loads only when a message names it with a mention: `/<name>`, `/personal/<name>` or `/team/<name>`. In a mention the name is in lowercase with a hyphen for each space, so the skill "Checkout runbook" is `/checkout-runbook`. A skill with an `extension_id` has a slash in its name, and its mention must be `/team/<name>`, for example `/team/okta/okta-mfa-reset`; `/okta/okta-mfa-reset` stays plain text. Coralogix Extensions can ship manual skills. Through Olly's API any skill can be manual, but `cx olly skills` has no flag to set it; the `jq` field list below shows it.
+- A **manual** skill (`manual: true`) is left out of the list Olly chooses from. It loads only when a message names it with a mention: `/<name>`, `/personal/<name>` or `/team/<name>`. In a mention the name is in lowercase with a hyphen for each space, so the skill "Checkout runbook" is `/checkout-runbook`. A skill with an `extension_id` has a slash in its name, and its mention must be `/team/<name>`, for example `/team/okta/okta-mfa-reset`; `/okta/okta-mfa-reset` stays plain text. Coralogix Extensions can ship manual skills too. To set it, use `create --manual` or `update <skill-id> --manual true|false`.
 
 So when Olly does not use a skill, check `enabled` and `manual` before rewriting its description.
 
@@ -52,6 +52,7 @@ cx olly skills create --name deploy-checks --description "What to verify after a
 cat notes.md | cx olly skills create --name notes --description "Team notes" --content-file - --yes
 cx olly skills update <skill-id> --description "Steps for checkout and payment incidents" --yes
 cx olly skills update <skill-id> --content-file deploy-checks.md --team --yes
+cx olly skills update <skill-id> --manual true --yes
 cx olly skills disable <skill-id> --team --yes
 cx olly skills enable <skill-id> --team --yes
 cx olly skills delete <skill-id> --yes
@@ -68,7 +69,7 @@ cx olly skills delete <skill-id> --yes
   If the frontmatter `name` does not pass the name limit below (for example it has an underscore or a slash), do not change it silently: propose a valid name to the user (underscores to hyphens) and use the one they approve. If the frontmatter `description` is over 1,200 characters, ask the user for a shorter one.
 
   An Olly skill is one text. Before the upload, check the body for links to local files (`references/*.md`, scripts). Olly cannot open them. If there are any, tell the user that only the body is uploaded, not the files it links to, and ask whether to inline the referenced text (the result must stay within 40,960 characters) or to upload it as it is.
-- `update` needs at least one of `--name`, `--description` and `--content-file`. Fields that are left out keep their value.
+- `update` needs at least one of `--name`, `--description`, `--content-file` and `--manual`. Fields that are left out keep their value.
 - `create`, `update`, `enable`, `disable` and `delete` fail in agent mode without `--yes`. `--read-only` blocks all five.
 - In text mode, every write prints one status line with the skill's ID, for example `Created personal Olly skill 'Checkout runbook' (<id>).`. With `-o json`, every write except `delete` also prints the whole skill.
 
@@ -108,5 +109,5 @@ cx olly skills delete <skill-id> --yes
 
 - Run `delete` only after `create` succeeded.
 - The copy has a new ID and is enabled. If the original was disabled, `disable` the copy.
-- `manual` is not copied, because the CLI cannot set it. If the original has `manual: true`, the copy will also load by its description: ask the user before the move.
+- If the original has `manual: true`, add `--manual` to `create`. Without it the copy also loads by its description.
 - An extension skill's name has a slash, which `--name` rejects, so its copy needs a new name.

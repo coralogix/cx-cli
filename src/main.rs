@@ -2060,20 +2060,25 @@ Examples:
         /// File with the skill content, up to 40,960 characters. Pass `-` to read stdin. No frontmatter block: use --name and --description.
         #[arg(long, value_name = "PATH")]
         content_file: String,
+
+        /// Load the skill only when a message names it (`/<name>`), never by its description.
+        #[arg(long)]
+        manual: bool,
     },
 
-    /// Change a skill's name, description or content [requires --yes].
+    /// Change a skill's name, description, content or manual setting [requires --yes].
     #[command(
-        group(ArgGroup::new("field").required(true).multiple(true).args(["name", "description", "content_file"])),
+        group(ArgGroup::new("field").required(true).multiple(true).args(["name", "description", "content_file", "manual"])),
         after_help = "\
-Pass at least one of --name, --description and --content-file. The fields you
-leave out keep their value. A team skill managed by a Coralogix Extension can
+Pass at least one of --name, --description, --content-file and --manual. The
+fields you leave out keep their value. A team skill managed by a Coralogix Extension can
 only be enabled, disabled or deleted.
 
 Examples:
   cx olly skills update <skill-id> --description \"Steps for checkout and payment incidents\" --yes
   cx olly skills update <skill-id> --content-file deploy-checks.md --team --yes
-  cat runbook.md | cx olly skills update <skill-id> --content-file - --yes"
+  cat runbook.md | cx olly skills update <skill-id> --content-file - --yes
+  cx olly skills update <skill-id> --manual true --yes"
     )]
     Update {
         /// Skill ID (from `cx olly skills list`).
@@ -2091,6 +2096,10 @@ Examples:
         /// File with the new content, up to 40,960 characters. Pass `-` to read stdin. No frontmatter block: use --name and --description.
         #[arg(long, value_name = "PATH")]
         content_file: Option<String>,
+
+        /// `true`: load the skill only when a message names it (`/<name>`). `false`: also by its description.
+        #[arg(long)]
+        manual: Option<bool>,
     },
 
     /// Turn a skill on [requires --yes].
@@ -10275,6 +10284,7 @@ async fn main() -> Result<()> {
                             name,
                             description,
                             content_file,
+                            manual,
                         } => {
                             let content = commands::olly::read_skill_content(&content_file)?;
                             commands::olly::check_skill_fields(
@@ -10291,7 +10301,8 @@ async fn main() -> Result<()> {
                                 name: Some(&name),
                                 description: Some(&description),
                                 content: Some(&content),
-                                enabled: None,
+                                manual: manual.then_some(true),
+                                ..Default::default()
                             };
                             commands::olly::run_skills_create(&targets, scope, &fields, output)
                                 .await?;
@@ -10301,6 +10312,7 @@ async fn main() -> Result<()> {
                             name,
                             description,
                             content_file,
+                            manual,
                         } => {
                             let content = content_file
                                 .as_deref()
@@ -10320,7 +10332,8 @@ async fn main() -> Result<()> {
                                 name: name.as_deref(),
                                 description: description.as_deref(),
                                 content: content.as_deref(),
-                                enabled: None,
+                                manual,
+                                ..Default::default()
                             };
                             commands::olly::run_skills_update(
                                 &targets, scope, &skill_id, &fields, output,

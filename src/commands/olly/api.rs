@@ -768,6 +768,8 @@ pub struct SkillFields<'a> {
     pub content: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manual: Option<bool>,
 }
 
 /// Skills are returned as the API sends them: `{id, name, description,
@@ -838,11 +840,12 @@ mod skills_tests {
             name: Some("Runbook"),
             description: Some("d"),
             content: Some("c"),
-            enabled: None,
+            manual: Some(true),
+            ..Default::default()
         };
         assert_eq!(
             serde_json::to_value(&create).unwrap(),
-            json!({"name": "Runbook", "description": "d", "content": "c"})
+            json!({"name": "Runbook", "description": "d", "content": "c", "manual": true})
         );
     }
 

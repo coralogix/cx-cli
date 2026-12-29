@@ -26,7 +26,7 @@ const CONTENT_MAX_CHARS: usize = 40_960;
 /// skill only when the update changes a field.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Write {
-    /// `update` with at least one of name, description and content.
+    /// `update` with at least one of name, description, content and manual.
     Edit,
     /// `enable` or `disable`.
     Toggle,
@@ -309,7 +309,7 @@ pub async fn run_skills_create(
     render_written(skill, output)
 }
 
-/// `update` passes name, description or content; `enable` and `disable` pass
+/// `update` passes name, description, content or manual; `enable` and `disable` pass
 /// only `enabled`.
 pub async fn run_skills_update(
     targets: &[Arc<ExecutionTarget>],

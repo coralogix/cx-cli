@@ -209,6 +209,39 @@ async fn create_uploads_the_file_content_unchanged_to_the_scope() {
 }
 
 #[tokio::test]
+async fn create_sends_manual_only_with_the_flag() {
+    let (server, home) = server_with_profile().await;
+    let mut row = skill_row(ID, "Runbook", true);
+    row["manual"] = json!(true);
+    Mock::given(method("POST"))
+        .and(path(PERSONAL))
+        .and(body_json(json!({
+            "name": "Runbook", "description": "d", "content": "content", "manual": true
+        })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(row.clone()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let file = content_file(&home, "content");
+    let stdout = stdout_of(cx(&home).args([
+        "olly",
+        "skills",
+        "create",
+        "--name",
+        "Runbook",
+        "--description",
+        "d",
+        "--content-file",
+        &file,
+        "--manual",
+        "--yes",
+        "-o",
+        "json",
+    ]));
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), row);
+}
+
+#[tokio::test]
 async fn update_enable_and_disable_send_only_their_own_fields() {
     let (server, home) = server_with_profile().await;
     let file = content_file(&home, "new content");
@@ -217,6 +250,8 @@ async fn update_enable_and_disable_send_only_their_own_fields() {
         (TEAM, json!({"name": "New name", "content": "new content"})),
         (PERSONAL, json!({"enabled": true})),
         (TEAM, json!({"enabled": false})),
+        (PERSONAL, json!({"manual": true})),
+        (TEAM, json!({"manual": false})),
     ] {
         Mock::given(method("PUT"))
             .and(path(format!("{base}/{ID}")))
@@ -250,6 +285,14 @@ async fn update_enable_and_disable_send_only_their_own_fields() {
         ),
         (&["enable", ID], "Enabled personal Olly skill"),
         (&["disable", ID, "--team"], "Disabled team Olly skill"),
+        (
+            &["update", ID, "--manual", "true"],
+            "Updated personal Olly skill",
+        ),
+        (
+            &["update", ID, "--manual", "false", "--team"],
+            "Updated team Olly skill",
+        ),
     ] {
         let output = cx(&home)
             .args(["olly", "skills"])

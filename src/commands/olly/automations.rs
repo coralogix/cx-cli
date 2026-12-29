@@ -49,9 +49,6 @@ const NESTED_FIELDS: [(&str, &[&str]); 4] = [
             "future_runs",
             "interval_seconds",
             "interval_months",
-            "query",
-            "services",
-            "environments",
             "schedule_type",
         ],
     ),
@@ -90,7 +87,6 @@ const OLD_SCHEDULE_FIELDS: [&str; 4] = [
     "interval_seconds",
     "interval_months",
 ];
-const SCHEDULED: &str = "scheduled";
 
 /// The title, prompt and model flags of `create` and `update`.
 #[derive(Debug, Default)]
@@ -137,7 +133,7 @@ impl ScheduleFlags {
         if DateTime::parse_from_rfc3339(&next_run_at).is_ok_and(|time| time <= Utc::now()) {
             bail!("--start-at must be in the future.");
         }
-        let mut trigger = json!({"type": SCHEDULED, "next_run_at": next_run_at});
+        let mut trigger = json!({"type": "scheduled", "next_run_at": next_run_at});
         if let Some(seconds) = self.every {
             trigger["interval_seconds"] = json!(seconds);
         }
@@ -399,12 +395,8 @@ fn or_dash(value: &Option<String>) -> &str {
     value.as_deref().unwrap_or("-")
 }
 
-/// `every 6h`, `every 2d`, `monthly` or `once`. A trigger that is not a
-/// schedule is named by its type (`dpxl_query`).
+/// `every 6h`, `every 2d`, `monthly` or `once`.
 fn schedule_label(trigger: &TaskTrigger) -> String {
-    if trigger.trigger_type != SCHEDULED {
-        return trigger.trigger_type.clone();
-    }
     match (trigger.interval_seconds, trigger.interval_months) {
         (Some(seconds), _) => format!("every {}", interval_label(seconds)),
         (None, Some(1)) => "monthly".to_string(),
@@ -774,9 +766,7 @@ pub async fn run_tasks_set_enabled(
     // The API refuses to enable a one-off with no run ahead, and its message
     // does not say what to do. A paused task may keep any time.
     let trigger = &task.trigger;
-    let one_off = trigger.trigger_type == SCHEDULED
-        && trigger.interval_seconds.is_none()
-        && trigger.interval_months.is_none();
+    let one_off = trigger.interval_seconds.is_none() && trigger.interval_months.is_none();
     let last_run = trigger.future_runs.last().or(trigger.next_run_at.as_ref());
     let run_ahead = last_run
         .and_then(|time| time.parse::<DateTime<Utc>>().ok())
@@ -953,13 +943,13 @@ mod tests {
 
     #[test]
     fn schedule_label_uses_the_largest_whole_unit() {
-        let label = |trigger: Value| schedule_label(&serde_json::from_value(trigger).unwrap());
         let scheduled = |interval_seconds: Option<u64>, interval_months: Option<u32>| {
-            label(json!({
+            let trigger = json!({
                 "type": "scheduled",
                 "interval_seconds": interval_seconds,
                 "interval_months": interval_months
-            }))
+            });
+            schedule_label(&serde_json::from_value(trigger).unwrap())
         };
         assert_eq!(scheduled(Some(3600), None), "every 1h");
         assert_eq!(scheduled(Some(36 * 3600), None), "every 36h");
@@ -967,10 +957,6 @@ mod tests {
         assert_eq!(scheduled(Some(604_800), None), "every 1w");
         assert_eq!(scheduled(None, Some(1)), "monthly");
         assert_eq!(scheduled(None, None), "once");
-        assert_eq!(
-            label(json!({"type": "dpxl_query", "query": "source logs"})),
-            "dpxl_query"
-        );
     }
 
     #[test]

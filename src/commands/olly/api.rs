@@ -243,12 +243,9 @@ pub struct Automation {
     pub is_owner: Option<bool>,
 }
 
-/// What starts an automation. Only a `scheduled` trigger has the schedule
-/// fields; neither interval makes it a one-off.
+/// When an automation runs. Neither interval makes it a one-off.
 #[derive(Debug, Clone, Deserialize)]
 pub struct TaskTrigger {
-    #[serde(rename = "type")]
-    pub trigger_type: String,
     /// Null on a one-off with no run left.
     pub next_run_at: Option<String>,
     pub interval_seconds: Option<u64>,
@@ -804,7 +801,6 @@ mod tests {
     fn deserialize_automation() {
         let task: Automation = serde_json::from_value(automation_json()).unwrap();
         assert_eq!(task.id, "task-1");
-        assert_eq!(task.trigger.trigger_type, "scheduled");
         assert_eq!(task.trigger.interval_seconds, Some(86400));
         assert_eq!(task.trigger.interval_months, None);
         assert_eq!(task.kind.as_deref(), Some("watch_dashboard"));
@@ -864,19 +860,6 @@ mod tests {
         assert!(!task.enabled);
         assert!(task.notification.is_none());
         assert!(task.trigger.next_run_at.is_none());
-    }
-
-    #[test]
-    fn deserialize_automation_with_an_event_trigger() {
-        let task: Automation = serde_json::from_value(json!({
-            "id": "task-3",
-            "trigger": {"type": "dpxl_query", "query": "source logs | limit 1"},
-            "enabled": true
-        }))
-        .unwrap();
-        assert_eq!(task.trigger.trigger_type, "dpxl_query");
-        assert!(task.trigger.next_run_at.is_none());
-        assert!(task.trigger.future_runs.is_empty());
     }
 
     #[test]

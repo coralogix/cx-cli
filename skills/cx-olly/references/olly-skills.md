@@ -20,21 +20,17 @@ Personal skills are available in your own chats. Team skills are available to ev
 cx olly skills list
 cx olly skills list --team
 
-# Read fields without the content
-cx olly skills list --team -o json | jq '.[] | {id, name, enabled, manual, extension_id}'
+# The same list with every field except the content
+cx olly skills list --team -o json
 
 # Read one skill with its full content
 cx olly skills get <skill-id>
 cx olly skills get <skill-id> --team
 ```
 
-`get` prints one skill with its full content. Take the ID from the `list` table. `list -o json` returns every skill with `id`, `name`, `description`, `content`, `enabled`, `created_at`, `scope` and `manual`. Team skills also have `updated_at`, `updated_by_display_name` and `extension_id`. The text table leaves the content out and cuts long descriptions.
+`list` leaves the content out in every format. `-o json` has `id`, `name`, `description`, `enabled`, `created_at`, `scope` and `manual`; team skills also have `updated_at`, `updated_by_display_name` and `extension_id`. The text table cuts long descriptions.
 
-`list -o json` and `list -o toon` return the full content of every skill (up to 40,960 characters each). A bare `list -o json` works, but it puts all of that content in your context: about 1.2 MB for 30 full-size skills. So find the skill in the text table, then read its content with `get`. To see more fields of every skill, pipe `-o json` to `jq` with a field list, as above.
-
-- `-o json` is never size-limited: all of it goes to stdout, which is why it is piped to `jq`.
-- `-o toon` is written to a temp file only when it is over the size limit, 100 KiB by default (`max_dataprime_direct_output_size`). Below the limit it prints the full content of every skill.
-- When `-o toon` does print `Written to: <path>` and no skills, the file is one JSON array, the same shape as `-o json`. Do not `cat` it. List the skills without their content with `jq '.[] | {id, name, description}' <path>`, then read one with `cx olly skills get <skill-id>` (with `--team` if the list had it).
+To read a skill, take its ID from `list` and run `get`. Use `list --include-content` only when you need the content of every skill, for example for a backup, and send it to a file (`-o json > skills.json`): 30 full-size skills are about 1.2 MB. With `-o toon`, a list over the size limit (100 KiB by default) is written to a temp file, and the command prints `Written to: <path>`; the file is a JSON array.
 
 ### Create and change skills
 

@@ -42,22 +42,27 @@ async fn no_request_server() -> (MockServer, std::path::PathBuf) {
 }
 
 #[tokio::test]
-async fn list_json_has_every_field_and_the_table_leaves_the_content_out() {
+async fn list_leaves_the_content_out_unless_it_is_asked_for() {
     let (server, home) = server_with_profile().await;
     let mut row = skill_row(ID, "Checkout runbook", true);
     row["description"] = json!("Steps for checkout incidents. ".repeat(10));
     Mock::given(method("GET"))
         .and(path(PERSONAL))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([row.clone()])))
-        .expect(2)
+        .expect(4)
         .mount(&server)
         .await;
 
-    let stdout = stdout_of(cx(&home).args(["olly", "skills", "list", "-o", "json"]));
-    assert_eq!(
-        serde_json::from_str::<Value>(&stdout).unwrap(),
-        json!([row])
-    );
+    let list = |args: &[&str]| stdout_of(cx(&home).args(["olly", "skills", "list"]).args(args));
+    let full = list(&["--include-content", "-o", "json"]);
+    assert_eq!(serde_json::from_str::<Value>(&full).unwrap(), json!([row]));
+
+    row.as_object_mut().unwrap().remove("content");
+    let short = list(&["-o", "json"]);
+    assert_eq!(serde_json::from_str::<Value>(&short).unwrap(), json!([row]));
+    let toon = list(&["-o", "toon"]);
+    assert!(toon.contains("Checkout runbook"), "{toon}");
+    assert!(!toon.contains("Check the gateway"), "no content: {toon}");
 
     let table = stdout_of(cx(&home).args(["olly", "skills", "list"]));
     for expected in [
@@ -718,7 +723,8 @@ async fn a_large_toon_list_spills_to_a_file_and_json_does_not() {
     )
     .unwrap();
 
-    let toon = stdout_of(cx(&home).args(["olly", "skills", "list", "--team", "-o", "toon"]));
+    let list = ["olly", "skills", "list", "--team", "--include-content"];
+    let toon = stdout_of(cx(&home).args(list).args(["-o", "toon"]));
     assert!(toon.contains("1 team Olly skills are too large"), "{toon}");
     assert!(toon.contains("Written to:"), "{toon}");
     assert!(!toon.contains("Check the gateway"), "{toon}");
@@ -732,9 +738,9 @@ async fn a_large_toon_list_spills_to_a_file_and_json_does_not() {
     assert_eq!(content, rows);
 
     // JSON is piped to jq, so it stays on stdout whatever its size.
-    let json_out = stdout_of(cx(&home).args(["olly", "skills", "list", "--team", "-o", "json"]));
+    let json_out = stdout_of(cx(&home).args(list).args(["-o", "json"]));
     assert_eq!(serde_json::from_str::<Value>(&json_out).unwrap(), rows);
     // The table has no content, so it is never spilled.
-    let table = stdout_of(cx(&home).args(["olly", "skills", "list", "--team"]));
+    let table = stdout_of(cx(&home).args(list));
     assert!(table.contains("Checkout runbook"), "{table}");
 }

@@ -677,7 +677,7 @@ fn skills_lifecycle(scope: &[&str]) {
     // covered even when `create` is refused below. A team API key cannot
     // read personal skills at all.
     let listed = harness::cx()
-        .args(with_scope(&["list", "-o", "json"]))
+        .args(with_scope(&["list", "--include-content", "-o", "json"]))
         .output()
         .expect("cx must run");
     if listed.status.success() {
@@ -749,10 +749,11 @@ fn skills_lifecycle(scope: &[&str]) {
     let mut cleanup = harness::Cleanup::new(&delete);
 
     let list = run_json(&["list"], false);
-    harness::assert_nonempty_array_of_objects_with_keys(&list, SKILL_KEYS);
     assert!(
-        harness::assert_array(&list).iter().any(|s| s["id"] == id),
-        "the new skill is listed: {list}"
+        harness::assert_array(&list)
+            .iter()
+            .any(|s| s["id"] == id && s.get("content").is_none()),
+        "the new skill is listed without its content: {list}"
     );
     for format in ["text", "toon"] {
         let mut args = with_scope(&["list"]);

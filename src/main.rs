@@ -1758,12 +1758,11 @@ a personal API key or a logged-in profile; a team API key gets a 403.
 With --team they act on team skills, which every chat on the team can use.
 Changing team skills needs the olly-team-skills:Manage permission.
 
-`list -o json` carries the full content of every skill (up to 40,960
-characters each), so pipe it to jq to pick fields. To read one skill, use `get`.
+`list` leaves out the content of the skills. To read one skill, use `get`.
 
 Examples:
   cx olly skills list
-  cx olly skills list --team -o json | jq '.[] | {id, name, enabled, manual}'
+  cx olly skills list --team -o json
   cx olly skills get <skill-id> --team
   cx olly skills create --name \"Checkout runbook\" --description \"Steps for checkout incidents\" --content-file runbook.md --yes
   cx olly skills disable <skill-id> --team --yes")]
@@ -2014,16 +2013,21 @@ fn parse_rule_id(raw: &str) -> Result<String, String> {
 enum OllySkillsCmd {
     /// List Olly skills.
     #[command(after_help = "\
-The table cuts long descriptions and leaves out the content. -o json has
-every field, including the full content of every skill, so pipe it to jq.
-With -o toon, a list over the configured size limit is written to a temp
-file and the path is printed.
+The content is left out. To read one skill, use `cx olly skills get`. For the
+content of every skill, add --include-content to -o json or -o toon. The table
+never shows it, and cuts long descriptions. With -o toon, a list over the
+configured size limit is written to a temp file and the path is printed.
 
 Examples:
   cx olly skills list
   cx olly skills list --team
-  cx olly skills list -o json | jq '.[] | {id, name, enabled, manual}'")]
-    List,
+  cx olly skills list -o json
+  cx olly skills list --team --include-content -o json > skills.json")]
+    List {
+        /// Add the full content of every skill (up to 40,960 characters each) to -o json and -o toon.
+        #[arg(long)]
+        include_content: bool,
+    },
 
     /// Show one Olly skill with its full content.
     #[command(after_help = "\
@@ -10287,9 +10291,14 @@ async fn main() -> Result<()> {
                     let scope = Scope::from_team_flag(team);
                     let kind = scope.label();
                     match cmd {
-                        OllySkillsCmd::List => {
+                        OllySkillsCmd::List { include_content } => {
                             commands::olly::run_skills_list(
-                                &targets, scope, output, max_direct, &temp_dir,
+                                &targets,
+                                scope,
+                                include_content,
+                                output,
+                                max_direct,
+                                &temp_dir,
                             )
                             .await?;
                         }

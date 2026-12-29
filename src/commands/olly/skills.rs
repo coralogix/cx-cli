@@ -306,6 +306,7 @@ fn render_written(skill: Value, output: OutputFormat) -> Result<()> {
 pub async fn run_skills_list(
     targets: &[Arc<ExecutionTarget>],
     scope: Scope,
+    include_content: bool,
     output: OutputFormat,
     max_direct: Option<usize>,
     temp_dir: &str,
@@ -315,14 +316,22 @@ pub async fn run_skills_list(
         "{}",
         format!("Fetching {} Olly skills...", scope.label()).dimmed()
     );
-    let skills = api
+    let mut skills = api
         .list_skills(scope)
         .await
         .map_err(|e| explain(scope, None, None, e))?;
+    if !include_content {
+        // The API has no parameter for this, so the content is dropped here.
+        for skill in &mut skills {
+            if let Some(fields) = skill.as_object_mut() {
+                fields.remove("content");
+            }
+        }
+    }
 
     match output {
         OutputFormat::Json => render::render_json(&skills)?,
-        // Every skill carries its full content, so the list can pass 1 MB.
+        // With --include-content the list can pass 1 MB.
         // TOON output goes to an agent's context, so it spills to a file over
         // the size limit. JSON stays on stdout, where it is piped to `jq`.
         OutputFormat::Toon => match maybe_spill(&skills, max_direct, temp_dir)? {

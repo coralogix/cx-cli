@@ -93,12 +93,7 @@ pub fn skill_input(
         input.description.as_deref(),
         input.content.as_deref(),
     )
-    .with_context(|| {
-        format!(
-            "Cannot use --skill-file '{path}'. Pass --name or --description to replace \
-             the file's own"
-        )
-    })?;
+    .with_context(|| format!("Cannot use --skill-file '{path}'"))?;
     Ok(input)
 }
 
@@ -155,6 +150,7 @@ fn parse_skill_file(text: &str) -> Result<(SkillInput, bool)> {
 /// Split a text whose first line is `---`, closed by a later `---` line, into
 /// the block between the two lines and the text after them.
 fn split_frontmatter(text: &str) -> Option<(&str, &str)> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines = text.split_inclusive('\n');
     let start = lines.next().filter(|l| l.trim_end() == "---")?.len();
     let mut end = start;
@@ -217,13 +213,13 @@ fn check_skill_fields(
         let chars = content.chars().count();
         if content.trim().is_empty() {
             bail!(
-                "The skill content from --content-file is blank. \
+                "The skill content is blank. \
                  It needs 1 to {CONTENT_MAX_CHARS} characters."
             );
         }
         if chars > CONTENT_MAX_CHARS {
             bail!(
-                "The skill content from --content-file is too long: {chars} characters. \
+                "The skill content is too long: {chars} characters. \
                  The limit is {CONTENT_MAX_CHARS}."
             );
         }
@@ -497,7 +493,7 @@ mod tests {
         let long_description = err_of(None, Some(&"d".repeat(1_201)), None);
         assert!(long_description.contains("--description") && long_description.contains("1200"));
         let long_content = err_of(None, None, Some(&"c".repeat(40_961)));
-        assert!(long_content.contains("--content-file") && long_content.contains("40960"));
+        assert!(long_content.contains("content") && long_content.contains("40960"));
     }
 
     #[test]
@@ -607,6 +603,10 @@ mod tests {
         assert_eq!(
             split_frontmatter("---\r\nname: x\r\n---\r\nBody"),
             Some(("name: x\r\n", "Body"))
+        );
+        assert_eq!(
+            split_frontmatter("\u{feff}---\nname: x\n---\nBody"),
+            Some(("name: x\n", "Body"))
         );
         assert_eq!(split_frontmatter("---\n---"), Some(("", "")));
         assert_eq!(split_frontmatter("Body\n---\nmore"), None);

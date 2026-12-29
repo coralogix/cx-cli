@@ -2042,10 +2042,10 @@ Examples:
 
     /// Create an Olly skill [requires --yes].
     #[command(after_help = "\
-Limits: the name has 1-64 characters (letters, digits, hyphens and spaces; no
-hyphen at the start or end) and must not be the name of a built-in skill. The
-description has 1-1,200 characters and the content 1-40,960. A user, and a
-team, can have 30 skills.
+The name has 1-64 characters (letters, digits, hyphens and spaces; no hyphen at
+the start or end) and must not be the name of a built-in skill. The description
+has 1-1,200 characters and the content 1-40,960. A user, and a team, can have
+30 skills.
 Olly checks the content and rejects prompt injection and foul language (422).
 
 Examples:
@@ -2087,8 +2087,8 @@ Examples:
         after_help = "\
 Pass at least one of --name, --description, --content-file, --skill-file and
 --manual. The fields you leave out keep their value. --skill-file also changes
-the name and description when its frontmatter has them. A team skill managed by a Coralogix Extension can
-only be enabled, disabled or deleted.
+the name and description when its frontmatter has them. A team skill managed by
+a Coralogix Extension can only be enabled, disabled or deleted.
 
 Examples:
   cx olly skills update <skill-id> --description \"Steps for checkout and payment incidents\" --yes

@@ -313,7 +313,7 @@ async fn a_bad_skill_file_fails_before_any_request() {
         ),
         (
             "---\nname: run_book\ndescription: d\n---\nBody",
-            "Pass --name or --description to replace",
+            "--name 'run_book' is invalid",
         ),
         ("---\nname: x\ndescription: d\n---\n", "blank"),
     ] {

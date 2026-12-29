@@ -5,7 +5,7 @@ Loaded from the `cx-olly` skill. Read it in full before running any `cx olly ski
 An Olly skill is a named set of instructions with a description. Olly loads an enabled skill in a chat when its description fits the question. Two kinds never load that way:
 
 - A **disabled** skill (`enabled: false`) never loads.
-- A **manual** skill (`manual: true`) is left out of the list Olly chooses from. It loads only when a message names it with a mention: `/<name>`, `/personal/<name>` or `/team/<name>`. In a mention the name is in lowercase with a hyphen for each space, so the skill "Checkout runbook" is `/checkout-runbook`. A skill with an `extension_id` has a slash in its name, and its mention must be `/team/<name>`, for example `/team/okta/okta-mfa-reset`; `/okta/okta-mfa-reset` stays plain text. Coralogix Extensions can ship manual skills too. To set it, use `create --manual` or `update <skill-id> --manual true|false`.
+- A **manual** skill (`manual: true`) is left out of the list Olly chooses from. It loads only when a message names it with a mention: `/<name>`, `/personal/<name>` or `/team/<name>`. In a mention the name is in lowercase with a hyphen for each space, so the skill "Checkout runbook" is `/checkout-runbook`. A skill with an `extension_id` has a slash in its name, and its mention must be `/team/<name>`, for example `/team/okta/okta-mfa-reset`; `/okta/okta-mfa-reset` stays plain text. Coralogix Extensions can ship manual skills too. To make your own skill manual, use `create --manual` or `update <skill-id> --manual true`; `--manual false` turns it back.
 
 So when Olly does not use a skill, check `enabled` and `manual` before rewriting its description.
 
@@ -28,9 +28,9 @@ cx olly skills get <skill-id>
 cx olly skills get <skill-id> --team
 ```
 
-`list` leaves the content out in every format. `-o json` has `id`, `name`, `description`, `enabled`, `created_at`, `scope` and `manual`; team skills also have `updated_at`, `updated_by_display_name` and `extension_id`. The text table cuts long descriptions.
+`list` leaves the content out. `-o json` has `id`, `name`, `description`, `enabled`, `created_at`, `scope` and `manual`; team skills also have `updated_at`, `updated_by_display_name` and `extension_id`. The text table cuts long descriptions.
 
-To read a skill, take its ID from `list` and run `get`. Use `list --include-content` only when you need the content of every skill, for example for a backup, and send it to a file (`-o json > skills.json`): 30 full-size skills are about 1.2 MB. With `-o toon`, a list over the size limit (100 KiB by default) is written to a temp file, and the command prints `Written to: <path>`; the file is a JSON array.
+To read a skill, take its ID from `list` and run `get`. Use `list --include-content` (with `-o json` or `-o toon`; the table never shows the content) only when you need the content of every skill, for example for a backup, and send it to a file (`-o json > skills.json`): 30 full-size skills are about 1.2 MB. With `-o toon`, a list over the size limit (100 KiB by default) is written to a temp file, and the command prints `Written to: <path>`; the file is a JSON array.
 
 ### Create and change skills
 
@@ -38,7 +38,8 @@ To read a skill, take its ID from `list` and run `get`. Use `list --include-cont
 
 - the scope (personal or team);
 - the name, the description or the content, because you wrote or changed it;
-- a different target than the one the user named, for example after a 404 or a 409 (see **Errors**).
+- to run the command in the other scope or on another skill, because the ID the user gave was not found (404);
+- to use a different name, or to update the existing skill, because the name is already taken (409).
 
 A team skill is an instruction set that every team member's Olly chats can load. The examples carry `--yes` because the command needs it in agent mode; it does not replace this check.
 
@@ -55,8 +56,8 @@ cx olly skills enable <skill-id> --team --yes
 cx olly skills delete <skill-id> --yes
 ```
 
-- **`--skill-file <path>` uploads an agent `SKILL.md`.** The name and description come from the file's frontmatter, and the content is the text below it. `--name` and `--description` replace the file's own. This works for `create` and `update`, and `--skill-file -` reads stdin.
-  - The command fails before any request when the file has no frontmatter block, or when the frontmatter has a field other than `name`, `description` and `metadata` (for example `license` or `allowed-tools`). Olly has no place for these fields. `metadata` only gives a warning and is not uploaded.
+- **`--skill-file <path>` uploads an agent `SKILL.md`.** The name and description come from the file's frontmatter, and the content is the text below it. `--name` and `--description` replace the file's own. `--skill-file -` reads stdin. On `update` it also changes the skill's name and description to the file's; to change only the content, use `--content-file` with the text below the frontmatter.
+  - The command fails before any request when the file has no frontmatter block, or when the frontmatter has a field other than `name`, `description` and `metadata` (for example `license` or `allowed-tools`). Olly has no place for these fields. Do not edit the user's file: tell the user which fields will not be uploaded, then pass a copy without them (`--skill-file -` reads it from stdin). `metadata` only gives a warning and is not uploaded.
   - If the file's `name` breaks the name rules below (for example it has an underscore or a slash), propose a valid name to the user (underscores to hyphens) and pass the one they approve as `--name`. If the `description` is over 1,200 characters, ask the user for a shorter one and pass it as `--description`.
   - An Olly skill is one text. Before the upload, check the body for links to local files (`references/*.md`, scripts). Olly cannot open them. If there are any, tell the user that only the body is uploaded, not the files it links to, and ask whether to inline the referenced text (the result must stay within 40,960 characters) or to upload it as it is.
 - **`--content-file <path>` uploads plain text unchanged**, with `--name` and `--description` as flags. `--content-file -` reads stdin. A text that starts with a frontmatter block is rejected before any request: use `--skill-file` for it.
@@ -64,9 +65,9 @@ cx olly skills delete <skill-id> --yes
 - `create`, `update`, `enable`, `disable` and `delete` fail in agent mode without `--yes`. `--read-only` blocks all five.
 - In text mode, every write prints one status line with the skill's ID, for example `Created personal Olly skill 'Checkout runbook' (<id>).`. With `-o json`, every write except `delete` also prints the whole skill.
 
-**Field limits**, checked by the CLI before the request:
+**Field rules**, checked by the CLI before the request:
 
-| Field | Limit |
+| Field | Rule |
 |---|---|
 | `--name` | 1-64 characters: letters (a-z, A-Z), digits, hyphens and spaces. No hyphen at the start or end |
 | `--description` | 1-1,200 characters |

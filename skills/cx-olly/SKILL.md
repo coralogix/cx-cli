@@ -41,14 +41,15 @@ Use this skill to interact with Coralogix's Observability Agent (Olly) via the `
 | `cx olly rules update <rule-id> --rule <text>` | Replace a rule's text | `--team`, `--yes` |
 | `cx olly rules enable <rule-id>` / `disable <rule-id>` | Turn a rule on or off | `--team`, `--yes` |
 | `cx olly rules delete <rule-id>` | Delete a rule | `--team`, `--yes` |
-| `cx olly skills list` | List Olly's skills (table; read the reference before using `-o json`) | `--team` |
+| `cx olly skills list` | List Olly's skills without their content | `--team`, `--include-content` |
 | `cx olly skills get <skill-id>` | Show one skill with its full content | `--team` |
-| `cx olly skills create --name <name> --description <text> --content-file <path>` | Create a skill from a file | `--team`, `--yes` |
-| `cx olly skills update <skill-id>` | Change the name, description or content | `--name`, `--description`, `--content-file`, `--team`, `--yes` |
+| `cx olly skills create --skill-file <path>` | Create a skill from a `SKILL.md` | `--name`, `--description`, `--manual`, `--team`, `--yes` |
+| `cx olly skills create --name <name> --description <text> --content-file <path>` | Create a skill from a plain text file | `--manual`, `--team`, `--yes` |
+| `cx olly skills update <skill-id>` | Change the name, description, content or manual setting | `--name`, `--description`, `--content-file`, `--skill-file`, `--manual <true\|false>`, `--team`, `--yes` |
 | `cx olly skills enable <skill-id>` / `disable <skill-id>` | Turn a skill on or off | `--team`, `--yes` |
 | `cx olly skills delete <skill-id>` | Delete a skill | `--team`, `--yes` |
 
-**Before any `cx olly rules` or `cx olly skills` command, read [`references/olly-rules.md`](references/olly-rules.md) or [`references/olly-skills.md`](references/olly-skills.md) in full.** The rows above are not enough to run them correctly: for example, a `SKILL.md` must be uploaded without its frontmatter block, and `skills list -o json` returns the full content of every skill (up to 40,960 characters each), while the text table leaves it out.
+**Before any `cx olly rules` or `cx olly skills` command, read [`references/olly-rules.md`](references/olly-rules.md) or [`references/olly-skills.md`](references/olly-skills.md) in full.** The rows above are not enough to run them correctly: for example, a `SKILL.md` is uploaded without the files it links to, and an ID is looked up only in the scope of the command.
 
 **Output format:** append `-o json` or `-o toon` for machine-readable output.
 
@@ -314,7 +315,7 @@ Rules are instructions Olly follows when it answers. Olly skills are named instr
 **Read the reference file in full before running any of these commands.** The summary below is not enough to run them correctly.
 
 - **`cx olly rules ...`** - read [`references/olly-rules.md`](references/olly-rules.md): listing, creating and changing rules, errors and permissions.
-- **`cx olly skills ...`** - read [`references/olly-skills.md`](references/olly-skills.md): manual and disabled skills, reading skills without flooding the context, uploading a `SKILL.md`, moving a skill between personal and team, limits, errors and extension skills.
+- **`cx olly skills ...`** - read [`references/olly-skills.md`](references/olly-skills.md): manual and disabled skills, reading skills, uploading a `SKILL.md`, moving a skill between personal and team, field rules, errors and extension skills.
 
 Guidelines for both:
 

@@ -1554,13 +1554,20 @@ impl ProfileLabelsCmd {
 
 #[derive(Subcommand)]
 enum DocsCmd {
-    /// Search official Coralogix docs by title or path.
+    /// Search official Coralogix docs: page titles, descriptions and section text.
     #[command(after_help = "\
+One line per hit:
+  N. Page title — suffix [— page description]
+`cx docs fetch` the suffix to read the whole page.
+
+2-4 keywords work better than a full sentence. Whole words match, ignoring
+case: no stemming, no typo tolerance, no synonyms.
+
 Examples:
-  cx docs search \"explore spans\" --limit 5
-  cx docs search \"OpenTelemetry traces\"")]
+  cx docs search \"explore spans\"
+  cx docs search \"Slack alert notifications\" --limit 10")]
     Search {
-        /// Search text (short keywords work best).
+        /// Search text: 2-4 keywords.
         query: String,
 
         /// Maximum number of results (1–20).
@@ -1571,9 +1578,10 @@ Examples:
     /// Fetch one Coralogix docs page as markdown.
     #[command(after_help = "\
 Example:
-  cx docs fetch user-guides/data_exploration/spans.md")]
+  cx docs fetch user-guides/data_exploration/spans")]
     Fetch {
-        /// Path suffix from `cx docs search` (not a full URL).
+        /// Path suffix from `cx docs search`, or a full https://coralogix.com/docs/ link.
+        /// A #anchor is ignored. Returns the whole page.
         suffix: String,
     },
 }

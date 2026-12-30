@@ -6,7 +6,7 @@ description: |
   (OpenTelemetry, agents, collectors, webhooks), manage API keys, explore spans/traces/logs in the product,
   configure alerts/SLOs/dashboards, or needs authoritative product docs — not live tenant telemetry.
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 # Coralogix docs (`cx docs search`, `cx docs fetch`)
@@ -19,8 +19,8 @@ No Coralogix API key is required.
 
 | Command | Purpose |
 |---------|---------|
-| `cx docs search <query>` | Find doc pages by keyword. Returns numbered titles + path suffixes. |
-| `cx docs fetch <suffix>` | Download one page as markdown. Pass the suffix from search. |
+| `cx docs search <query>` | Find doc pages by keywords. Searches page titles, descriptions and section text. |
+| `cx docs fetch <suffix>` | Download one whole page as markdown. Pass the suffix from search. |
 
 ### Flags
 
@@ -32,11 +32,13 @@ No Coralogix API key is required.
 ### Examples
 
 ```bash
-cx docs search "explore spans" --limit 5
-cx docs search "OpenTelemetry traces"
-cx docs fetch user-guides/data_exploration/spans.md
+cx docs search "explore spans"
+cx docs search "Slack alert notifications" --limit 10
 cx docs search "API keys" -o json
+cx docs fetch user-guides/data_exploration/spans
 ```
+
+Each hit has a `rank`, the page's `title`, the `suffix` to fetch and, when the page has one, a `description`. The best match is first. A page can match on its body text, so your keywords may be missing from its title and description.
 
 ## When to use these commands
 
@@ -65,38 +67,37 @@ Use **`cx docs search`** + **`cx docs fetch`** when the user wants:
 
 ## Standard workflow
 
-1. **`cx docs search`** with a focused query (2–4 keywords, not full sentences).
-2. Pick the most relevant **suffix** from the results.
-3. **`cx docs fetch`** on that suffix.
+1. **`cx docs search`** with 2–4 keywords for what you need to find out. Don't paste the user's question.
+2. Pick the most relevant hit.
+3. **`cx docs fetch`** on its suffix. It returns the whole page.
 4. Answer from the fetched content. Fetch additional pages only when needed.
 
 ```
-User: "How do I show spans in the Coralogix website?"
+User: "My metric alert resolves too early, because the data arrives late. What can I do?"
 
-1. cx docs search "explore spans" --limit 5
-2. cx docs fetch user-guides/data_exploration/spans.md
-3. Summarize: Explore → spans dataset → Spans/Traces/Flows tabs → drilldown
+1. cx docs search "metric alert delay"
+2. cx docs fetch user-guides/alerting/custom-evaluation-delay
+3. Answer: raise the alert's custom evaluation delay
 ```
 
 ## Tips
 
 ### `cx docs search`
 
-- Start with **2–4 focused terms**, not full sentences.
-- If no matches, try synonyms or broader terms (`"tracing"` instead of `"distributed trace waterfall view"`).
-- Increase `--limit` when the first page of hits is ambiguous.
-- Results use **path suffixes** under `/docs/` (not full URLs) — pass them directly to **`cx docs fetch`**.
+- Whole words match, ignoring case: no stemming, no typo tolerance, no synonyms. `k8s` and `Kubernetes` find different pages.
+- API reference pages (`api-reference/`) rank last unless the query has an API word such as `api`, `endpoint` or `curl` (`API key` does not count).
+- When the first hits don't fit, search again in other words (such as the short or long form of a name), or increase `--limit`.
 
 ### `cx docs fetch`
 
-- Pass the **suffix** from **`cx docs search`** (e.g. `user-guides/data_exploration/spans.md`). Full URLs are rejected.
 - **`cx docs fetch` one page at a time** — pick the best match first.
+- To follow a `https://coralogix.com/docs/` link inside a fetched page, pass it to **`cx docs fetch`** as is.
 
 ## Troubleshooting
 
 | Problem | Action |
 |---------|--------|
-| **No search matches** | Broaden or rephrase the query; try feature name + category (`"spans UI"`, `"OTel ingestion"`). |
+| **No search matches** | None of the words are in the docs. Check the spelling, or use another word for the same thing. |
 | **Fetched page is too narrow** | Search for the parent topic or run a second search with related terms. |
 | **User wants their actual data** | Switch to `cx logs`, `cx spans`, `cx metrics`, or alerts — docs describe the product, not tenant contents. |
 

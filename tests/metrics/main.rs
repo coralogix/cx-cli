@@ -2,7 +2,7 @@
 mod common;
 
 use serde_json::json;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use coralogix_cli::commands::metrics::{run_get_labels, run_query, run_query_range, run_search};
@@ -42,6 +42,67 @@ async fn instant_query_returns_samples() {
     run_query(&targets, "up", None, OutputFormat::Json)
         .await
         .expect("run_query (instant) should succeed");
+}
+
+/// Run `cx metrics query up[5m]` against a mock that returns `result` and
+/// give back stdout.
+async fn raw_samples_output(result: serde_json::Value, format: &str) -> String {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/metrics/api/v1/query"))
+        .and(query_param("query", "up[5m]"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status": "success",
+            "data": { "resultType": "matrix", "result": result }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let home = std::env::temp_dir().join(format!("cx_metrics_{}", server.address().port()));
+    let out = assert_cmd::Command::cargo_bin("cx")
+        .expect("cx binary should build")
+        .env("CX_HOME", &home)
+        .env("CX_API_KEY", "test-key")
+        .env("CX_REGION", server.uri())
+        .env("NO_COLOR", "1")
+        .env_remove("CX_PROFILE")
+        .args(["metrics", "query", "up[5m]", "-o", format])
+        .output()
+        .expect("run cx");
+    let _ = std::fs::remove_dir_all(&home);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{format}: {stderr}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[tokio::test]
+async fn instant_query_of_a_range_selector_prints_raw_samples() {
+    let result = json!([
+        {
+            "metric": { "job": "api" },
+            "values": [[1719014400.123, "1"], [1719014415.123, "0"]]
+        }
+    ]);
+
+    let out = raw_samples_output(result.clone(), "json").await;
+    let rows: serde_json::Value = serde_json::from_str(&out).expect("json output");
+    assert_eq!(rows, result);
+
+    let out = raw_samples_output(result.clone(), "toon").await;
+    assert!(out.contains("{job,timestamp,value}"), "{out}");
+    assert!(out.contains("2024-06-22T00:00:15.123Z"), "{out}");
+
+    let out = raw_samples_output(result, "text").await;
+    for cell in ["Timestamp", "1719014400.123", "1719014415.123"] {
+        assert!(out.contains(cell), "{cell}: {out}");
+    }
+}
+
+#[tokio::test]
+async fn instant_query_of_a_range_selector_without_samples() {
+    assert_eq!(raw_samples_output(json!([]), "json").await.trim(), "[]");
+    assert_eq!(raw_samples_output(json!([]), "toon").await.trim(), "[]");
 }
 
 #[tokio::test]

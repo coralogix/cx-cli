@@ -1,14 +1,17 @@
 use std::sync::Arc;
 
 use anyhow::{bail, Result};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use colored::Colorize;
 use serde_json::{json, Value};
 use toon_format::encode_default as toon_encode;
 
 pub mod api;
 
-use api::{MetricsApi, PromQueryInstantResponse, PromQueryRangeResponse};
+use api::{
+    MetricRangeSeries, MetricsApi, PromQueryInstantResponse, PromQueryInstantResult,
+    PromQueryRangeResponse,
+};
 
 use crate::api_client::CxClient;
 use crate::commands::dataprime::semantic_search::{semantic_metric_lookup, SemanticMetricResult};
@@ -183,6 +186,14 @@ fn epoch_to_iso(v: &Value) -> String {
         .unwrap_or_else(|| v.to_string())
 }
 
+/// Like `epoch_to_iso`, but keeps the milliseconds of a scraped sample.
+fn epoch_to_iso_millis(v: &Value) -> String {
+    v.as_f64()
+        .and_then(|f| DateTime::<Utc>::from_timestamp_millis((f * 1000.0).round() as i64))
+        .map(|dt| dt.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+        .unwrap_or_else(|| v.to_string())
+}
+
 /// Build toon-ready pivoted JSON rows from range samples.
 /// Each series becomes one row; ISO timestamps are used as column headers so
 /// label values are not repeated across data points.
@@ -263,6 +274,57 @@ pub(crate) fn range_samples_to_toon_rows(samples: &[Value], include_profile: boo
         .collect()
 }
 
+/// Build toon-ready flat JSON rows from the raw samples of a range vector: one
+/// row per sample, with "timestamp" and "value" as the last columns.
+/// Not pivoted like `range_samples_to_toon_rows`: raw samples have no common
+/// step, so each series could add its own timestamp columns.
+fn raw_samples_to_toon_rows(series: &[Value], include_profile: bool) -> Vec<Value> {
+    // Pick one label mapping for the whole table, including sparse labels.
+    let labels: std::collections::BTreeSet<_> = series
+        .iter()
+        .filter_map(|s| s["metric"].as_object())
+        .flat_map(|metric| metric.keys())
+        .collect();
+    let columns: Vec<_> = labels
+        .iter()
+        .map(|&key| {
+            let mut column = key.clone();
+            if matches!(key.as_str(), "timestamp" | "value")
+                || (include_profile && key == "profile")
+            {
+                while labels.contains(&column) {
+                    column = format!("label_{column}");
+                }
+            }
+            (key, column)
+        })
+        .collect();
+
+    let mut rows = Vec::new();
+    for s in series {
+        let Some(points) = s["values"].as_array() else {
+            continue;
+        };
+        let mut row = serde_json::Map::new();
+        for (key, column) in &columns {
+            let label = s["metric"].get(*key).cloned().unwrap_or_else(|| json!(""));
+            row.insert(column.clone(), label);
+        }
+        if include_profile {
+            row.insert("profile".into(), s["profile"].clone());
+        }
+        for point in points {
+            row.insert(
+                "timestamp".into(),
+                Value::String(epoch_to_iso_millis(&point[0])),
+            );
+            row.insert("value".into(), point[1].clone());
+            rows.push(Value::Object(row.clone()));
+        }
+    }
+    rows
+}
+
 // ── Normalise metric responses to optionally tagged JSON rows ─────────────────
 
 /// Convert a `PromQueryInstantResponse` into flat JSON rows.
@@ -271,8 +333,13 @@ fn instant_response_to_rows(
     resp: PromQueryInstantResponse,
     include_profile: bool,
 ) -> Vec<Value> {
-    resp.data
-        .result
+    let samples = match resp.data.result {
+        PromQueryInstantResult::Vector(samples) => samples,
+        PromQueryInstantResult::Matrix(series) => {
+            return range_series_to_rows(profile, series, include_profile)
+        }
+    };
+    samples
         .into_iter()
         .map(|s| {
             if include_profile {
@@ -291,14 +358,13 @@ fn instant_response_to_rows(
         .collect()
 }
 
-/// Convert a `PromQueryRangeResponse` into flat JSON rows.
-fn range_response_to_rows(
+/// Convert the series of a matrix result into flat JSON rows.
+fn range_series_to_rows(
     profile: &str,
-    resp: PromQueryRangeResponse,
+    series: Vec<MetricRangeSeries>,
     include_profile: bool,
 ) -> Vec<Value> {
-    resp.data
-        .result
+    series
         .into_iter()
         .map(|s| {
             if include_profile {
@@ -348,6 +414,27 @@ fn extract_profile(sample: &Value) -> String {
         .and_then(|v| v.as_str())
         .unwrap_or("-")
         .to_string()
+}
+
+/// Print the series of a matrix result as a table with one row per point.
+fn render_series_table(series: &[Value], include_profile: bool) {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for s in series {
+        let profile = extract_profile(s);
+        let labels = extract_labels(s);
+        if let Some(values) = s.get("values").and_then(|v| v.as_array()) {
+            for point in values {
+                let ts = point.get(0).map(|v| v.to_string()).unwrap_or_default();
+                let val = point
+                    .get(1)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("-")
+                    .to_string();
+                rows.push(vec![profile.clone(), labels.clone(), ts, val]);
+            }
+        }
+    }
+    render::render_table(&["Labels", "Timestamp", "Value"], rows, include_profile);
 }
 
 // ── Execute helpers ───────────────────────────────────────────────────────────
@@ -428,6 +515,8 @@ pub async fn run_query(
     for (profile, resp) in report_errors_and_collect_successes(per_profile)? {
         all_rows.extend(instant_response_to_rows(&profile, resp, include_profile));
     }
+    // The expression decides the result type, so every row has the same shape.
+    let raw_samples = all_rows.iter().any(|row| row.get("values").is_some());
 
     match output {
         OutputFormat::Json => render::render_json(&all_rows)?,
@@ -436,7 +525,11 @@ pub async fn run_query(
                 println!("[]");
                 return Ok(());
             }
-            let toon_rows = instant_samples_to_toon_rows(&all_rows, include_profile);
+            let toon_rows = if raw_samples {
+                raw_samples_to_toon_rows(&all_rows, include_profile)
+            } else {
+                instant_samples_to_toon_rows(&all_rows, include_profile)
+            };
             let toon = toon_encode(&toon_rows)
                 .map_err(|e| anyhow::anyhow!("TOON encoding failed: {e}"))?;
             println!("{toon}");
@@ -444,6 +537,10 @@ pub async fn run_query(
         OutputFormat::Text => {
             if all_rows.is_empty() {
                 render::print_no_results("No results found.");
+                return Ok(());
+            }
+            if raw_samples {
+                render_series_table(&all_rows, include_profile);
                 return Ok(());
             }
             let rows: Vec<Vec<String>> = all_rows
@@ -490,7 +587,11 @@ pub async fn run_query_range(
 
     let mut all_rows: Vec<Value> = Vec::new();
     for (profile, resp) in report_errors_and_collect_successes(per_profile)? {
-        all_rows.extend(range_response_to_rows(&profile, resp, include_profile));
+        all_rows.extend(range_series_to_rows(
+            &profile,
+            resp.data.result,
+            include_profile,
+        ));
     }
 
     match output {
@@ -510,23 +611,7 @@ pub async fn run_query_range(
                 render::print_no_results("No results found.");
                 return Ok(());
             }
-            let mut rows: Vec<Vec<String>> = Vec::new();
-            for series in &all_rows {
-                let profile = extract_profile(series);
-                let labels = extract_labels(series);
-                if let Some(values) = series.get("values").and_then(|v| v.as_array()) {
-                    for point in values {
-                        let ts = point.get(0).map(|v| v.to_string()).unwrap_or_default();
-                        let val = point
-                            .get(1)
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("-")
-                            .to_string();
-                        rows.push(vec![profile.clone(), labels.clone(), ts, val]);
-                    }
-                }
-            }
-            render::render_table(&["Labels", "Timestamp", "Value"], rows, include_profile);
+            render_series_table(&all_rows, include_profile);
         }
     }
 

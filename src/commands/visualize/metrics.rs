@@ -7,7 +7,10 @@ use super::autochart::x_labels;
 use super::draw::fmt_num;
 use super::range::{self, api_time, TimeRange};
 use super::view::{Language, QueryInfo, Series, Tone, View, Widget};
-use crate::commands::metrics::api::{MetricRangeSeries, MetricsApi, PromQueryRangeResponse};
+use crate::commands::metrics::api::{
+    MetricInstantSample, MetricRangeSeries, MetricsApi, PromQueryInstantResponse,
+    PromQueryInstantResult, PromQueryRangeResponse,
+};
 use crate::console_url::metrics_explorer_url;
 use crate::execution::ExecutionTarget;
 
@@ -134,6 +137,16 @@ fn widget_at(expr: &str, resp: &PromQueryRangeResponse, range: &TimeRange, step_
                 dashed: false,
             })
             .collect(),
+    }
+}
+
+/// The samples of an instant query. A chart of it needs one value per series.
+pub(super) fn instant_samples(resp: &PromQueryInstantResponse) -> Result<&[MetricInstantSample]> {
+    match &resp.data.result {
+        PromQueryInstantResult::Vector(samples) => Ok(samples),
+        PromQueryInstantResult::Matrix(_) => {
+            bail!("The query returns a range vector (raw samples), which cannot be drawn")
+        }
     }
 }
 

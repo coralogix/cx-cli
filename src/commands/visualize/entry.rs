@@ -159,9 +159,7 @@ async fn instant_view(t: &ExecutionTarget, expr: &str, at: DateTime<Utc>) -> Res
     if resp.status != "success" {
         bail!("Query returned non-success status: {}", resp.status);
     }
-    let items = resp
-        .data
-        .result
+    let items = metrics::instant_samples(&resp)?
         .iter()
         .filter_map(|s| {
             let v = s.value[1].as_str()?.parse::<f64>().ok()?;

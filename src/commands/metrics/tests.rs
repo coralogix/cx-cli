@@ -488,3 +488,65 @@ fn refuse_many_joins_only_above_the_limit() {
     assert!(person.contains("--yes"), "{person}");
     assert!(refuse_many_joins(&expr, true, true).is_ok());
 }
+
+// ── raw_samples_to_toon_rows (instant query of a range selector) ──────────────
+
+#[test]
+fn raw_samples_give_one_row_per_sample_with_milliseconds() {
+    // Two samples of series "a" lie within the same second.
+    let mut a = make_range_row(&[("job", "a")], &[], Some("prod"));
+    a["values"] = json!([[1_719_014_400.123, "1"], [1_719_014_400.623, "2"]]);
+    let b = make_range_row(
+        &[("job", "b"), ("pod", "p1")],
+        &[(1_719_014_401, "3")],
+        Some("staging"),
+    );
+
+    let rows = raw_samples_to_toon_rows(&[a, b], true);
+
+    assert_eq!(
+        rows,
+        vec![
+            json!({"job": "a", "pod": "", "profile": "prod", "timestamp": "2024-06-22T00:00:00.123Z", "value": "1"}),
+            json!({"job": "a", "pod": "", "profile": "prod", "timestamp": "2024-06-22T00:00:00.623Z", "value": "2"}),
+            json!({"job": "b", "pod": "p1", "profile": "staging", "timestamp": "2024-06-22T00:00:01Z", "value": "3"}),
+        ]
+    );
+    let keys: Vec<&String> = rows[0].as_object().unwrap().keys().collect();
+    assert_eq!(keys, vec!["job", "pod", "profile", "timestamp", "value"]);
+}
+
+#[test]
+fn raw_samples_preserve_labels_that_collide_with_output_columns() {
+    let a = make_range_row(
+        &[("timestamp", "a"), ("value", "v"), ("profile", "p")],
+        &[(0, "1")],
+        Some("prod"),
+    );
+    let b = make_range_row(
+        &[("timestamp", "b"), ("label_timestamp", "existing")],
+        &[(0, "1")],
+        Some("prod"),
+    );
+
+    let rows = raw_samples_to_toon_rows(&[a, b], true);
+    assert_eq!(rows[0]["label_label_timestamp"], "a");
+    assert_eq!(rows[1]["label_label_timestamp"], "b");
+    assert_eq!(rows[0]["label_timestamp"], "");
+    assert_eq!(rows[1]["label_timestamp"], "existing");
+    assert_eq!(rows[0]["label_profile"], "p");
+    assert_eq!(rows[0]["profile"], "prod");
+    assert_eq!(rows[0]["label_value"], "v");
+    assert_eq!(rows[0]["value"], "1");
+    assert_eq!(rows[0]["timestamp"], "1970-01-01T00:00:00Z");
+}
+
+#[test]
+fn raw_samples_omit_profile_column_for_a_single_profile() {
+    let series = make_range_row(&[("job", "a")], &[(1_719_014_400, "1")], None);
+    let rows = raw_samples_to_toon_rows(&[series], false);
+    assert_eq!(
+        rows,
+        vec![json!({"job": "a", "timestamp": "2024-06-22T00:00:00Z", "value": "1"})]
+    );
+}

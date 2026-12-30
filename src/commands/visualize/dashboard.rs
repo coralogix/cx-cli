@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::autochart::auto_widget;
 use super::draw::compact;
-use super::metrics::{more_series, series_name, to_widget};
+use super::metrics::{instant_samples, more_series, series_name, to_widget};
 use super::range::{self, api_time, TimeRange};
 use super::saved_view::{dp_escape, exact_unit, lucene_query};
 use super::view::{
@@ -724,9 +724,7 @@ async fn run(
             return Ok((retitle(widget, title), vec![], note));
         }
         let resp = api.query(&query.text, Some(&end)).await?;
-        let items = resp
-            .data
-            .result
+        let items = instant_samples(&resp)?
             .iter()
             .filter_map(|s| {
                 let v = s.value[1].as_str()?.parse::<f64>().ok()?;

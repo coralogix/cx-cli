@@ -5,15 +5,11 @@ use colored::Colorize;
 use serde_json::Value;
 
 use super::api::ChatWithMessages;
-use super::single_api;
+use super::{single_api, str_field};
 use crate::config::OutputFormat;
 use crate::execution::ExecutionTarget;
 use crate::render;
 use crate::spill::{maybe_spill, SpillOutcome};
-
-fn str_field<'a>(row: &'a Value, key: &str) -> &'a str {
-    row.get(key).and_then(Value::as_str).unwrap_or("-")
-}
 
 /// List chats, most recently active first.
 pub async fn run_chats_list(

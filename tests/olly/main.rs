@@ -508,59 +508,183 @@ async fn ask_can_disable_agent_to_agent_mode() {
     .expect("run_ask should send agent_to_agent_mode: false");
 }
 
-#[tokio::test]
-async fn artifacts_get_downloads_content() {
+const ARTIFACT_ID: &str = "33333333-3333-4333-8333-333333333333";
+
+/// The `GET /artifacts/{id}` response as the server sends it (`ArtifactRead`),
+/// without `download_url`.
+fn artifact_read() -> serde_json::Value {
+    json!({
+        "id": ARTIFACT_ID,
+        "created_at": "2026-01-02T03:04:05.000000Z",
+        "is_user_managed": false,
+        "chat_id": "11111111-1111-4111-8111-111111111111",
+        "type": "coralogix_metrics",
+        "interaction_id": "22222222-2222-4222-8222-222222222222",
+        "data_source_id": null,
+        "params": {"query": "up", "query_type": "range"},
+        "is_owner": true,
+        "shared_options": null
+    })
+}
+
+/// A file the agent wrote, the only type that has `shared_options`.
+fn generated_file_read() -> serde_json::Value {
+    let mut artifact = artifact_read();
+    artifact["type"] = json!("sandbox_generated_file");
+    artifact["params"] =
+        json!({"file_name": "report.html", "size_bytes": 11, "content_type": "text/html"});
+    artifact["is_owner"] = json!(false);
+    artifact["shared_options"] =
+        json!({"shared_type": "specific_entities", "shared_entity_ids": ["user-1", "user-2"]});
+    artifact
+}
+
+/// What `-o json` and `-o toon` print for `artifact_read`, before the content.
+fn artifact_row() -> serde_json::Value {
+    json!({
+        "id": ARTIFACT_ID,
+        "type": "coralogix_metrics",
+        "chat_id": "11111111-1111-4111-8111-111111111111",
+        "interaction_id": "22222222-2222-4222-8222-222222222222",
+        "created_at": "2026-01-02T03:04:05.000000Z",
+        "is_owner": true,
+        "params": {"query": "up", "query_type": "range"}
+    })
+}
+
+/// Runs `cx olly artifacts get` against a mock that serves `artifact` and,
+/// from its download URL, `content`. Returns stdout.
+async fn run_artifacts_get_cli(
+    mut artifact: serde_json::Value,
+    content: &[u8],
+    args: &[&str],
+) -> String {
     let server = MockServer::start().await;
-
-    // The presigned URL will point back to our mock server
-    let presigned_path = "/mock-storage/artifact-123";
-    let artifact_content = r#"{"data": "artifact content here", "rows": [1, 2, 3]}"#;
-
-    // Mock artifact metadata endpoint
+    artifact["download_url"] = json!(format!("{}/mock-storage/artifact", server.uri()));
     Mock::given(method("GET"))
-        .and(path("/api/v2/olly/artifacts/artifact-123"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "id": "artifact-123",
-            "download_url": format!("{}{}", server.uri(), presigned_path),
-            "filename": "results.json",
-            "content_type": "application/json",
-            "size": artifact_content.len()
-        })))
+        .and(path(format!("/api/v2/olly/artifacts/{ARTIFACT_ID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(artifact))
         .expect(1)
         .mount(&server)
         .await;
-
-    // Mock presigned URL endpoint (returns actual content)
     Mock::given(method("GET"))
-        .and(path(presigned_path))
-        .respond_with(ResponseTemplate::new(200).set_body_string(artifact_content))
+        .and(path("/mock-storage/artifact"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(content))
         .expect(1)
         .mount(&server)
         .await;
+    let home = cli_temp_home();
+    cli_write_profile(&home, &server.uri());
 
-    let target = common::test_target("test-profile", &server.uri());
-    let targets = vec![target];
+    let output = cx_olly(&home)
+        .args(["olly", "artifacts", "get", ARTIFACT_ID])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
 
-    let tmp_dir = std::env::temp_dir();
-    let tmp_str = tmp_dir.to_str().unwrap();
+#[tokio::test]
+async fn artifacts_get_json_shows_the_server_fields() {
+    let stdout =
+        run_artifacts_get_cli(artifact_read(), br#"{"rows": [1, 2]}"#, &["-o", "json"]).await;
 
-    run_artifacts_get(&targets, "artifact-123", OutputFormat::Json, None, tmp_str)
-        .await
-        .expect("run_artifacts_get should download content");
+    let mut expected = artifact_row();
+    expected["content"] = json!([{"rows": [1, 2]}]);
+    let rows: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(rows, json!([expected]));
+}
+
+#[tokio::test]
+async fn artifacts_get_json_generated_file_shows_sharing_and_file() {
+    let stdout =
+        run_artifacts_get_cli(generated_file_read(), b"<h1>Hi</h1>", &["-o", "json"]).await;
+
+    let rows: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let row = &rows[0];
+    assert_eq!(row["params"]["file_name"], "report.html");
+    assert_eq!(row["shared_options"]["shared_type"], "specific_entities");
+    assert!(row.get("content").is_none(), "{row}");
+    let file = row["file"].as_str().expect("file");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "<h1>Hi</h1>");
+    let _ = std::fs::remove_file(file);
+}
+
+#[tokio::test]
+async fn artifacts_get_json_binary_has_null_content() {
+    let stdout = run_artifacts_get_cli(artifact_read(), &[0xff, 0xfe], &["-o", "json"]).await;
+
+    let mut expected = artifact_row();
+    expected["content"] = json!(null);
+    let rows: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(rows, json!([expected]));
+}
+
+#[tokio::test]
+async fn artifacts_get_toon_shows_the_server_fields_and_content() {
+    let stdout = run_artifacts_get_cli(artifact_read(), br#"{"rows": 7}"#, &["-o", "toon"]).await;
+
+    let mut expected = artifact_row();
+    expected["content"] = json!([{"rows": 7}]);
+    let rows: serde_json::Value = toon_format::decode_default(stdout.trim_end()).unwrap();
+    assert_eq!(rows, json!([expected]));
+}
+
+#[tokio::test]
+async fn artifacts_get_toon_spills_large_content_to_a_file() {
+    let content = json!([{"text": "x".repeat(200_000)}, {"text": "y"}]);
+    let stdout = run_artifacts_get_cli(
+        artifact_read(),
+        content.to_string().as_bytes(),
+        &["-o", "toon"],
+    )
+    .await;
+
+    let rows: serde_json::Value = toon_format::decode_default(stdout.trim_end()).unwrap();
+    let file = rows[0]["file"].as_str().expect("file").to_string();
+    let mut expected = artifact_row();
+    expected["file"] = json!(file);
+    expected["count"] = json!(2);
+    assert_eq!(rows, json!([expected]));
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(written, content);
+    let _ = std::fs::remove_file(file);
+}
+
+#[tokio::test]
+async fn artifacts_get_text_shows_the_server_fields() {
+    let stdout = run_artifacts_get_cli(artifact_read(), b"[1]", &["-o", "text"]).await;
+    let header = stdout.split("\n\n").next().unwrap();
+    assert_eq!(
+        header,
+        format!(
+            "Artifact ID: {ARTIFACT_ID}\n\
+             Type: coralogix_metrics\n\
+             Chat ID: 11111111-1111-4111-8111-111111111111\n\
+             Interaction ID: 22222222-2222-4222-8222-222222222222\n\
+             Created: 2026-01-02T03:04:05.000000Z\n\
+             Owner: yes\n\
+             Params: {{\"query\":\"up\",\"query_type\":\"range\"}}"
+        )
+    );
+
+    let stdout = run_artifacts_get_cli(generated_file_read(), b"[1]", &["-o", "text"]).await;
+    assert!(stdout.contains("Owner: no\n"), "{stdout}");
+    assert!(
+        stdout.contains("Shared with: specific_entities (user-1, user-2)\n"),
+        "{stdout}"
+    );
 }
 
 #[tokio::test]
 async fn artifacts_get_handles_no_download_url() {
     let server = MockServer::start().await;
 
-    // Mock artifact without download_url
     Mock::given(method("GET"))
         .and(path("/api/v2/olly/artifacts/artifact-no-url"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "id": "artifact-no-url",
-            "filename": "missing.json",
-            "content_type": "application/json"
-        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(artifact_read()))
         .expect(1)
         .mount(&server)
         .await;

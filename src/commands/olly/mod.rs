@@ -378,7 +378,7 @@ pub async fn run_artifacts_get(
             render_artifact_json(&artifact, &processed)?;
         }
         OutputFormat::Toon => {
-            render_artifact_agents(&artifact, &processed, max_direct, temp_dir)?;
+            render_artifact_toon(&artifact, &processed, max_direct, temp_dir)?;
         }
         OutputFormat::Text => {
             render_artifact_text_output(&artifact, &processed, max_direct, temp_dir)?;
@@ -415,76 +415,55 @@ fn short_hash_bytes(bytes: &[u8]) -> String {
 
 // ── Output rendering by format ────────────────────────────────────────────────
 
-fn render_artifact_json(artifact: &api::Artifact, processed: &ProcessedContent) -> Result<()> {
-    let response = match processed {
-        ProcessedContent::Json(json_array) => {
-            json!({
-                "id": artifact.id,
-                "filename": artifact.filename,
-                "content_type": artifact.content_type,
-                "size": artifact.size,
-                "content": json_array,
-            })
-        }
-        ProcessedContent::Text { path } => {
-            json!({
-                "id": artifact.id,
-                "filename": artifact.filename,
-                "content_type": artifact.content_type,
-                "size": artifact.size,
-                "file": path.display().to_string(),
-            })
-        }
-        ProcessedContent::None => {
-            json!({
-                "id": artifact.id,
-                "filename": artifact.filename,
-                "content_type": artifact.content_type,
-                "size": artifact.size,
-                "content": null,
-            })
-        }
-    };
-    render::render_json(&[response])
+/// The artifact's fields as `-o json` and `-o toon` print them. The download
+/// URL is left out: anyone who has it can read the content until it expires.
+fn artifact_to_json(artifact: &api::Artifact) -> Value {
+    let mut row = json!({
+        "id": artifact.id,
+        "type": artifact.artifact_type,
+        "chat_id": artifact.chat_id,
+        "interaction_id": artifact.interaction_id,
+        "created_at": artifact.created_at,
+        "is_owner": artifact.is_owner,
+        "params": artifact.params,
+    });
+    if let Some(shared_options) = &artifact.shared_options {
+        row["shared_options"] = shared_options.clone();
+    }
+    row
 }
 
-fn render_artifact_agents(
+fn render_artifact_json(artifact: &api::Artifact, processed: &ProcessedContent) -> Result<()> {
+    let mut row = artifact_to_json(artifact);
+    match processed {
+        ProcessedContent::Json(json_array) => row["content"] = json!(json_array),
+        ProcessedContent::Text { path } => row["file"] = json!(path.display().to_string()),
+        ProcessedContent::None => row["content"] = Value::Null,
+    }
+    render::render_json(&[row])
+}
+
+fn render_artifact_toon(
     artifact: &api::Artifact,
     processed: &ProcessedContent,
     max_direct: Option<usize>,
     temp_dir: &str,
 ) -> Result<()> {
+    let mut row = artifact_to_json(artifact);
     match processed {
         ProcessedContent::Json(json_array) => {
-            // Use the original spill logic
             match maybe_spill(json_array, max_direct, temp_dir)? {
-                SpillOutcome::Direct(json_str) => println!("{json_str}"),
+                SpillOutcome::Direct(_) => row["content"] = json!(json_array),
                 SpillOutcome::Spilled { path, count } => {
-                    println!(
-                        "{count} results retrieved. Results written to: {}",
-                        path.display()
-                    );
+                    row["file"] = json!(path.display().to_string());
+                    row["count"] = json!(count);
                 }
             }
         }
-        ProcessedContent::Text { path } => {
-            let response = json!({
-                "id": artifact.id,
-                "filename": artifact.filename,
-                "file": path.display().to_string(),
-            });
-            println!("{}", serde_json::to_string_pretty(&[response])?);
-        }
-        ProcessedContent::None => {
-            let response = json!({
-                "id": artifact.id,
-                "filename": artifact.filename,
-                "content": null,
-            });
-            println!("{}", serde_json::to_string_pretty(&[response])?);
-        }
+        ProcessedContent::Text { path } => row["file"] = json!(path.display().to_string()),
+        ProcessedContent::None => row["content"] = Value::Null,
     }
-    Ok(())
+    render::render_toon(&[row])
 }
 
 fn render_artifact_text_output(
@@ -497,14 +476,36 @@ fn render_artifact_text_output(
     if let Some(id) = &artifact.id {
         println!("{} {}", "Artifact ID:".dimmed(), id.cyan());
     }
-    if let Some(filename) = &artifact.filename {
-        println!("{} {}", "Filename:".dimmed(), filename);
+    for (label, value) in [
+        ("Type:", &artifact.artifact_type),
+        ("Chat ID:", &artifact.chat_id),
+        ("Interaction ID:", &artifact.interaction_id),
+        ("Created:", &artifact.created_at),
+    ] {
+        if let Some(value) = value {
+            println!("{} {value}", label.dimmed());
+        }
     }
-    if let Some(content_type) = &artifact.content_type {
-        println!("{} {}", "Type:".dimmed(), content_type);
+    if artifact.is_owner.is_some() {
+        let owner = render::bool_display(artifact.is_owner);
+        println!("{} {owner}", "Owner:".dimmed());
     }
-    if let Some(size) = artifact.size {
-        println!("{} {} bytes", "Size:".dimmed(), size);
+    if let Some(params) = &artifact.params {
+        println!("{} {params}", "Params:".dimmed());
+    }
+    if let Some(options) = &artifact.shared_options {
+        let ids: Vec<&str> = options["shared_entity_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let shared_type = options["shared_type"].as_str().unwrap_or("-");
+        print!("{} {shared_type}", "Shared with:".dimmed());
+        if !ids.is_empty() {
+            print!(" ({})", ids.join(", "));
+        }
+        println!();
     }
     println!();
 

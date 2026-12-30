@@ -176,13 +176,21 @@ pub struct ChatWithMessages {
     pub interactions: Vec<Interaction>,
 }
 
+/// `GET /artifacts/{id}`. A generated file has its name, content type and size
+/// in `params`.
 #[derive(Debug, Deserialize)]
 pub struct Artifact {
     pub id: Option<String>,
+    pub created_at: Option<String>,
+    #[serde(rename = "type")]
+    pub artifact_type: Option<String>,
+    pub chat_id: Option<String>,
+    pub interaction_id: Option<String>,
+    pub params: Option<Value>,
     pub download_url: Option<String>,
-    pub filename: Option<String>,
-    pub content_type: Option<String>,
-    pub size: Option<u64>,
+    pub is_owner: Option<bool>,
+    /// Set only for generated files; other types follow their chat.
+    pub shared_options: Option<Value>,
 }
 
 /// One row of `GET /artifacts/`. The list response carries no download URL or
@@ -1296,15 +1304,27 @@ mod tests {
     fn deserialize_artifact() {
         let json = json!({
             "id": "artifact-123",
+            "created_at": "2026-01-02T03:04:05.000000Z",
+            "is_user_managed": false,
+            "chat_id": "chat-123",
+            "type": "sandbox_generated_file",
+            "interaction_id": "interaction-123",
+            "data_source_id": null,
+            "params": {"file_name": "chart.png", "size_bytes": 12345, "content_type": "image/png"},
             "download_url": "https://storage.example.com/artifact-123?token=xyz",
-            "filename": "chart.png",
-            "content_type": "image/png",
-            "size": 12345
+            "is_owner": true,
+            "shared_options": {"shared_type": "private", "shared_entity_ids": null}
         });
         let artifact: Artifact = serde_json::from_value(json).unwrap();
         assert_eq!(artifact.id.as_deref(), Some("artifact-123"));
+        assert_eq!(
+            artifact.artifact_type.as_deref(),
+            Some("sandbox_generated_file")
+        );
         assert!(artifact.download_url.is_some());
-        assert_eq!(artifact.filename.as_deref(), Some("chart.png"));
+        assert_eq!(artifact.is_owner, Some(true));
+        assert_eq!(artifact.params.unwrap()["file_name"], "chart.png");
+        assert_eq!(artifact.shared_options.unwrap()["shared_type"], "private");
     }
 
     #[test]

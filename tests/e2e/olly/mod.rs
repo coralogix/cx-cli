@@ -308,9 +308,23 @@ fn olly_artifacts_get() {
         Some(first) => {
             let id = first["id"].as_str().expect("artifact id").to_string();
             let v = harness::run_ok_json(&["olly", "artifacts", "get", &id, "-o", "json"]);
-            harness::assert_nonempty_array_of_objects_with_keys(&v, &["id", "filename"]);
-            assert_eq!(v[0]["id"], id);
-            harness::run_ok_nonempty(&["olly", "artifacts", "get", &id]);
+            harness::assert_nonempty_array_of_objects_with_keys(&v, &["is_owner", "params"]);
+            for key in ["id", "type", "chat_id", "interaction_id", "created_at"] {
+                assert_eq!(v[0][key], first[key], "{key}");
+            }
+            assert!(v[0]["is_owner"].is_boolean(), "{}", v[0]["is_owner"]);
+            assert!(v[0]["params"].is_object(), "{}", v[0]["params"]);
+            for key in ["filename", "content_type", "size"] {
+                assert!(v[0].get(key).is_none(), "{key} is not a server field");
+            }
+
+            let artifact_type = first["type"].as_str().expect("type");
+            for format in ["text", "toon"] {
+                let out =
+                    harness::run_ok_nonempty(&["olly", "artifacts", "get", &id, "-o", format]);
+                let out = String::from_utf8_lossy(&out);
+                assert!(out.contains(artifact_type), "{format}: no {artifact_type}");
+            }
         }
         None => {
             eprintln!("[e2e] olly artifacts get: no artifacts on test team, only the 404 path runs")

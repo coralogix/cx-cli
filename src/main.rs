@@ -2231,7 +2231,7 @@ Examples:
         offset: Option<u32>,
     },
 
-    /// Get an artifact's download URL.
+    /// Get an artifact's details and content.
     #[command(after_help = "\
 Examples:
   cx olly artifacts get <artifact-id>

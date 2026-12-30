@@ -207,6 +207,9 @@ pub struct ArtifactListItem {
     pub interaction_id: Option<String>,
 }
 
+/// The type of a file the agent wrote, such as a report or an image.
+pub const GENERATED_FILE_TYPE: &str = "sandbox_generated_file";
+
 /// Values the server accepts for the `artifact_type` filter.
 pub const ARTIFACT_TYPES: [&str; 7] = [
     "coralogix_dataprime",
@@ -214,7 +217,7 @@ pub const ARTIFACT_TYPES: [&str; 7] = [
     "kubernetes_query_results",
     "alert_watch_data",
     "github_file_content",
-    "sandbox_generated_file",
+    GENERATED_FILE_TYPE,
     "schema_health_suggestions",
 ];
 

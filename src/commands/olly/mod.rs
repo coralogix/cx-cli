@@ -29,7 +29,7 @@ pub use skills::{
 };
 
 use api::{ArtifactListFilters, OllyApi, Scope};
-use artifact::{download_content, ArtifactContent};
+use artifact::{decompress_gzip, download_content, file_extension};
 
 mod automations;
 
@@ -314,9 +314,9 @@ pub async fn run_interactions_get(
 enum ProcessedContent {
     /// Valid JSON content - can use spill logic.
     Json(Vec<Value>),
-    /// Plain text content (not valid JSON) - saved to file.
-    Text { path: std::path::PathBuf },
-    /// No content available.
+    /// Any other content - saved to a file.
+    File { path: std::path::PathBuf },
+    /// The server sent no download URL.
     None,
 }
 
@@ -348,28 +348,8 @@ pub async fn run_artifacts_get(
         None => None,
     };
 
-    // Process content: try JSON, fall back to text file
     let processed = match raw_content {
-        Some(ArtifactContent::Text(text)) => {
-            // Try to parse as JSON
-            match serde_json::from_str::<Value>(&text) {
-                Ok(json_value) => {
-                    // Wrap in array for maybe_spill compatibility
-                    let json_array = if json_value.is_array() {
-                        json_value.as_array().unwrap().clone()
-                    } else {
-                        vec![json_value]
-                    };
-                    ProcessedContent::Json(json_array)
-                }
-                Err(_) => {
-                    // Not JSON - save text to file
-                    let path = write_text_artifact(&text, artifact_id, temp_dir)?;
-                    ProcessedContent::Text { path }
-                }
-            }
-        }
-        Some(ArtifactContent::Binary) => ProcessedContent::None,
+        Some(raw) => process_artifact_content(&artifact, raw, artifact_id, temp_dir)?,
         None => ProcessedContent::None,
     };
 
@@ -388,14 +368,42 @@ pub async fn run_artifacts_get(
     Ok(())
 }
 
-/// Write text content to a temp file.
-fn write_text_artifact(
-    content: &str,
+/// A generated file is saved exactly as downloaded, even when it holds JSON or
+/// gzip. The server stores every other type as gzipped JSON.
+fn process_artifact_content(
+    artifact: &api::Artifact,
+    raw: Vec<u8>,
     artifact_id: &str,
     temp_dir: &str,
+) -> Result<ProcessedContent> {
+    let data = if artifact.artifact_type.as_deref() == Some(api::GENERATED_FILE_TYPE) {
+        raw
+    } else {
+        let data = decompress_gzip(raw);
+        match serde_json::from_slice::<Value>(&data) {
+            // Wrap in array for maybe_spill compatibility
+            Ok(Value::Array(rows)) => return Ok(ProcessedContent::Json(rows)),
+            Ok(value) => return Ok(ProcessedContent::Json(vec![value])),
+            Err(_) => data,
+        }
+    };
+    let extension = file_extension(artifact.params.as_ref(), &data);
+    let path = write_artifact_file(&data, artifact_id, extension, temp_dir)?;
+    Ok(ProcessedContent::File { path })
+}
+
+/// Write artifact content to a temp file.
+fn write_artifact_file(
+    content: &[u8],
+    artifact_id: &str,
+    extension: &str,
+    temp_dir: &str,
 ) -> Result<std::path::PathBuf> {
-    let hash = short_hash_bytes(content.as_bytes());
-    let filename = format!("{}_artifact_{artifact_id}_{hash}.txt", spill::FILE_PREFIX);
+    let hash = short_hash_bytes(content);
+    let filename = format!(
+        "{}_artifact_{artifact_id}_{hash}.{extension}",
+        spill::FILE_PREFIX
+    );
     let path = Path::new(temp_dir).join(&filename);
     std::fs::write(&path, content)?;
     Ok(path)
@@ -437,7 +445,7 @@ fn render_artifact_json(artifact: &api::Artifact, processed: &ProcessedContent) 
     let mut row = artifact_to_json(artifact);
     match processed {
         ProcessedContent::Json(json_array) => row["content"] = json!(json_array),
-        ProcessedContent::Text { path } => row["file"] = json!(path.display().to_string()),
+        ProcessedContent::File { path } => row["file"] = json!(path.display().to_string()),
         ProcessedContent::None => row["content"] = Value::Null,
     }
     render::render_json(&[row])
@@ -460,7 +468,7 @@ fn render_artifact_toon(
                 }
             }
         }
-        ProcessedContent::Text { path } => row["file"] = json!(path.display().to_string()),
+        ProcessedContent::File { path } => row["file"] = json!(path.display().to_string()),
         ProcessedContent::None => row["content"] = Value::Null,
     }
     render::render_toon(&[row])
@@ -527,8 +535,8 @@ fn render_artifact_text_output(
                 }
             }
         }
-        ProcessedContent::Text { path } => {
-            println!("{} {}", "Text content saved to:".green(), path.display());
+        ProcessedContent::File { path } => {
+            println!("{} {}", "File saved to:".green(), path.display());
         }
         ProcessedContent::None => {
             println!("{}", "No content available.".yellow());

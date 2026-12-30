@@ -246,3 +246,90 @@ async fn get_labels_for_metric() {
         .await
         .expect("run_get_labels should succeed");
 }
+
+// ── Queries that join many sub-queries ───────────────────────────────────────
+
+/// Through the real binary, so the check in `main.rs` is covered for both
+/// commands and for `-o visualize`, which skips the normal handlers.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_or_joins_are_refused_before_any_request() {
+    let server = MockServer::start().await;
+    let home = std::env::temp_dir().join(format!("cx_metrics_joins_{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let expr = (0..40)
+        .map(|i| format!("count(count by (l{i}) (http_requests_total))"))
+        .collect::<Vec<_>>()
+        .join("\nor ");
+    for command in ["query", "query-range"] {
+        for output in ["json", "visualize"] {
+            let out = assert_cmd::Command::cargo_bin("cx")
+                .unwrap()
+                .env("CX_HOME", &home)
+                .env("CX_AGENT_MODE", "1")
+                .args(["metrics", command, &expr, "-o", output])
+                .args(["--api-key", "fake", "--region", &server.uri()])
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success(), "{command} -o {output}");
+            assert!(stderr.contains("The query was not sent"), "{stderr}");
+        }
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+/// `--yes` sends the query anyway; the agent error leaves `--yes` out and
+/// the error for a person names it.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_or_joins_follow_yes_and_agent_mode() {
+    let server = MockServer::start().await;
+    Mock::given(path("/metrics/api/v1/query"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"status": "success", "data": {"resultType": "vector", "result": []}}),
+        ))
+        .mount(&server)
+        .await;
+    let home = std::env::temp_dir().join(format!("cx_metrics_yes_{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let expr = (0..40)
+        .map(|i| format!("m{i}"))
+        .collect::<Vec<_>>()
+        .join(" or ");
+    let run = |agent: bool, yes: bool| {
+        let mut cmd = assert_cmd::Command::cargo_bin("cx").unwrap();
+        cmd.env("CX_HOME", &home);
+        for var in coralogix_cli::safety::AGENT_ENV_VARS {
+            cmd.env_remove(var);
+        }
+        if agent {
+            cmd.env("CX_AGENT_MODE", "1");
+        }
+        cmd.args(["metrics", "query", &expr, "-o", "json"]).args([
+            "--api-key",
+            "fake",
+            "--region",
+            &server.uri(),
+        ]);
+        if yes {
+            cmd.arg("--yes");
+        }
+        cmd.output().unwrap()
+    };
+    let agent = run(true, false);
+    let agent_err = String::from_utf8_lossy(&agent.stderr);
+    assert!(
+        agent_err.contains("The query was not sent") && !agent_err.contains("--yes"),
+        "{agent_err}"
+    );
+    let person = run(false, false);
+    let person_err = String::from_utf8_lossy(&person.stderr);
+    assert!(person_err.contains("Pass --yes"), "{person_err}");
+    assert!(server.received_requests().await.unwrap().is_empty());
+    let sent = run(true, true);
+    assert!(
+        sent.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sent.stderr)
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}

@@ -40,7 +40,7 @@ Before querying, load the reference files for the chosen pillar:
 
 ## Safety
 
-All query commands (`cx logs`, `cx spans`, `cx metrics`, `cx dataprime`, `cx search-fields`, `cx datasets`) are read-only and work in `--read-only` mode. They never modify data and can be run freely without `--yes`.
+All query commands (`cx logs`, `cx spans`, `cx metrics`, `cx dataprime`, `cx search-fields`, `cx datasets`) are read-only and work in `--read-only` mode. They never modify data and run without `--yes`, except a `cx metrics` query that joins more than 10 sub-queries with `or`, which cx refuses.
 
 ---
 

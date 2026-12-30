@@ -5,7 +5,7 @@ This file documents **only** the non-obvious rules specific to authoring a Coral
 For the underlying query languages, use the sibling skills:
 
 - **DataPrime** (filters, aggregations, operators, type conversions, `extract`, `roundTime`): `cx-dataprime` skill → `skills/cx-dataprime/references/dataprime-reference.md`.
-- **PromQL** (counters vs gauges, histograms, label matching, temporal reductions, full function list): `cx-metrics-query` skill → `skills/cx-metrics-query/references/promql-guidelines.md`.
+- **PromQL** (counters vs gauges, histograms, label matching, temporal reductions, full function list): [`promql-guidelines.md`](promql-guidelines.md).
 - **Inline help**: `cx dataprime list` and `cx dataprime show <command>`.
 
 ---
@@ -65,7 +65,7 @@ If you're unsure, consult the `cx-dataprime` skill reference rather than guessin
 
 ## 4. PromQL idioms that recur in dashboards
 
-The full PromQL reference is in the `cx-metrics-query` skill. The patterns below show up in almost every dashboard and are the ones to copy-paste.
+The full PromQL reference is in [`promql-guidelines.md`](promql-guidelines.md). The patterns below show up in almost every dashboard and are the ones to copy-paste.
 
 The patterns serve single-value widgets, so they use `${__range}`. In a `lineChart`, replace `[${__range}]` with `[${__rate_interval}]` inside `rate` or `[${__interval}]` inside `increase` (§1). The success-rate pattern has its own `lineChart` form below.
 

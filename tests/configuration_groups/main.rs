@@ -133,3 +133,129 @@ async fn update_configuration_group_uses_patch_and_archive_uses_post() {
         .await
         .expect("archive should succeed");
 }
+
+fn preset_group() -> serde_json::Value {
+    json!({
+        "name": "Production",
+        "family": {
+            "active": true,
+            "preset": {
+                "chartName": "CHART_NAME_OTEL_INTEGRATION",
+                "chartVersion": "0.0.289",
+                "observabilityFeatures": "{\"logs\":{\"enabled\":true}}",
+                "agentSelectorOverride": {"cx.cluster.name": "eu2"}
+            },
+            "upgrade": {"batched": {"stepPercent": 25}}
+        }
+    })
+}
+
+#[tokio::test]
+async fn upgrade_and_selector_override_reach_create_and_update_unchanged() {
+    let server = MockServer::start().await;
+    let create = preset_group();
+    // An empty map restores the generated selector, so it must not be dropped.
+    let update =
+        json!({"family": {"preset": {"agentSelectorOverride": {}}, "upgrade": {"simple": {}}}});
+    let create_file = write_json_file(&create);
+    let update_file = write_json_file(&update);
+    let mask = "family.preset.agentSelectorOverride,family.upgrade";
+
+    Mock::given(method("POST"))
+        .and(path(BASE))
+        .and(body_json(create))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": "group-1"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path(format!("{BASE}/group-1")))
+        .and(query_param("update_mask", mask))
+        .and(body_json(update))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": "group-1"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let target = common::test_target("test-profile", &server.uri());
+    configuration_groups::run_create(
+        std::slice::from_ref(&target),
+        create_file.to_str().unwrap(),
+        OutputFormat::Json,
+    )
+    .await
+    .expect("create should succeed");
+    configuration_groups::run_update(
+        &[target],
+        "group-1",
+        mask,
+        update_file.to_str().unwrap(),
+        OutputFormat::Json,
+    )
+    .await
+    .expect("update should succeed");
+    std::fs::remove_file(create_file).unwrap();
+    std::fs::remove_file(update_file).unwrap();
+}
+
+/// Runs the real binary, because the in-process runners print to the test's own stdout.
+fn cx_text(server_uri: &str, args: &[&str]) -> String {
+    let home = std::env::temp_dir().join(format!("cx-cli-group-home-{}", uuid::Uuid::new_v4()));
+    let profiles = home.join(".cx").join("profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(
+        profiles.join("mock.toml"),
+        format!("auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"test-key\"\nregion = \"{server_uri}\"\n"),
+    )
+    .unwrap();
+    let output = assert_cmd::Command::cargo_bin("cx")
+        .unwrap()
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env("CX_HOME", &home)
+        .env("NO_COLOR", "1")
+        .env_remove("CX_API_KEY")
+        .env_remove("CX_REGION")
+        .env_remove("CX_PROFILE")
+        .args(["--profile", "mock", "-o", "text", "configuration-groups"])
+        .args(args)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&home).unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[tokio::test]
+async fn text_output_shows_the_new_family_fields() {
+    let server = MockServer::start().await;
+    let mut group = preset_group();
+    group["id"] = json!("group-1");
+    group["family"]["agentStatusCounts"] =
+        json!({"applying": "3", "failed": "1", "applied": "46", "unmanaged": "0"});
+    Mock::given(method("GET"))
+        .and(path(format!("{BASE}/group-1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&group))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(BASE))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"groups": [group]})))
+        .mount(&server)
+        .await;
+
+    let uri = server.uri();
+    let (get, list) = tokio::task::spawn_blocking(move || {
+        (cx_text(&uri, &["get", "group-1"]), cx_text(&uri, &["list"]))
+    })
+    .await
+    .unwrap();
+    for want in [
+        "\"agentStatusCounts\"",
+        "\"agentSelectorOverride\"",
+        "\"stepPercent\"",
+    ] {
+        assert!(get.contains(want), "get has no {want:?}: {get}");
+    }
+    assert!(list.contains("46 applied, 3 applying, 1 failed"), "{list}");
+}

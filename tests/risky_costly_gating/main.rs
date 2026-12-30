@@ -204,11 +204,11 @@ fn olly_enabled_allows_olly_artifacts() {
 }
 
 #[test]
-fn olly_disabled_blocks_olly_scheduled_tasks() {
+fn olly_disabled_blocks_olly_automations() {
     let tmp = temp_home();
     for args in [&["list"][..], &["run", "task-1", "--yes"]] {
         let output = cx_with_config(&tmp, "olly_enabled = false\n")
-            .args(["olly", "scheduled-tasks"])
+            .args(["olly", "automations"])
             .args(args)
             .args(["--api-key", "fake", "--region", "us1"])
             .output()
@@ -351,6 +351,37 @@ fn olly_disabled_blocks_olly_rules() {
         &[
             "olly",
             "rules",
+            "delete",
+            "11111111-1111-4111-8111-111111111111",
+            "--yes",
+        ],
+    ] {
+        let output = cx_with_config(&tmp, "olly_enabled = false\n")
+            .args(args)
+            .args(["--api-key", "fake", "--region", "us1"])
+            .output()
+            .expect("failed to run cx");
+        assert!(!output.status.success(), "{args:?} should be blocked");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("disabled"), "{args:?} stderr: {stderr}");
+    }
+}
+
+#[test]
+fn olly_disabled_blocks_olly_skills() {
+    let tmp = temp_home();
+    for args in [
+        &["olly", "skills", "list"][..],
+        &[
+            "olly",
+            "skills",
+            "get",
+            "11111111-1111-4111-8111-111111111111",
+            "--team",
+        ],
+        &[
+            "olly",
+            "skills",
             "delete",
             "11111111-1111-4111-8111-111111111111",
             "--yes",

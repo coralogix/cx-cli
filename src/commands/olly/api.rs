@@ -10,7 +10,7 @@ use crate::error::Result;
 
 const CHATS_BASE: &str = "/api/v2/olly/v2/chats";
 const ARTIFACTS_BASE: &str = "/api/v2/olly/artifacts";
-const SCHEDULED_TASKS_BASE: &str = "/api/v2/olly/scheduled-tasks";
+const AUTOMATIONS_BASE: &str = "/api/v2/olly/automations";
 const USER_FILES_BASE: &str = "/api/v2/olly/user-files";
 const INTERACTION_SOURCE_HEADER: (&str, &str) = ("interaction-source", "cli");
 
@@ -32,22 +32,7 @@ impl InputContentBlock {
     }
 }
 
-/// When a scheduled task runs. Neither interval makes it a one-off.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct TaskSchedule {
-    /// Null only on a paused one-off with no run left.
-    pub next_run_at: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub interval_seconds: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub interval_months: Option<u32>,
-    pub enabled: bool,
-    /// A one-off task's extra run times. The API clears them when omitted.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub future_runs: Vec<String>,
-}
-
-/// The body of the scheduled-task `shared` endpoint. The API
+/// The body of the automation `shared` endpoint. The API
 /// requires `entity_ids` for `specific_entities` and rejects them otherwise.
 fn shared_options_body(shared_type: &str, entity_ids: &[String]) -> Value {
     let mut body = json!({ "shared_type": shared_type });
@@ -236,10 +221,10 @@ pub struct ArtifactListFilters {
     pub offset: Option<u32>,
 }
 
-/// A scheduled task, as far as the CLI reads it. Commands print the API's
-/// full JSON; this is for the text view and for writing a schedule back.
+/// An automation, as far as the CLI reads it. Commands print the API's
+/// full JSON; this is for the text view.
 #[derive(Debug, Clone, Deserialize)]
-pub struct ScheduledTask {
+pub struct Automation {
     pub id: String,
     #[serde(default)]
     pub title: String,
@@ -248,11 +233,7 @@ pub struct ScheduledTask {
     pub model_choice: Option<String>,
     pub reasoning_effort: Option<String>,
     pub kind: Option<String>,
-    pub interval_seconds: Option<u64>,
-    pub interval_months: Option<u32>,
-    pub next_run_at: Option<String>,
-    #[serde(default)]
-    pub future_runs: Vec<String>,
+    pub trigger: TaskTrigger,
     pub last_run_at: Option<String>,
     pub enabled: bool,
     pub notification: Option<TaskNotification>,
@@ -262,17 +243,16 @@ pub struct ScheduledTask {
     pub is_owner: Option<bool>,
 }
 
-impl ScheduledTask {
-    /// The schedule the task has now, to write back with one field changed.
-    pub fn schedule(&self) -> TaskSchedule {
-        TaskSchedule {
-            next_run_at: self.next_run_at.clone(),
-            interval_seconds: self.interval_seconds,
-            interval_months: self.interval_months,
-            enabled: self.enabled,
-            future_runs: self.future_runs.clone(),
-        }
-    }
+/// When an automation runs. Neither interval makes it a one-off.
+#[derive(Debug, Clone, Deserialize)]
+pub struct TaskTrigger {
+    /// Null on a one-off with no run left.
+    pub next_run_at: Option<String>,
+    pub interval_seconds: Option<u64>,
+    pub interval_months: Option<u32>,
+    /// A one-off task's extra run times.
+    #[serde(default)]
+    pub future_runs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -303,9 +283,9 @@ pub struct TaskOwner {
     pub email: Option<String>,
 }
 
-/// One run of a scheduled task.
+/// One run of an automation.
 #[derive(Debug, Clone, Deserialize)]
-pub struct ScheduledTaskRun {
+pub struct AutomationRun {
     pub id: String,
     pub status: String,
     pub chat_id: Option<String>,
@@ -554,7 +534,7 @@ impl OllyApi {
     /// List the caller's tasks, or with `shared` the tasks other users shared
     /// with them. `dashboard_id` narrows to the tasks that watch one
     /// dashboard; that endpoint takes no `kind`.
-    pub async fn list_scheduled_tasks(
+    pub async fn list_automations(
         &self,
         kind: Option<&str>,
         shared: bool,
@@ -562,50 +542,51 @@ impl OllyApi {
     ) -> Result<Vec<Value>> {
         let mut params = vec![("scope", if shared { "shared" } else { "owner" })];
         let path = match dashboard_id {
-            Some(id) => format!("{SCHEDULED_TASKS_BASE}/for-dashboard/{id}"),
+            Some(id) => format!("{AUTOMATIONS_BASE}/for-dashboard/{id}"),
             None => {
                 if let Some(kind) = kind {
                     params.push(("kind", kind));
                 }
-                format!("{SCHEDULED_TASKS_BASE}/")
+                format!("{AUTOMATIONS_BASE}/")
             }
         };
         self.client.get(&path, &params).await
     }
 
-    /// The task as the API returns it. Parse it into [`ScheduledTask`] to read
+    /// The task as the API returns it. Parse it into [`Automation`] to read
     /// its fields.
-    pub async fn get_scheduled_task(&self, task_id: &str) -> Result<Value> {
+    pub async fn get_automation(&self, task_id: &str) -> Result<Value> {
         self.client
-            .get(&format!("{SCHEDULED_TASKS_BASE}/{task_id}"), &[])
+            .get(&format!("{AUTOMATIONS_BASE}/{task_id}"), &[])
             .await
     }
 
     /// Create a task from the API's create body. 409 means the per-user task
     /// quota is reached; 403 can also mean AI consent is off.
-    pub async fn create_scheduled_task(&self, body: &Value) -> Result<Value> {
+    pub async fn create_automation(&self, body: &Value) -> Result<Value> {
         self.client
-            .post(&format!("{SCHEDULED_TASKS_BASE}/"), body)
+            .post(&format!("{AUTOMATIONS_BASE}/"), body)
             .await
     }
 
     /// Change any of `title`, `prompt`, `model_choice`, `reasoning_effort` and
     /// `notification`. The API requires at least one.
-    pub async fn update_scheduled_task(&self, task_id: &str, body: &Value) -> Result<Value> {
+    pub async fn update_automation(&self, task_id: &str, body: &Value) -> Result<Value> {
         self.client
-            .patch(&format!("{SCHEDULED_TASKS_BASE}/{task_id}"), body)
+            .patch(&format!("{AUTOMATIONS_BASE}/{task_id}"), body)
             .await
     }
 
-    /// Replace the whole schedule. There is no endpoint for `enabled` alone.
-    pub async fn set_scheduled_task_schedule(
+    /// Replace the whole trigger. There is no endpoint for `enabled` alone.
+    pub async fn set_automation_trigger(
         &self,
         task_id: &str,
-        schedule: &TaskSchedule,
+        trigger: &Value,
+        enabled: bool,
     ) -> Result<Value> {
-        let path = format!("{SCHEDULED_TASKS_BASE}/{task_id}/schedule");
+        let path = format!("{AUTOMATIONS_BASE}/{task_id}/trigger");
         self.client
-            .put(&path, &serde_json::to_value(schedule)?)
+            .put(&path, &json!({"trigger": trigger, "enabled": enabled}))
             .await
     }
 
@@ -613,37 +594,37 @@ impl OllyApi {
     /// `shared_type` is `private`, `specific_entities` or `entire_organization`;
     /// the API requires `entity_ids` for `specific_entities` and rejects them
     /// otherwise.
-    pub async fn share_scheduled_task(
+    pub async fn share_automation(
         &self,
         task_id: &str,
         shared_type: &str,
         entity_ids: &[String],
     ) -> Result<Value> {
-        let path = format!("{SCHEDULED_TASKS_BASE}/{task_id}/shared");
+        let path = format!("{AUTOMATIONS_BASE}/{task_id}/shared");
         self.client
             .patch(&path, &shared_options_body(shared_type, entity_ids))
             .await
     }
 
-    pub async fn delete_scheduled_task(&self, task_id: &str) -> Result<()> {
+    pub async fn delete_automation(&self, task_id: &str) -> Result<()> {
         let _: Value = self
             .client
-            .delete(&format!("{SCHEDULED_TASKS_BASE}/{task_id}"))
+            .delete(&format!("{AUTOMATIONS_BASE}/{task_id}"))
             .await?;
         Ok(())
     }
 
     /// Start a run now. The API answers 204 with no body, so the run's chat
-    /// is only visible through [`Self::list_scheduled_task_runs`].
-    pub async fn run_scheduled_task(&self, task_id: &str) -> Result<()> {
-        let path = format!("{SCHEDULED_TASKS_BASE}/{task_id}/manual-run");
+    /// is only visible through [`Self::list_automation_runs`].
+    pub async fn run_automation(&self, task_id: &str) -> Result<()> {
+        let path = format!("{AUTOMATIONS_BASE}/{task_id}/manual-run");
         let _: Value = self.client.post_empty(&path, &[]).await?;
         Ok(())
     }
 
     /// A task's runs, newest first. The API does not page them.
-    pub async fn list_scheduled_task_runs(&self, task_id: &str) -> Result<Vec<Value>> {
-        let path = format!("{SCHEDULED_TASKS_BASE}/{task_id}/scheduled-task-runs");
+    pub async fn list_automation_runs(&self, task_id: &str) -> Result<Vec<Value>> {
+        let path = format!("{AUTOMATIONS_BASE}/{task_id}/automation-runs");
         self.client.get(&path, &[]).await
     }
 }
@@ -653,15 +634,15 @@ impl OllyApi {
 const USER_RULES_BASE: &str = "/api/v2/olly/user-rules";
 const TEAM_RULES_BASE: &str = "/api/v2/olly/team-rules";
 
-/// Whose rules a command acts on. Personal rules apply to the caller's own
-/// chats; team rules apply to everyone on the team.
+/// Whose rules or skills a command acts on. Personal ones apply to the
+/// caller's own chats; team ones apply to everyone on the team.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RuleScope {
+pub enum Scope {
     Personal,
     Team,
 }
 
-impl RuleScope {
+impl Scope {
     pub fn from_team_flag(team: bool) -> Self {
         if team {
             Self::Team
@@ -678,10 +659,17 @@ impl RuleScope {
         }
     }
 
-    fn base(self) -> &'static str {
+    fn rules_base(self) -> &'static str {
         match self {
             Self::Personal => USER_RULES_BASE,
             Self::Team => TEAM_RULES_BASE,
+        }
+    }
+
+    fn skills_base(self) -> &'static str {
+        match self {
+            Self::Personal => "/api/v2/olly/skills/personal",
+            Self::Team => "/api/v2/olly/skills/team",
         }
     }
 }
@@ -690,20 +678,25 @@ impl RuleScope {
 impl OllyApi {
     /// Team rules that are disabled are listed only for callers with
     /// `olly-team-rules:Manage`.
-    pub async fn list_rules(&self, scope: RuleScope) -> Result<Vec<Value>> {
-        self.client.get(&format!("{}/", scope.base()), &[]).await
+    pub async fn list_rules(&self, scope: Scope) -> Result<Vec<Value>> {
+        self.client
+            .get(&format!("{}/", scope.rules_base()), &[])
+            .await
     }
 
-    pub async fn get_rule(&self, scope: RuleScope, rule_id: &str) -> Result<Value> {
-        let path = format!("{}/{rule_id}", scope.base());
+    pub async fn get_rule(&self, scope: Scope, rule_id: &str) -> Result<Value> {
+        let path = format!("{}/{rule_id}", scope.rules_base());
         self.client.get(&path, &[]).await
     }
 
     /// The API checks the text for prompt injection and foul language and
     /// answers 422 with its reason when the check fails.
-    pub async fn create_rule(&self, scope: RuleScope, rule: &str) -> Result<Value> {
+    pub async fn create_rule(&self, scope: Scope, rule: &str) -> Result<Value> {
         self.client
-            .post(&format!("{}/", scope.base()), &json!({ "rule": rule }))
+            .post(
+                &format!("{}/", scope.rules_base()),
+                &json!({ "rule": rule }),
+            )
             .await
     }
 
@@ -711,19 +704,19 @@ impl OllyApi {
     /// with neither.
     pub async fn update_rule(
         &self,
-        scope: RuleScope,
+        scope: Scope,
         rule_id: &str,
         rule: Option<&str>,
         enabled: Option<bool>,
     ) -> Result<Value> {
-        let path = format!("{}/{rule_id}", scope.base());
+        let path = format!("{}/{rule_id}", scope.rules_base());
         self.client
             .put(&path, &rule_update_body(rule, enabled))
             .await
     }
 
-    pub async fn delete_rule(&self, scope: RuleScope, rule_id: &str) -> Result<()> {
-        let path = format!("{}/{rule_id}", scope.base());
+    pub async fn delete_rule(&self, scope: Scope, rule_id: &str) -> Result<()> {
+        let path = format!("{}/{rule_id}", scope.rules_base());
         let _: Value = self.client.delete(&path).await?;
         Ok(())
     }
@@ -742,16 +735,131 @@ fn rule_update_body(rule: Option<&str>, enabled: Option<bool>) -> Value {
     body
 }
 
+// ── Skills ─────────────────────────────────────────────────────────────────────
+
+/// The fields of a skill a write can set. `None` leaves a field out of the
+/// request body.
+#[derive(Debug, Default, Serialize)]
+pub struct SkillFields<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manual: Option<bool>,
+}
+
+/// Skills are returned as the API sends them: `{id, name, description,
+/// content, enabled, created_at, scope, manual}`. Team skills add
+/// `updated_at`, `updated_by_display_name` and `extension_id`.
+impl OllyApi {
+    /// The list carries every skill's full content.
+    pub async fn list_skills(&self, scope: Scope) -> Result<Vec<Value>> {
+        self.client.get(scope.skills_base(), &[]).await
+    }
+
+    pub async fn get_skill(&self, scope: Scope, skill_id: &str) -> Result<Value> {
+        let path = format!("{}/{skill_id}", scope.skills_base());
+        self.client.get(&path, &[]).await
+    }
+
+    /// The API checks the content for prompt injection and foul language and
+    /// answers 422 with its reason when the check fails. 409 means the name
+    /// is taken or the quota of skills is reached.
+    pub async fn create_skill(&self, scope: Scope, fields: &SkillFields<'_>) -> Result<Value> {
+        self.client
+            .post(scope.skills_base(), &serde_json::to_value(fields)?)
+            .await
+    }
+
+    /// Change any of the fields. The API rejects a body with none.
+    pub async fn update_skill(
+        &self,
+        scope: Scope,
+        skill_id: &str,
+        fields: &SkillFields<'_>,
+    ) -> Result<Value> {
+        let path = format!("{}/{skill_id}", scope.skills_base());
+        self.client.put(&path, &serde_json::to_value(fields)?).await
+    }
+
+    pub async fn delete_skill(&self, scope: Scope, skill_id: &str) -> Result<()> {
+        let path = format!("{}/{skill_id}", scope.skills_base());
+        let _: Value = self.client.delete(&path).await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod skills_tests {
+    use super::*;
+
+    #[test]
+    fn skills_paths_follow_the_scope() {
+        assert_eq!(
+            Scope::Personal.skills_base(),
+            "/api/v2/olly/skills/personal"
+        );
+        assert_eq!(Scope::Team.skills_base(), "/api/v2/olly/skills/team");
+    }
+
+    #[test]
+    fn a_write_body_carries_only_the_given_fields() {
+        let enable = SkillFields {
+            enabled: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&enable).unwrap(),
+            json!({"enabled": true})
+        );
+        let create = SkillFields {
+            name: Some("Runbook"),
+            description: Some("d"),
+            content: Some("c"),
+            manual: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&create).unwrap(),
+            json!({"name": "Runbook", "description": "d", "content": "c", "manual": true})
+        );
+    }
+
+    #[test]
+    fn personal_and_team_skill_rows_deserialize() {
+        let rows: Vec<Value> = serde_json::from_str(
+            r#"[
+              {"id":"11111111-1111-4111-8111-111111111111","name":"Runbook",
+               "description":"d","content":"c","enabled":true,
+               "created_at":"2026-11-24T11:54:16.594717Z","scope":"personal","manual":false},
+              {"id":"22222222-2222-4222-8222-222222222222","name":"okta/reset",
+               "description":"d","content":"c","enabled":false,
+               "created_at":"2026-11-24T11:54:16.594717Z","scope":"team","manual":true,
+               "updated_at":"2026-11-25T08:00:00Z","updated_by_display_name":null,
+               "extension_id":"Okta"}
+            ]"#,
+        )
+        .unwrap();
+        assert_eq!(rows[0]["scope"], "personal");
+        assert_eq!(rows[1]["extension_id"], "Okta");
+    }
+}
+
 #[cfg(test)]
 mod rules_tests {
     use super::*;
 
     #[test]
     fn scope_follows_the_team_flag() {
-        assert_eq!(RuleScope::from_team_flag(false), RuleScope::Personal);
-        assert_eq!(RuleScope::from_team_flag(true), RuleScope::Team);
-        assert_eq!(RuleScope::Personal.base(), "/api/v2/olly/user-rules");
-        assert_eq!(RuleScope::Team.base(), "/api/v2/olly/team-rules");
+        assert_eq!(Scope::from_team_flag(false), Scope::Personal);
+        assert_eq!(Scope::from_team_flag(true), Scope::Team);
+        assert_eq!(Scope::Personal.rules_base(), "/api/v2/olly/user-rules");
+        assert_eq!(Scope::Team.rules_base(), "/api/v2/olly/team-rules");
     }
 
     #[test]
@@ -778,7 +886,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn scheduled_task_json() -> Value {
+    fn automation_json() -> Value {
         json!({
             "id": "task-1",
             "team_id": "42",
@@ -786,10 +894,14 @@ mod tests {
             "prompt": "Summarize new errors",
             "model_choice": "gpt-5.2",
             "reasoning_effort": "medium",
-            "interval_seconds": 86400,
-            "interval_months": null,
-            "next_run_at": "2026-11-26T09:00:00Z",
-            "future_runs": [],
+            "trigger": {
+                "type": "scheduled",
+                "next_run_at": "2026-11-26T09:00:00Z",
+                "interval_seconds": 86400,
+                "interval_months": null,
+                "future_runs": [],
+                "schedule_type": "recurring"
+            },
             "last_run_at": "2026-11-25T09:00:03Z",
             "enabled": true,
             "notification": {
@@ -808,17 +920,16 @@ mod tests {
             "owner": {"entity_id": "user-1", "email": "owner@example.com"},
             "is_owner": true,
             "created_at": "2026-11-19T08:00:00Z",
-            "updated_at": "2026-11-19T08:00:00Z",
-            "scheduled_task_type": "recurring"
+            "updated_at": "2026-11-19T08:00:00Z"
         })
     }
 
     #[test]
-    fn deserialize_scheduled_task() {
-        let task: ScheduledTask = serde_json::from_value(scheduled_task_json()).unwrap();
+    fn deserialize_automation() {
+        let task: Automation = serde_json::from_value(automation_json()).unwrap();
         assert_eq!(task.id, "task-1");
-        assert_eq!(task.interval_seconds, Some(86400));
-        assert_eq!(task.interval_months, None);
+        assert_eq!(task.trigger.interval_seconds, Some(86400));
+        assert_eq!(task.trigger.interval_months, None);
         assert_eq!(task.kind.as_deref(), Some("watch_dashboard"));
         let notification = task.notification.as_ref().unwrap();
         assert_eq!(notification.notification_type, "on_condition");
@@ -856,14 +967,17 @@ mod tests {
     }
 
     #[test]
-    fn deserialize_one_off_scheduled_task_with_nulls() {
-        let task: ScheduledTask = serde_json::from_value(json!({
+    fn deserialize_one_off_automation_with_nulls() {
+        let task: Automation = serde_json::from_value(json!({
             "id": "task-2",
             "title": "Once",
             "prompt": "Check the deploy",
-            "interval_seconds": null,
-            "interval_months": null,
-            "next_run_at": null,
+            "trigger": {
+                "type": "scheduled",
+                "next_run_at": null,
+                "interval_seconds": null,
+                "interval_months": null
+            },
             "last_run_at": null,
             "enabled": false,
             "notification": null,
@@ -872,48 +986,14 @@ mod tests {
         .unwrap();
         assert!(!task.enabled);
         assert!(task.notification.is_none());
-        assert!(task.next_run_at.is_none());
+        assert!(task.trigger.next_run_at.is_none());
     }
 
     #[test]
-    fn schedule_keeps_the_task_cadence_and_omits_the_unset_interval() {
-        let task: ScheduledTask = serde_json::from_value(scheduled_task_json()).unwrap();
-        let mut schedule = task.schedule();
-        schedule.enabled = false;
-        assert_eq!(
-            serde_json::to_value(&schedule).unwrap(),
-            json!({
-                "next_run_at": "2026-11-26T09:00:00Z",
-                "interval_seconds": 86400,
-                "enabled": false
-            })
-        );
-    }
-
-    #[test]
-    fn schedule_keeps_the_future_runs_of_a_one_off_task() {
-        let task: ScheduledTask = serde_json::from_value(json!({
-            "id": "task-3",
-            "next_run_at": "2026-12-03T09:00:00Z",
-            "future_runs": ["2026-12-04T09:00:00Z"],
-            "enabled": true
-        }))
-        .unwrap();
-        assert_eq!(
-            serde_json::to_value(task.schedule()).unwrap(),
-            json!({
-                "next_run_at": "2026-12-03T09:00:00Z",
-                "enabled": true,
-                "future_runs": ["2026-12-04T09:00:00Z"]
-            })
-        );
-    }
-
-    #[test]
-    fn deserialize_scheduled_task_run() {
-        let failed: ScheduledTaskRun = serde_json::from_value(json!({
+    fn deserialize_automation_run() {
+        let failed: AutomationRun = serde_json::from_value(json!({
             "id": "run-1",
-            "scheduled_task_id": "task-1",
+            "automation_id": "task-1",
             "team_id": "42",
             "status": "failed",
             "chat_id": null,
@@ -930,7 +1010,7 @@ mod tests {
         assert_eq!(failed.error_reason.as_deref(), Some("quota_exceeded"));
         assert!(failed.chat_id.is_none());
 
-        let succeeded: ScheduledTaskRun = serde_json::from_value(json!({
+        let succeeded: AutomationRun = serde_json::from_value(json!({
             "id": "run-2",
             "status": "succeeded",
             "chat_id": "chat-9",

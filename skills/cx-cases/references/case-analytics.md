@@ -267,13 +267,18 @@ The explode and filter come **before** the collapse on purpose. A case's indicat
 
 To narrow further, reach into the metadata (`filter gi.metadata.<key> == '<value>'`) — but confirm the key name from a sample row first, since the shape is owned by the producer, not by this schema.
 
-**Cases opened by one Olly scheduled task.** For `OLLY_SCHEDULED_TASK`, the metadata
-is `{"olly_scheduled_task": {"scheduled_task_id", "scheduled_task_title",
-"scheduled_task_owner"}}`, so swap the filter in the query above for:
+**Cases opened by one Olly automation.** For `OLLY_SCHEDULED_TASK`, the metadata
+is `{"olly_automation": {"automation_id", "automation_title", "automation_owner"}}`.
+The same values are also under the old keys, `{"olly_scheduled_task":
+{"scheduled_task_id", "scheduled_task_title", "scheduled_task_owner"}}`: cases
+opened before automations were renamed from scheduled tasks have only the old
+keys, and newer cases will stop carrying them. So match either key. Swap the
+filter in the query above for one that reads both:
 
 ```
   | filter gi.indicatorType == 'OLLY_SCHEDULED_TASK'
-      && gi.metadata.olly_scheduled_task.scheduled_task_id == '<task-uuid>'
+      && (gi.metadata.olly_automation.automation_id == '<automation-uuid>'
+          || gi.metadata.olly_scheduled_task.scheduled_task_id == '<automation-uuid>')
 ```
 
 Confirm the path on a sample row first, as with any metadata key.

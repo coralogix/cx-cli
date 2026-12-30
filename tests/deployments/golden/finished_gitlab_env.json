@@ -1,0 +1,30 @@
+{
+  "opsEvent": {
+    "timestamp": "2026-12-27T10:00:00.000Z",
+    "description": "checkout deployment succeeded in staging",
+    "attributes": {
+      "service": { "name": "checkout" },
+      "environment": "staging"
+    },
+    "cdEvent": {
+      "system": "CD_SYSTEM_GITLAB",
+      "pipeline": {
+        "name": "deploy-staging",
+        "run": {
+          "id": "123",
+          "url": "https://gitlab.com/org/checkout/-/pipelines/123"
+        },
+        "result": { "status": "PIPELINE_RESULT_STATUS_SUCCESS" }
+      },
+      "vcs": {
+        "system": "VCS_SYSTEM_GITLAB",
+        "repository": {
+          "name": "org/checkout",
+          "url": "https://gitlab.com/org/checkout"
+        },
+        "ref": { "head": { "name": "main", "revision": "def456" } },
+        "type": "VCS_REF_TYPE_BRANCH"
+      }
+    }
+  }
+}

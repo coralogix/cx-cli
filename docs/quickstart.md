@@ -289,6 +289,7 @@ Commands are grouped by domain. Run `cx --help` for the full organized listing, 
 |---|---|
 | `cx integrations` | Manage integrations, extensions, and contextual data |
 | `cx setup` | Guided setup of an integration, with progress the web app shows |
+| `cx deployments` | Send deployment (CD) events from CI or a CD system |
 
 **Access**
 

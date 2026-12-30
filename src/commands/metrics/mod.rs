@@ -214,29 +214,50 @@ pub(crate) fn range_samples_to_toon_rows(samples: &[Value], include_profile: boo
 /// Not pivoted like `range_samples_to_toon_rows`: raw samples have no common
 /// step, so each series could add its own timestamp columns.
 fn raw_samples_to_toon_rows(series: &[Value], include_profile: bool) -> Vec<Value> {
-    let samples: Vec<Value> = series
+    // Pick one label mapping for the whole table, including sparse labels.
+    let labels: std::collections::BTreeSet<_> = series
         .iter()
-        .flat_map(|s| {
-            let points = s.get("values").and_then(|v| v.as_array());
-            points.into_iter().flatten().map(
-                move |point| json!({"metric": s["metric"], "profile": s["profile"], "value": point}),
-            )
+        .filter_map(|s| s["metric"].as_object())
+        .flat_map(|metric| metric.keys())
+        .collect();
+    let columns: Vec<_> = labels
+        .iter()
+        .map(|&key| {
+            let mut column = key.clone();
+            if matches!(key.as_str(), "timestamp" | "value")
+                || (include_profile && key == "profile")
+            {
+                while labels.contains(&column) {
+                    column = format!("label_{column}");
+                }
+            }
+            (key, column)
         })
         .collect();
 
-    instant_samples_to_toon_rows(&samples, include_profile)
-        .into_iter()
-        .zip(&samples)
-        .map(|(mut row, sample)| {
-            if let Value::Object(ref mut obj) = row {
-                let value = obj.remove("value").unwrap_or(Value::Null);
-                let timestamp = epoch_to_iso_millis(&sample["value"][0]);
-                obj.insert("timestamp".to_string(), Value::String(timestamp));
-                obj.insert("value".to_string(), value);
-            }
-            row
-        })
-        .collect()
+    let mut rows = Vec::new();
+    for s in series {
+        let Some(points) = s["values"].as_array() else {
+            continue;
+        };
+        let mut row = serde_json::Map::new();
+        for (key, column) in &columns {
+            let label = s["metric"].get(*key).cloned().unwrap_or_else(|| json!(""));
+            row.insert(column.clone(), label);
+        }
+        if include_profile {
+            row.insert("profile".into(), s["profile"].clone());
+        }
+        for point in points {
+            row.insert(
+                "timestamp".into(),
+                Value::String(epoch_to_iso_millis(&point[0])),
+            );
+            row.insert("value".into(), point[1].clone());
+            rows.push(Value::Object(row.clone()));
+        }
+    }
+    rows
 }
 
 // ── Normalise metric responses to optionally tagged JSON rows ─────────────────

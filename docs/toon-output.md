@@ -30,7 +30,7 @@ The following metadata fields are removed from `$m`:
 
 ## Metrics output
 
-For `cx metrics query` (instant), toon output includes only the metric definition (labels) and sample value — timestamps are omitted since instant queries return a single point in time. If the expression is a range selector (for example `up[5m]`), the query returns raw samples: toon output then has one row per sample, with the ISO-8601 `timestamp` and the `value` as the last columns.
+For `cx metrics query` (instant), toon output includes only the metric definition (labels) and sample value — timestamps are omitted since instant queries return a single point in time. If the expression is a range selector (for example `up[5m]`), the query returns raw samples: toon output then has one row per sample, with the ISO-8601 `timestamp` and the `value` as the last columns. If a label shares a name with a sample column or the optional `profile` column, its header gets a `label_` prefix, repeated until the name is unique across all series.
 
 For `cx metrics query-range`, toon output produces **one row per time-series**. Each row contains the metric labels as individual columns, followed by one column per data point whose header is the ISO-8601 timestamp (e.g. `2026-05-14T12:00:00Z`) and whose value is the sample value. This avoids repeating long label strings across every data point. When querying multiple profiles, a `profile` column is included between the label columns and the timestamp columns. Epoch timestamps from the API are automatically converted to ISO-8601.
 

@@ -198,6 +198,8 @@ olly chats get
 olly models
 olly rules list
 olly rules get
+olly skills list
+olly skills get
 context get
 context history
 context subjects

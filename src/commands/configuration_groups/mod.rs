@@ -49,7 +49,26 @@ fn group_row(group: &Value, profile: &str) -> Vec<String> {
         field_text(group.pointer("/family/active")),
         field_text(group.get("archived")),
         field_text(group.pointer("/family/version")),
+        agent_counts_text(group),
     ]
+}
+
+/// Agent counts of the family for the list table, or "-" when the API returned
+/// none (an inactive family has none). Zero counts other than `applied` are left out.
+fn agent_counts_text(group: &Value) -> String {
+    let Some(counts) = group
+        .pointer("/family/agentStatusCounts")
+        .filter(|counts| counts.is_object())
+    else {
+        return "-".to_string();
+    };
+    ["applied", "applying", "failed", "unmanaged"]
+        .iter()
+        .map(|status| (status, field_text(counts.get(status))))
+        .filter(|(status, count)| **status == "applied" || !matches!(count.as_str(), "" | "0"))
+        .map(|(status, count)| format!("{count} {status}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn tag_profile(group: &mut Value, include_profile: bool, profile: &str) {
@@ -160,7 +179,9 @@ pub async fn run_list(
                 return Ok(());
             }
             render::render_table(
-                &["ID", "Name", "Priority", "Active", "Archived", "Version"],
+                &[
+                    "ID", "Name", "Priority", "Active", "Archived", "Version", "Agents",
+                ],
                 all_rows,
                 include_profile,
             );
@@ -339,7 +360,39 @@ pub async fn run_archive(targets: &[Arc<ExecutionTarget>], id: &str) -> Result<(
 
 #[cfg(test)]
 mod tests {
-    use super::{next_page_command, validate_page_token_for_profiles};
+    use super::{
+        agent_counts_text, group_row, next_page_command, validate_page_token_for_profiles,
+    };
+    use serde_json::json;
+
+    fn counts(applying: &str, failed: &str, applied: &str, unmanaged: &str) -> serde_json::Value {
+        json!({"family": {"agentStatusCounts": {
+            "applying": applying, "failed": failed, "applied": applied, "unmanaged": unmanaged
+        }}})
+    }
+
+    #[test]
+    fn agent_counts_show_applied_and_every_nonzero_status() {
+        assert_eq!(
+            agent_counts_text(&counts("3", "1", "46", "2")),
+            "46 applied, 3 applying, 1 failed, 2 unmanaged"
+        );
+        assert_eq!(
+            agent_counts_text(&counts("0", "1", "0", "0")),
+            "0 applied, 1 failed"
+        );
+        assert_eq!(agent_counts_text(&counts("0", "0", "0", "0")), "0 applied");
+    }
+
+    #[test]
+    fn agent_counts_are_a_dash_when_the_api_returns_none() {
+        assert_eq!(
+            agent_counts_text(&json!({"family": {"active": false}})),
+            "-"
+        );
+        assert_eq!(agent_counts_text(&json!({})), "-");
+        assert_eq!(group_row(&json!({"id": "g"}), "p").last().unwrap(), "-");
+    }
 
     #[test]
     fn continuation_command_keeps_profile_and_page_options() {

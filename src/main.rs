@@ -2286,19 +2286,22 @@ Examples:
 Flags cover a plain task. Use --from-file for a notification, a dashboard
 watch, sharing or more than one fixed run time (`future_runs`): the file is
 the API's create body, so the output of `get -o json` can be edited and
-created again (give it a new `next_run_at`).
+created again (give its `trigger` a new `next_run_at`).
 
---start-at (`next_run_at` in a file) must be in the future and at most one
-month ahead. Without --every or --monthly the task runs once.
+--start-at (`trigger.next_run_at` in a file) must be in the future and at
+most one month ahead. Without --every or --monthly the task runs once.
 
-Example file (only title, prompt, model_choice and next_run_at are required):
+Example file (only title, prompt, model_choice and trigger are required):
   {
     \"title\": \"Checkout dashboard watch\",
     \"prompt\": \"Check the checkout dashboard for anomalies\",
     \"model_choice\": \"<alias>\",
     \"reasoning_effort\": \"medium\",
-    \"next_run_at\": \"<ISO-8601 time>\",
-    \"interval_seconds\": 86400,
+    \"trigger\": {
+      \"type\": \"scheduled\",
+      \"next_run_at\": \"<ISO-8601 time>\",
+      \"interval_seconds\": 86400
+    },
     \"enabled\": true,
     \"kind\": \"watch_dashboard\",
     \"metadata\": {\"dashboard_url\": \"https://<team>.app.coralogix.com/#/dashboards/<id>\"},
@@ -2311,10 +2314,11 @@ Example file (only title, prompt, model_choice and next_run_at are required):
     \"shared_options\": {\"shared_type\": \"entire_organization\"}
   }
 
-`interval_seconds` is a whole number of hours from 3600 to 604800; use
-`interval_months: 1` instead for monthly. A one-off task (no interval) may
-add up to 5 more run times in `future_runs`, each 1 hour to 1 month after the
-one before. `kind` is `standard` (default, no
+The schedule is the `trigger`; `next_run_at` and the intervals as top-level
+keys are no longer read. `interval_seconds` is a whole number of hours from
+3600 to 604800; use `interval_months: 1` instead for monthly. A one-off task
+(no interval) may add up to 5 more run times in `future_runs`, each 1 hour to
+1 month after the one before. `kind` is `standard` (default, no
 `metadata`) or `watch_dashboard`. `notification.type` is `every_run`,
 `olly_judges` or `on_condition` (the only one with `condition`). `every_run`
 takes no `delivery`; `olly_judges` and `on_condition` need it. `every_run` and

@@ -54,7 +54,7 @@ fn ai_center_applications_get() {
         return;
     };
     let v = harness::run_ok_json(&["ai-center", "applications", "get", &app.id, "-o", "json"]);
-    harness::assert_get_response(&v, &["id", "application", "subsystem"]);
+    harness::assert_get_response(&v[0], &["id", "application", "subsystem"]);
     harness::run_ok_nonempty(&["ai-center", "applications", "get", &app.id]);
     harness::run_fail(&[
         "ai-center",
@@ -73,7 +73,7 @@ fn ai_center_evaluations_list() {
         return;
     }
     let v = harness::run_ok_json(&["ai-center", "evaluations", "list", "-o", "json"]);
-    harness::assert_array(&v);
+    harness::assert_object_with_keys(&v, &["prebuilt_evaluations", "custom_evaluations"]);
 }
 
 #[test]
@@ -85,16 +85,6 @@ fn ai_center_coverage() {
     let v = harness::run_ok_json(&["ai-center", "coverage", "-o", "json"]);
     harness::assert_object_with_keys(&v, &["counts"]);
     harness::run_ok_nonempty(&["ai-center", "coverage"]);
-}
-
-#[test]
-#[ignore]
-fn ai_center_custom_evaluations_list() {
-    if harness::require_creds("ai_center_custom_evaluations_list").is_none() {
-        return;
-    }
-    let v = harness::run_ok_json(&["ai-center", "custom-evaluations", "list", "-o", "json"]);
-    harness::assert_array(&v);
 }
 
 #[test]
@@ -294,7 +284,7 @@ fn ai_center_evaluations_lifecycle() {
         "json",
     ]);
     assert!(
-        harness::find_by_name(&list, "id", &id).is_some(),
+        harness::find_by_name(&list["prebuilt_evaluations"], "id", &id).is_some(),
         "evaluations list for the app should contain {id}: {list}"
     );
     let list = harness::run_ok_json(&[
@@ -311,7 +301,7 @@ fn ai_center_evaluations_lifecycle() {
         "json",
     ]);
     assert!(
-        harness::find_by_name(&list, "id", &id).is_some(),
+        harness::find_by_name(&list["prebuilt_evaluations"], "id", &id).is_some(),
         "evaluations list by type should contain {id}: {list}"
     );
 
@@ -386,9 +376,17 @@ fn ai_center_custom_evaluations_lifecycle() {
     let mut cleanup = CustomEvaluationCleanup::new(&id);
 
     // list contains it by name
-    let list = harness::run_ok_json(&["ai-center", "custom-evaluations", "list", "-o", "json"]);
-    let item = harness::find_by_name(&list, "name", &name)
-        .unwrap_or_else(|| panic!("custom-evaluations list should contain {name}: {list}"));
+    let list = harness::run_ok_json(&[
+        "ai-center",
+        "evaluations",
+        "list",
+        "--evaluation-type",
+        "CUSTOM_EVALUATION",
+        "-o",
+        "json",
+    ]);
+    let item = harness::find_by_name(&list["custom_evaluations"], "name", &name)
+        .unwrap_or_else(|| panic!("evaluations list should contain custom {name}: {list}"));
     assert_eq!(item["id"], id);
 
     // update: change the description
@@ -403,8 +401,17 @@ fn ai_center_custom_evaluations_lifecycle() {
         "-o",
         "json",
     ]);
-    let list = harness::run_ok_json(&["ai-center", "custom-evaluations", "list", "-o", "json"]);
-    let item = harness::find_by_name(&list, "name", &name).expect("still listed");
+    let list = harness::run_ok_json(&[
+        "ai-center",
+        "evaluations",
+        "list",
+        "--evaluation-type",
+        "CUSTOM_EVALUATION",
+        "-o",
+        "json",
+    ]);
+    let item =
+        harness::find_by_name(&list["custom_evaluations"], "name", &name).expect("still listed");
     assert_eq!(
         item["description"], "cx e2e policy v2",
         "update should change the description"
@@ -424,17 +431,20 @@ fn ai_center_custom_evaluations_lifecycle() {
         let linked = harness::eventually(10, Duration::from_secs(2), || {
             let v = harness::run_ok_json(&[
                 "ai-center",
-                "custom-evaluations",
-                "list-for-application",
-                &app.id,
+                "evaluations",
+                "list",
+                "--application",
+                &app.application,
+                "--subsystem",
+                &app.subsystem,
                 "-o",
                 "json",
             ]);
-            harness::find_by_name(&v, "id", &id).cloned()
+            harness::find_by_name(&v["custom_evaluations"], "id", &id).cloned()
         });
         assert!(
             linked.is_some(),
-            "list-for-application should contain {id} after add"
+            "evaluations list for the app should contain custom {id} after add"
         );
 
         harness::run_write_ok(&[
@@ -449,33 +459,44 @@ fn ai_center_custom_evaluations_lifecycle() {
         let unlinked = harness::eventually(10, Duration::from_secs(2), || {
             let v = harness::run_ok_json(&[
                 "ai-center",
-                "custom-evaluations",
-                "list-for-application",
-                &app.id,
+                "evaluations",
+                "list",
+                "--application",
+                &app.application,
+                "--subsystem",
+                &app.subsystem,
                 "-o",
                 "json",
             ]);
-            harness::find_by_name(&v, "id", &id).is_none().then_some(())
+            harness::find_by_name(&v["custom_evaluations"], "id", &id)
+                .is_none()
+                .then_some(())
         });
         assert!(
             unlinked.is_some(),
-            "list-for-application should not contain {id} after remove"
+            "evaluations list for the app should not contain custom {id} after remove"
         );
-        harness::run_ok_nonempty(&[
-            "ai-center",
-            "custom-evaluations",
-            "list-for-application",
-            &app.id,
-            "-o",
-            "toon",
-        ]);
     } else {
-        eprintln!("[e2e] not covered: custom-evaluations add/remove/list-for-application — no AI application on team");
+        eprintln!("[e2e] not covered: custom-evaluations add/remove - no AI application on team");
     }
 
     // text + toon renderers
-    harness::run_ok_nonempty(&["ai-center", "custom-evaluations", "list"]);
-    harness::run_ok_nonempty(&["ai-center", "custom-evaluations", "list", "-o", "toon"]);
+    harness::run_ok_nonempty(&[
+        "ai-center",
+        "evaluations",
+        "list",
+        "--evaluation-type",
+        "CUSTOM_EVALUATION",
+    ]);
+    harness::run_ok_nonempty(&[
+        "ai-center",
+        "evaluations",
+        "list",
+        "--evaluation-type",
+        "CUSTOM_EVALUATION",
+        "-o",
+        "toon",
+    ]);
 
     // negative: update/add on an unknown policy
     harness::run_fail(&[
@@ -493,9 +514,17 @@ fn ai_center_custom_evaluations_lifecycle() {
     // must then no longer show it.
     delete_custom_evaluation(&id).expect("delete the custom evaluation through the API");
     cleanup.disarm();
-    let list = harness::run_ok_json(&["ai-center", "custom-evaluations", "list", "-o", "json"]);
+    let list = harness::run_ok_json(&[
+        "ai-center",
+        "evaluations",
+        "list",
+        "--evaluation-type",
+        "CUSTOM_EVALUATION",
+        "-o",
+        "json",
+    ]);
     assert!(
-        harness::find_by_name(&list, "name", &name).is_none(),
+        harness::find_by_name(&list["custom_evaluations"], "name", &name).is_none(),
         "deleted policy {name} should disappear from the list: {list}"
     );
 }
@@ -542,8 +571,8 @@ impl Drop for CustomEvaluationCleanup {
     }
 }
 
-/// `model-pricing set` is team-wide: a safe idempotent round-trip writes the
-/// current `prices` map back and asserts nothing changed.
+/// Team-wide, so only round-tripped: `update` with the current map must change nothing.
+/// No `remove` here: parallel PR runs share the team and would race.
 #[test]
 #[ignore]
 fn ai_center_model_pricing_roundtrip() {
@@ -557,23 +586,24 @@ fn ai_center_model_pricing_roundtrip() {
         .unwrap_or_else(|| panic!("model-pricing get should return pricing.prices: {before}"));
     assert!(prices.is_object(), "prices should be a map: {before}");
 
-    let file = harness::JsonFile::new("prices", &prices);
-    harness::run_write_ok(&[
-        "ai-center",
-        "model-pricing",
-        "set",
-        "--from-file",
-        file.path(),
-        "-o",
-        "json",
-    ]);
-
-    let after = harness::run_ok_json(&["ai-center", "model-pricing", "get", "-o", "json"]);
-    assert_eq!(
-        after.pointer("/pricing/prices"),
-        Some(&prices),
-        "writing the same prices back must not change them"
-    );
+    if prices.as_object().is_some_and(|m| !m.is_empty()) {
+        let file = harness::JsonFile::new("prices", &prices);
+        harness::run_write_ok(&[
+            "ai-center",
+            "model-pricing",
+            "update",
+            "--from-file",
+            file.path(),
+            "-o",
+            "json",
+        ]);
+        let after = harness::run_ok_json(&["ai-center", "model-pricing", "get", "-o", "json"]);
+        assert_eq!(
+            after.pointer("/pricing/prices"),
+            Some(&prices),
+            "updating with the same prices must not change them"
+        );
+    }
     harness::run_ok_nonempty(&["ai-center", "model-pricing", "get"]);
     harness::run_ok_nonempty(&["ai-center", "model-pricing", "get", "-o", "toon"]);
 }
@@ -588,7 +618,7 @@ struct App {
 }
 
 fn evaluation_of(v: &Value) -> Value {
-    v.get("aiEvaluation").cloned().unwrap_or_else(|| v.clone())
+    v["prebuilt_evaluations"][0].clone()
 }
 
 /// `config` oneof key -> the `--evaluation-type` enum the list filter takes.
@@ -635,4 +665,49 @@ fn discover_application() -> Option<App> {
         .find(|a| a.application == "otel-demo")
         .or(apps.first())
         .cloned()
+}
+
+#[test]
+#[ignore]
+fn ai_center_code_agents_integrations() {
+    if harness::require_creds("ai_center_code_agents_integrations").is_none() {
+        return;
+    }
+    let v = harness::run_ok_json(&["ai-center", "code-agents", "integrations", "-o", "json"]);
+    harness::assert_object_with_keys(&v, &["integrations", "unverified"]);
+    for item in harness::assert_array(&v["integrations"]) {
+        harness::assert_object_with_keys(item, &["product", "integration_types"]);
+        harness::assert_array_of_strings(&item["integration_types"]);
+    }
+    harness::assert_array_of_objects_with_keys(&v["unverified"], &["product", "integration_type"]);
+    harness::run_ok_nonempty(&["ai-center", "code-agents", "integrations"]);
+    harness::run_ok_nonempty(&["ai-center", "code-agents", "integrations", "-o", "toon"]);
+}
+
+#[test]
+#[ignore]
+fn ai_center_code_agents_summary() {
+    if harness::require_creds("ai_center_code_agents_summary").is_none() {
+        return;
+    }
+    let base = [
+        "ai-center",
+        "code-agents",
+        "summary",
+        "--start",
+        "now-3d",
+        "--end",
+        "now-2d",
+        "--top",
+        "3",
+        "--include-models",
+    ];
+    let v = harness::run_ok_json(&[&base[..], &["-o", "json"]].concat());
+    harness::assert_object_with_keys(&v, &["window", "people", "cost_usd", "models"]);
+    harness::assert_object_with_keys(
+        &v["cost_usd"],
+        &["actual_billed", "actual_billed_total", "list_price"],
+    );
+    harness::run_ok_nonempty(&base);
+    harness::run_ok_nonempty(&[&base[..], &["-o", "toon"]].concat());
 }

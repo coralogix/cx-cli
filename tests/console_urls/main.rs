@@ -2675,6 +2675,41 @@ async fn ai_center_applications_get_prints_console_link() {
 }
 
 #[tokio::test]
+async fn ai_center_get_by_id_returns_the_list_shape() {
+    let server = MockServer::start().await;
+    let app = json!({ "id": "app-1", "application": "checkout", "subsystem": "payments" });
+    let evaluation = json!({ "id": "ev-1", "application": "checkout", "config": { "pii": {} } });
+    for (route, body) in [
+        ("applications", json!({ "aiApplication": app })),
+        ("evaluations", json!({ "aiEvaluation": evaluation })),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/mgmt/openapi/5/ai/{route}/v3/x")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+    }
+
+    let home = temp_home();
+    write_profile(&home, "mock", &server.uri(), None);
+    write_config(&home, "mock");
+
+    let get = |kind: &str| -> serde_json::Value {
+        let output = cx(&home)
+            .args(["-p", "mock", "ai-center", kind, "get", "x", "-o", "json"])
+            .output()
+            .expect("failed to run cx");
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice(&output.stdout).expect("stdout should be JSON")
+    };
+    assert_eq!(get("applications"), json!([app]));
+    assert_eq!(
+        get("evaluations"),
+        json!({ "prebuilt_evaluations": [evaluation], "custom_evaluations": [] })
+    );
+}
+
+#[tokio::test]
 async fn ai_center_applications_get_falls_back_to_catalog_without_application_field() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -2936,6 +2971,13 @@ async fn ai_center_evaluations_list_prints_console_link() {
         })))
         .mount(&server)
         .await;
+    Mock::given(method("GET"))
+        .and(path("/mgmt/openapi/5/ai/custom-evaluations/v3"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "items": [{"id": "custom-1", "name": "Tone"}]
+        })))
+        .mount(&server)
+        .await;
 
     let home = temp_home();
     write_profile(
@@ -2959,6 +3001,23 @@ async fn ai_center_evaluations_list_prints_console_link() {
         ),
         "stderr did not contain the console link: {stderr}"
     );
+
+    let json_out = cx(&home)
+        .args([
+            "--profile",
+            "mock",
+            "ai-center",
+            "evaluations",
+            "list",
+            "-o",
+            "json",
+        ])
+        .output()
+        .expect("failed to run cx");
+    assert!(json_out.status.success(), "{:?}", json_out);
+    let v: serde_json::Value = serde_json::from_slice(&json_out.stdout).expect("stdout is JSON");
+    assert_eq!(v["prebuilt_evaluations"][0]["id"], "eval-1", "{v}");
+    assert_eq!(v["custom_evaluations"][0]["id"], "custom-1", "{v}");
 }
 
 #[tokio::test]
@@ -2969,6 +3028,20 @@ async fn ai_center_evaluations_list_scoped_prints_app_console_link() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "aiEvaluations": [{"id": "eval-1", "application": "checkout", "subsystem": "payments"}]
         })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/mgmt/openapi/5/ai/applications/v3"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "aiApplications": [{"id": "app-1", "application": "checkout", "subsystem": "payments"}]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/mgmt/openapi/5/ai/custom-evaluations/v3/by-application/app-1",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": []})))
         .mount(&server)
         .await;
 
@@ -3016,6 +3089,11 @@ async fn ai_center_evaluations_list_empty_prints_no_console_link() {
     Mock::given(method("GET"))
         .and(path("/mgmt/openapi/5/ai/evaluations/v3"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"aiEvaluations": []})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/mgmt/openapi/5/ai/custom-evaluations/v3"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": []})))
         .mount(&server)
         .await;
 

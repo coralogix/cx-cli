@@ -16,7 +16,6 @@ description: |
   whose app or subsystem is named after a coding tool.
 metadata:
   version: "1.2.0"
-  internal: true
 ---
 
 # AI Center - Code Agents

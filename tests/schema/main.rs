@@ -13,7 +13,7 @@ fn schema_outputs_valid_json_with_expected_commands() {
     let commands = schema["commands"]
         .as_array()
         .expect("commands should be an array");
-    assert_eq!(commands.len(), 41, "expected 41 top-level commands");
+    assert_eq!(commands.len(), 42, "expected 42 top-level commands");
 
     let names: Vec<&str> = commands
         .iter()
@@ -30,6 +30,7 @@ fn schema_outputs_valid_json_with_expected_commands() {
     assert!(names.contains(&"enrichments"), "missing enrichments");
     assert!(names.contains(&"integrations"), "missing integrations");
     assert!(names.contains(&"setup"), "missing setup");
+    assert!(names.contains(&"deployments"), "missing deployments");
     assert!(names.contains(&"parsing-rules"), "missing parsing-rules");
     assert!(names.contains(&"configuration-groups"));
     assert!(names.contains(&"configuration-overlays"));

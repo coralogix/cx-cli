@@ -251,6 +251,7 @@ const ROOT_HELP: &str = "\
 \x1b[1m\x1b[4mIntegrations:\x1b[0m
   \x1b[1mintegrations\x1b[0m       Manage integrations, extensions, and contextual data
   \x1b[1msetup\x1b[0m              Guided setup of an integration, with progress the web app shows
+  \x1b[1mdeployments\x1b[0m        Send deployment (CD) events from CI or a CD system
 
 \x1b[1m\x1b[4mAccess:\x1b[0m
   \x1b[1miam\x1b[0m (risky)        Manage API keys, roles, scopes, users, groups, and IP access
@@ -852,6 +853,19 @@ Examples:
     Setup {
         #[command(subcommand)]
         cmd: SetupCmd,
+    },
+
+    /// Send deployment (CD) events to Coralogix from CI or a CD system.
+    ///
+    /// Events land in the ops.cd_events dataset and drive deployment markers
+    /// and Olly Deployments.
+    #[command(after_help = "\
+Examples:
+  cx deployments event --phase finished --status success --service payments-api --environment production --revision $GITHUB_SHA --send-key-file ~/.cx/send.key
+  cx deployments event --phase finished --status failure --system argocd --pipeline deploy-production --dry-run")]
+    Deployments {
+        #[command(subcommand)]
+        cmd: DeploymentsCmd,
     },
 
     /// Manage outgoing webhooks and automation actions.
@@ -1550,6 +1564,87 @@ impl ProfileLabelsCmd {
             ),
         }
     }
+}
+
+#[derive(Subcommand)]
+enum DeploymentsCmd {
+    /// Send one CD event to the ops-events gateway on the ingress host.
+    ///
+    /// Flags win over the environment. Without flags, the service and
+    /// environment come from OTEL_SERVICE_NAME / OTEL_RESOURCE_ATTRIBUTES, and
+    /// the revision, repository, pipeline and run from GitHub Actions
+    /// (GITHUB_*), GitLab CI (CI_*) or Azure Pipelines (BUILD_*). Values are
+    /// checked locally with the gateway's rules before sending.
+    ///
+    /// Flags marked [experimental field], the systems argo_rollouts, flux and
+    /// other, and --phase started (status RUNNING) need --experimental-fields:
+    /// send them only when the new ops-events gateway runs in your region.
+    ///
+    /// The key in --send-key-file needs the OpsEvents preset
+    /// (ops-events:AppendData); the profile's own key is not used. The ingress
+    /// host comes from --ingress-url, else --region, else the profile's region.
+    /// On gov and IBM domains, pass --ingress-url until their ops-events
+    /// ingress host is confirmed.
+    #[command(after_help = "\
+Examples:
+  cx deployments event --phase finished --status success --service payments-api \\
+    --environment production --revision abc123 --system argocd --pipeline deploy-production \\
+    --send-key-file ~/.cx/send.key
+  cx deployments event --phase started --experimental-fields --release-id payments-2026.12.26-1 \\
+    --step 1 --total-steps 4 --weight 25 --strategy canary --send-key-file ~/.cx/send.key
+  cx deployments event --phase finished --status failure --message 'health check failed' \\
+    --experimental-fields --dry-run")]
+    Event(DeploymentEventCli),
+
+    /// Shadow gate after a deploy: judge the new version (judge v1) and
+    /// report what Olly would decide. Dry run only: it never blocks.
+    ///
+    /// Reads 1-minute span metrics (calls_total, duration_ms_bucket) of the
+    /// new and the baseline version from the PromQL API with the key in
+    /// --query-key-file, runs the deterministic checks (error rate, p95,
+    /// throughput: one-sided Mann-Whitney U at 98 % plus effect floors), and
+    /// writes "Olly would have blocked: ..." to $GITHUB_STEP_SUMMARY when it
+    /// is set. With --send-key-file it sends one ops customEvent with
+    /// gate.result (pass, fail or inconclusive) and dryRun = true.
+    ///
+    /// Exits 0 for every result. When the query API fails the result is
+    /// inconclusive, never pass.
+    #[command(after_help = "\
+Examples:
+  cx deployments gate --dry-run --service payments-api --environment production \\
+    --new-version 2.4.1 --deployed-at now --max-wait 15m \\
+    --query-key-file ~/.cx/query.key --send-key-file ~/.cx/send.key --region eu2
+  cx deployments gate --dry-run --service s --environment e --input fixture-input.json")]
+    Gate(DeploymentGateCli),
+}
+
+#[derive(clap::Args)]
+struct DeploymentGateCli {
+    #[command(flatten)]
+    gate: commands::deployments::gate::GateArgs,
+}
+
+#[derive(clap::Args)]
+struct DeploymentEventCli {
+    #[command(flatten)]
+    event: commands::deployments::event::EventArgs,
+
+    /// File with a Send-Your-Data key with the OpsEvents preset
+    /// (ops-events:AppendData), for example from
+    /// `cx iam api-keys ensure --preset OpsEvents --value-file <path>`.
+    /// Keys with other presets get 403.
+    #[arg(long, env = "CX_SEND_KEY_FILE")]
+    send_key_file: Option<PathBuf>,
+
+    /// Ingress base URL, such as https://ingress.eu2.coralogix.com. Needed for
+    /// a domain without an `api.` host (BYOC, private link). On gov and IBM
+    /// domains pass it too until their ops-events ingress host is confirmed.
+    #[arg(long)]
+    ingress_url: Option<String>,
+
+    /// Print the JSON body and send nothing.
+    #[arg(long)]
+    dry_run: bool,
 }
 
 #[derive(Subcommand)]
@@ -7065,6 +7160,84 @@ mod managed_profile_migration_tests {
     }
 }
 
+/// Block `cx deployments event` when a selected profile (or the default
+/// profile, with none selected) has `read_only = true`, however the ingress
+/// URL is chosen. A profile that does not load does not block, as for other
+/// writes.
+fn enforce_deployments_profile_read_only(cli: &Cli, global_cfg: &config::Config) -> Result<()> {
+    let labels = config::parse_given_label_args(&cli.label)?;
+    let mut names = config::select_profile_names(&cli.profile, &labels)?;
+    if names.is_empty() {
+        names.push(global_cfg.default_profile.clone());
+    }
+    let blocked: Vec<String> = names
+        .iter()
+        .filter(|name| {
+            config::load_profile(name)
+                .map(|profile| profile.read_only)
+                .unwrap_or(false)
+        })
+        .map(|name| {
+            let path = config::profile_file(name)
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|_| format!("~/.cx/profiles/{name}.toml"));
+            format!("{name} ({path})")
+        })
+        .collect();
+    if !blocked.is_empty() {
+        bail!(
+            "Write operation 'event' is blocked in read-only mode: read_only = true in profile TOML for profile{}: {}.",
+            if blocked.len() == 1 { "" } else { "s" },
+            blocked.join(", "),
+        );
+    }
+    Ok(())
+}
+
+/// The ingress base URL for `cx deployments event`: from --region / CX_REGION,
+/// else from the one selected profile's region. The profile's key is not read.
+fn deployments_ingress_url(
+    cli: &Cli,
+    matches: &clap::ArgMatches,
+    global_cfg: &config::Config,
+) -> Result<String> {
+    Ok(commands::deployments::api::ingress_endpoint(
+        &deployments_api_url(cli, matches, global_cfg)?,
+    )?)
+}
+
+/// The API base URL of the one team a deployments command talks to: from
+/// --region / CX_REGION, else from the one selected profile's region.
+fn deployments_api_url(
+    cli: &Cli,
+    matches: &clap::ArgMatches,
+    global_cfg: &config::Config,
+) -> Result<String> {
+    let profile_from_cli = matches.value_source("profile") == Some(ValueSource::CommandLine);
+    let region_from_cli = matches.value_source("region") == Some(ValueSource::CommandLine);
+    let region = match cli.region.as_deref() {
+        Some(region) if region_from_cli || !profile_from_cli => region.parse::<config::Region>()?,
+        _ => {
+            if cli.profile.len() > 1 || !cli.label.is_empty() {
+                bail!("cx deployments sends to one team: pass a single --profile, or --region");
+            }
+            let name = cli
+                .profile
+                .first()
+                .cloned()
+                .unwrap_or_else(|| global_cfg.default_profile.clone());
+            let profile = config::load_profile(&name).map_err(|e| {
+                anyhow::anyhow!(
+                    "cannot read profile '{name}' for its region ({e}). Pass --region <region> \
+                     or --ingress-url <url>"
+                )
+            })?;
+            profile.region
+        }
+    };
+    Ok(region.api_endpoint().to_string())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     // Handle shell completions before any stdout output.
@@ -7288,6 +7461,71 @@ async fn main() -> Result<()> {
             ProfilesCmd::Labels { cmd } => cmd.run(),
         };
         update_check::maybe_print_notice(OutputFormat::Text);
+        return result;
+    }
+
+    // Deployment events authenticate with a send key, not the profile's key:
+    // only the profile's region is read.
+    if let Commands::Deployments {
+        cmd: DeploymentsCmd::Event(ref event_cli),
+    } = cli.command
+    {
+        enforce_deployments_profile_read_only(&cli, &global_cfg_early)?;
+        let output = explicit_output.unwrap_or(global_cfg_early.default_output_format);
+        let ingress_url = match (&event_cli.ingress_url, event_cli.dry_run) {
+            (Some(url), _) => Some(url.clone()),
+            (None, true) => None,
+            (None, false) => Some(deployments_ingress_url(&cli, &matches, &global_cfg_early)?),
+        };
+        let result = commands::deployments::run_event(commands::deployments::RunOptions {
+            event: &event_cli.event,
+            dry_run: event_cli.dry_run,
+            ingress_url: ingress_url.as_deref(),
+            send_key_file: event_cli.send_key_file.as_deref(),
+            output,
+            http_timeout: cli.http_timeout.map(std::time::Duration::from_secs),
+        })
+        .await;
+        update_check::maybe_print_notice(output);
+        return result;
+    }
+
+    // The gate reads with --query-key-file and sends with --send-key-file;
+    // the profile is used only for its region.
+    if let Commands::Deployments {
+        cmd: DeploymentsCmd::Gate(ref gate_cli),
+    } = cli.command
+    {
+        let output = explicit_output.unwrap_or(global_cfg_early.default_output_format);
+        let api_url = match (&gate_cli.gate.api_url, &gate_cli.gate.input) {
+            (Some(url), _) => Some(url.clone()),
+            (None, Some(_)) => None,
+            (None, None) => match deployments_api_url(&cli, &matches, &global_cfg_early) {
+                Ok(url) => Some(url),
+                Err(e) => {
+                    eprintln!("warning: {e:#}");
+                    None
+                }
+            },
+        };
+        // A read-only profile keeps the gate from sending its event, as for
+        // `cx deployments event`; the check itself still runs.
+        let send_blocked = gate_cli
+            .gate
+            .send_key_file
+            .as_ref()
+            .and_then(|_| enforce_deployments_profile_read_only(&cli, &global_cfg_early).err())
+            .map(|e| e.to_string());
+        let result =
+            commands::deployments::gate::run_gate(commands::deployments::gate::GateOptions {
+                args: &gate_cli.gate,
+                api_url,
+                send_blocked,
+                output,
+                http_timeout: cli.http_timeout.map(std::time::Duration::from_secs),
+            })
+            .await;
+        update_check::maybe_print_notice(output);
         return result;
     }
 
@@ -7640,6 +7878,7 @@ async fn main() -> Result<()> {
             Commands::Schema => unreachable!("handled above"),
             Commands::Completions { .. } => unreachable!("handled above"),
             Commands::Docs { .. } => unreachable!("handled above"),
+            Commands::Deployments { .. } => unreachable!("handled above"),
 
             Commands::Dataprime { cmd } => match cmd {
                 DataprimeCmd::List { .. } | DataprimeCmd::Show { .. } => {

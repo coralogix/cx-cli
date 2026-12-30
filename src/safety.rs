@@ -59,6 +59,8 @@ const WRITE_VERBS: &[&str] = &[
 /// `tco test` only evaluates policies.
 const WRITE_COMMANDS: &[&[&str]] = &[
     &["cases", "comment"],
+    &["deployments", "event"],
+    &["deployments", "gate"],
     &["integrations", "contextual-data", "test"],
     &["integrations", "test"],
     &["notifications", "test", "connector"],

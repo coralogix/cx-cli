@@ -48,6 +48,8 @@ mod data_usage;
 mod dataprime;
 #[path = "e2e/datasets/mod.rs"]
 mod datasets;
+#[path = "e2e/deployments/mod.rs"]
+mod deployments;
 #[path = "e2e/e2m.rs"]
 mod e2m;
 #[path = "e2e/enrichments.rs"]

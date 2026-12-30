@@ -1,0 +1,46 @@
+{
+  "opsEvent": {
+    "timestamp": "2026-12-27T10:00:00.000Z",
+    "description": "payments-api deployment failed in production",
+    "attributes": {
+      "service": { "name": "payments-api" },
+      "environment": "production"
+    },
+    "cdEvent": {
+      "system": "CD_SYSTEM_ARGO_ROLLOUTS",
+      "pipeline": {
+        "name": "deploy-production",
+        "run": {
+          "id": "9753949763-2",
+          "url": "https://github.com/org/payments/actions/runs/9753949763/attempts/2"
+        },
+        "result": {
+          "status": "PIPELINE_RESULT_STATUS_FAILURE",
+          "message": "health check failed on 2 of 5 pods"
+        }
+      },
+      "vcs": {
+        "system": "VCS_SYSTEM_GITHUB",
+        "repository": {
+          "name": "org/payments",
+          "url": "https://github.com/org/payments"
+        },
+        "ref": { "head": { "name": "main", "revision": "abc123" } },
+        "type": "VCS_REF_TYPE_BRANCH"
+      },
+      "release": { "id": "payments-2026.12.26-1" },
+      "rollout": {
+        "step": 2,
+        "totalSteps": 4,
+        "weightPercent": 25,
+        "strategy": "ROLLOUT_STRATEGY_CANARY"
+      },
+      "artifact": {
+        "name": "ghcr.io/org/payments-api",
+        "version": "1.42.0",
+        "digest": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      "target": { "cluster": "prod-eu-west-1", "region": "eu-west-1" }
+    }
+  }
+}

@@ -1,20 +1,13 @@
 use std::io::Read;
+use std::path::Path;
 
 use flate2::read::GzDecoder;
+use serde_json::Value;
 
 use crate::error::{CxError, Result};
 
-/// Result of downloading artifact content.
-#[derive(Debug)]
-pub enum ArtifactContent {
-    /// Text content that can be displayed in terminal.
-    Text(String),
-    Binary,
-}
-
-/// Download content from a presigned URL.
-/// Decompresses gzip content.
-pub async fn download_content(url: &str) -> Result<ArtifactContent> {
+/// Download the bytes behind a presigned URL.
+pub async fn download_content(url: &str) -> Result<Vec<u8>> {
     let response = reqwest::get(url).await?;
 
     if !response.status().is_success() {
@@ -24,29 +17,32 @@ pub async fn download_content(url: &str) -> Result<ArtifactContent> {
         });
     }
 
-    let bytes = response.bytes().await?;
-    let data = process_content(bytes.to_vec());
-    Ok(data)
+    Ok(response.bytes().await?.to_vec())
 }
 
-/// Process downloaded bytes: decompress gzip.
-fn process_content(bytes: Vec<u8>) -> ArtifactContent {
-    // Decompress gzip content
-    let data = decompress_gzip(&bytes).unwrap_or(bytes);
-
-    // Try to interpret as UTF-8 text
-    match String::from_utf8(data) {
-        Ok(text) => ArtifactContent::Text(text),
-        Err(_) => ArtifactContent::Binary,
+/// Decompress gzip data. Anything else is returned as it is.
+pub fn decompress_gzip(data: Vec<u8>) -> Vec<u8> {
+    let mut decompressed = Vec::new();
+    match GzDecoder::new(data.as_slice()).read_to_end(&mut decompressed) {
+        Ok(_) => decompressed,
+        Err(_) => data,
     }
 }
 
-/// Decompress gzip data.
-fn decompress_gzip(data: &[u8]) -> std::io::Result<Vec<u8>> {
-    let mut decoder = GzDecoder::new(data);
-    let mut decompressed = Vec::new();
-    decoder.read_to_end(&mut decompressed)?;
-    Ok(decompressed)
+/// The extension to save an artifact's `data` with. `params.file_name` comes
+/// from the server and ends up in a path, so only a short extension of ASCII
+/// letters and digits is taken from it.
+pub fn file_extension<'a>(params: Option<&'a Value>, data: &[u8]) -> &'a str {
+    params
+        .and_then(|params| params["file_name"].as_str())
+        .and_then(|name| Path::new(name).extension()?.to_str())
+        .filter(|ext| (1..=10).contains(&ext.len()))
+        .filter(|ext| ext.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .unwrap_or(if std::str::from_utf8(data).is_ok() {
+            "txt"
+        } else {
+            "bin"
+        })
 }
 
 // ── Tests ──────────────────────────────────────────────────────────────────────
@@ -54,76 +50,58 @@ fn decompress_gzip(data: &[u8]) -> std::io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
-    #[test]
-    fn process_content_text() {
-        let text = "Hello, world!";
-        let result = process_content(text.as_bytes().to_vec());
-        match result {
-            ArtifactContent::Text(s) => assert_eq!(s, text),
-            ArtifactContent::Binary => panic!("Expected Text, got Binary"),
-        }
-    }
-
-    #[test]
-    fn process_content_json() {
-        let json = r#"{"key": "value", "number": 42}"#;
-        let result = process_content(json.as_bytes().to_vec());
-        match result {
-            ArtifactContent::Text(s) => assert_eq!(s, json),
-            ArtifactContent::Binary => panic!("Expected Text, got Binary"),
-        }
-    }
-
-    #[test]
-    fn process_content_binary() {
-        // Invalid UTF-8 sequence
-        let bytes = vec![0xff, 0xfe, 0x00, 0x01];
-        let result = process_content(bytes);
-        assert!(matches!(result, ArtifactContent::Binary));
-    }
-
-    #[test]
-    fn process_content_gzip_text() {
+    fn gzip(data: &[u8]) -> Vec<u8> {
         use flate2::write::GzEncoder;
         use flate2::Compression;
         use std::io::Write;
 
-        let original = "Hello, compressed world!";
-
-        // Compress the text
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(original.as_bytes()).unwrap();
-        let compressed = encoder.finish().unwrap();
+        encoder.write_all(data).unwrap();
+        encoder.finish().unwrap()
+    }
 
-        // Verify it has gzip magic bytes
-        assert_eq!(compressed[0], 0x1f);
-        assert_eq!(compressed[1], 0x8b);
-
-        // Process should decompress and return text
-        let result = process_content(compressed);
-        match result {
-            ArtifactContent::Text(s) => assert_eq!(s, original),
-            ArtifactContent::Binary => panic!("Expected Text after gzip decompression"),
+    #[test]
+    fn decompress_gzip_unpacks_only_gzip() {
+        for data in [b"Hello, world!".as_slice(), &[0xff, 0xfe, 0x00, 0x01]] {
+            assert_eq!(decompress_gzip(gzip(data)), data);
+            assert_eq!(decompress_gzip(data.to_vec()), data);
         }
     }
 
     #[test]
-    fn process_content_gzip_binary() {
-        use flate2::write::GzEncoder;
-        use flate2::Compression;
-        use std::io::Write;
+    fn file_extension_is_only_letters_and_digits() {
+        let ext = |name: &str| {
+            let params = json!({ "file_name": name });
+            file_extension(Some(&params), b"text").to_string()
+        };
+        assert_eq!(ext("report.html"), "html");
+        assert_eq!(ext("Report.PDF"), "PDF");
+        assert_eq!(ext("logs.tar.gz"), "gz");
+        assert_eq!(ext("a.abcdefghij"), "abcdefghij");
+        for name in [
+            "a.abcdefghijk",
+            "noext",
+            ".html",
+            "a.",
+            "a.h tml",
+            "a.html;x",
+            "a.x/../../evil",
+            "a.é",
+            "",
+        ] {
+            assert_eq!(ext(name), "txt", "{name}");
+        }
+    }
 
-        // Binary data that's not valid UTF-8
-        let original = vec![0xff, 0xfe, 0x00, 0x01, 0x80, 0x90];
-
-        // Compress the binary
-        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(&original).unwrap();
-        let compressed = encoder.finish().unwrap();
-
-        // Process should decompress but return binary (not valid UTF-8)
-        let result = process_content(compressed);
-        assert!(matches!(result, ArtifactContent::Binary));
+    #[test]
+    fn file_extension_without_a_name_depends_on_the_data() {
+        assert_eq!(file_extension(None, b"text"), "txt");
+        assert_eq!(file_extension(None, &[0xff, 0xfe]), "bin");
+        assert_eq!(
+            file_extension(Some(&json!({"query": "up"})), b"text"),
+            "txt"
+        );
     }
 }

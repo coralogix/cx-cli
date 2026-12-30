@@ -2,7 +2,7 @@
 name: cx-olly
 description: This skill should be used when the user asks to "chat with AI", "ask Olly", "ask the agent", "send message to AI", "continue a chat", "follow up on chat", "list chats", "find a chat ID", "show chat history", "rename a chat", "delete a chat", "share a chat", "stop a running Olly answer", "cancel a running answer", "which models does Olly support", "list Olly models", "schedule an Olly prompt", "Olly automation", "Olly scheduled task", "run Olly every day", "watch a dashboard with Olly", "list automations", "list scheduled tasks", "pause an automation", "pause a scheduled task", "run an automation now", "automation run history", "get artifact", "download artifact", "list artifacts", "retrieve generated content", "AI-generated charts", "AI analysis", "conversational observability", "natural language query", "Olly rules", "list Olly rules", "add a rule for Olly", "team rules", "custom instructions for Olly", "Olly skills", or wants to interact with the Coralogix Observability Agent (Olly) using the cx CLI.
 metadata:
-  version: "0.2.1"
+  version: "0.2.2"
 ---
 
 # Olly Observability Agent Skill
@@ -227,9 +227,8 @@ cx olly artifacts get <artifact-id> -o json
 The `artifacts get` command automatically:
 1. Fetches artifact metadata
 2. Downloads content from the presigned URL
-3. **Decompresses gzip** content
-4. **Parses JSON** and uses spill logic for large content
-5. Saves non-JSON text to a temp file
+3. **Saves a file** the agent generated (`sandbox_generated_file`: HTML, PDF, image and so on) as it is, with its real extension
+4. **Parses the JSON** of every other type and uses spill logic for large content
 
 `-o json` and `-o toon` print one row:
 
@@ -239,14 +238,14 @@ The `artifacts get` command automatically:
 | `is_owner` | Whether you own the chat that produced the artifact |
 | `params` | What produced it, such as the query and its time range. For a `sandbox_generated_file`: `file_name`, `content_type`, `size_bytes` |
 | `shared_options` | Who a `sandbox_generated_file` is shared with. Left out for other types, which follow their chat |
-| `content` | The JSON content, always as an array. `null` when the content is binary |
-| `file` | Path of the saved content, in place of `content`, for text content and for large JSON content with `-o toon` (then with `count`, its number of items) |
+| `content` | The JSON content, always as an array |
+| `file` | Path of the saved file, in place of `content`, for a `sandbox_generated_file` and for large JSON content with `-o toon` (then with `count`, its number of items) |
 
 `-o text` shows the same details as a header above the content.
 
 Output behavior:
 - **JSON content**: Displayed directly, or spilled to file if large
-- **Text content**: Saved to temp file (e.g., `/tmp/cx_results_artifact_<id>_<hash>.txt`)
+- **Files**: Saved to the temp directory (e.g., `/tmp/cx_results_artifact_<id>_<hash>.pdf`) whatever they contain. The original name is in `params.file_name`. `cx cleanup` deletes saved files older than 30 minutes, so copy one the user wants to keep
 
 ## Automations
 

@@ -607,18 +607,92 @@ async fn artifacts_get_json_generated_file_shows_sharing_and_file() {
     assert_eq!(row["shared_options"]["shared_type"], "specific_entities");
     assert!(row.get("content").is_none(), "{row}");
     let file = row["file"].as_str().expect("file");
-    assert_eq!(std::fs::read_to_string(file).unwrap(), "<h1>Hi</h1>");
-    let _ = std::fs::remove_file(file);
+    assert!(file.ends_with(".html"), "{file}");
+    assert_eq!(take_file(file), b"<h1>Hi</h1>");
+}
+
+/// Reads the saved file and removes it.
+fn take_file(path: &str) -> Vec<u8> {
+    let bytes = std::fs::read(path).unwrap();
+    let _ = std::fs::remove_file(path);
+    bytes
+}
+
+/// Only generated files are kept as they are, but no other type may lose
+/// content that is not JSON.
+#[tokio::test]
+async fn artifacts_get_saves_unexpected_binary_content() {
+    let stdout = run_artifacts_get_cli(artifact_read(), &[0xff, 0xfe], &["-o", "json"]).await;
+
+    let rows: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let file = rows[0]["file"].as_str().expect("file");
+    assert!(file.ends_with(".bin"), "{file}");
+    assert_eq!(take_file(file), [0xff, 0xfe]);
 }
 
 #[tokio::test]
-async fn artifacts_get_json_binary_has_null_content() {
-    let stdout = run_artifacts_get_cli(artifact_read(), &[0xff, 0xfe], &["-o", "json"]).await;
+async fn artifacts_get_generated_file_is_saved_in_every_format() {
+    let pdf = b"%PDF-1.4\n\xff\xfe\x00";
+    let mut artifact = generated_file_read();
+    artifact["params"]["file_name"] = json!("report.pdf");
 
-    let mut expected = artifact_row();
-    expected["content"] = json!(null);
+    let stdout = run_artifacts_get_cli(artifact.clone(), pdf, &["-o", "json"]).await;
     let rows: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(rows, json!([expected]));
+    assert!(rows[0].get("content").is_none(), "{rows}");
+    let file = rows[0]["file"].as_str().expect("file");
+    assert!(file.ends_with(".pdf"), "{file}");
+    assert_eq!(take_file(file), pdf);
+
+    let stdout = run_artifacts_get_cli(artifact.clone(), pdf, &["-o", "toon"]).await;
+    let rows: serde_json::Value = toon_format::decode_default(stdout.trim_end()).unwrap();
+    assert_eq!(take_file(rows[0]["file"].as_str().expect("file")), pdf);
+
+    let stdout = run_artifacts_get_cli(artifact, pdf, &["-o", "text"]).await;
+    let (_, file) = stdout.split_once("File saved to: ").expect(&stdout);
+    assert_eq!(take_file(file.trim_end()), pdf);
+}
+
+/// A generated file is never parsed or unpacked, whatever it holds.
+#[tokio::test]
+async fn artifacts_get_generated_json_and_gzip_files_are_saved_unchanged() {
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut gzip, b"hello").unwrap();
+    let gzip = gzip.finish().unwrap();
+
+    let cases: [(&str, &str, &[u8]); 2] = [
+        ("data.json", ".json", br#"{ "a":  1 }"#),
+        ("logs.tar.gz", ".gz", &gzip),
+    ];
+    for (file_name, extension, bytes) in cases {
+        let mut artifact = generated_file_read();
+        artifact["params"]["file_name"] = json!(file_name);
+        let stdout = run_artifacts_get_cli(artifact, bytes, &["-o", "json"]).await;
+        let rows: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let file = rows[0]["file"].as_str().expect("file");
+        assert!(file.ends_with(extension), "{file}");
+        assert_eq!(take_file(file), bytes);
+    }
+}
+
+/// The server's file name must not choose where the file is written.
+#[tokio::test]
+async fn artifacts_get_generated_file_name_is_not_used_as_a_path() {
+    for file_name in ["../../evil.html", "/etc/evil.html", "x.html/../../evil"] {
+        let mut artifact = generated_file_read();
+        artifact["params"]["file_name"] = json!(file_name);
+        let stdout = run_artifacts_get_cli(artifact, b"<h1>Hi</h1>", &["-o", "json"]).await;
+        let rows: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let file = rows[0]["file"].as_str().expect("file");
+        let saved = std::path::Path::new(file);
+        let name = saved.file_name().unwrap().to_str().unwrap();
+        assert!(
+            name.starts_with(&format!("cx_results_artifact_{ARTIFACT_ID}_")),
+            "{file}"
+        );
+        assert!(!file.contains(".."), "{file}");
+        assert!(!file.contains("evil"), "{file}");
+        assert_eq!(take_file(file), b"<h1>Hi</h1>");
+    }
 }
 
 #[tokio::test]
@@ -676,6 +750,8 @@ async fn artifacts_get_text_shows_the_server_fields() {
         stdout.contains("Shared with: specific_entities (user-1, user-2)\n"),
         "{stdout}"
     );
+    let (_, file) = stdout.split_once("File saved to: ").expect(&stdout);
+    assert_eq!(take_file(file.trim_end()), b"[1]");
 }
 
 #[tokio::test]

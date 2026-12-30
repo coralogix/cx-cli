@@ -145,7 +145,7 @@ pub fn maybe_print_notice(output: OutputFormat) {
 
     if let Some(latest) = state.latest_binary.as_deref() {
         if is_newer(latest, current) {
-            let upgrade = install_method::binary_upgrade_command(&install_method::detect());
+            let upgrade = install_method::binary_upgrade_display_command(&install_method::detect());
 
             if plain {
                 print_plain_notice(latest, current, &upgrade, skills);
@@ -162,10 +162,12 @@ pub fn maybe_print_notice(output: OutputFormat) {
                 ")".dimmed()
             );
             eprintln!(
-                "{} {} {} {} {}",
+                "{} {}",
                 "upgrade:".dimmed(),
                 upgrade.bold(),
-                "|".dimmed(),
+            );
+            eprintln!(
+                "{} {}",
                 "skills:".dimmed(),
                 skills.bold()
             );

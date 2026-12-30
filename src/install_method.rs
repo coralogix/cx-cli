@@ -62,9 +62,15 @@ fn is_brew_path(path: &str) -> bool {
 }
 
 /// Return the one-liner that upgrades the `cx` binary.
-pub fn binary_upgrade_command(method: &InstallMethod) -> String {
+pub fn binary_upgrade_command(method: &InstallMethod, os: &str) -> String {
     match method {
-        InstallMethod::Brew => "brew upgrade cx".to_string(),
+        InstallMethod::Brew => {
+            if os == "macos" {
+                "brew upgrade cx".to_string()
+            } else {
+                "the command provided by your package manager".to_string()
+            }
+        }
         InstallMethod::Curl => "curl -fsSL https://get.coralogix.dev/cli | sh".to_string(),
         InstallMethod::Unknown => "https://github.com/coralogix/cx-cli#install".to_string(),
     }
@@ -90,19 +96,19 @@ mod tests {
 
     #[test]
     fn brew_upgrade_command() {
-        let cmd = binary_upgrade_command(&InstallMethod::Brew);
+        let cmd = binary_upgrade_command(&InstallMethod::Brew, "macos");
         assert_eq!(cmd, "brew upgrade cx");
     }
 
     #[test]
     fn curl_upgrade_command() {
-        let cmd = binary_upgrade_command(&InstallMethod::Curl);
+        let cmd = binary_upgrade_command(&InstallMethod::Curl, "linux");
         assert!(cmd.contains("curl") && cmd.contains("coralogix.dev"));
     }
 
     #[test]
     fn unknown_upgrade_command_is_url() {
-        let cmd = binary_upgrade_command(&InstallMethod::Unknown);
+        let cmd = binary_upgrade_command(&InstallMethod::Unknown, "linux");
         assert_eq!(cmd, "https://github.com/coralogix/cx-cli#install");
     }
 

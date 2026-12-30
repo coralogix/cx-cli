@@ -188,7 +188,7 @@ This skill ships [promql-guidelines.md](references/promql-guidelines.md), [metri
 
 ### Safety
 
-All query commands (`cx metrics`, `cx logs`, `cx spans`, `cx dataprime`) and `cx ai-center insights` are read-only. They never modify data and can be run freely without `--yes`. This skill needs no write command; pass `--read-only` in agent runs to block writes. Integrations are connected in Coralogix, not from this skill.
+All query commands (`cx metrics`, `cx logs`, `cx spans`, `cx dataprime`) and `cx ai-center insights` are read-only. They never modify data and run without `--yes`, except a `cx metrics` query that joins more than 10 sub-queries with `or`, which cx refuses. This skill needs no write command; pass `--read-only` in agent runs to block writes. Integrations are connected in Coralogix, not from this skill.
 
 ### Related skills
 

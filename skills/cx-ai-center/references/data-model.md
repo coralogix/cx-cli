@@ -54,12 +54,15 @@ The GenAI plus guardrails filter:
 
 Every question about the team's MCP servers (calls, end users, clients, tools, request methods, failures, latency) reads only these spans. An **MCP server call** is a span the MCP server records for one request it served: `tags['mcp.method.name']:string != null && tags['span.kind']:string == 'server'`. These spans are their own entity: do not apply the GenAI filter to them, and do not count client-side spans, metrics or coding-agent logs of MCP use instead. MCP servers called from a coding agent (Kiro's client-side MCP metrics, Cursor MCP use, Claude connectors) are that agent's usage figures: answer those with the Code Agents skill (`ai-center-coding-agents`), never from these spans. They are not an AI app's tool data: an app's tools are its `execute_tool` spans (Tool execution), even when the same app also serves MCP calls that carry `gen_ai.tool.name`.
 
+A **conversation** of an MCP server that sets `mcp.conversation.source` is one `gen_ai.conversation.id` with at least one `tools/call` span whose `mcp.conversation.source` is `echoed` or `client`. An ID with only `generated` spans is not counted: a client that never sends the ID back gets a new one on each call. Say that conversations of our own ID with a single call are left out.
+
 | Attribute | Type | Meaning |
 | --- | --- | --- |
 | `mcp.method.name` | string | JSON-RPC method (`tools/call`, `tools/list`, `initialize`, `resources/read`, ...). "Calls" counts every method; tool calls are `tools/call` only |
 | `$l.serviceName` | string | The MCP server |
 | `gen_ai.tool.name` | string | The tool, set on `tools/call` spans and on some other methods' spans |
 | `mcp.client.name` | string | The calling client (IDE, agent or SDK) |
+| `mcp.conversation.source` | string | `generated`: the server made the `gen_ai.conversation.id` on this call; `echoed`: the agent sent it back; `client`: the MCP client sent its own conversation ID in `_meta` |
 | `enduser.id` | string | The calling user; distinct users = `distinct_count` of it |
 | `client.address` | string | The client's address. When the span has none, the address is none: never take it from logs, headers or other spans |
 | `error.type`, `otel.status_code`, `rpc.response.status_code` (older `rpc.status_code`) | string | Failure markers (below) |

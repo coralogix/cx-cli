@@ -12,6 +12,7 @@ const CHATS_BASE: &str = "/api/v2/olly/v2/chats";
 const ARTIFACTS_BASE: &str = "/api/v2/olly/artifacts";
 const AUTOMATIONS_BASE: &str = "/api/v2/olly/automations";
 const USER_FILES_BASE: &str = "/api/v2/olly/user-files";
+const DATA_SOURCES_BASE: &str = "/api/v2/olly/data-sources";
 const INTERACTION_SOURCE_HEADER: (&str, &str) = ("interaction-source", "cli");
 
 // ── Request types ──────────────────────────────────────────────────────────────
@@ -320,6 +321,25 @@ pub struct UploadUrl {
     pub presigned_post: PresignedPost,
 }
 
+/// The user's GitHub connection.
+#[derive(Debug, Deserialize)]
+pub struct GithubDataSource {
+    pub id: String,
+    pub config: GithubDataSourceConfig,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GithubDataSourceConfig {
+    pub github_organization_name: String,
+    pub is_data_source_expired: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GithubRepository {
+    /// `org/repo`, spelled as on GitHub.
+    pub full_name: String,
+}
+
 // ── API client ─────────────────────────────────────────────────────────────────
 
 /// Olly API client.
@@ -445,6 +465,7 @@ impl OllyApi {
         timeout_seconds: Option<u32>,
         agent_to_agent_mode: bool,
         user_file_ids: &[String],
+        data_sources: &[Value],
     ) -> Result<Interaction> {
         let path = format!("{CHATS_BASE}/{chat_id}/interactions/");
         let mut body = json!({
@@ -464,6 +485,9 @@ impl OllyApi {
         }
         if !user_file_ids.is_empty() {
             body["user_file_ids"] = json!(user_file_ids);
+        }
+        if !data_sources.is_empty() {
+            body["data_sources"] = json!(data_sources);
         }
         self.client
             .post_with_headers(&path, None, &body, &[INTERACTION_SOURCE_HEADER])
@@ -500,6 +524,29 @@ impl OllyApi {
                 &json!({ "file_name": file_name, "content_type": content_type }),
             )
             .await
+    }
+
+    // ── Data sources ───────────────────────────────────────────────────────────
+
+    /// The user's GitHub connection. Other types are not parsed: their `config` can differ.
+    pub async fn github_data_source(&self) -> Result<Option<GithubDataSource>> {
+        let sources: Vec<Value> = self
+            .client
+            .get(&format!("{DATA_SOURCES_BASE}/"), &[])
+            .await?;
+        let github = sources.into_iter().find(|s| s["type"] == "github");
+        Ok(github.map(serde_json::from_value).transpose()?)
+    }
+
+    /// Reachable repositories: all those in `include`, and possibly others.
+    pub async fn list_github_repositories(
+        &self,
+        data_source_id: &str,
+        include: &[&str],
+    ) -> Result<Vec<GithubRepository>> {
+        let path = format!("{DATA_SOURCES_BASE}/github/{data_source_id}/repositories");
+        let params: Vec<(&str, &str)> = include.iter().map(|name| ("include", *name)).collect();
+        self.client.get(&path, &params).await
     }
 
     // ── Artifacts ──────────────────────────────────────────────────────────────
@@ -959,6 +1006,27 @@ mod tests {
         assert_eq!(upload.user_file_id, "33333333-3333-4333-8333-333333333333");
         assert_eq!(upload.presigned_post.url, "https://storage.example/bucket");
         assert_eq!(upload.presigned_post.fields["key"], "team/file");
+    }
+
+    #[test]
+    fn deserialize_github_data_source() {
+        let source: GithubDataSource = serde_json::from_value(json!({
+            "id": "33333333-3333-4333-8333-333333333333",
+            "team_id": "1",
+            "name": "GitHub",
+            "description": null,
+            "type": "github",
+            "config": {
+                "github_organization_name": "acme",
+                "is_data_source_expired": true,
+                "expiration_reason": "oauth_expired"
+            },
+            "is_ingestion_completed": true
+        }))
+        .unwrap();
+        assert_eq!(source.id, "33333333-3333-4333-8333-333333333333");
+        assert_eq!(source.config.github_organization_name, "acme");
+        assert!(source.config.is_data_source_expired);
     }
 
     #[test]

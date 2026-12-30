@@ -10,12 +10,15 @@ pub mod api;
 mod artifact;
 mod chats;
 mod files;
+mod repositories;
 mod rules;
 
 pub use chats::{
     run_chats_delete, run_chats_get, run_chats_list, run_chats_rename, run_chats_share,
     run_chats_stop, run_models, share_audience,
 };
+
+pub use repositories::parse_repository;
 
 pub use rules::{
     read_rule_text, run_rules_create, run_rules_delete, run_rules_get, run_rules_list,
@@ -55,12 +58,14 @@ fn single_api(targets: &[Arc<ExecutionTarget>]) -> Result<OllyApi> {
 /// `timeout` is how long to wait for the answer; `None` returns at once with
 /// the IDs to pass to `cx olly interactions get`. `profile` is the profile the
 /// user selected, if any; the no-wait hint repeats it. `files` are uploaded
-/// and attached to the message.
+/// and attached to the message. `repositories` are GitHub repositories, as
+/// `org/repo`, attached to this message only.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_ask(
     targets: &[Arc<ExecutionTarget>],
     message: &str,
     files: &[PathBuf],
+    repositories: &[String],
     chat_id: Option<&str>,
     model: Option<&str>,
     reasoning_effort: Option<&str>,
@@ -77,8 +82,18 @@ pub async fn run_ask(
     let target = &targets[0];
     let api = OllyApi::from_client(target.client.clone());
 
-    // Before the chat is created, so that a bad file leaves no empty chat.
-    let user_file_ids = upload_files(&api, target.cfg.auth_kind, files).await?;
+    // First, because it needs no network.
+    let attachments = files::resolve_attachments(files)?;
+    // Before the chat is created, so that a bad repository or file leaves no empty chat.
+    let repositories = repositories::unique_repositories(repositories)?;
+    let mut data_sources = Vec::new();
+    if !repositories.is_empty() {
+        eprintln!("{}", "Checking repositories...".dimmed());
+        data_sources.push(
+            repositories::github_data_source(&api, target.cfg.auth_kind, &repositories).await?,
+        );
+    }
+    let user_file_ids = upload_files(&api, target.cfg.auth_kind, &attachments).await?;
 
     // Create a new chat if no chat_id provided
     let is_new_chat = chat_id.is_none();
@@ -104,6 +119,7 @@ pub async fn run_ask(
             timeout,
             agent_to_agent_mode,
             &user_file_ids,
+            &data_sources,
         )
         .await
         .map_err(|e| {
@@ -129,11 +145,11 @@ pub async fn run_ask(
     // Render based on output format
     match output {
         OutputFormat::Json => {
-            let response = interaction_to_json(&interaction, &chat_id);
+            let response = ask_to_json(&interaction, &chat_id, &repositories);
             render::render_json(&[response])?;
         }
         OutputFormat::Toon => {
-            let response = interaction_to_json(&interaction, &chat_id);
+            let response = ask_to_json(&interaction, &chat_id, &repositories);
             let toon = toon_encode(&[response])
                 .map_err(|e| anyhow::anyhow!("TOON encoding failed: {e}"))?;
             println!("{toon}");
@@ -167,25 +183,24 @@ fn is_rejected(error: &CxError) -> bool {
     }
 }
 
-/// Check the files and upload them. Returns the IDs to attach to the message.
+/// Check the files against Olly's limits and upload them. Returns their IDs.
 async fn upload_files(
     api: &OllyApi,
     auth_kind: AuthKind,
-    paths: &[PathBuf],
+    attachments: &[files::Attachment],
 ) -> Result<Vec<String>> {
-    if paths.is_empty() {
+    if attachments.is_empty() {
         return Ok(Vec::new());
     }
 
-    let attachments = files::resolve_attachments(paths)?;
     let options = api
         .upload_options()
         .await
         .map_err(|e| attachments_refused(e, auth_kind))?;
-    files::check_limits(&attachments, &options)?;
+    files::check_limits(attachments, &options)?;
 
     let mut user_file_ids = Vec::with_capacity(attachments.len());
-    for file in &attachments {
+    for file in attachments {
         eprintln!("{}", format!("Uploading {}...", file.file_name).dimmed());
         let failed = || format!("Failed to upload {}", file.path.display());
         // Read first, so a file that vanished is not registered with Olly.
@@ -538,6 +553,14 @@ pub async fn run_artifacts_list(
 }
 
 // ── Rendering helpers ──────────────────────────────────────────────────────────
+
+fn ask_to_json(interaction: &api::Interaction, chat_id: &str, repositories: &[String]) -> Value {
+    let mut response = interaction_to_json(interaction, chat_id);
+    if !repositories.is_empty() {
+        response["repositories"] = json!(repositories);
+    }
+    response
+}
 
 fn interaction_to_json(interaction: &api::Interaction, chat_id: &str) -> Value {
     let mut response = json!({

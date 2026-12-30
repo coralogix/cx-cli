@@ -1072,6 +1072,7 @@ Examples:
   cx olly ask \"Analyze this metric\" --model claude-balanced
   cx olly ask \"Investigate the checkout latency\" --no-wait
   cx olly ask \"What is wrong in this screenshot?\" --file error.png
+  cx olly ask \"Which code path throws this error?\" --repo acme/checkout
   cx olly interactions get <chat-id> <interaction-id>
   cx olly chats list
   cx olly chats get <chat-id>
@@ -1646,7 +1647,8 @@ Examples:
   cx olly ask \"Analyze this\" --model claude-balanced
   cx olly ask \"Find error logs that start with 'Cart Not Found' in the last 6 hours\" --agent-to-agent-mode
   cx olly ask \"Investigate the checkout latency\" --no-wait
-  cx olly ask \"What is wrong in this screenshot?\" --file error.png --file requests.csv")]
+  cx olly ask \"What is wrong in this screenshot?\" --file error.png --file requests.csv
+  cx olly ask \"Which code path throws this checkout error?\" --repo acme/checkout")]
     Ask {
         /// The message to send to the assistant.
         message: String,
@@ -1673,6 +1675,14 @@ Examples:
         /// Markdown (.md). Olly limits the number and size of files.
         #[arg(long = "file", value_name = "PATH")]
         files: Vec<std::path::PathBuf>,
+
+        /// Attach a GitHub repository for Olly to read, as org/repo, spelled as
+        /// on GitHub. Repeat the flag for up to 5. Applies to this message only.
+        /// Needs GitHub connected on the Olly AI Connectors page, and a
+        /// logged-in profile or a personal API key (not a team API key).
+        #[arg(long = "repo", value_name = "ORG/REPO",
+              value_parser = commands::olly::parse_repository)]
+        repositories: Vec<String>,
 
         /// Return the chat and interaction IDs at once instead of waiting for
         /// the answer. Check on it with `cx olly interactions get`.
@@ -9720,6 +9730,7 @@ async fn main() -> Result<()> {
                     reasoning_effort,
                     timeout,
                     files,
+                    repositories,
                     no_wait,
                     agent_to_agent_mode,
                 } => {
@@ -9727,6 +9738,7 @@ async fn main() -> Result<()> {
                         &targets,
                         &message,
                         &files,
+                        &repositories,
                         chat_id.as_deref(),
                         model.as_deref(),
                         reasoning_effort.as_deref(),

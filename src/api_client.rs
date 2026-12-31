@@ -14,6 +14,22 @@ fn cli_user_agent(agent_env_var: Option<&str>) -> String {
     }
 }
 
+/// The CLI's User-Agent: `cx-cli/<agent env var>` under an agent, else `cx-cli/direct`.
+pub(crate) fn detected_user_agent() -> String {
+    let agent_env_var = AGENT_ENV_VARS
+        .iter()
+        .find(|var| std::env::var(var).is_ok())
+        .copied();
+    cli_user_agent(agent_env_var)
+}
+
+/// Plain HTTP client for the OAuth endpoints, carrying the CLI's User-Agent.
+pub(crate) fn oauth_http_client() -> Result<Client> {
+    Ok(Client::builder()
+        .user_agent(detected_user_agent())
+        .build()?)
+}
+
 /// Thin wrapper around reqwest::Client pre-configured with Coralogix auth.
 #[derive(Clone)]
 pub struct CxClient {
@@ -47,13 +63,9 @@ impl CxClient {
             header::HeaderValue::from_static(concat!("cx-cli-", env!("CARGO_PKG_VERSION"))),
         );
 
-        let agent_env_var = AGENT_ENV_VARS
-            .iter()
-            .find(|var| std::env::var(var).is_ok())
-            .copied();
         let mut builder = Client::builder()
             .default_headers(headers)
-            .user_agent(cli_user_agent(agent_env_var));
+            .user_agent(detected_user_agent());
         if let Some(timeout) = timeout {
             builder = builder.timeout(timeout);
         }

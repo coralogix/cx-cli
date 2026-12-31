@@ -410,7 +410,9 @@ async fn fetch_openid_config(base_url: &str) -> Result<OpenIdConfig> {
         "{}/oauth/.well-known/openid-configuration",
         base_url.trim_end_matches('/')
     );
-    reqwest::get(&url)
+    crate::api_client::oauth_http_client()?
+        .get(&url)
+        .send()
         .await?
         .error_for_status()
         .with_context(|| format!("OpenID discovery endpoint returned an error: {url}"))?
@@ -426,7 +428,7 @@ async fn exchange_code(
     code_verifier: &str,
     redirect_uri: &str,
 ) -> Result<TokenResponse> {
-    let client = reqwest::Client::new();
+    let client = crate::api_client::oauth_http_client()?;
     let resp = client
         .post(token_endpoint)
         .form(&[
@@ -454,7 +456,7 @@ async fn do_token_refresh(
     client_id: &str,
     refresh_token: &str,
 ) -> Result<TokenResponse> {
-    let client = reqwest::Client::new();
+    let client = crate::api_client::oauth_http_client()?;
     let resp = client
         .post(token_endpoint)
         .form(&[
@@ -1217,6 +1219,31 @@ mod tests {
         assert!(msg.contains("invalid_grant"), "got: {msg}");
         assert!(is_reauth_required(&err));
         assert!(is_refresh_rejected(&err));
+    }
+
+    #[tokio::test]
+    async fn token_refresh_sends_the_cli_user_agent() {
+        rustls::crypto::ring::default_provider()
+            .install_default()
+            .ok();
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/oauth/token"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({ "access_token": "at", "token_type": "Bearer" }),
+                ),
+            )
+            .mount(&server)
+            .await;
+
+        do_token_refresh(&format!("{}/oauth/token", server.uri()), "cli", "rt")
+            .await
+            .unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        let user_agent = requests[0].headers.get("user-agent").unwrap();
+        assert!(user_agent.to_str().unwrap().starts_with("cx-cli/"));
     }
 
     #[test]

@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
+use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use uuid::Uuid;
 
 use crate::api_client::CxClient;
 use crate::error::Result;
@@ -12,6 +14,7 @@ const CHATS_BASE: &str = "/api/v2/olly/v2/chats";
 const ARTIFACTS_BASE: &str = "/api/v2/olly/artifacts";
 const AUTOMATIONS_BASE: &str = "/api/v2/olly/automations";
 const USER_FILES_BASE: &str = "/api/v2/olly/user-files";
+const MODEL_ACCESS_BASE: &str = "/api/v2/olly/team-settings/model-access";
 const INTERACTION_SOURCE_HEADER: (&str, &str) = ("interaction-source", "cli");
 
 // ── Request types ──────────────────────────────────────────────────────────────
@@ -735,6 +738,97 @@ fn rule_update_body(rule: Option<&str>, enabled: Option<bool>) -> Value {
     body
 }
 
+// ── Model restrictions ─────────────────────────────────────────────────────────
+
+/// Whose model access rules: the team's users or its user groups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessScope {
+    Users,
+    Groups,
+}
+
+impl AccessScope {
+    /// The name in the URL path and in the output.
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::Users => "users",
+            Self::Groups => "groups",
+        }
+    }
+}
+
+/// The tiers a rule can block. `rapid` can't be blocked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum BlockableTier {
+    Deep,
+    Balanced,
+}
+
+/// The one user or group a rule belongs to. Typed IDs keep any other text out
+/// of the URL path, where it could reach another resource.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessSubject {
+    User(Uuid),
+    Group(u64),
+}
+
+impl AccessSubject {
+    pub fn scope(&self) -> AccessScope {
+        match self {
+            Self::User(_) => AccessScope::Users,
+            Self::Group(_) => AccessScope::Groups,
+        }
+    }
+
+    /// A string for groups too, like the `group_id` of `cx iam groups list`.
+    pub fn id(&self) -> String {
+        match self {
+            Self::User(id) => id.to_string(),
+            Self::Group(id) => id.to_string(),
+        }
+    }
+
+    fn path(&self) -> String {
+        format!("{MODEL_ACCESS_BASE}/{}/{}", self.scope().path(), self.id())
+    }
+}
+
+impl std::fmt::Display for AccessSubject {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::User(id) => write!(f, "user {id}"),
+            Self::Group(id) => write!(f, "group {id}"),
+        }
+    }
+}
+
+/// A rule is `{blocked_tiers}`. The API checks `team-ai-settings:Manage`.
+impl OllyApi {
+    /// Every user or group of the team, with `rule: null` for those without one.
+    pub async fn list_model_access(&self, scope: AccessScope) -> Result<Vec<Value>> {
+        let path = format!("{MODEL_ACCESS_BASE}/{}", scope.path());
+        self.client.get(&path, &[]).await
+    }
+
+    /// Replace the rule. Returns the saved rule.
+    pub async fn set_model_access(
+        &self,
+        subject: &AccessSubject,
+        blocked_tiers: &[BlockableTier],
+    ) -> Result<Value> {
+        self.client
+            .put(&subject.path(), &json!({ "blocked_tiers": blocked_tiers }))
+            .await
+    }
+
+    /// Succeeds also when there is no rule, or no such user or group.
+    pub async fn delete_model_access(&self, subject: &AccessSubject) -> Result<()> {
+        let _: Value = self.client.delete(&subject.path()).await?;
+        Ok(())
+    }
+}
+
 // ── Skills ─────────────────────────────────────────────────────────────────────
 
 /// The fields of a skill a write can set. `None` leaves a field out of the
@@ -791,6 +885,23 @@ impl OllyApi {
         let path = format!("{}/{skill_id}", scope.skills_base());
         let _: Value = self.client.delete(&path).await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod model_access_tests {
+    use super::*;
+
+    #[test]
+    fn model_access_paths_name_the_scope_and_id() {
+        assert_eq!(
+            AccessSubject::User(Uuid::from_u128(1)).path(),
+            "/api/v2/olly/team-settings/model-access/users/00000000-0000-0000-0000-000000000001"
+        );
+        assert_eq!(
+            AccessSubject::Group(8).path(),
+            "/api/v2/olly/team-settings/model-access/groups/8"
+        );
     }
 }
 

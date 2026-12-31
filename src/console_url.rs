@@ -320,6 +320,15 @@ pub fn olly_chat_url(base: &str, chat_id: &str) -> String {
     format!("{}/olly/chat/{}", trim_base(base), chat_id)
 }
 
+/// Build the console URL for the Olly Model Restrictions page:
+/// `{base}/olly/usage-management/model-restrictions`.
+pub fn olly_model_restrictions_url(base: &str) -> String {
+    format!(
+        "{}/olly/usage-management/model-restrictions",
+        trim_base(base)
+    )
+}
+
 /// Build the console URL for an Explore query with a fixed time range:
 /// `{base}/explore?query=..&queryType=..&datasets=..&from={ms}&to={ms}&page=logs`.
 pub fn explore_query_url(
@@ -897,6 +906,14 @@ mod tests {
                 "1a58088c-aff2-46aa-b5b5-f6e109d7bc3f"
             ),
             "https://c4c.app.eu2.coralogix.com/olly/chat/1a58088c-aff2-46aa-b5b5-f6e109d7bc3f"
+        );
+    }
+
+    #[test]
+    fn olly_model_restrictions_url_points_at_the_page() {
+        assert_eq!(
+            olly_model_restrictions_url("https://c4c.app.eu2.coralogix.com/"),
+            "https://c4c.app.eu2.coralogix.com/olly/usage-management/model-restrictions"
         );
     }
 

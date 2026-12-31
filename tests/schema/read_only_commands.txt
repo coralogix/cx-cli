@@ -196,6 +196,7 @@ olly artifacts get
 olly chats list
 olly chats get
 olly models
+olly model-restrictions list
 olly rules list
 olly rules get
 olly skills list

@@ -10,12 +10,17 @@ pub mod api;
 mod artifact;
 mod chats;
 mod files;
+mod model_restrictions;
 mod rules;
 mod skills;
 
 pub use chats::{
     run_chats_delete, run_chats_get, run_chats_list, run_chats_rename, run_chats_share,
     run_chats_stop, run_models, share_audience,
+};
+
+pub use model_restrictions::{
+    run_model_restrictions_delete, run_model_restrictions_list, run_model_restrictions_set,
 };
 
 pub use rules::{

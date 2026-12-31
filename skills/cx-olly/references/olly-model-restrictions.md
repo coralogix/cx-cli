@@ -46,4 +46,4 @@ Changes apply at once. Confirm who it is for and the tiers with the user first, 
 
 ### Permissions
 
-Every command needs `team-ai-settings:Manage`. If an API key that has it still gets a **403**, the region may not accept API keys for this yet: use a logged-in profile (`cx profiles add --oauth`).
+Managing model restrictions, `list` included, needs the `team-ai-settings:Manage` permission. On a **403**, use an API key that has it, or log in as a team admin (`cx profiles add --oauth`).

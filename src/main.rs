@@ -1778,6 +1778,24 @@ Examples:
         #[command(subcommand)]
         cmd: OllySkillsCmd,
     },
+
+    /// Manage model restrictions: which users and groups can't use Olly's deep or balanced models.
+    #[command(after_help = "\
+For team admins: every command needs the team-ai-settings:Manage permission.
+These are the rules of the Model Restrictions page. Rapid models can't be blocked.
+
+A user's own rule replaces the rules of their groups. Without one, a tier is
+blocked only if every group of theirs that has a rule blocks it.
+
+Examples:
+  cx olly model-restrictions list
+  cx olly model-restrictions set --group <group-id> --block deep,balanced --yes
+  cx olly model-restrictions set --user <user-id> --allow-all --yes
+  cx olly model-restrictions delete --group <group-id> --yes")]
+    ModelRestrictions {
+        #[command(subcommand)]
+        cmd: OllyModelRestrictionsCmd,
+    },
 }
 
 #[derive(Subcommand)]
@@ -2011,6 +2029,96 @@ fn parse_rule_id(raw: &str) -> Result<String, String> {
         Ok(id) => Ok(id.hyphenated().to_string()),
         Err(_) => Err("not a rule ID. Rule IDs are UUIDs; see `cx olly rules list`".to_string()),
     }
+}
+
+#[derive(Subcommand)]
+enum OllyModelRestrictionsCmd {
+    /// List the users and groups that have a rule.
+    #[command(after_help = "\
+Examples:
+  cx olly model-restrictions list
+  cx olly model-restrictions list -o json")]
+    List,
+
+    /// Replace the rule of a user or group [requires --yes].
+    #[command(
+        group(ArgGroup::new("tiers").required(true).args(["block", "allow_all"])),
+        after_help = "\
+Applies at once. A user's rule replaces what their groups block, so repeat
+those tiers in --block to keep them blocked. Blocking `balanced` also blocks
+Olly's default model: chats then start on a rapid model.
+
+Examples:
+  cx olly model-restrictions set --user <user-id> --block deep,balanced --yes
+  cx olly model-restrictions set --user <user-id> --allow-all --yes"
+    )]
+    Set {
+        #[command(flatten)]
+        subject: OllyAccessSubjectArgs,
+
+        /// Tiers to block. Repeat the flag or pass a comma-separated list.
+        #[arg(long, value_name = "TIER", value_delimiter = ',', value_parser = ["deep", "balanced"])]
+        block: Vec<String>,
+
+        /// Let this user use every model, whatever their groups block. To unblock a group, delete its rule.
+        #[arg(long, conflicts_with = "group")]
+        allow_all: bool,
+    },
+
+    /// Delete the rule of a user or group [requires --yes].
+    #[command(after_help = "\
+Applies at once. The rules of a user's groups then apply to them again.
+Succeeds also when there was no rule, so check the ID with `list`.
+
+Examples:
+  cx olly model-restrictions delete --user <user-id> --yes
+  cx olly model-restrictions delete --group <group-id> --yes")]
+    Delete {
+        #[command(flatten)]
+        subject: OllyAccessSubjectArgs,
+    },
+}
+
+#[derive(Args)]
+#[group(id = "subject", required = true, multiple = false)]
+struct OllyAccessSubjectArgs {
+    /// User ID: the `user_id` from `cx iam users search -o json`.
+    #[arg(long, value_name = "USER_ID", value_parser = parse_user_id)]
+    user: Option<String>,
+
+    /// Group ID: the `group_id` from `cx iam groups list -o json`.
+    #[arg(long, value_name = "GROUP_ID", value_parser = parse_group_id)]
+    group: Option<u64>,
+}
+
+impl OllyAccessSubjectArgs {
+    fn into_subject(self) -> commands::olly::api::AccessSubject {
+        use commands::olly::api::AccessSubject;
+        match (self.user, self.group) {
+            (Some(id), _) => AccessSubject::User(id),
+            (None, Some(id)) => AccessSubject::Group(id),
+            (None, None) => unreachable!("clap requires --user or --group"),
+        }
+    }
+}
+
+/// Deleting the rule of an unknown user succeeds, so an email or a name must
+/// fail here instead of looking like it worked.
+fn parse_user_id(raw: &str) -> Result<String, String> {
+    match uuid::Uuid::parse_str(raw) {
+        Ok(id) => Ok(id.hyphenated().to_string()),
+        Err(_) => Err(
+            "not a user ID. User IDs are UUIDs: the `user_id` in `cx iam users search -o json`"
+                .to_string(),
+        ),
+    }
+}
+
+fn parse_group_id(raw: &str) -> Result<u64, String> {
+    raw.parse().map_err(|_| {
+        "not a group ID. Group IDs are numbers: the `group_id` in `cx iam groups list -o json`"
+            .to_string()
+    })
 }
 
 #[derive(Subcommand)]
@@ -10301,6 +10409,37 @@ async fn main() -> Result<()> {
                         }
                     }
                 }
+                OllyCmd::ModelRestrictions { cmd } => match cmd {
+                    OllyModelRestrictionsCmd::List => {
+                        commands::olly::run_model_restrictions_list(&targets, output).await?;
+                    }
+                    OllyModelRestrictionsCmd::Set {
+                        subject,
+                        block,
+                        allow_all: _,
+                    } => {
+                        let subject = subject.into_subject();
+                        confirm_destructive(
+                            &format!("Replace the model restriction of {subject}?"),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::olly::run_model_restrictions_set(
+                            &targets, &subject, &block, output,
+                        )
+                        .await?;
+                    }
+                    OllyModelRestrictionsCmd::Delete { subject } => {
+                        let subject = subject.into_subject();
+                        confirm_destructive(
+                            &format!("Delete the model restriction of {subject}?"),
+                            yes,
+                            agent_mode,
+                        )?;
+                        commands::olly::run_model_restrictions_delete(&targets, &subject, output)
+                            .await?;
+                    }
+                },
                 OllyCmd::Skills { team, cmd } => {
                     use commands::olly::api::{Scope, SkillFields};
                     let scope = Scope::from_team_flag(team);

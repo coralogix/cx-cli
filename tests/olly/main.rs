@@ -4,6 +4,7 @@ mod common;
 
 mod ask_files;
 mod chats;
+mod model_restrictions;
 mod rules;
 mod skills;
 

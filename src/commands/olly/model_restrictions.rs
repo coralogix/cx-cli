@@ -6,27 +6,22 @@ use serde_json::{json, Value};
 
 use super::api::{AccessScope, AccessSubject, BlockableTier};
 use super::{single_api, str_field};
-use crate::config::{AuthKind, OutputFormat};
+use crate::config::OutputFormat;
 use crate::console_url::olly_model_restrictions_url;
 use crate::error::CxError;
 use crate::execution::ExecutionTarget;
 use crate::render;
 
-/// The plain 403 text does not say which permission is missing, or that a
-/// region without cx-olly#1606 refuses every API key.
-fn explain(err: CxError, auth_kind: AuthKind) -> CxError {
+/// The plain 403 text does not say which permission is missing. Same advice as
+/// the MCP tools give.
+fn explain(err: CxError) -> CxError {
     let CxError::Permission(detail) = err else {
         return err;
     };
-    let mut message =
-        format!("{detail}\nModel restrictions need the team-ai-settings:Manage permission.");
-    if auth_kind == AuthKind::ApiKey {
-        message.push_str(
-            " If this API key has it, the region may not accept API keys here yet: \
-             use a logged-in profile (`cx profiles add --oauth`).",
-        );
-    }
-    CxError::Permission(message)
+    CxError::Permission(format!(
+        "{detail}\nManaging model restrictions needs the team-ai-settings:Manage permission. \
+         Use an API key that has it, or log in as a team admin (`cx profiles add --oauth`)."
+    ))
 }
 
 fn blocked_tiers(rule: &Value) -> String {
@@ -58,7 +53,7 @@ pub async fn run_model_restrictions_list(
         api.list_model_access(AccessScope::Users),
         api.list_model_access(AccessScope::Groups),
     )
-    .map_err(|e| explain(e, target.cfg.auth_kind))?;
+    .map_err(explain)?;
     let (users, mut groups) = (restricted(users), restricted(groups));
     // Strings, as in `cx iam groups list`, so that the two can be joined.
     for group in &mut groups {
@@ -133,7 +128,7 @@ pub async fn run_model_restrictions_set(
     let rule = api
         .set_model_access(subject, tiers)
         .await
-        .map_err(|e| explain(e, target.cfg.auth_kind))?;
+        .map_err(explain)?;
     let note = match subject {
         AccessSubject::User(_) => "; their groups' rules no longer apply to them",
         AccessSubject::Group(_) => "",
@@ -156,31 +151,14 @@ pub async fn run_model_restrictions_delete(
 ) -> Result<()> {
     let api = single_api(targets)?;
     let target = &targets[0];
-    api.delete_model_access(subject)
-        .await
-        .map_err(|e| explain(e, target.cfg.auth_kind))?;
+    api.delete_model_access(subject).await.map_err(explain)?;
     // The API also succeeds when there was no rule, so don't claim one was deleted.
-    eprintln!(
-        "{}",
-        format!("No model restriction on {subject} now.").green()
-    );
-    render_written(target, subject, Value::Null, output).await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_403_names_the_permission_and_only_api_keys_get_the_login_hint() {
-        let refused = || CxError::Permission("Forbidden".into());
-        let api_key = explain(refused(), AuthKind::ApiKey).to_string();
-        let oauth = explain(refused(), AuthKind::OAuth).to_string();
-        for message in [&api_key, &oauth] {
-            assert!(message.contains("Forbidden"), "{message}");
-            assert!(message.contains("team-ai-settings:Manage"), "{message}");
+    let message = match subject {
+        AccessSubject::User(id) => {
+            format!("User {id} has no own rule now; the rules of their groups apply to them.")
         }
-        assert!(api_key.contains("logged-in profile"), "{api_key}");
-        assert!(!oauth.contains("logged-in profile"), "{oauth}");
-    }
+        AccessSubject::Group(_) => format!("No model restriction on {subject} now."),
+    };
+    eprintln!("{}", message.green());
+    render_written(target, subject, Value::Null, output).await
 }

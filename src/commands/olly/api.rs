@@ -781,20 +781,16 @@ impl AccessSubject {
         }
     }
 
-    /// The ID as the API returns it: a string for users, a number for groups.
-    pub fn id(&self) -> Value {
+    /// A string for groups too, like the `group_id` of `cx iam groups list`.
+    pub fn id(&self) -> String {
         match self {
-            Self::User(id) => json!(id.to_string()),
-            Self::Group(id) => json!(id),
+            Self::User(id) => id.to_string(),
+            Self::Group(id) => id.to_string(),
         }
     }
 
     fn path(&self) -> String {
-        let scope = self.scope().path();
-        match self {
-            Self::User(id) => format!("{MODEL_ACCESS_BASE}/{scope}/{id}"),
-            Self::Group(id) => format!("{MODEL_ACCESS_BASE}/{scope}/{id}"),
-        }
+        format!("{MODEL_ACCESS_BASE}/{}/{}", self.scope().path(), self.id())
     }
 }
 

@@ -25,14 +25,14 @@ cx olly model-restrictions delete --group <group-id> --yes
 Don't read a group's rule as its members' rule.
 
 1. Run `cx olly model-restrictions list -o json`.
-2. For each group with a rule, list its members: `cx iam groups users <group-id> -o json`.
+2. Get every user with their groups: `cx iam users search --all -o json` has `user_id` and `group_ids`.
 3. A user with an own rule follows only that rule. Anyone else is blocked only if all of the listed groups they are in block the tier.
 
 ### Change a rule
 
 Changes apply at once. Confirm who it is for and the tiers with the user first, then run the command with `--yes`. `--read-only` blocks `set` and `delete`.
 
-- **Giving a user their own rule** replaces what their groups block. Find their groups (`user.groupIds` in `cx iam users get <user-account-id> -o json`) in `list`. The user is blocked now only from the tiers that every one of those groups with a rule blocks. Repeat those tiers in `--block`, unless the admin wants them unblocked. If you can't read the user's groups, say so, and go on only if the admin confirms.
+- **Giving a user their own rule** replaces what their groups block. Find their groups (`group_ids` in `cx iam users search --query <name-or-email> -o json`) in `list`. The user is blocked now only from the tiers that every one of those groups with a rule blocks. Repeat those tiers in `--block`, unless the admin wants them unblocked. If you can't read the user's groups, say so, and go on only if the admin confirms.
 - **Unblocking everything for a group:** delete its rule; `--allow-all` works only for a user. Members who are also in another group with a rule then follow that rule, which can keep a tier blocked or even block a new one, so check the other rules first and tell the admin.
 - **Deleting a user's rule** makes the rules of their groups apply again. To let them use every model, use `set --allow-all` instead.
 - **Blocking `balanced`** also blocks Olly's default model: chats then start on a rapid model.
@@ -40,7 +40,7 @@ Changes apply at once. Confirm who it is for and the tiers with the user first, 
 
 ### IDs
 
-- `--user` takes the `user_id` (a UUID) from `cx iam users search --query <name-or-email> -o json`, not the `user_account_id`, which is what `cx iam users get` takes. If several people match, ask which one.
+- `--user` takes the `user_id` (a UUID) from `cx iam users search --query <name-or-email> -o json`, not the `user_account_id`. If several people match, ask which one.
 - `--group` takes the numeric `group_id` from `cx iam groups list -o json`.
 - Only active users can get a rule. **404** on `set` means the user or group is not in this team, or the user is not active.
 

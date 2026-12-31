@@ -20,6 +20,8 @@ fn group_to_json(group: &TeamGroup, include_profile: bool, profile: &str) -> Val
         "team_id": group.team_id,
         "group_type": group.group_type,
         "created_at": group.created_at,
+        "role": group.role.as_ref().map(|r| json!({"id": r.role_id, "name": r.name})),
+        "scope": group.scope.as_ref().map(|sc| json!({"id": sc.scope_id})),
     });
     if include_profile {
         if let Value::Object(ref mut m) = v {
@@ -98,11 +100,12 @@ pub async fn run_list(
                         group.display_name().to_string(),
                         String::new(), // Members count not available in list response
                         group.display_description().to_string(),
+                        group.role_name().to_string(),
                     ]
                 })
                 .collect();
             render::render_table(
-                &["Group ID", "Name", "Members Count", "Description"],
+                &["Group ID", "Name", "Members Count", "Description", "Role"],
                 rows,
                 include_profile,
             );
@@ -159,11 +162,12 @@ pub async fn run_get(
                         group.display_name().to_string(),
                         group.display_description().to_string(),
                         group.group_type.clone().unwrap_or_default(),
+                        group.role_name().to_string(),
                     ]
                 })
                 .collect();
             render::render_table(
-                &["Group ID", "Name", "Description", "Type"],
+                &["Group ID", "Name", "Description", "Type", "Role"],
                 rows,
                 include_profile,
             );
@@ -223,11 +227,12 @@ pub async fn run_get_by_name(
                         group.display_name().to_string(),
                         group.display_description().to_string(),
                         group.group_type.clone().unwrap_or_default(),
+                        group.role_name().to_string(),
                     ]
                 })
                 .collect();
             render::render_table(
-                &["Group ID", "Name", "Description", "Type"],
+                &["Group ID", "Name", "Description", "Type", "Role"],
                 rows,
                 include_profile,
             );

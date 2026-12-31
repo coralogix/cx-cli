@@ -262,3 +262,130 @@ async fn paging_stops_when_a_page_token_repeats() {
             .unwrap_or_else(|_| panic!("the page walk must stop: {answers:?}"));
     }
 }
+
+/// Runs the real binary, because the in-process runners print to the test's own stdout.
+fn cx_groups(server_uri: &str, output: &str, args: &[&str]) -> String {
+    let home = std::env::temp_dir().join(format!("cx-cli-groups-home-{}", uuid::Uuid::new_v4()));
+    let profiles = home.join(".cx").join("profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(
+        profiles.join("mock.toml"),
+        format!("auth = \"api_key\"\ncredential_storage = \"file\"\napi_key = \"test-key\"\nregion = \"{server_uri}\"\n"),
+    )
+    .unwrap();
+    let out = assert_cmd::Command::cargo_bin("cx")
+        .unwrap()
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env("CX_HOME", &home)
+        .env("NO_COLOR", "1")
+        .env_remove("CX_API_KEY")
+        .env_remove("CX_REGION")
+        .env_remove("CX_PROFILE")
+        .args(["--profile", "mock", "-o", output, "iam", "groups"])
+        .args(args)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&home).unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn group_with_role_and_scope() -> serde_json::Value {
+    json!({
+        "groupId": 101,
+        "name": "with-role",
+        "role": { "roleId": 104, "name": "Reader", "description": "Read only" },
+        "scope": { "scopeId": "scope-101" }
+    })
+}
+
+fn group_without_role_or_scope() -> serde_json::Value {
+    json!({ "groupId": 102, "name": "bare" })
+}
+
+async fn mount_groups(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path(GROUPS_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "groups": [group_with_role_and_scope(), group_without_role_or_scope()]
+        })))
+        .mount(server)
+        .await;
+    for (id, group) in [
+        ("101", group_with_role_and_scope()),
+        ("102", group_without_role_or_scope()),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("{GROUPS_PATH}/id/{id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "group": group })))
+            .mount(server)
+            .await;
+    }
+    for group in [group_with_role_and_scope(), group_without_role_or_scope()] {
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "{GROUPS_PATH}/name/{}",
+                group["name"].as_str().unwrap()
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "group": group })))
+            .mount(server)
+            .await;
+    }
+}
+
+fn parse(out: &str) -> serde_json::Value {
+    serde_json::from_str(out).unwrap_or_else(|e| panic!("not JSON ({e}): {out}"))
+}
+
+#[tokio::test]
+async fn json_output_has_the_role_and_scope_of_a_group() {
+    let server = MockServer::start().await;
+    mount_groups(&server).await;
+    let uri = server.uri();
+
+    let list = parse(&cx_groups(&uri, "json", &["list"]));
+    let get = parse(&cx_groups(&uri, "json", &["get", "101"]));
+    let by_name = parse(&cx_groups(&uri, "json", &["get-by-name", "with-role"]));
+    for group in [&list[0], &get, &by_name] {
+        assert_eq!(group["group_id"], "101");
+        assert_eq!(group["role"], json!({ "id": "104", "name": "Reader" }));
+        assert_eq!(group["scope"], json!({ "id": "scope-101" }));
+    }
+}
+
+#[tokio::test]
+async fn json_output_keeps_working_for_a_group_without_role_or_scope() {
+    let server = MockServer::start().await;
+    mount_groups(&server).await;
+    let uri = server.uri();
+
+    let list = parse(&cx_groups(&uri, "json", &["list"]));
+    let get = parse(&cx_groups(&uri, "json", &["get", "102"]));
+    let by_name = parse(&cx_groups(&uri, "json", &["get-by-name", "bare"]));
+    for group in [&list[1], &get, &by_name] {
+        assert_eq!(group["group_id"], "102");
+        assert_eq!(group["name"], "bare");
+        assert!(group["role"].is_null());
+        assert!(group["scope"].is_null());
+    }
+}
+
+#[tokio::test]
+async fn tables_show_the_role_name() {
+    let server = MockServer::start().await;
+    mount_groups(&server).await;
+    let uri = server.uri();
+
+    for out in [
+        cx_groups(&uri, "text", &["list"]),
+        cx_groups(&uri, "text", &["get", "101"]),
+        cx_groups(&uri, "text", &["get-by-name", "with-role"]),
+    ] {
+        assert!(out.contains("Role"), "{out}");
+        assert!(out.contains("Reader"), "{out}");
+    }
+    // A group without a role still renders.
+    let out = cx_groups(&uri, "text", &["get", "102"]);
+    assert!(out.contains("bare"), "{out}");
+}

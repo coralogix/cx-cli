@@ -12,7 +12,10 @@ fn team_groups_list() {
     }
     // The test team has seed groups.
     let v = harness::run_ok_json(&["iam", "groups", "list", "-o", "json"]);
-    harness::assert_nonempty_array_of_objects_with_keys(&v, &["group_id", "name", "team_id"]);
+    harness::assert_nonempty_array_of_objects_with_keys(
+        &v,
+        &["group_id", "name", "team_id", "role", "scope"],
+    );
 }
 
 /// `--page-size 1` forces one group per request, so the command must follow
@@ -118,7 +121,7 @@ fn team_groups_get() {
         }
     };
     let v = harness::run_ok_json(&["iam", "groups", "get", &id, "-o", "json"]);
-    harness::assert_get_response(&v, &["group_id", "name"]);
+    harness::assert_get_response(&v, &["group_id", "name", "role", "scope"]);
     assert_eq!(v["group_id"], id);
 }
 
@@ -170,8 +173,12 @@ fn team_groups_lifecycle() {
     let got = harness::run_ok_json(&["iam", "groups", "get", &id, "-o", "json"]);
     harness::assert_get_response(&got, &["group_id", "name"]);
     assert_eq!(got["name"], name);
+    assert_eq!(got["role"]["name"], "Read-Only User", "get: {got}");
+    assert!(got["role"]["id"].is_string(), "get: {got}");
     let by_name = harness::run_ok_json(&["iam", "groups", "get-by-name", &name, "-o", "json"]);
     assert_eq!(by_name["group_id"], id);
+    assert_eq!(by_name["role"], got["role"], "get-by-name: {by_name}");
+    assert_eq!(by_name["scope"], got["scope"], "get-by-name: {by_name}");
 
     // users of the (empty) group
     let users = harness::run_ok_json(&["iam", "groups", "users", &id, "-o", "json"]);
@@ -180,9 +187,13 @@ fn team_groups_lifecycle() {
     // list contains it
     let found = harness::eventually(10, Duration::from_secs(2), || {
         let list = harness::run_ok_json(&["iam", "groups", "list", "-o", "json"]);
-        harness::find_by_name(&list, "name", &name).map(|_| ())
+        harness::find_by_name(&list, "name", &name).map(|g| g["role"].clone())
     });
-    assert!(found.is_some(), "groups list should contain {name}");
+    assert_eq!(
+        found,
+        Some(got["role"].clone()),
+        "groups list should contain {name} with the same role as get"
+    );
 
     // update: rename + description
     let renamed = format!("{name}-renamed");

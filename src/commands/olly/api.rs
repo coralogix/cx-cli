@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
+use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use uuid::Uuid;
 
 use crate::api_client::CxClient;
 use crate::error::Result;
@@ -755,11 +757,19 @@ impl AccessScope {
     }
 }
 
-/// The one user or group a rule belongs to. User IDs are UUIDs, checked when
-/// the command line is parsed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The tiers a rule can block. `rapid` can't be blocked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum BlockableTier {
+    Deep,
+    Balanced,
+}
+
+/// The one user or group a rule belongs to. Typed IDs keep any other text out
+/// of the URL path, where it could reach another resource.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccessSubject {
-    User(String),
+    User(Uuid),
     Group(u64),
 }
 
@@ -774,7 +784,7 @@ impl AccessSubject {
     /// The ID as the API returns it: a string for users, a number for groups.
     pub fn id(&self) -> Value {
         match self {
-            Self::User(id) => json!(id),
+            Self::User(id) => json!(id.to_string()),
             Self::Group(id) => json!(id),
         }
     }
@@ -809,7 +819,7 @@ impl OllyApi {
     pub async fn set_model_access(
         &self,
         subject: &AccessSubject,
-        blocked_tiers: &[String],
+        blocked_tiers: &[BlockableTier],
     ) -> Result<Value> {
         self.client
             .put(&subject.path(), &json!({ "blocked_tiers": blocked_tiers }))
@@ -889,8 +899,8 @@ mod model_access_tests {
     #[test]
     fn model_access_paths_name_the_scope_and_id() {
         assert_eq!(
-            AccessSubject::User("u-1".into()).path(),
-            "/api/v2/olly/team-settings/model-access/users/u-1"
+            AccessSubject::User(Uuid::from_u128(1)).path(),
+            "/api/v2/olly/team-settings/model-access/users/00000000-0000-0000-0000-000000000001"
         );
         assert_eq!(
             AccessSubject::Group(8).path(),

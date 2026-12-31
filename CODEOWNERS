@@ -36,6 +36,7 @@
 # === AI Center (GenAI applications, evaluations, policies, pricing) ===
 **/ai_center/                          @coralogix/team-cxai
 /skills/cx-ai-center/                  @coralogix/team-cxai
+/skills/cx-custom-evaluations/         @coralogix/team-cxai
 
 # === infrastructure (cloud resources catalog) ===
 **/infra/                              @coralogix/team-lumos

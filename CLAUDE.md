@@ -207,7 +207,7 @@ Which CLI commands have user-facing skills in `skills/`:
 | `cx retentions` | `cx-cost-optimization` | Covered |
 | `cx archive` | `cx-cost-optimization` | Covered |
 | `cx cases` | `cx-cases` | Covered |
-| `cx ai-center` | `cx-ai-center` | Covered (loads `ai-center-queries.md` + `dataprime-reference.md` + `spans-querying.md`) |
+| `cx ai-center` | `cx-ai-center`, `cx-custom-evaluations` | Covered (loads `ai-center-queries.md` + `dataprime-reference.md` + `spans-querying.md`; `cx-custom-evaluations` writes and repairs custom evaluation policies) |
 | `cx slos` | `cx-slos` | Covered |
 | `cx parsing-rules` | `cx-data-pipeline` | Covered |
 | `cx enrichments` | `cx-data-pipeline` | Covered |

@@ -272,8 +272,37 @@ async fn invalid_or_unconfirmed_writes_send_no_request() {
     }
 }
 
+/// Their groups can still block tiers, so it must not read as "no restriction".
 #[tokio::test]
-async fn a_403_says_which_permission_and_what_to_do_with_an_api_key() {
+async fn deleting_a_users_rule_says_that_their_groups_rules_apply() {
+    let (server, home) = server_with_profile().await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+
+    let output = cx(&home)
+        .args([
+            "olly",
+            "model-restrictions",
+            "delete",
+            "--user",
+            USER,
+            "--yes",
+        ])
+        .output()
+        .expect("cx must run");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("has no own rule now; the rules of their groups apply to them."),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("No model restriction"), "{stderr}");
+}
+
+#[tokio::test]
+async fn a_403_says_which_permission_and_how_to_get_it() {
     let (server, home) = server_with_profile().await;
     Mock::given(any())
         .respond_with(ResponseTemplate::new(403))
@@ -286,7 +315,7 @@ async fn a_403_says_which_permission_and_what_to_do_with_an_api_key() {
         &["delete", "--group", "8", "--yes"],
     ] {
         let stderr = stderr_of_failure(cx(&home).args(["olly", "model-restrictions"]).args(args));
-        for expected in ["team-ai-settings:Manage", "logged-in profile"] {
+        for expected in ["team-ai-settings:Manage", "cx profiles add --oauth"] {
             assert!(stderr.contains(expected), "{args:?}: {stderr}");
         }
     }

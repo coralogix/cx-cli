@@ -12,6 +12,7 @@ const CHATS_BASE: &str = "/api/v2/olly/v2/chats";
 const ARTIFACTS_BASE: &str = "/api/v2/olly/artifacts";
 const AUTOMATIONS_BASE: &str = "/api/v2/olly/automations";
 const USER_FILES_BASE: &str = "/api/v2/olly/user-files";
+const MODEL_ACCESS_BASE: &str = "/api/v2/olly/team-settings/model-access";
 const INTERACTION_SOURCE_HEADER: (&str, &str) = ("interaction-source", "cli");
 
 // ── Request types ──────────────────────────────────────────────────────────────
@@ -735,6 +736,93 @@ fn rule_update_body(rule: Option<&str>, enabled: Option<bool>) -> Value {
     body
 }
 
+// ── Model restrictions ─────────────────────────────────────────────────────────
+
+/// Whose model access rules: the team's users or its user groups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessScope {
+    Users,
+    Groups,
+}
+
+impl AccessScope {
+    /// The name in the URL path and in the output.
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::Users => "users",
+            Self::Groups => "groups",
+        }
+    }
+}
+
+/// The one user or group a rule belongs to. User IDs are UUIDs, checked when
+/// the command line is parsed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AccessSubject {
+    User(String),
+    Group(u64),
+}
+
+impl AccessSubject {
+    pub fn scope(&self) -> AccessScope {
+        match self {
+            Self::User(_) => AccessScope::Users,
+            Self::Group(_) => AccessScope::Groups,
+        }
+    }
+
+    /// The ID as the API returns it: a string for users, a number for groups.
+    pub fn id(&self) -> Value {
+        match self {
+            Self::User(id) => json!(id),
+            Self::Group(id) => json!(id),
+        }
+    }
+
+    fn path(&self) -> String {
+        let scope = self.scope().path();
+        match self {
+            Self::User(id) => format!("{MODEL_ACCESS_BASE}/{scope}/{id}"),
+            Self::Group(id) => format!("{MODEL_ACCESS_BASE}/{scope}/{id}"),
+        }
+    }
+}
+
+impl std::fmt::Display for AccessSubject {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::User(id) => write!(f, "user {id}"),
+            Self::Group(id) => write!(f, "group {id}"),
+        }
+    }
+}
+
+/// A rule is `{blocked_tiers}`. The API checks `team-ai-settings:Manage`.
+impl OllyApi {
+    /// Every user or group of the team, with `rule: null` for those without one.
+    pub async fn list_model_access(&self, scope: AccessScope) -> Result<Vec<Value>> {
+        let path = format!("{MODEL_ACCESS_BASE}/{}", scope.path());
+        self.client.get(&path, &[]).await
+    }
+
+    /// Replace the rule. Returns the saved rule.
+    pub async fn set_model_access(
+        &self,
+        subject: &AccessSubject,
+        blocked_tiers: &[String],
+    ) -> Result<Value> {
+        self.client
+            .put(&subject.path(), &json!({ "blocked_tiers": blocked_tiers }))
+            .await
+    }
+
+    /// Succeeds also when there is no rule, or no such user or group.
+    pub async fn delete_model_access(&self, subject: &AccessSubject) -> Result<()> {
+        let _: Value = self.client.delete(&subject.path()).await?;
+        Ok(())
+    }
+}
+
 // ── Skills ─────────────────────────────────────────────────────────────────────
 
 /// The fields of a skill a write can set. `None` leaves a field out of the
@@ -791,6 +879,23 @@ impl OllyApi {
         let path = format!("{}/{skill_id}", scope.skills_base());
         let _: Value = self.client.delete(&path).await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod model_access_tests {
+    use super::*;
+
+    #[test]
+    fn model_access_paths_name_the_scope_and_id() {
+        assert_eq!(
+            AccessSubject::User("u-1".into()).path(),
+            "/api/v2/olly/team-settings/model-access/users/u-1"
+        );
+        assert_eq!(
+            AccessSubject::Group(8).path(),
+            "/api/v2/olly/team-settings/model-access/groups/8"
+        );
     }
 }
 

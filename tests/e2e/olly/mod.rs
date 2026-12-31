@@ -639,6 +639,36 @@ fn olly_personal_rules_lifecycle() {
     rules_lifecycle(&[]);
 }
 
+/// Reads only: a rule on the shared test team would change what its users can
+/// use. The key may lack `team-ai-settings:Manage`, which is a 403.
+#[test]
+#[ignore]
+fn olly_model_restrictions_list() {
+    if harness::require_creds("olly_model_restrictions_list").is_none() {
+        return;
+    }
+    let output = harness::cx()
+        .args(["olly", "model-restrictions", "list", "-o", "json"])
+        .output()
+        .expect("cx must run");
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("team-ai-settings:Manage"),
+            "cx olly model-restrictions list failed: {stderr}"
+        );
+        eprintln!(
+            "[e2e] not covered: olly model-restrictions list - {}",
+            harness::redact(stderr.trim())
+        );
+        return;
+    }
+    let v: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .expect("olly model-restrictions list -o json must print valid JSON");
+    harness::assert_array_of_objects_with_keys(&v["users"], &["user_id", "email", "rule"]);
+    harness::assert_array_of_objects_with_keys(&v["groups"], &["group_id", "group_name", "rule"]);
+}
+
 const SKILL_KEYS: &[&str] = &[
     "id",
     "name",

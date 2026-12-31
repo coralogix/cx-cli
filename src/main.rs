@@ -4571,7 +4571,14 @@ enum ScopesCmd {
 
 #[derive(Subcommand)]
 enum UsersCmd {
-    /// Search users.
+    /// Search users. Each user comes with the IDs of their groups.
+    #[command(after_help = "\
+Text output shows at most 5 group IDs per user. -o json has them all as a
+list, and -o agents has them all in one space-separated cell.
+
+Examples:
+  cx iam users search --query jane
+  cx iam users search --all -o json")]
     Search {
         /// Show only users whose name or email contains this text
         /// (case-insensitive). Searches all pages.

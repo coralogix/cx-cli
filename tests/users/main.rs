@@ -166,3 +166,51 @@ async fn search_all_stops_when_a_page_token_repeats() {
         .expect("run_search should succeed");
     }
 }
+
+/// The API may send IDs as numbers or strings. JSON prints strings, like
+/// `cx iam groups list`. Agents output keeps one line per user, so its group
+/// IDs share a cell.
+#[tokio::test]
+async fn search_shows_group_ids_in_every_output() {
+    let server = MockServer::start().await;
+    mount_whoami(&server).await;
+    Mock::given(method("GET"))
+        .and(path(SEARCH_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "users": [
+                { "userId": "u-many", "groupIds": [11, 12, 13, 14, 15, 16, 17] },
+                { "userId": "u-five", "groupIds": ["21", "22", "23", "24", "25"] },
+                { "userId": "u-none" },
+                { "userId": "u-null", "groupIds": null }
+            ]
+        })))
+        .mount(&server)
+        .await;
+    let search = |format: &str| {
+        let output = cx(&server)
+            .args(["iam", "users", "search", "-o", format])
+            .output()
+            .expect("failed to run cx");
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    let users: Value = serde_json::from_str(&search("json")).unwrap();
+    assert_eq!(
+        users[0]["group_ids"],
+        json!(["11", "12", "13", "14", "15", "16", "17"])
+    );
+    assert_eq!(users[1]["group_ids"], json!(["21", "22", "23", "24", "25"]));
+    assert_eq!(users[2]["group_ids"], json!([]));
+    assert_eq!(users[3]["group_ids"], json!([]));
+
+    let agents = search("agents");
+    assert_eq!(agents.lines().count(), 5, "header and 4 rows: {agents}");
+    assert!(agents.contains("11 12 13 14 15 16 17"), "{agents}");
+
+    let text = search("text");
+    assert!(text.contains("Group IDs"), "{text}");
+    assert!(text.contains("11 12 13 14 15 +2 more"), "{text}");
+    assert!(text.contains("21 22 23 24 25 "), "{text}");
+    assert_eq!(text.matches("more").count(), 1, "{text}");
+}

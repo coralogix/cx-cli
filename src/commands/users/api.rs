@@ -6,6 +6,7 @@ use serde_json::Value;
 use crate::error::Result;
 
 use crate::api_client::CxClient;
+use crate::serde_helpers::strings_or_numbers;
 
 // --- Response types ---
 
@@ -18,6 +19,9 @@ pub struct User {
     pub first_name: Option<String>,
     pub last_name: Option<String>,
     pub status: Option<String>,
+    /// Strings, like the `group_id` of `cx iam groups list`, so the two join.
+    #[serde(default, deserialize_with = "strings_or_numbers")]
+    pub group_ids: Vec<String>,
 }
 
 impl User {
@@ -38,6 +42,22 @@ impl User {
 
     pub fn display_status(&self) -> &str {
         self.status.as_deref().unwrap_or("-")
+    }
+
+    /// All group IDs, separated by spaces.
+    pub fn joined_group_ids(&self) -> String {
+        self.group_ids.join(" ")
+    }
+
+    /// A user can be in over a hundred groups, too many for a table cell.
+    pub fn display_group_ids(&self) -> String {
+        const MAX_SHOWN: usize = 5;
+        match self.group_ids.len().checked_sub(MAX_SHOWN) {
+            Some(hidden @ 1..) => {
+                format!("{} +{hidden} more", self.group_ids[..MAX_SHOWN].join(" "))
+            }
+            _ => self.joined_group_ids(),
+        }
     }
 }
 
@@ -244,9 +264,11 @@ mod tests {
             first_name: None,
             last_name: None,
             status: None,
+            group_ids: vec![],
         };
         assert_eq!(user.display_name(), "-");
         assert_eq!(user.display_username(), "-");
         assert_eq!(user.display_status(), "-");
+        assert_eq!(user.display_group_ids(), "");
     }
 }

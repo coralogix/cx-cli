@@ -12,13 +12,20 @@ use crate::execution::{fan_out, report_errors_and_collect_successes, ExecutionTa
 use crate::render;
 use api::{User, UsersApi};
 
-fn user_to_json(user: &User, include_profile: bool, profile: &str) -> Value {
+fn user_to_json(user: &User, include_profile: bool, profile: &str, output: OutputFormat) -> Value {
+    // A list in a row makes TOON print every field of every user on its own
+    // line, which doubles the output. One cell keeps the table.
+    let group_ids = match output {
+        OutputFormat::Toon => json!(user.joined_group_ids()),
+        _ => json!(user.group_ids),
+    };
     let mut v = json!({
         "user_id": user.user_id,
         "user_account_id": user.user_account_id,
         "name": user.display_name(),
         "email": user.display_username(),
         "status": user.display_status(),
+        "group_ids": group_ids,
     });
     if include_profile {
         if let Value::Object(ref mut m) = v {
@@ -139,7 +146,7 @@ pub async fn run_search(
             .await;
         }
         for user in users {
-            let user_json = user_to_json(&user, include_profile, &profile);
+            let user_json = user_to_json(&user, include_profile, &profile, output);
             all_json.push(user_json);
             all_items.push((profile.clone(), user));
         }
@@ -167,11 +174,12 @@ pub async fn run_search(
                         user.display_username().to_string(),
                         String::new(), // Role not available in search response
                         user.display_status().to_string(),
+                        user.display_group_ids(),
                     ]
                 })
                 .collect();
             render::render_table(
-                &["User ID", "Name", "Email", "Role", "Status"],
+                &["User ID", "Name", "Email", "Role", "Status", "Group IDs"],
                 rows,
                 include_profile,
             );

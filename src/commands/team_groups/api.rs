@@ -32,6 +32,23 @@ where
     )
 }
 
+/// The role a group grants, as the API returns it on every group.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupRole {
+    #[serde(default, deserialize_with = "deserialize_opt_id_string")]
+    pub role_id: Option<String>,
+    pub name: Option<String>,
+}
+
+/// The scope a group is limited to; the API returns only its ID.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupScope {
+    #[serde(default, deserialize_with = "deserialize_opt_id_string")]
+    pub scope_id: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TeamGroup {
@@ -40,8 +57,8 @@ pub struct TeamGroup {
     pub name: Option<String>,
     pub description: Option<String>,
     pub team_id: Option<i64>,
-    pub role: Option<Value>,
-    pub scope: Option<Value>,
+    pub role: Option<GroupRole>,
+    pub scope: Option<GroupScope>,
     pub group_type: Option<String>,
     pub group_origin: Option<String>,
     pub external_id: Option<String>,
@@ -56,6 +73,14 @@ impl TeamGroup {
 
     pub fn display_description(&self) -> &str {
         self.description.as_deref().unwrap_or("-")
+    }
+
+    /// Name of the group's role, or an empty string when it has none.
+    pub fn role_name(&self) -> &str {
+        self.role
+            .as_ref()
+            .and_then(|r| r.name.as_deref())
+            .unwrap_or("")
     }
 }
 
@@ -386,5 +411,24 @@ mod tests {
         };
         assert_eq!(group.display_name(), "-");
         assert_eq!(group.display_description(), "-");
+        assert_eq!(group.role_name(), "");
+    }
+
+    #[test]
+    fn deserialize_group_role_and_scope() {
+        let json = json!({
+            "group": {
+                "groupId": 7,
+                "name": "Ops",
+                "role": { "roleId": 104, "name": "Reader", "description": "d" },
+                "scope": { "scopeId": "scope-7" }
+            }
+        });
+        let resp: GetTeamGroupResponse = serde_json::from_value(json).unwrap();
+        let group = resp.group.unwrap();
+        let role = group.role.as_ref().unwrap();
+        assert_eq!(role.role_id.as_deref(), Some("104"));
+        assert_eq!(group.role_name(), "Reader");
+        assert_eq!(group.scope.unwrap().scope_id.as_deref(), Some("scope-7"));
     }
 }

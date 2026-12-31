@@ -6,6 +6,7 @@ use serde_json::Value;
 use crate::error::Result;
 
 use crate::api_client::CxClient;
+use crate::serde_helpers::strings_or_numbers;
 
 // --- Response types ---
 
@@ -18,8 +19,9 @@ pub struct User {
     pub first_name: Option<String>,
     pub last_name: Option<String>,
     pub status: Option<String>,
-    #[serde(default)]
-    pub group_ids: Vec<i64>,
+    /// Strings, like the `group_id` of `cx iam groups list`, so the two join.
+    #[serde(default, deserialize_with = "strings_or_numbers")]
+    pub group_ids: Vec<String>,
 }
 
 impl User {
@@ -44,7 +46,7 @@ impl User {
 
     /// All group IDs, separated by spaces.
     pub fn joined_group_ids(&self) -> String {
-        join_ids(&self.group_ids)
+        self.group_ids.join(" ")
     }
 
     /// A user can be in over a hundred groups, too many for a table cell.
@@ -52,15 +54,11 @@ impl User {
         const MAX_SHOWN: usize = 5;
         match self.group_ids.len().checked_sub(MAX_SHOWN) {
             Some(hidden @ 1..) => {
-                format!("{} +{hidden} more", join_ids(&self.group_ids[..MAX_SHOWN]))
+                format!("{} +{hidden} more", self.group_ids[..MAX_SHOWN].join(" "))
             }
             _ => self.joined_group_ids(),
         }
     }
-}
-
-fn join_ids(ids: &[i64]) -> String {
-    ids.iter().map(i64::to_string).collect::<Vec<_>>().join(" ")
 }
 
 #[derive(Debug, Deserialize)]

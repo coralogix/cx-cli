@@ -167,7 +167,9 @@ async fn search_all_stops_when_a_page_token_repeats() {
     }
 }
 
-/// Agents output keeps one line per user, so its group IDs share a cell.
+/// The API may send IDs as numbers or strings. JSON prints strings, like
+/// `cx iam groups list`. Agents output keeps one line per user, so its group
+/// IDs share a cell.
 #[tokio::test]
 async fn search_shows_group_ids_in_every_output() {
     let server = MockServer::start().await;
@@ -177,8 +179,9 @@ async fn search_shows_group_ids_in_every_output() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "users": [
                 { "userId": "u-many", "groupIds": [11, 12, 13, 14, 15, 16, 17] },
-                { "userId": "u-five", "groupIds": [21, 22, 23, 24, 25] },
-                { "userId": "u-none" }
+                { "userId": "u-five", "groupIds": ["21", "22", "23", "24", "25"] },
+                { "userId": "u-none" },
+                { "userId": "u-null", "groupIds": null }
             ]
         })))
         .mount(&server)
@@ -193,11 +196,16 @@ async fn search_shows_group_ids_in_every_output() {
     };
 
     let users: Value = serde_json::from_str(&search("json")).unwrap();
-    assert_eq!(users[0]["group_ids"], json!([11, 12, 13, 14, 15, 16, 17]));
+    assert_eq!(
+        users[0]["group_ids"],
+        json!(["11", "12", "13", "14", "15", "16", "17"])
+    );
+    assert_eq!(users[1]["group_ids"], json!(["21", "22", "23", "24", "25"]));
     assert_eq!(users[2]["group_ids"], json!([]));
+    assert_eq!(users[3]["group_ids"], json!([]));
 
     let agents = search("agents");
-    assert_eq!(agents.lines().count(), 4, "header and 3 rows: {agents}");
+    assert_eq!(agents.lines().count(), 5, "header and 4 rows: {agents}");
     assert!(agents.contains("11 12 13 14 15 16 17"), "{agents}");
 
     let text = search("text");

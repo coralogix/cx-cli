@@ -130,15 +130,15 @@ Users carry no role IDs: roles are assigned through groups. A user's groups are 
 
 ### Step 3: List Groups and Memberships
 
-```bash
-cx iam groups list -o json
-```
-
-For each group, check members:
+Match the `group_ids` of each user with the group names. Two calls cover the whole team, so don't call `cx iam groups users` for each group:
 
 ```bash
-cx iam groups users <group-id> -o json
+cx iam users search --all -o json | jq --slurpfile groups <(cx iam groups list -o json) '
+  ($groups[0] | map({key: .group_id, value: .name}) | from_entries) as $names
+  | [.[] | {user_id, email, status, groups: [.group_ids[] | {group_id: ., name: $names[.]}]}]'
 ```
+
+IDs are strings in both outputs.
 
 ### Step 4: Inventory API Keys
 

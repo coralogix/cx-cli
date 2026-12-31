@@ -12,14 +12,20 @@ use crate::execution::{fan_out, report_errors_and_collect_successes, ExecutionTa
 use crate::render;
 use api::{User, UsersApi};
 
-fn user_to_json(user: &User, include_profile: bool, profile: &str) -> Value {
+fn user_to_json(user: &User, include_profile: bool, profile: &str, output: OutputFormat) -> Value {
+    // A list in a row makes TOON print every field of every user on its own
+    // line, which doubles the output. One cell keeps the table.
+    let group_ids = match output {
+        OutputFormat::Toon => json!(user.joined_group_ids()),
+        _ => json!(user.group_ids),
+    };
     let mut v = json!({
         "user_id": user.user_id,
         "user_account_id": user.user_account_id,
         "name": user.display_name(),
         "email": user.display_username(),
         "status": user.display_status(),
-        "group_ids": user.group_ids,
+        "group_ids": group_ids,
     });
     if include_profile {
         if let Value::Object(ref mut m) = v {
@@ -140,7 +146,7 @@ pub async fn run_search(
             .await;
         }
         for user in users {
-            let user_json = user_to_json(&user, include_profile, &profile);
+            let user_json = user_to_json(&user, include_profile, &profile, output);
             all_json.push(user_json);
             all_items.push((profile.clone(), user));
         }
@@ -149,11 +155,6 @@ pub async fn run_search(
     match output {
         OutputFormat::Json => render::render_json(&all_json)?,
         OutputFormat::Toon => {
-            // A list in a row makes TOON print every field of every user on
-            // its own line, which doubles the output. One cell keeps the table.
-            for (row, (_, user)) in all_json.iter_mut().zip(&all_items) {
-                row["group_ids"] = json!(user.joined_group_ids());
-            }
             let toon =
                 toon_encode(&all_json).map_err(|e| anyhow::anyhow!("TOON encoding failed: {e}"))?;
             println!("{toon}");

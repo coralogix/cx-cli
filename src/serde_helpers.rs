@@ -11,3 +11,24 @@ where
         other => other.to_string(),
     }))
 }
+
+/// A list of IDs, each sent as a string or a number. A null list is empty.
+pub fn strings_or_numbers<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Id {
+        String(String),
+        Number(i64),
+    }
+    let ids = Option::<Vec<Id>>::deserialize(deserializer)?.unwrap_or_default();
+    Ok(ids
+        .into_iter()
+        .map(|id| match id {
+            Id::String(s) => s,
+            Id::Number(n) => n.to_string(),
+        })
+        .collect())
+}

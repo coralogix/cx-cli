@@ -3,7 +3,14 @@ use std::sync::OnceLock;
 use crate::harness;
 use serde_json::Value;
 
-const USER_KEYS: &[&str] = &["user_id", "user_account_id", "name", "email", "status"];
+const USER_KEYS: &[&str] = &[
+    "user_id",
+    "user_account_id",
+    "name",
+    "email",
+    "status",
+    "group_ids",
+];
 
 #[test]
 #[ignore]

@@ -10,7 +10,7 @@ description: >
   "API key admin", "team member keys", "group membership",
   or wants to audit, manage, or configure access controls for a Coralogix account.
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 # Platform Admin Skill
@@ -83,7 +83,7 @@ Run `cx whoami` to get the team ID, team name, and user behind the active profil
 
 | Command | Purpose |
 |---|---|
-| `cx iam users search` | Search users. `--query` matches name or email (substring, case-insensitive) across all pages; `--all` fetches every page; otherwise one page of up to 300, with a `--page-token` hint on stderr when more exist |
+| `cx iam users search` | Search users, with the `group_ids` of each. `--query` matches name or email (substring, case-insensitive) across all pages; `--all` fetches every page; otherwise one page of up to 300, with a `--page-token` hint on stderr when more exist |
 | `cx iam users get <user-account-id>` | Get a single user by its numeric `user_account_id` from search (the `user_id` UUID is rejected) |
 | `cx iam users create --from-file` | Create user(s) |
 | `cx iam users update --from-file` | Update user(s) |
@@ -116,7 +116,7 @@ Use this workflow to produce a comprehensive access report:
 ### Step 1: List All Users
 
 ```bash
-cx iam users search --all -o json | jq '[.[] | {user_account_id, user_id, name, email, status}]'
+cx iam users search --all -o json | jq '[.[] | {user_account_id, user_id, name, email, status, group_ids}]'
 ```
 
 ### Step 2: List Roles
@@ -126,7 +126,7 @@ cx iam roles list -o json
 cx iam roles system -o json
 ```
 
-Users carry no role IDs: roles are assigned through groups. A user's groups are the `groupIds` in `cx iam users get <user-account-id> -o json`. The groups commands do not print a group's role yet, so confirm which role a group grants in the Coralogix UI.
+Users carry no role IDs: roles are assigned through groups. A user's groups are the `group_ids` in `cx iam users search -o json`; text output shows only the first five. The groups commands do not print a group's role yet, so confirm which role a group grants in the Coralogix UI.
 
 ### Step 3: List Groups and Memberships
 

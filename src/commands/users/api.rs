@@ -18,6 +18,8 @@ pub struct User {
     pub first_name: Option<String>,
     pub last_name: Option<String>,
     pub status: Option<String>,
+    #[serde(default)]
+    pub group_ids: Vec<i64>,
 }
 
 impl User {
@@ -39,6 +41,26 @@ impl User {
     pub fn display_status(&self) -> &str {
         self.status.as_deref().unwrap_or("-")
     }
+
+    /// All group IDs, separated by spaces.
+    pub fn joined_group_ids(&self) -> String {
+        join_ids(&self.group_ids)
+    }
+
+    /// A user can be in over a hundred groups, too many for a table cell.
+    pub fn display_group_ids(&self) -> String {
+        const MAX_SHOWN: usize = 5;
+        match self.group_ids.len().checked_sub(MAX_SHOWN) {
+            Some(hidden @ 1..) => {
+                format!("{} +{hidden} more", join_ids(&self.group_ids[..MAX_SHOWN]))
+            }
+            _ => self.joined_group_ids(),
+        }
+    }
+}
+
+fn join_ids(ids: &[i64]) -> String {
+    ids.iter().map(i64::to_string).collect::<Vec<_>>().join(" ")
 }
 
 #[derive(Debug, Deserialize)]
@@ -244,9 +266,11 @@ mod tests {
             first_name: None,
             last_name: None,
             status: None,
+            group_ids: vec![],
         };
         assert_eq!(user.display_name(), "-");
         assert_eq!(user.display_username(), "-");
         assert_eq!(user.display_status(), "-");
+        assert_eq!(user.display_group_ids(), "");
     }
 }

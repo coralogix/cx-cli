@@ -19,6 +19,7 @@ fn user_to_json(user: &User, include_profile: bool, profile: &str) -> Value {
         "name": user.display_name(),
         "email": user.display_username(),
         "status": user.display_status(),
+        "group_ids": user.group_ids,
     });
     if include_profile {
         if let Value::Object(ref mut m) = v {
@@ -148,6 +149,11 @@ pub async fn run_search(
     match output {
         OutputFormat::Json => render::render_json(&all_json)?,
         OutputFormat::Toon => {
+            // A list in a row makes TOON print every field of every user on
+            // its own line, which doubles the output. One cell keeps the table.
+            for (row, (_, user)) in all_json.iter_mut().zip(&all_items) {
+                row["group_ids"] = json!(user.joined_group_ids());
+            }
             let toon =
                 toon_encode(&all_json).map_err(|e| anyhow::anyhow!("TOON encoding failed: {e}"))?;
             println!("{toon}");
@@ -167,11 +173,12 @@ pub async fn run_search(
                         user.display_username().to_string(),
                         String::new(), // Role not available in search response
                         user.display_status().to_string(),
+                        user.display_group_ids(),
                     ]
                 })
                 .collect();
             render::render_table(
-                &["User ID", "Name", "Email", "Role", "Status"],
+                &["User ID", "Name", "Email", "Role", "Status", "Group IDs"],
                 rows,
                 include_profile,
             );

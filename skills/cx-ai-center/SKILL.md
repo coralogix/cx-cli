@@ -124,6 +124,9 @@ matching `list` command (never guess or make the user paste a UUID).
 | `cx ai-center custom-evaluations add <evaluation-id> <application-id>` | Attach a policy to an app *(write)* |
 | `cx ai-center custom-evaluations remove <evaluation-id> <application-id>` | Detach (reversible) *(write)* |
 
+**To write, check or repair a custom policy, use the `cx-custom-evaluations` skill.** It has the
+placeholders a policy needs and what an example's `score` means (`"0"` prohibited, `"1"` acceptable).
+
 > **By-id is prebuilt-only.** `evaluations get <id>` fetches a **prebuilt/configured** evaluation.
 > Custom policies have **no** get-by-id — find one via `custom-evaluations list` /
 > `list-for-application` and match by `id`/name.
@@ -197,4 +200,5 @@ latency, errors, tool calls, and per-user analysis.
 
 - `cx-telemetry-querying` — general logs/spans/metrics/DataPrime querying (the engine behind
   the `cx spans` queries used here).
+- `cx-custom-evaluations` — writing, checking and repairing custom evaluation policies.
 - `cx-olly` — the conversational AI assistant (`cx olly ask`).

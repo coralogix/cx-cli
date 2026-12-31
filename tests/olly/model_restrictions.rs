@@ -25,6 +25,9 @@ async fn list_shows_only_users_and_groups_with_a_rule() {
     let (server, home) = server_with_profile().await;
     let exempt = json!({"user_id": USER, "email": "a@example.com", "rule": {"blocked_tiers": []}});
     let blocked = json!({"group_id": 8, "group_name": "Support", "rule": {"blocked_tiers": ["balanced", "deep"]}});
+    // The API sends a number, `cx iam` prints strings.
+    let mut printed = blocked.clone();
+    printed["group_id"] = json!("8");
     mount_lists(
         &server,
         json!([exempt, {"user_id": OTHER, "email": "b@example.com", "rule": null}]),
@@ -36,7 +39,7 @@ async fn list_shows_only_users_and_groups_with_a_rule() {
     let json_out = stdout_of(cx(&home).args(args).args(["-o", "json"]));
     assert_eq!(
         serde_json::from_str::<Value>(&json_out).unwrap(),
-        json!({"users": [exempt], "groups": [blocked]})
+        json!({"users": [exempt], "groups": [printed]})
     );
 
     for format in ["text", "toon"] {
@@ -101,13 +104,41 @@ async fn set_puts_the_tiers_and_prints_the_saved_rule() {
     );
     assert_eq!(
         serde_json::from_str::<Value>(&group).unwrap(),
-        json!({"scope": "groups", "id": 8, "rule": saved})
+        json!({"scope": "groups", "id": "8", "rule": saved})
     );
     let user = stdout_of(cx(&home).args(set).args(["--user", USER, "--allow-all"]));
     assert_eq!(
         serde_json::from_str::<Value>(&user).unwrap(),
         json!({"scope": "users", "id": USER, "rule": {"blocked_tiers": []}})
     );
+}
+
+/// A user's rule can unblock what their groups block, so an admin must see it.
+#[tokio::test]
+async fn setting_a_users_rule_says_that_it_replaces_their_groups_rules() {
+    let (server, home) = server_with_profile().await;
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"blocked_tiers": ["deep"]})))
+        .mount(&server)
+        .await;
+
+    for (subject, is_user) in [(["--user", USER], true), (["--group", "8"], false)] {
+        let output = cx(&home)
+            .args(["olly", "model-restrictions", "set", "--block", "deep"])
+            .args(["--yes"])
+            .args(subject)
+            .output()
+            .expect("cx must run");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        assert!(stderr.contains("now blocks: deep"), "{stderr}");
+        for warning in [
+            "It replaces any rules from their groups.",
+            "their groups' rules no longer apply to them",
+        ] {
+            assert_eq!(stderr.contains(warning), is_user, "{stderr}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -138,7 +169,7 @@ async fn delete_does_not_claim_that_a_rule_existed() {
     let json_out = stdout_of(cx(&home).args(args).args(["-o", "json"]));
     assert_eq!(
         serde_json::from_str::<Value>(&json_out).unwrap(),
-        json!({"scope": "groups", "id": 8, "rule": null})
+        json!({"scope": "groups", "id": "8", "rule": null})
     );
 }
 

@@ -107,6 +107,7 @@ off this list only with a safe, repeatable way to run it.
 | `olly automations` writes, `get`, `runs` | The API needs a user identity and CI runs with a team API key, which gets 403 on every endpoint; `create` and `run` also need AI consent. The e2e test runs `list` and accepts either a task list or that 403. Everything else is covered by wiremock only (`tests/olly/automations.rs`). |
 | `olly rules` | Personal rules: a team API key gets 403 on every command, so the whole personal lifecycle skips. Team rules: `list` always runs; the write lifecycle skips when the test key lacks `olly-team-rules:Manage` (403 on `create`). The test prints what was not covered. |
 | `olly skills` | Same as `olly rules`: the personal lifecycle skips for a team API key (403). Team skills: `list` always runs; the write lifecycle skips when the test key lacks `olly-team-skills:Manage` (403 on `create`). The test prints what was not covered. |
+| `olly model-restrictions set`, `delete` | A rule on the shared test team changes which models real users can use, and applies at once. The e2e test runs `list` and accepts either the lists or a 403, because the test key may lack `team-ai-settings:Manage`. The writes are covered by wiremock only (`tests/olly/model_restrictions.rs`). |
 
 ### CI
 

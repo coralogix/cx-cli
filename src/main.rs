@@ -2057,8 +2057,8 @@ Examples:
         subject: OllyAccessSubjectArgs,
 
         /// Tiers to block. Repeat the flag or pass a comma-separated list.
-        #[arg(long, value_name = "TIER", value_delimiter = ',', value_parser = ["deep", "balanced"])]
-        block: Vec<String>,
+        #[arg(long, value_name = "TIER", value_delimiter = ',', value_enum)]
+        block: Vec<commands::olly::api::BlockableTier>,
 
         /// Let this user use every model, whatever their groups block. To unblock a group, delete its rule.
         #[arg(long, conflicts_with = "group")]
@@ -2084,7 +2084,7 @@ Examples:
 struct OllyAccessSubjectArgs {
     /// User ID: the `user_id` from `cx iam users search -o json`.
     #[arg(long, value_name = "USER_ID", value_parser = parse_user_id)]
-    user: Option<String>,
+    user: Option<uuid::Uuid>,
 
     /// Group ID: the `group_id` from `cx iam groups list -o json`.
     #[arg(long, value_name = "GROUP_ID", value_parser = parse_group_id)]
@@ -2104,14 +2104,11 @@ impl OllyAccessSubjectArgs {
 
 /// Deleting the rule of an unknown user succeeds, so an email or a name must
 /// fail here instead of looking like it worked.
-fn parse_user_id(raw: &str) -> Result<String, String> {
-    match uuid::Uuid::parse_str(raw) {
-        Ok(id) => Ok(id.hyphenated().to_string()),
-        Err(_) => Err(
-            "not a user ID. User IDs are UUIDs: the `user_id` in `cx iam users search -o json`"
-                .to_string(),
-        ),
-    }
+fn parse_user_id(raw: &str) -> Result<uuid::Uuid, String> {
+    raw.parse().map_err(|_| {
+        "not a user ID. User IDs are UUIDs: the `user_id` in `cx iam users search -o json`"
+            .to_string()
+    })
 }
 
 fn parse_group_id(raw: &str) -> Result<u64, String> {
@@ -10416,16 +10413,22 @@ async fn main() -> Result<()> {
                     OllyModelRestrictionsCmd::Set {
                         subject,
                         block,
-                        allow_all: _,
+                        allow_all,
                     } => {
+                        use commands::olly::api::AccessSubject;
                         let subject = subject.into_subject();
+                        let tiers = if allow_all { Vec::new() } else { block };
+                        let note = match subject {
+                            AccessSubject::User(_) => " It replaces any rules from their groups.",
+                            AccessSubject::Group(_) => "",
+                        };
                         confirm_destructive(
-                            &format!("Replace the model restriction of {subject}?"),
+                            &format!("Replace the model restriction of {subject}?{note}"),
                             yes,
                             agent_mode,
                         )?;
                         commands::olly::run_model_restrictions_set(
-                            &targets, &subject, &block, output,
+                            &targets, &subject, &tiers, output,
                         )
                         .await?;
                     }

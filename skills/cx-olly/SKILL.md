@@ -34,7 +34,7 @@ Use this skill to interact with Coralogix's Observability Agent (Olly) via the `
 | `cx olly automations share <task-id>` | Change who can see the task | `--with`, `--entity-id`, `--yes` |
 | `cx olly automations delete <task-id>` | Delete the task | `--yes` |
 | `cx olly automations run <task-id>` | Run it now | `--yes` |
-| `cx olly automations runs <task-id>` | Show the run history, newest first | - |
+| `cx olly automations runs <task-id>` | Show the newest 100 runs, newest first | - |
 | `cx olly rules list` | List rules | `--team` |
 | `cx olly rules get <rule-id>` | Show one rule with its full text | `--team` |
 | `cx olly rules create --rule <text>` | Create a rule | `--team`, `--yes` |

@@ -2537,7 +2537,7 @@ Examples:
         task_id: String,
     },
 
-    /// Show a task's run history, newest first.
+    /// Show a task's newest 100 runs, newest first.
     #[command(after_help = "\
 Each run has a status (pending, running, succeeded, failed, stopped), and a
 failed run has an error reason. Read a run's answer with its chat ID.

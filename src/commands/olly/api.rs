@@ -321,6 +321,11 @@ pub struct AutomationRun {
     pub error_reason: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct AutomationRunsPage {
+    items: Vec<Value>,
+}
+
 /// The attachment limits Olly currently enforces.
 #[derive(Debug, Deserialize)]
 pub struct UploadOptions {
@@ -663,10 +668,11 @@ impl OllyApi {
         Ok(())
     }
 
-    /// A task's runs, newest first. The API does not page them.
+    /// A task's newest 100 runs (the API's page size), newest first.
     pub async fn list_automation_runs(&self, task_id: &str) -> Result<Vec<Value>> {
         let path = format!("{AUTOMATIONS_BASE}/{task_id}/automation-runs");
-        self.client.get(&path, &[]).await
+        let page: AutomationRunsPage = self.client.get(&path, &[]).await?;
+        Ok(page.items)
     }
 }
 

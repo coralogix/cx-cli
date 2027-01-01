@@ -1397,7 +1397,9 @@ async fn runs_prints_the_history_as_a_table_and_as_json() {
     ]);
     Mock::given(method("GET"))
         .and(path("/api/v2/olly/automations/task-1/automation-runs"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(&runs))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"items": runs, "total_count": 2})),
+        )
         .expect(2)
         .mount(&server)
         .await;
@@ -1433,7 +1435,9 @@ async fn runs_says_when_the_task_has_not_run() {
     let (server, home) = server_with_home().await;
     Mock::given(method("GET"))
         .and(path("/api/v2/olly/automations/task-1/automation-runs"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"items": [], "total_count": 0})),
+        )
         .mount(&server)
         .await;
 

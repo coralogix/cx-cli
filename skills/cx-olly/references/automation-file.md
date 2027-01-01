@@ -6,7 +6,7 @@
 {
   "title": "Checkout dashboard watch", "prompt": "Check the checkout dashboard for anomalies",
   "model_choice": "<alias>", "reasoning_effort": "medium",
-  "trigger": {"type": "scheduled", "next_run_at": "<ISO-8601 time>", "interval_seconds": 86400},
+  "triggers": [{"type": "scheduled", "next_run_at": "<ISO-8601 time>", "interval_seconds": 86400}],
   "enabled": true, "kind": "watch_dashboard",
   "metadata": {"dashboard_url": "https://<team>.app.coralogix.com/#/dashboards/<id>"},
   "notification": {"type": "on_condition", "condition": "error rate above 5%", "delivery": "notification_center", "connector_ids": ["<connector-id>"]},
@@ -14,11 +14,11 @@
 }
 ```
 
-- Only `title`, `prompt`, `model_choice` and `trigger` are required. The schedule is inside `trigger`, with `"type": "scheduled"` and `next_run_at` (the first run, what `--start-at` sets).
-- `next_run_at`, `interval_seconds`, `interval_months` and `future_runs` as top-level keys are the old format: a file with them and no `trigger` fails the command. Next to a `trigger` (as in `get -o json`) they are ignored.
+- Only `title`, `prompt`, `model_choice` and `triggers` are required. The schedule is an entry of `triggers` (at most one), with `"type": "scheduled"` and `next_run_at` (the first run, what `--start-at` sets).
+- `trigger`, and `next_run_at`, `interval_seconds`, `interval_months` and `future_runs` as top-level keys, are old formats: a file with them and no `triggers` fails the command. Next to `triggers` (as in `get -o json`) they are ignored.
 - A key the API does not read (a misspelled key, for example) fails the command before any request. The read-only keys of `get -o json` (`id`, `owner`, `last_run_at`, ...) are accepted.
-- `trigger.interval_seconds` is a whole number of hours from 3600 to 604800. Use `"interval_months": 1` instead for monthly. Leave both out for a one-off.
-- A one-off may add up to 5 more run times in `trigger.future_runs`: a list of times in order, the first 1 hour to 1 month after `next_run_at` and each next one 1 hour to 1 month after the one before. A recurring task cannot have them. Example: `"trigger": {"type": "scheduled", "next_run_at": "<first time>", "future_runs": ["<second time>", "<third time>"]}`, with no `interval_seconds`.
+- `interval_seconds` is a whole number of hours from 3600 to 604800. Use `"interval_months": 1` instead for monthly. Leave both out for a one-off.
+- A one-off may add up to 5 more run times in the schedule's `future_runs`: a list of times in order, the first 1 hour to 1 month after `next_run_at` and each next one 1 hour to 1 month after the one before. A recurring task cannot have them. Example: `"triggers": [{"type": "scheduled", "next_run_at": "<first time>", "future_runs": ["<second time>", "<third time>"]}]`, with no `interval_seconds`.
 - Times in a file are ISO-8601 with a timezone (`now+1h` works only in `--start-at`). Get the current time with `date -u +%Y-%m-%dT%H:%M:%SZ` before you write them.
 - `kind` is `standard` (default; no `metadata`) or `watch_dashboard` (needs `metadata.dashboard_url`).
 - `shared_options.shared_type` is `private` (default), `entire_organization`, or `specific_entities` with `shared_entity_ids` (user IDs, found the same way as for `chats share` in SKILL.md).
@@ -57,4 +57,4 @@ A case notification:
 
 ## Copy a task
 
-Save the task with `get -o json`, edit the file and create it again. Give it a new title. In a saved task `trigger.next_run_at` is the next run, not the first one: it is `null` when a one-off has finished and can be in the past when the task is disabled. Set it (and `future_runs`, if any) to times that are still ahead, and set `enabled` to `true` if the copy should run.
+Save the task with `get -o json`, edit the file and create it again. Give it a new title. In a saved task the schedule's `next_run_at` is the next run, not the first one: it is `null` when a one-off has finished and can be in the past when the task is disabled. Set it (and `future_runs`, if any) to times that are still ahead, and set `enabled` to `true` if the copy should run.

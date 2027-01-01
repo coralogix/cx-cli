@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use colored::Colorize;
 use serde_json::{json, Map, Value};
 
-use super::api::{Automation, AutomationRun, OllyApi, TaskTrigger};
+use super::api::{Automation, AutomationRun, OllyApi, Schedule};
 use super::single_api;
 use crate::config::OutputFormat;
 use crate::error::CxError;
@@ -36,14 +36,23 @@ const UPDATE_FIELDS: [&str; 5] = [
     "notification",
 ];
 /// What `POST /` reads besides [`UPDATE_FIELDS`].
-const CREATE_ONLY_FIELDS: [&str; 5] = ["trigger", "enabled", "kind", "metadata", "shared_options"];
+const CREATE_ONLY_FIELDS: [&str; 6] = [
+    "triggers",
+    "enabled",
+    "kind",
+    "metadata",
+    "shared_options",
+    // Null in a saved task; the API refuses any other value.
+    "structured_output_schema",
+];
 /// What the API reads inside a task's nested objects. `get -o json` adds
-/// `dashboard_id` to `metadata` and `schedule_type` to `trigger`; the API
-/// works both out itself.
+/// `dashboard_id` to `metadata`, and `id` and `schedule_type` to `triggers`;
+/// the API works them out itself.
 const NESTED_FIELDS: [(&str, &[&str]); 4] = [
     (
-        "trigger",
+        "triggers",
         &[
+            "id",
             "type",
             "next_run_at",
             "future_runs",
@@ -79,9 +88,10 @@ const READ_ONLY_FIELDS: [&str; 9] = [
     // Old name of automation_type, in files saved before the rename.
     "scheduled_task_type",
 ];
-/// The schedule's place before `trigger`. `get -o json` still prints these
-/// next to `trigger`.
-const OLD_SCHEDULE_FIELDS: [&str; 4] = [
+/// The schedule's places before `triggers`. `get -o json` still prints these
+/// next to `triggers`.
+const OLD_SCHEDULE_FIELDS: [&str; 5] = [
+    "trigger",
     "next_run_at",
     "future_runs",
     "interval_seconds",
@@ -128,8 +138,8 @@ impl ScheduleFlags {
     /// The API's `scheduled` trigger for the flags.
     fn into_trigger(self) -> Result<Value> {
         let next_run_at = parse_timestamp_allowing_future(&self.start_at)?;
-        // The API refuses a past time on create but, for a repeating task,
-        // moves it to a later run on set-schedule without saying so.
+        // The API refuses a past time too, but its message names
+        // `next_run_at` and not the flag.
         if DateTime::parse_from_rfc3339(&next_run_at).is_ok_and(|time| time <= Utc::now()) {
             bail!("--start-at must be in the future.");
         }
@@ -245,14 +255,24 @@ fn ignored_keys(body: &Value, known: &[&[&str]], silent: &[&str]) -> Vec<String>
         .map(str::to_string)
         .collect();
     for (parent, fields) in NESTED_FIELDS {
-        let nested = body[parent].as_object().into_iter().flat_map(Map::keys);
+        // `triggers` is a list of objects; the others are one object.
+        let nested = match &body[parent] {
+            Value::Array(items) => items.as_slice(),
+            item => std::slice::from_ref(item),
+        };
         keys.extend(
             nested
+                .iter()
+                // Another type of trigger has its own keys.
+                .filter(|item| parent != "triggers" || item["type"] == "scheduled")
+                .filter_map(Value::as_object)
+                .flat_map(Map::keys)
                 .filter(|key| !fields.contains(&key.as_str()))
                 .map(|key| format!("{parent}.{key}")),
         );
     }
     keys.sort_unstable();
+    keys.dedup();
     keys
 }
 
@@ -395,14 +415,22 @@ fn or_dash(value: &Option<String>) -> &str {
     value.as_deref().unwrap_or("-")
 }
 
-/// `every 6h`, `every 2d`, `monthly` or `once`.
-fn schedule_label(trigger: &TaskTrigger) -> String {
-    match (trigger.interval_seconds, trigger.interval_months) {
+/// `every 6h`, `every 2d`, `monthly`, `once` or `no schedule`.
+fn schedule_label(task: &Automation) -> String {
+    let Some(schedule) = task.schedule() else {
+        return "no schedule".to_string();
+    };
+    match (schedule.interval_seconds, schedule.interval_months) {
         (Some(seconds), _) => format!("every {}", interval_label(seconds)),
         (None, Some(1)) => "monthly".to_string(),
         (None, Some(months)) => format!("every {months} months"),
         (None, None) => "once".to_string(),
     }
+}
+
+fn next_run(task: &Automation) -> &str {
+    task.schedule()
+        .map_or("-", |schedule| or_dash(&schedule.next_run_at))
 }
 
 /// The largest whole unit: `1w`, `2d`, `6h`. Seconds when it is not a whole
@@ -488,9 +516,9 @@ fn task_row(task: &Automation) -> Vec<String> {
         task.id.clone(),
         task.title.clone(),
         or_dash(&task.kind).to_string(),
-        schedule_label(&task.trigger),
+        schedule_label(task),
         render::bool_display(Some(task.enabled)),
-        or_dash(&task.trigger.next_run_at).to_string(),
+        next_run(task).to_string(),
         or_dash(&owner).to_string(),
     ]
 }
@@ -535,12 +563,12 @@ fn format_task(task: &Automation) -> String {
         lines.push(("Dashboard", url));
     }
     lines.extend([
-        ("Schedule", schedule_label(&task.trigger)),
+        ("Schedule", schedule_label(task)),
         ("Enabled", render::bool_display(Some(task.enabled))),
-        ("Next run", or_dash(&task.trigger.next_run_at).to_string()),
+        ("Next run", next_run(task).to_string()),
     ]);
-    if !task.trigger.future_runs.is_empty() {
-        lines.push(("Future runs", task.trigger.future_runs.join(", ")));
+    if let Some(schedule) = task.schedule().filter(|s| !s.future_runs.is_empty()) {
+        lines.push(("Future runs", schedule.future_runs.join(", ")));
     }
     lines.extend([
         ("Last run", or_dash(&task.last_run_at).to_string()),
@@ -622,7 +650,7 @@ pub async fn run_tasks_create(
                 "Create automation '{}'?",
                 content.title.as_deref().unwrap_or_default()
             ))?;
-            let mut body = json!({"trigger": schedule.into_trigger()?, "enabled": true});
+            let mut body = json!({"triggers": [schedule.into_trigger()?], "enabled": true});
             for (key, value) in content.into_body() {
                 body[key] = value;
             }
@@ -641,17 +669,17 @@ pub async fn run_tasks_create(
         format!(
             "Created automation {} ({}). Next run: {}.{paused}",
             task.id,
-            schedule_label(&task.trigger),
-            or_dash(&task.trigger.next_run_at)
+            schedule_label(&task),
+            next_run(&task)
         )
         .green()
     );
     print_written_task(created, output)
 }
 
-/// Drop the schedule keys a file from `get -o json` has next to `trigger`:
+/// Drop the schedule keys a file from `get -o json` has next to `triggers`:
 /// the API refuses a body with both. A file with only those keys was written
-/// for the format before `trigger`, so it fails here with the new one.
+/// for the format before `triggers`, so it fails here with the new one.
 fn remove_old_schedule_fields(body: &mut Value) -> Result<()> {
     let Some(task) = body.as_object_mut() else {
         return Ok(());
@@ -659,11 +687,11 @@ fn remove_old_schedule_fields(body: &mut Value) -> Result<()> {
     let has_old_fields = OLD_SCHEDULE_FIELDS
         .iter()
         .any(|key| task.contains_key(*key));
-    if has_old_fields && !task.contains_key("trigger") {
+    if has_old_fields && !task.contains_key("triggers") {
         bail!(
-            "The file has the schedule in top-level keys ({}). Put it in `trigger`:\n  \
-             \"trigger\": {{\"type\": \"scheduled\", \"next_run_at\": \"<time>\", \
-             \"interval_seconds\": 86400}}",
+            "The file has the schedule in old keys ({}). Put it in `triggers`:\n  \
+             \"triggers\": [{{\"type\": \"scheduled\", \"next_run_at\": \"<time>\", \
+             \"interval_seconds\": 86400}}]",
             OLD_SCHEDULE_FIELDS.join(", ")
         );
     }
@@ -712,8 +740,8 @@ pub async fn run_tasks_update(
     print_written_task(updated, output)
 }
 
-/// Change when a task runs. This also turns a disabled task on, as the API
-/// does; the task is read first for the owner check and to say so.
+/// Change a task's schedule, or add one when it has none. This also turns a
+/// disabled task on.
 pub async fn run_tasks_set_schedule(
     targets: &[Arc<ExecutionTarget>],
     task_id: &str,
@@ -723,10 +751,23 @@ pub async fn run_tasks_set_schedule(
     let api = tasks_api(targets)?;
     let (_, current) = owned_task(&api, task_id).await?;
     let trigger = schedule.into_trigger()?;
-    let updated = api
-        .set_automation_trigger(task_id, &trigger, true)
-        .await
-        .map_err(explain_write)?;
+    let saved = match current.schedule() {
+        Some(schedule) => {
+            api.edit_automation_trigger(task_id, &schedule.id, &trigger)
+                .await
+        }
+        None => api.add_automation_trigger(task_id, &trigger).await,
+    };
+    let mut updated = saved.map_err(explain_write)?;
+
+    // After the schedule, since a one-off with no run left cannot be resumed.
+    if !current.enabled {
+        updated = api
+            .resume_automation(task_id)
+            .await
+            .map_err(explain_write)?;
+    }
+
     let task = parse_task(&updated)?;
     let enabled = if current.enabled {
         ""
@@ -737,16 +778,15 @@ pub async fn run_tasks_set_schedule(
         "{}",
         format!(
             "Automation {task_id} now runs {}. Next run: {}.{enabled}",
-            schedule_label(&task.trigger),
-            or_dash(&task.trigger.next_run_at)
+            schedule_label(&task),
+            next_run(&task)
         )
         .green()
     );
     print_written_task(updated, output)
 }
 
-/// Turn a task on or off. The API has no endpoint for this alone, so the
-/// task's own trigger is written back with `enabled` changed.
+/// Turn a task on or off, with all its triggers.
 pub async fn run_tasks_set_enabled(
     targets: &[Arc<ExecutionTarget>],
     task_id: &str,
@@ -763,15 +803,10 @@ pub async fn run_tasks_set_enabled(
         );
         return print_written_task(current, output);
     }
-    // The API refuses to enable a one-off with no run ahead, and its message
-    // does not say what to do. A paused task may keep any time.
-    let trigger = &task.trigger;
-    let one_off = trigger.interval_seconds.is_none() && trigger.interval_months.is_none();
-    let last_run = trigger.future_runs.last().or(trigger.next_run_at.as_ref());
-    let run_ahead = last_run
-        .and_then(|time| time.parse::<DateTime<Utc>>().ok())
-        .is_some_and(|time| time > Utc::now());
-    if enabled && one_off && !run_ahead {
+    // The API refuses this too, but does not name the command that helps.
+    let nothing_left_to_run =
+        !task.has_other_triggers() && task.schedule().is_some_and(|s| !has_run_ahead(s));
+    if enabled && nothing_left_to_run {
         bail!(
             "Automation {task_id} is a one-off with no run time left, so it cannot be \
              enabled. Give it a new time, which also enables it:\n  \
@@ -779,15 +814,14 @@ pub async fn run_tasks_set_enabled(
         );
     }
 
-    let updated = api
-        .set_automation_trigger(task_id, &current["trigger"], enabled)
-        .await
-        .map_err(explain_write)?;
+    let written = if enabled {
+        api.resume_automation(task_id).await
+    } else {
+        api.pause_automation(task_id).await
+    };
+    let updated = written.map_err(explain_write)?;
     let next_run = if enabled {
-        format!(
-            " Next run: {}.",
-            or_dash(&parse_task(&updated)?.trigger.next_run_at)
-        )
+        format!(" Next run: {}.", next_run(&parse_task(&updated)?))
     } else {
         String::new()
     };
@@ -796,6 +830,21 @@ pub async fn run_tasks_set_enabled(
         format!("Automation {task_id} is now {state}.{next_run}").green()
     );
     print_written_task(updated, output)
+}
+
+/// Whether a schedule still has a run to do. A repeating one always does.
+fn has_run_ahead(schedule: &Schedule) -> bool {
+    if schedule.interval_seconds.is_some() || schedule.interval_months.is_some() {
+        return true;
+    }
+
+    let last_run = schedule
+        .future_runs
+        .last()
+        .or(schedule.next_run_at.as_ref());
+    last_run
+        .and_then(|time| time.parse::<DateTime<Utc>>().ok())
+        .is_some_and(|time| time > Utc::now())
 }
 
 /// Change who can see a task. `with` is the CLI value: `private`, `org` or
@@ -944,12 +993,17 @@ mod tests {
     #[test]
     fn schedule_label_uses_the_largest_whole_unit() {
         let scheduled = |interval_seconds: Option<u64>, interval_months: Option<u32>| {
-            let trigger = json!({
-                "type": "scheduled",
-                "interval_seconds": interval_seconds,
-                "interval_months": interval_months
+            let task = json!({
+                "id": "task-1",
+                "enabled": true,
+                "triggers": [{
+                    "id": "task-1",
+                    "type": "scheduled",
+                    "interval_seconds": interval_seconds,
+                    "interval_months": interval_months
+                }]
             });
-            schedule_label(&serde_json::from_value(trigger).unwrap())
+            schedule_label(&parse_task(&task).unwrap())
         };
         assert_eq!(scheduled(Some(3600), None), "every 1h");
         assert_eq!(scheduled(Some(36 * 3600), None), "every 36h");
@@ -1136,7 +1190,11 @@ mod tests {
     fn ignored_keys_are_the_ones_no_request_reads() {
         let saved_task = json!({
             "id": "task-1", "title": "T", "owner": {},
-            "trigger": {"type": "scheduled", "next_run_at": null, "schedule_type": "oneoff", "when": "x"},
+            "triggers": [
+                {"id": "task-1", "type": "scheduled", "next_run_at": null, "schedule_type": "oneoff", "when": "x"},
+                {"id": "trigger-2", "type": "another_type", "some_field": 1}
+            ],
+            "structured_output_schema": null,
             "notifications": {}, "interval_second": 3600,
             "metadata": {"dashboard_url": "u", "dashboard_id": "d"},
             "shared_options": {"shared_typ": "private"},
@@ -1156,7 +1214,7 @@ mod tests {
                 "notification.when",
                 "notifications",
                 "shared_options.shared_typ",
-                "trigger.when"
+                "triggers.when"
             ]
         );
         assert_eq!(
@@ -1179,12 +1237,16 @@ mod tests {
             "model_choice": "gpt-5.2",
             "reasoning_effort": "medium",
             "kind": "standard",
-            "trigger": {
-                "type": "scheduled",
-                "interval_seconds": 86400,
-                "next_run_at": "2026-11-26T09:00:00Z",
-                "future_runs": ["2026-11-27T09:00:00Z"]
-            },
+            "triggers": [
+                {
+                    "id": "task-1",
+                    "type": "scheduled",
+                    "interval_seconds": 86400,
+                    "next_run_at": "2026-11-26T09:00:00Z",
+                    "future_runs": ["2026-11-27T09:00:00Z"]
+                },
+                {"id": "trigger-2", "type": "another_type", "some_field": 1}
+            ],
             "enabled": true,
             "notification": {
                 "type": "on_condition", "condition": "errors > 5%", "connector_ids": ["c1", "c2"],
@@ -1219,7 +1281,7 @@ mod tests {
         colored::control::set_override(false);
         let task: Automation = serde_json::from_value(json!({
             "id": "task-1",
-            "trigger": {"type": "scheduled", "next_run_at": null},
+            "triggers": [{"id": "task-1", "type": "scheduled", "next_run_at": null}],
             "enabled": false,
             "notification": {
                 "type": "olly_judges", "delivery": "case", "connector_ids": [],

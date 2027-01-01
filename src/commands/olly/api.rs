@@ -233,7 +233,7 @@ pub struct Automation {
     pub model_choice: Option<String>,
     pub reasoning_effort: Option<String>,
     pub kind: Option<String>,
-    pub trigger: TaskTrigger,
+    pub triggers: Vec<TaskTrigger>,
     pub last_run_at: Option<String>,
     pub enabled: bool,
     pub notification: Option<TaskNotification>,
@@ -243,9 +243,35 @@ pub struct Automation {
     pub is_owner: Option<bool>,
 }
 
-/// When an automation runs. Neither interval makes it a one-off.
+impl Automation {
+    /// The API allows at most one.
+    pub fn schedule(&self) -> Option<&Schedule> {
+        self.triggers.iter().find_map(|trigger| match trigger {
+            TaskTrigger::Scheduled(schedule) => Some(schedule),
+            _ => None,
+        })
+    }
+
+    pub fn has_other_triggers(&self) -> bool {
+        self.triggers
+            .iter()
+            .any(|trigger| matches!(trigger, TaskTrigger::Other))
+    }
+}
+
+/// What starts a run. The CLI only reads and changes the schedule.
 #[derive(Debug, Clone, Deserialize)]
-pub struct TaskTrigger {
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TaskTrigger {
+    Scheduled(Schedule),
+    #[serde(other)]
+    Other,
+}
+
+/// Neither interval makes it a one-off.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Schedule {
+    pub id: String,
     /// Null on a one-off with no run left.
     pub next_run_at: Option<String>,
     pub interval_seconds: Option<u64>,
@@ -577,17 +603,32 @@ impl OllyApi {
             .await
     }
 
-    /// Replace the whole trigger. There is no endpoint for `enabled` alone.
-    pub async fn set_automation_trigger(
+    pub async fn add_automation_trigger(&self, task_id: &str, trigger: &Value) -> Result<Value> {
+        let path = format!("{AUTOMATIONS_BASE}/{task_id}/triggers");
+        self.client.post(&path, trigger).await
+    }
+
+    /// Replace one trigger. The task's other triggers stay as they are.
+    pub async fn edit_automation_trigger(
         &self,
         task_id: &str,
+        trigger_id: &str,
         trigger: &Value,
-        enabled: bool,
     ) -> Result<Value> {
-        let path = format!("{AUTOMATIONS_BASE}/{task_id}/trigger");
-        self.client
-            .put(&path, &json!({"trigger": trigger, "enabled": enabled}))
-            .await
+        let path = format!("{AUTOMATIONS_BASE}/{task_id}/triggers/{trigger_id}");
+        self.client.put(&path, trigger).await
+    }
+
+    /// Pause a task with all its triggers.
+    pub async fn pause_automation(&self, task_id: &str) -> Result<Value> {
+        let path = format!("{AUTOMATIONS_BASE}/{task_id}/pause");
+        self.client.post_empty(&path, &[]).await
+    }
+
+    /// Resume a task with all its triggers. Runs missed while paused are skipped.
+    pub async fn resume_automation(&self, task_id: &str) -> Result<Value> {
+        let path = format!("{AUTOMATIONS_BASE}/{task_id}/resume");
+        self.client.post_empty(&path, &[]).await
     }
 
     /// Change who can see a task, its run history and its run chats.
@@ -894,14 +935,18 @@ mod tests {
             "prompt": "Summarize new errors",
             "model_choice": "gpt-5.2",
             "reasoning_effort": "medium",
-            "trigger": {
-                "type": "scheduled",
-                "next_run_at": "2026-11-26T09:00:00Z",
-                "interval_seconds": 86400,
-                "interval_months": null,
-                "future_runs": [],
-                "schedule_type": "recurring"
-            },
+            "triggers": [
+                {
+                    "id": "task-1",
+                    "type": "scheduled",
+                    "next_run_at": "2026-11-26T09:00:00Z",
+                    "interval_seconds": 86400,
+                    "interval_months": null,
+                    "future_runs": [],
+                    "schedule_type": "recurring"
+                },
+                {"id": "trigger-2", "type": "another_type", "some_field": 1}
+            ],
             "last_run_at": "2026-11-25T09:00:03Z",
             "enabled": true,
             "notification": {
@@ -928,8 +973,11 @@ mod tests {
     fn deserialize_automation() {
         let task: Automation = serde_json::from_value(automation_json()).unwrap();
         assert_eq!(task.id, "task-1");
-        assert_eq!(task.trigger.interval_seconds, Some(86400));
-        assert_eq!(task.trigger.interval_months, None);
+        let schedule = task.schedule().unwrap();
+        assert_eq!(schedule.id, "task-1");
+        assert_eq!(schedule.interval_seconds, Some(86400));
+        assert_eq!(schedule.interval_months, None);
+        assert!(task.has_other_triggers());
         assert_eq!(task.kind.as_deref(), Some("watch_dashboard"));
         let notification = task.notification.as_ref().unwrap();
         assert_eq!(notification.notification_type, "on_condition");
@@ -972,12 +1020,13 @@ mod tests {
             "id": "task-2",
             "title": "Once",
             "prompt": "Check the deploy",
-            "trigger": {
+            "triggers": [{
+                "id": "task-2",
                 "type": "scheduled",
                 "next_run_at": null,
                 "interval_seconds": null,
                 "interval_months": null
-            },
+            }],
             "last_run_at": null,
             "enabled": false,
             "notification": null,
@@ -986,7 +1035,8 @@ mod tests {
         .unwrap();
         assert!(!task.enabled);
         assert!(task.notification.is_none());
-        assert!(task.trigger.next_run_at.is_none());
+        assert!(task.schedule().unwrap().next_run_at.is_none());
+        assert!(!task.has_other_triggers());
     }
 
     #[test]

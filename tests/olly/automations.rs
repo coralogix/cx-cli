@@ -14,7 +14,10 @@ use super::{cli_temp_home, cli_write_profile, common, cx_olly};
 
 const TASKS: &str = "/api/v2/olly/automations/";
 const TASK_1: &str = "/api/v2/olly/automations/task-1";
-const TRIGGER_1: &str = "/api/v2/olly/automations/task-1/trigger";
+const TRIGGERS_1: &str = "/api/v2/olly/automations/task-1/triggers";
+const SCHEDULE_1: &str = "/api/v2/olly/automations/task-1/triggers/schedule-1";
+const PAUSE_1: &str = "/api/v2/olly/automations/task-1/pause";
+const RESUME_1: &str = "/api/v2/olly/automations/task-1/resume";
 
 /// A recurring task as the API returns it.
 fn task(id: &str, title: &str) -> Value {
@@ -25,14 +28,15 @@ fn task(id: &str, title: &str) -> Value {
         "prompt": "Summarize new errors",
         "model_choice": "gpt-5.2",
         "reasoning_effort": "medium",
-        "trigger": {
+        "triggers": [{
+            "id": "schedule-1",
             "type": "scheduled",
             "next_run_at": "2026-11-26T09:00:00Z",
             "interval_seconds": 86400,
             "interval_months": null,
             "future_runs": [],
             "schedule_type": "recurring"
-        },
+        }],
         "last_run_at": null,
         "enabled": true,
         "notification": null,
@@ -53,9 +57,14 @@ fn with(mut task: Value, changes: Value) -> Value {
     task
 }
 
-fn with_trigger(mut task: Value, changes: Value) -> Value {
-    task["trigger"] = with(task["trigger"].take(), changes);
+fn with_schedule(mut task: Value, changes: Value) -> Value {
+    task["triggers"][0] = with(task["triggers"][0].take(), changes);
     task
+}
+
+/// A trigger that is not a schedule.
+fn other_trigger() -> Value {
+    json!({"id": "trigger-2", "type": "another_type", "some_field": 1})
 }
 
 fn stdout_of(cmd: &mut assert_cmd::Command) -> String {
@@ -130,18 +139,23 @@ async fn list_asks_for_my_tasks_and_prints_the_api_response_as_json() {
 #[tokio::test]
 async fn list_sends_kind_and_shared_and_prints_a_table() {
     let (server, home) = server_with_home().await;
-    let one_off = with_trigger(
+    let one_off = with_schedule(
         with(task("task-2", "Deploy check"), json!({"enabled": false})),
         json!({"interval_seconds": null, "next_run_at": null}),
+    );
+    let unscheduled = with(
+        task("task-3", "No schedule"),
+        json!({"triggers": [other_trigger()]}),
     );
     Mock::given(method("GET"))
         .and(path(TASKS))
         .and(query_param("scope", "shared"))
         .and(query_param("kind", "standard"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!([task("task-1", "Daily errors"), one_off])),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            task("task-1", "Daily errors"),
+            one_off,
+            unscheduled
+        ])))
         .expect(1)
         .mount(&server)
         .await;
@@ -162,6 +176,8 @@ async fn list_sends_kind_and_shared_and_prints_a_table() {
         "owner@example.com",
         "Deploy check",
         "once",
+        "No schedule",
+        "no schedule",
     ] {
         assert!(stdout.contains(expected), "missing {expected}: {stdout}");
     }
@@ -241,11 +257,11 @@ async fn create_from_file_sends_the_file_as_is() {
         "title": "Checkout watch",
         "prompt": "Check the dashboard",
         "model_choice": "gpt-5.2",
-        "trigger": {
+        "triggers": [{
             "type": "scheduled",
             "next_run_at": "2099-12-01T09:00:00Z",
             "interval_months": 1
-        },
+        }],
         "kind": "watch_dashboard",
         "metadata": {"dashboard_url": "https://t.app.coralogix.com/#/dashboards/abc"},
         "notification": {
@@ -257,7 +273,7 @@ async fn create_from_file_sends_the_file_as_is() {
     Mock::given(method("POST"))
         .and(path(TASKS))
         .and(body_json(&body))
-        .respond_with(ResponseTemplate::new(201).set_body_json(with_trigger(
+        .respond_with(ResponseTemplate::new(201).set_body_json(with_schedule(
             task("task-9", "Checkout watch"),
             json!({"interval_seconds": null, "interval_months": 1}),
         )))
@@ -334,33 +350,35 @@ async fn a_case_delivery_task_from_get_is_created_again_unchanged() {
 }
 
 #[tokio::test]
-async fn create_from_file_reads_the_schedule_from_trigger_only() {
+async fn create_from_file_reads_the_schedule_from_triggers_only() {
     let (server, home) = server_with_home().await;
-    let content = json!({"title": "Deploy check", "prompt": "p", "model_choice": "gpt-5.2"});
-    let trigger = json!({
-        "type": "scheduled", "next_run_at": "2099-12-01T09:00:00Z", "schedule_type": "oneoff"
+    let content = json!({
+        "title": "Deploy check", "prompt": "p", "model_choice": "gpt-5.2",
+        "structured_output_schema": null
     });
+    let schedule = json!({
+        "id": "schedule-1", "type": "scheduled", "next_run_at": "2099-12-01T09:00:00Z",
+        "schedule_type": "oneoff"
+    });
+    let triggers = json!({"triggers": [schedule, other_trigger()]});
     Mock::given(method("POST"))
         .and(path(TASKS))
-        .and(body_json(with(
-            content.clone(),
-            json!({"trigger": trigger}),
-        )))
+        .and(body_json(with(content.clone(), triggers.clone())))
         .respond_with(ResponseTemplate::new(201).set_body_json(task("task-1", "Deploy check")))
         .expect(1)
         .mount(&server)
         .await;
 
-    // `get -o json` prints the schedule in `trigger` and in the old top-level
-    // keys; the API refuses a body with both.
+    // `get -o json` prints the schedule in `triggers` and in the old keys; the
+    // API refuses a body with both.
     let saved = home.join("saved.json");
     let old_keys = json!({
-        "next_run_at": "2099-12-01T09:00:00Z", "future_runs": [],
+        "trigger": schedule, "next_run_at": "2099-12-01T09:00:00Z", "future_runs": [],
         "interval_seconds": null, "interval_months": null
     });
     fs::write(
         &saved,
-        with(with(content.clone(), old_keys), json!({"trigger": trigger})).to_string(),
+        with(with(content.clone(), old_keys), triggers).to_string(),
     )
     .unwrap();
     tasks_cmd(
@@ -371,16 +389,17 @@ async fn create_from_file_reads_the_schedule_from_trigger_only() {
     .success();
 
     let old = home.join("old.json");
-    fs::write(
-        &old,
-        with(content, json!({"next_run_at": "2099-12-01T09:00:00Z"})).to_string(),
-    )
-    .unwrap();
-    let stderr = stderr_of_failure(&mut tasks_cmd(
-        &home,
-        &["create", "--from-file", old.to_str().unwrap(), "--yes"],
-    ));
-    assert!(stderr.contains("Put it in `trigger`"), "{stderr}");
+    for old_schedule in [
+        json!({"next_run_at": "2099-12-01T09:00:00Z"}),
+        json!({"trigger": schedule}),
+    ] {
+        fs::write(&old, with(content.clone(), old_schedule).to_string()).unwrap();
+        let stderr = stderr_of_failure(&mut tasks_cmd(
+            &home,
+            &["create", "--from-file", old.to_str().unwrap(), "--yes"],
+        ));
+        assert!(stderr.contains("Put it in `triggers`"), "{stderr}");
+    }
 }
 
 #[tokio::test]
@@ -392,29 +411,29 @@ async fn create_from_flags_builds_the_create_body() {
             "prompt": "Summarize new errors",
             "model_choice": "gpt-5.2",
             "reasoning_effort": "high",
-            "trigger": {
+            "triggers": [{
                 "type": "scheduled",
                 "next_run_at": "2099-12-01T09:00:00.000Z",
                 "interval_seconds": 21600
-            },
+            }],
             "enabled": true
         }),
         json!({
             "title": "Monthly cost",
             "prompt": "Summarize spend",
             "model_choice": "gpt-5.2",
-            "trigger": {
+            "triggers": [{
                 "type": "scheduled",
                 "next_run_at": "2099-12-01T09:00:00.000Z",
                 "interval_months": 1
-            },
+            }],
             "enabled": true
         }),
         json!({
             "title": "Deploy check",
             "prompt": "Did the deploy raise errors?",
             "model_choice": "gpt-5.2",
-            "trigger": {"type": "scheduled", "next_run_at": "2099-12-01T09:00:00.000Z"},
+            "triggers": [{"type": "scheduled", "next_run_at": "2099-12-01T09:00:00.000Z"}],
             "enabled": true
         }),
     ] {
@@ -493,7 +512,7 @@ async fn create_accepts_a_relative_start_time() {
         .body_json()
         .unwrap();
     let start_at =
-        chrono::DateTime::parse_from_rfc3339(sent["trigger"]["next_run_at"].as_str().unwrap())
+        chrono::DateTime::parse_from_rfc3339(sent["triggers"][0]["next_run_at"].as_str().unwrap())
             .unwrap();
     let ahead = (start_at.to_utc() - chrono::Utc::now()).num_seconds();
     assert!(
@@ -556,7 +575,7 @@ async fn create_fails_on_file_keys_the_api_ignores() {
     let (server, home) = server_with_home().await;
     Mock::given(method("POST"))
         .and(path(TASKS))
-        .respond_with(ResponseTemplate::new(201).set_body_json(with_trigger(
+        .respond_with(ResponseTemplate::new(201).set_body_json(with_schedule(
             with(task("task-1", "Typo"), json!({"enabled": false})),
             json!({"next_run_at": null}),
         )))
@@ -844,16 +863,22 @@ async fn set_schedule_replaces_the_schedule_and_turns_a_paused_task_on() {
     ] {
         let trigger = with(json!({"type": "scheduled"}), schedule);
         Mock::given(method("PUT"))
-            .and(path(TRIGGER_1))
-            .and(body_json(json!({"trigger": trigger, "enabled": true})))
-            .respond_with(ResponseTemplate::new(200).set_body_json(with_trigger(
-                with(paused.clone(), json!({"enabled": true})),
-                json!({"interval_seconds": 21600}),
-            )))
+            .and(path(SCHEDULE_1))
+            .and(body_json(trigger))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&paused))
             .expect(1)
             .mount(&server)
             .await;
     }
+    Mock::given(method("POST"))
+        .and(path(RESUME_1))
+        .respond_with(ResponseTemplate::new(200).set_body_json(with_schedule(
+            with(paused.clone(), json!({"enabled": true})),
+            json!({"interval_seconds": 21600}),
+        )))
+        .expect(3)
+        .mount(&server)
+        .await;
 
     for extra in [&["--every", "6h"][..], &["--monthly"], &[]] {
         let stderr = stderr_of(
@@ -881,10 +906,59 @@ async fn set_schedule_replaces_the_schedule_and_turns_a_paused_task_on() {
 }
 
 #[tokio::test]
-async fn enable_and_disable_write_the_same_schedule_back() {
-    for (verb, was_enabled, now_state) in
-        [("enable", false, "enabled"), ("disable", true, "disabled")]
-    {
+async fn set_schedule_adds_one_to_a_task_that_has_none() {
+    let (server, home) = server_with_home().await;
+    let unscheduled = with(
+        task("task-1", "No schedule"),
+        json!({"triggers": [other_trigger()]}),
+    );
+    Mock::given(method("GET"))
+        .and(path(TASK_1))
+        .respond_with(ResponseTemplate::new(200).set_body_json(unscheduled))
+        .mount(&server)
+        .await;
+    let mut updated = task("task-1", "No schedule");
+    updated["triggers"]
+        .as_array_mut()
+        .unwrap()
+        .push(other_trigger());
+    // The only write: the task is already on, so it is not resumed.
+    Mock::given(method("POST"))
+        .and(path(TRIGGERS_1))
+        .and(body_json(json!({
+            "type": "scheduled",
+            "next_run_at": "2099-12-01T09:00:00.000Z",
+            "interval_seconds": 86400
+        })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(updated))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let stderr = stderr_of(&mut tasks_cmd(
+        &home,
+        &[
+            "set-schedule",
+            "task-1",
+            "--start-at",
+            "2099-12-01T09:00:00Z",
+            "--every",
+            "1d",
+            "--yes",
+        ],
+    ));
+    assert!(
+        stderr.contains("Automation task-1 now runs every 1d."),
+        "{stderr}"
+    );
+}
+
+#[tokio::test]
+async fn enable_resumes_and_disable_pauses() {
+    for (verb, was_enabled, endpoint, now_state) in [
+        ("enable", false, RESUME_1, "enabled"),
+        ("disable", true, PAUSE_1, "disabled"),
+    ] {
         let (server, home) = server_with_home().await;
         let current = with(
             task("task-1", "Daily errors"),
@@ -896,14 +970,8 @@ async fn enable_and_disable_write_the_same_schedule_back() {
             .expect(1)
             .mount(&server)
             .await;
-        // The next run is in the past and is sent back unchanged: the API
-        // moves a recurring task to its next run on the same cadence.
-        Mock::given(method("PUT"))
-            .and(path(TRIGGER_1))
-            .and(body_json(json!({
-                "trigger": current["trigger"],
-                "enabled": !was_enabled
-            })))
+        Mock::given(method("POST"))
+            .and(path(endpoint))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_body_json(with(current.clone(), json!({"enabled": !was_enabled}))),
@@ -926,31 +994,47 @@ async fn enable_and_disable_write_the_same_schedule_back() {
 }
 
 #[tokio::test]
-async fn enable_keeps_a_monthly_cadence() {
-    let (server, home) = server_with_home().await;
-    let monthly = with_trigger(
-        with(task("task-1", "Monthly cost"), json!({"enabled": false})),
+async fn enable_accepts_every_task_that_can_still_run() {
+    let later = (chrono::Utc::now() + chrono::Duration::days(3)).to_rfc3339();
+    let monthly = with_schedule(
+        task("task-1", "Monthly cost"),
         json!({"interval_seconds": null, "interval_months": 1}),
     );
-    Mock::given(method("GET"))
-        .and(path(TASK_1))
-        .respond_with(ResponseTemplate::new(200).set_body_json(&monthly))
-        .mount(&server)
-        .await;
-    Mock::given(method("PUT"))
-        .and(path(TRIGGER_1))
-        .and(body_json(json!({
-            "trigger": monthly["trigger"],
-            "enabled": true
-        })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(task("task-1", "Monthly cost")))
-        .expect(1)
-        .mount(&server)
-        .await;
+    let one_off = with_schedule(
+        task("task-1", "Deploy check"),
+        json!({"interval_seconds": null, "future_runs": [later]}),
+    );
+    let mut finished_with_other = with_schedule(
+        task("task-1", "No schedule"),
+        json!({"interval_seconds": null, "next_run_at": null}),
+    );
+    finished_with_other["triggers"]
+        .as_array_mut()
+        .unwrap()
+        .push(other_trigger());
+    let manual = with(task("task-1", "Manual"), json!({"triggers": []}));
 
-    tasks_cmd(&home, &["enable", "task-1", "--yes"])
-        .assert()
-        .success();
+    for current in [monthly, one_off, finished_with_other, manual] {
+        let (server, home) = server_with_home().await;
+        Mock::given(method("GET"))
+            .and(path(TASK_1))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(with(current.clone(), json!({"enabled": false}))),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(RESUME_1))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&current))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        tasks_cmd(&home, &["enable", "task-1", "--yes"])
+            .assert()
+            .success();
+    }
 }
 
 #[tokio::test]
@@ -961,7 +1045,7 @@ async fn enable_does_nothing_when_the_task_is_already_enabled() {
         .respond_with(ResponseTemplate::new(200).set_body_json(task("task-1", "Daily errors")))
         .mount(&server)
         .await;
-    Mock::given(method("PUT"))
+    Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(200))
         .expect(0)
         .mount(&server)
@@ -973,25 +1057,24 @@ async fn enable_does_nothing_when_the_task_is_already_enabled() {
 
 #[tokio::test]
 async fn enable_refuses_a_one_off_task_with_no_run_left_before_any_write() {
-    // The API answers this schedule with a 422 whose text does not say what
-    // to do, so the CLI stops first and names the command that helps.
+    // The API refuses this too, but does not name the command that helps.
     for changes in [
         json!({"next_run_at": "2026-11-26T09:00:00Z"}),
         json!({"next_run_at": null}),
         json!({"future_runs": ["2026-11-27T09:00:00Z"]}),
     ] {
         let (server, home) = server_with_home().await;
-        let mut paused = with_trigger(
+        let mut paused = with_schedule(
             with(task("task-1", "Deploy check"), json!({"enabled": false})),
             json!({"interval_seconds": null}),
         );
-        paused = with_trigger(paused, changes);
+        paused = with_schedule(paused, changes);
         Mock::given(method("GET"))
             .and(path(TASK_1))
             .respond_with(ResponseTemplate::new(200).set_body_json(paused))
             .mount(&server)
             .await;
-        Mock::given(method("PUT"))
+        Mock::given(method("POST"))
             .respond_with(ResponseTemplate::new(200))
             .expect(0)
             .mount(&server)
@@ -1010,9 +1093,9 @@ async fn enable_refuses_a_one_off_task_with_no_run_left_before_any_write() {
 }
 
 #[tokio::test]
-async fn disable_writes_back_a_one_off_task_whose_time_has_passed() {
+async fn disable_pauses_a_one_off_task_whose_time_has_passed() {
     let (server, home) = server_with_home().await;
-    let finished = with_trigger(
+    let finished = with_schedule(
         task("task-1", "Deploy check"),
         json!({"interval_seconds": null, "next_run_at": null}),
     );
@@ -1021,11 +1104,8 @@ async fn disable_writes_back_a_one_off_task_whose_time_has_passed() {
         .respond_with(ResponseTemplate::new(200).set_body_json(&finished))
         .mount(&server)
         .await;
-    Mock::given(method("PUT"))
-        .and(path(TRIGGER_1))
-        .and(body_json(
-            json!({"trigger": finished["trigger"], "enabled": false}),
-        ))
+    Mock::given(method("POST"))
+        .and(path(PAUSE_1))
         .respond_with(ResponseTemplate::new(200).set_body_json(task("task-1", "Deploy check")))
         .expect(1)
         .mount(&server)
@@ -1034,45 +1114,6 @@ async fn disable_writes_back_a_one_off_task_whose_time_has_passed() {
     tasks_cmd(&home, &["disable", "task-1", "--yes"])
         .assert()
         .success();
-}
-
-#[tokio::test]
-async fn enable_and_disable_keep_the_future_runs_of_a_one_off_task() {
-    let next_run_at = (chrono::Utc::now() + chrono::Duration::days(2)).to_rfc3339();
-    let later = (chrono::Utc::now() + chrono::Duration::days(3)).to_rfc3339();
-    for (verb, was_enabled) in [("enable", false), ("disable", true)] {
-        let (server, home) = server_with_home().await;
-        let one_off = with_trigger(
-            with(
-                task("task-1", "Deploy check"),
-                json!({"enabled": was_enabled}),
-            ),
-            json!({
-                "interval_seconds": null,
-                "next_run_at": next_run_at,
-                "future_runs": [later]
-            }),
-        );
-        Mock::given(method("GET"))
-            .and(path(TASK_1))
-            .respond_with(ResponseTemplate::new(200).set_body_json(&one_off))
-            .mount(&server)
-            .await;
-        Mock::given(method("PUT"))
-            .and(path(TRIGGER_1))
-            .and(body_json(json!({
-                "trigger": one_off["trigger"],
-                "enabled": !was_enabled
-            })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(task("task-1", "Deploy check")))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        tasks_cmd(&home, &[verb, "task-1", "--yes"])
-            .assert()
-            .success();
-    }
 }
 
 #[tokio::test]
@@ -1085,7 +1126,7 @@ async fn set_schedule_shows_the_messages_of_a_validation_error() {
         .await;
     // FastAPI's body for a broken schema rule: a list, with the request echoed.
     Mock::given(method("PUT"))
-        .and(path(TRIGGER_1))
+        .and(path(SCHEDULE_1))
         .respond_with(ResponseTemplate::new(422).set_body_json(json!({"detail": [{
             "type": "value_error",
             "loc": ["body"],

@@ -62,6 +62,7 @@ fn ndjson(rows: &[String]) -> String {
             rows.join(",")
         ));
     }
+    lines.push(r#"{"statistics":{"status":"COMPLETED"}}"#.to_string());
     lines.join("\n")
 }
 

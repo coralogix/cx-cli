@@ -20,6 +20,7 @@ fn make_ndjson_response(rows: &[&str]) -> String {
             results.join(",")
         ));
     }
+    lines.push(r#"{"statistics":{"status":"COMPLETED"}}"#.to_string());
     lines.join("\n")
 }
 
@@ -105,6 +106,7 @@ async fn dataprime_query_with_warning() {
         r#"{"queryId":{"queryId":"test-query-id"}}"#,
         r#"{"result":{"results":[{"metadata":[],"labels":[],"userData":"{}"}]}}"#,
         r#"{"warning":{"compileWarning":{"warningMessage":"query scanned too many rows"}}}"#,
+        r#"{"statistics":{"status":"COMPLETED"}}"#,
     ]
     .join("\n");
 
@@ -362,6 +364,44 @@ async fn dataprime_query_non_completed_statistics_status_returns_err() {
     assert!(
         result.is_err(),
         "a non-COMPLETED statistics status must surface as an error, not a silent empty result"
+    );
+}
+
+#[tokio::test]
+async fn dataprime_query_response_without_statistics_returns_err() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/v1/dataprime/query"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(r#"{"queryId":{"queryId":"test-query-id"}}"#),
+        )
+        .mount(&server)
+        .await;
+
+    let target = common::test_target("test-profile", &server.uri());
+    let targets = vec![target];
+
+    let result = run_query(
+        &targets,
+        "source logs",
+        "logs",
+        "2024-06-22T00:00:00Z",
+        "2024-06-22T23:59:59Z",
+        100,
+        Some(Tier::FrequentSearch),
+        OutputFormat::Text,
+        None,
+        "/tmp",
+        None,
+        QueryOptions::default(),
+    )
+    .await;
+
+    assert!(
+        result.is_err(),
+        "a response that ends before the statistics line must surface as an error, not a silent empty result"
     );
 }
 

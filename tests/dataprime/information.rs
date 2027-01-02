@@ -241,10 +241,15 @@ async fn unrelated_errors_and_compile_warnings_do_not_suggest_disabling_strict_v
             json!({"warning": {"compileWarning": {"warningMessage": "keypath does not exist at [0:21-0:27]: $d.foo"}}}),
         ),
     ] {
+        let succeeds = body.get("warning").is_some();
+        let mut response = body.to_string();
+        if succeeds {
+            response.push_str("\n{\"statistics\":{\"status\":\"COMPLETED\"}}");
+        }
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/v1/dataprime/query"))
-            .respond_with(ResponseTemplate::new(status).set_body_json(&body))
+            .respond_with(ResponseTemplate::new(status).set_body_string(response))
             .mount(&server)
             .await;
         let output = invoke(
@@ -260,11 +265,7 @@ async fn unrelated_errors_and_compile_warnings_do_not_suggest_disabling_strict_v
         )
         .await;
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(
-            output.status.success(),
-            body.get("warning").is_some(),
-            "{stderr}"
-        );
+        assert_eq!(output.status.success(), succeeds, "{stderr}");
         assert!(
             !stderr.contains("--no-strict-fields-validation"),
             "{stderr}"
@@ -383,7 +384,9 @@ async fn extended_information_keeps_profile_queries_separate_and_handles_absent_
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/v1/dataprime/query"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("{\"result\":{\"results\":[]}}"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            "{\"result\":{\"results\":[]}}\n{\"statistics\":{\"status\":\"COMPLETED\"}}",
+        ))
         .mount(&server)
         .await;
     let output = invoke(
@@ -415,7 +418,7 @@ async fn extended_information_keeps_profile_queries_separate_and_handles_absent_
     {
         assert_eq!(query["profile"], profile);
         assert!(query["queryId"].is_null());
-        assert!(query["statistics"].is_null());
+        assert_eq!(query["statistics"], json!({"status": "COMPLETED"}));
         assert_eq!(query["warnings"], json!([]));
     }
 }
@@ -566,7 +569,12 @@ async fn extended_text_preserves_result_rendering_across_commands_and_profiles()
 
 #[tokio::test]
 async fn cx_rum_warning_goes_to_stderr_and_never_into_stdout() {
-    let ndjson = json!({"result": {"results": [{"metadata": [], "labels": [], "userData": "{\"message\":\"hello\"}"}]}}).to_string();
+    let ndjson = [
+        json!({"result": {"results": [{"metadata": [], "labels": [], "userData": "{\"message\":\"hello\"}"}]}}),
+        json!({"statistics": {"status": "COMPLETED"}}),
+    ]
+    .map(|line| line.to_string())
+    .join("\n");
     for extended in [false, true] {
         for format in ["json", "toon", "text"] {
             for (query, expect_warning) in [

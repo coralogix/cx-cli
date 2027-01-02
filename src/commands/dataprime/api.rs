@@ -281,6 +281,13 @@ fn parse_ndjson_with_warnings(
         // terminal `statistics` status handled above, and a real failure also
         // arrives as a non-COMPLETED status or an explicit error envelope.
     }
+    if parsed.statistics.is_none() {
+        return Err(crate::error::CxError::QueryStream(format!(
+            "the response to query {} ended before the query finished, so rows may be missing. \
+             The query probably timed out. Narrow the time range or add filters, then try again.",
+            parsed.query_id.as_deref().unwrap_or("(unknown ID)")
+        )));
+    }
     Ok(parsed)
 }
 
@@ -576,7 +583,8 @@ mod tests {
     #[test]
     fn ndjson_query_id_does_not_become_a_result_row() {
         let raw = r#"{"queryId":{"queryId":"test-query-id"}}
-{"result":{"results":[{"metadata":[],"labels":[],"userData":"{}"}]}}"#;
+{"result":{"results":[{"metadata":[],"labels":[],"userData":"{}"}]}}
+{"statistics":{"status":"COMPLETED"}}"#;
         let ParsedQueryResponse { rows, warnings, .. } = parse_ndjson_response(raw).unwrap();
         assert_eq!(rows.len(), 1);
         assert!(warnings.is_empty());
@@ -613,6 +621,25 @@ mod tests {
                 assert!(msg.contains("FAILED"), "got: {msg}");
             }
             other => panic!("expected QueryStream error, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ndjson_without_statistics_returns_query_stream_err() {
+        let query_id = r#"{"queryId":{"queryId":"test-query-id"}}"#;
+        let rows = r#"{"result":{"results":[{"metadata":[],"labels":[],"userData":"{}"}]}}"#;
+        for (raw, id) in [
+            (query_id.to_string(), "test-query-id"),
+            (format!("{query_id}\n{rows}"), "test-query-id"),
+            (String::new(), "(unknown ID)"),
+        ] {
+            match parse_ndjson_response(&raw).unwrap_err() {
+                crate::error::CxError::QueryStream(msg) => {
+                    assert!(msg.contains("ended before the query finished"), "{msg}");
+                    assert!(msg.contains(id), "{msg}");
+                }
+                other => panic!("expected QueryStream error, got: {other:?}"),
+            }
         }
     }
 

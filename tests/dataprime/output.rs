@@ -17,17 +17,20 @@ fn kv_array(pairs: &[(&str, &str)]) -> Value {
     )
 }
 
+const COMPLETED: &str = r#"{"statistics":{"status":"COMPLETED"}}"#;
+
 /// Wrap a list of result rows in the Dataprime NDJSON envelope and serialize
 /// as proper NDJSON (one JSON object per line).
 fn make_ndjson(rows: &[Value]) -> String {
     let header = serde_json::to_string(&json!({"queryId": {"queryId": "test-id"}})).unwrap();
     let result = serde_json::to_string(&json!({"result": {"results": rows}})).unwrap();
-    format!("{header}\n{result}\n")
+    format!("{header}\n{result}\n{COMPLETED}\n")
 }
 
 #[test]
 fn ndjson_query_id_is_not_a_result_row() {
     let ndjson = r#"{"queryId":{"queryId":"abc"}}
+{"statistics":{"status":"COMPLETED"}}
 "#;
     let ParsedQueryResponse { rows, warnings, .. } = parse_ndjson_response(ndjson).unwrap();
     assert!(rows.is_empty());
@@ -45,6 +48,7 @@ fn ndjson_extracts_result_rows() {
 fn ndjson_extracts_warning_message() {
     let ndjson = r#"{"queryId":{"queryId":"abc"}}
 {"warning":{"compileWarning":{"warningMessage":"index not found for field xyz"}}}
+{"statistics":{"status":"COMPLETED"}}
 "#;
     let ParsedQueryResponse { rows, warnings, .. } = parse_ndjson_response(ndjson).unwrap();
     assert!(rows.is_empty());
@@ -57,8 +61,8 @@ fn ndjson_extracts_warning_message() {
 
 #[test]
 fn ndjson_ignores_empty_lines() {
-    let ndjson = "\n\n\n";
-    let ParsedQueryResponse { rows, warnings, .. } = parse_ndjson_response(ndjson).unwrap();
+    let ndjson = format!("\n\n{COMPLETED}\n\n");
+    let ParsedQueryResponse { rows, warnings, .. } = parse_ndjson_response(&ndjson).unwrap();
     assert!(rows.is_empty());
     assert!(warnings.is_empty());
 }
@@ -70,7 +74,7 @@ fn ndjson_handles_multiple_result_batches() {
     let batch2 =
         serde_json::to_string(&json!({"result": {"results": [json!({"a": 2}), json!({"a": 3})]}}))
             .unwrap();
-    let ndjson = format!("{header}\n{batch1}\n{batch2}\n");
+    let ndjson = format!("{header}\n{batch1}\n{batch2}\n{COMPLETED}\n");
     let ParsedQueryResponse { rows, .. } = parse_ndjson_response(&ndjson).unwrap();
     assert_eq!(rows.len(), 3);
 }
@@ -448,7 +452,7 @@ fn aggregate_ndjson_full_pipeline() {
     )
     .unwrap();
     let result = serde_json::to_string(&json!({"result": {"results": rows}})).unwrap();
-    let ndjson = format!("{header}\n{result}\n");
+    let ndjson = format!("{header}\n{result}\n{COMPLETED}\n");
 
     let ParsedQueryResponse {
         rows: parsed_rows,
